@@ -31,7 +31,7 @@ import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.t
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
 import { addresses as remoteAddresses, type RemoteFeatureActions, remotePane, RemoteServer, type RemoteWaitingWish } from "./core/remote.ts";
 import { parsePeerAddress, RadioPeers } from "./core/radio-peers.ts";
-import { type EtherIdentity, etherUrl, loadIdentity, parseEtherAddress, parseRelayUrl } from "./core/ether.ts";
+import { type EtherIdentity, etherKeyFile, etherUrl, loadIdentity, parseEtherAddress, parseRelayUrl } from "./core/ether.ts";
 import { stationScalars } from "./core/radio.ts";
 import { Pager, pagerInstanceId, parsePagerUrl } from "./core/pager.ts";
 import { normalizeStation } from "../shared/radio.ts";
@@ -81,10 +81,12 @@ import {
   readLocalConfig,
   saveLocalConfig,
   seal,
+  sealedSecrets,
   type SecretCodec,
   unseal,
   DEFAULT_BRANCH_PREFIX,
 } from "./core/config.ts";
+import { KeychainCodec } from "./core/keychain.ts";
 import { appIconPath, availableApps, openIn, openVsCodeAt, realMachine } from "./core/apps.ts";
 import { conductorImport, conductorRules } from "./core/conductor.ts";
 import { commitFiles, commitPatch, listCommits } from "./core/commits.ts";
@@ -186,14 +188,27 @@ const reloadConfig = () => {
   return (localConfig = configOf(store.active));
 };
 
-/** Secrets in the config are encrypted with the OS keychain (safeStorage); ready after app start. */
-const codec: SecretCodec = {
-  get canEncrypt() {
-    return app.isReady() && safeStorage.isEncryptionAvailable();
-  },
-  encrypt: (s) => safeStorage.encryptString(s).toString("base64"),
-  decrypt: (s) => safeStorage.decryptString(Buffer.from(s, "base64")),
-};
+/** Secrets in the config are encrypted with the OS keychain (safeStorage's async API, core/keychain.ts); read after app start. */
+const keychain = new KeychainCodec({
+  available: () => safeStorage.isAsyncEncryptionAvailable(),
+  encrypt: async (s) => (await safeStorage.encryptStringAsync(s)).toString("base64"),
+  decrypt: async (s) => (await safeStorage.decryptStringAsync(Buffer.from(s, "base64"))).result,
+});
+const codec: SecretCodec = keychain;
+/** Every sealed secret saved on this machine: the config's and the ether key's. */
+function savedSecrets(): string[] {
+  const of = (read: () => unknown) => {
+    try {
+      return sealedSecrets(read());
+    } catch {
+      return []; // not valid JSON: said where the file is read
+    }
+  };
+  const ether = etherKeyFile(dataDir);
+  return [...of(() => readLocalConfig(configDir)), ...of(() => (existsSync(ether) ? JSON.parse(readFileSync(ether, "utf8")) : undefined))];
+}
+/** Resolves once the keychain is open and the saved secrets are read. */
+const keychainReady = app.whenReady().then(() => keychain.start(savedSecrets()));
 /** A Jira client for a line (its own Jira, or the general one) when that is on and has site, email and token. */
 function jira(line?: string): Jira | null {
   const j = forLine(localConfig, line).jira;
@@ -571,7 +586,7 @@ handle("config:get", () => ({
   canEncrypt: codec.canEncrypt,
 }));
 handle("config:save", (_e, input: ConfigInput) =>
-  attempt(() => {
+  attempt(async () => {
     const stored = readLocalConfig(configDir);
     // On/off is the switch's (saved when flipped); a Save from an older form must not undo it.
     const withSwitch: ConfigInput = { ...input, ...(input.remote || stored.remote ? { remote: { ...input.remote, enabled: stored.remote?.enabled } } : {}) };
@@ -585,7 +600,7 @@ handle("config:save", (_e, input: ConfigInput) =>
       );
     // The radio is saved only by its own controls (radio:*): a Save from the form, however old, keeps it as stored.
     // So is Spotify (spotify:*).
-    const { radio: _formRadio, ...fromForm } = applyConfigInput(stored, withSwitch, codec);
+    const { radio: _formRadio, ...fromForm } = await keychain.sealing((c) => applyConfigInput(stored, withSwitch, c));
     saveLocalConfig(configDir, { ...fromForm, ...(stored.radio ? { radio: stored.radio } : {}), ...(stored.spotify ? { spotify: stored.spotify } : {}) });
     const remoteBefore = JSON.stringify(localConfig.remote ?? {});
     reloadConfig();
@@ -613,7 +628,8 @@ handle("localLlm:test", (_e, input: { id?: string; baseUrl: string; apiKey?: str
 );
 // One saved secret replaced or removed (Configure → System), e.g. a token sealed by Caboose's key.
 handle("config:setJiraToken", (_e, line: string | null, token: string | null) =>
-  attempt(() => {
+  attempt(async () => {
+    if (token?.trim()) await keychain.prepare([token.trim()]);
     saveLocalConfig(configDir, setJiraSecret(readLocalConfig(configDir), line, token, codec));
     reloadConfig();
     features.setConfig(localConfig);
@@ -642,10 +658,14 @@ const spotify = new Spotify({
   cache: () => store.get().spotify ?? { tracks: {} },
   saveCache: (c) => store.update((s) => ({ ...s, spotify: c })),
 });
-function saveSpotify(patch: Parameters<typeof setSpotify>[1]): void {
-  saveLocalConfig(configDir, setSpotify(readLocalConfig(configDir), patch, codec));
-  reloadConfig();
-  features.setConfig(localConfig);
+function saveSpotify(patch: Parameters<typeof setSpotify>[1]): void | Promise<void> {
+  const save = () => {
+    saveLocalConfig(configDir, setSpotify(readLocalConfig(configDir), patch, codec));
+    reloadConfig();
+    features.setConfig(localConfig);
+  };
+  // A new refresh token is sealed first (the keychain's API is async); anything else is saved at once.
+  return patch.refreshToken ? keychain.prepare([patch.refreshToken]).then(save) : save();
 }
 const spotifyStatus = (): SpotifyStatus => {
   const s = localConfig.spotify;
@@ -3237,13 +3257,26 @@ function publishRemote(ev: unknown): void {
 // Ether (core/ether.ts): this instance's key, made the first time it is needed; the relay is the one set in
 // `remote.etherUrl` (your own deploy of ether/: https, or http on this machine under `wrangler dev`). There is no default.
 let etherIdentityMemo: EtherIdentity | undefined;
-const etherIdentity = (): EtherIdentity => (etherIdentityMemo ??= loadIdentity(dataDir, codec));
+let etherIdentityLoading: Promise<EtherIdentity> | undefined;
+/** The key, read (or made) once the keychain is: a key not read yet must never be taken for an unreadable one. */
+const etherIdentity = (): Promise<EtherIdentity> =>
+  (etherIdentityLoading ??= keychainReady
+    .then(() => loadIdentity(dataDir, codec))
+    .then(
+      (id) => (etherIdentityMemo = id),
+      (e: unknown) => {
+        etherIdentityLoading = undefined;
+        throw e;
+      },
+    ));
 const etherRelay = (): string | null => (localConfig.remote?.etherUrl ? parseRelayUrl(localConfig.remote.etherUrl) : null);
 /** This instance's ether address, while remote access runs on ether (the radio never dials it). */
 const ownEtherUrl = (): string | undefined => (localConfig.remote?.enabled && localConfig.remote.bind === "ether" && remote.url ? remote.url : undefined);
 async function applyRemote(): Promise<void> {
   const r = localConfig.remote;
   remoteError = undefined;
+  // On ether the address is shown even while off (remoteStatus): the key is read (or made) first.
+  if (r?.bind === "ether" && etherRelay()) await etherIdentity().catch(() => undefined);
   if (!r?.enabled) return remote.stop();
   try {
     if (r.bind === "ether") {
@@ -3254,7 +3287,7 @@ async function applyRemote(): Promise<void> {
             ? "The relay address must be https:// (or http:// on this machine)."
             : "Set the relay's address first: deploy your own ether (ether/README.md) and enter its URL.",
         );
-      await remote.start("ether", 0, undefined, { relay, identity: etherIdentity() });
+      await remote.start("ether", 0, undefined, { relay, identity: await etherIdentity() });
     } else await remote.start(r.bind ?? "tailscale", r.port ?? 7744);
   } catch (e) {
     remoteError = (e as Error).message;
@@ -3263,8 +3296,8 @@ async function applyRemote(): Promise<void> {
 void applyRemote();
 const remoteStatus = (): RemoteStatus => {
   const relay = etherRelay();
-  // The ether address is shown once a key exists (or while on ether): looking at the settings makes none.
-  const ether = relay && (etherIdentityMemo || localConfig.remote?.bind === "ether") ? etherUrl(relay, etherIdentity().channel) : undefined;
+  // The ether address is shown once a key is read (applyRemote reads it while on ether): looking at the settings makes none.
+  const ether = relay && etherIdentityMemo ? etherUrl(relay, etherIdentityMemo.channel) : undefined;
   return {
     enabled: Boolean(localConfig.remote?.enabled),
     bind: localConfig.remote?.bind ?? "tailscale",
@@ -3384,10 +3417,11 @@ handle("radio:setPager", (_e, raw: string) => {
 });
 handle("radio:status", () => radioStatus());
 // The name is kept when `station` is null (the on/off switch alone); "" clears it.
-handle("radio:setStation", (_e, enabled: boolean, station: string | null) => {
+handle("radio:setStation", async (_e, enabled: boolean, station: string | null) => {
   const change: NonNullable<LocalConfig["radio"]> = { enabled: enabled || undefined };
   if (station !== null) {
     const name = normalizeStation(String(station ?? ""));
+    if (name) await keychain.prepare([name]);
     change.station = name ? seal(name, codec) : undefined;
   } else {
     change.station = localConfig.radio?.station;
@@ -3473,8 +3507,10 @@ handle("radio:select", async (_e, peer: string | null) => {
   return radioStatus();
 });
 
-app.whenReady().then(() => {
-  warmStation(); // the name is decrypted now that safeStorage is ready
+app.whenReady().then(async () => {
+  // The window waits for the saved secrets to be read (a moment), but not for a keychain that does not answer.
+  await Promise.race([keychainReady, new Promise((r) => setTimeout(r, 3_000))]);
+  void keychainReady.then(warmStation); // the name is decrypted now that the keychain is read
   // The liner notes' files, for the window's Liner notes screen: the root only, its own file types only.
   protocol.handle("linernotes", (req) => {
     const hit = noteFile(linerNotesRoot(), new URL(req.url).pathname);
