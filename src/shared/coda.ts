@@ -78,14 +78,11 @@ export type Feedback = {
   /** The feature it was seen in (its song name). */
   feature: string;
   /**
-   * Kept only because an agent may read it: the user's own, Copilot's or blessed by the user (shared/github.ts Trust).
-   * Older entries lack it (they were kept whoever wrote them): agents are shown those of Copilot's only (`agentMayRead`).
+   * Set on what is kept from the blessing change on (docs/DECISIONS.md 333): only the user's own, Copilot's and blessed
+   * threads are kept. Entries without it were kept before the repo went public and are trusted as they are.
    */
   vetted?: boolean;
 };
-
-/** Whether a kept comment may be shown to an agent: vetted when kept, or (an older entry) written by Copilot. */
-export const agentMayRead = (f: Pick<Feedback, "vetted" | "author">): boolean => f.vetted === true || /^(copilot-pull-request-reviewer|copilot)(\[bot\])?$/i.test(f.author);
 
 /** Copilot or another bot, by login. */
 export const isBot = (login: string) => /copilot|\[bot\]$|-bot$|^github-actions/i.test(login);

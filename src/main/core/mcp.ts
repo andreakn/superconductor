@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type Agent, type Chat, ATTACHED_MARK } from "../../shared/chat.ts";
 import { FEATURE_SIZES, type Feature, type FeatureRepo, type FeatureSize, type JiraAlignment, REPO_STATUSES, type WishVerdict, type RepoEntry, type RepoStatus, type Result, type RunOverview, type RunRepo, type RunScript, type Terminal, isChat, sizeOf } from "../../shared/types.ts";
-import { activeLessons, agentMayRead, inForce, isProposal, type Lesson, type LessonSource, lawsText, lessonsText } from "../../shared/coda.ts";
+import { activeLessons, inForce, isProposal, type Lesson, type LessonSource, lawsText, lessonsText } from "../../shared/coda.ts";
 import type { Coda } from "./coda.ts";
 import type { Comments } from "./comments.ts";
 import type { Coordinator } from "./coordination.ts";
@@ -504,10 +504,7 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       const repo = programRepo(args.repo);
       if (typeof repo !== "string") return repo.error;
       const q = args.search?.toLowerCase();
-      const kept = coda.feedback(repo);
-      // Comments kept before blessing existed, whoever wrote them, are not shown (except Copilot's): see agentMayRead.
-      const unseen = kept.filter((f) => !agentMayRead(f)).length;
-      const all = kept.filter((f) => agentMayRead(f) && (!args.people || f.people) && (!q || f.body.toLowerCase().includes(q) || f.path.toLowerCase().includes(q)));
+      const all = coda.feedback(repo).filter((f) => (!args.people || f.people) && (!q || f.body.toLowerCase().includes(q) || f.path.toLowerCase().includes(q)));
       if (!all.length) return `No review feedback kept for ${repo}${args.people || q ? " that matches" : ""} yet.`;
       const shown = all.slice(-(args.limit ?? 100));
       return [
@@ -516,7 +513,6 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
           (f) =>
             `- ${f.at.slice(0, 10)} ${f.feature} PR #${f.pr} ${f.path}${f.line ? `:${f.line}` : ""} — ${f.people ? f.author : `${f.author} (bot)`}: ${f.body.replace(/\s+/g, " ").slice(0, 300)} (${f.url})`,
         ),
-        ...(unseen ? [`(${unseen} older comment${unseen === 1 ? "" : "s"} kept before blessing existed ${unseen === 1 ? "is" : "are"} not shown: they were never checked for who wrote them.)`] : []),
       ].join("\n");
     },
 

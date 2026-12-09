@@ -3423,10 +3423,11 @@ unless one below says otherwise.
        used for revisions: it picks "Copilot's" comments by a login containing
        "copilot" and reads the whole PR itself, so its comments are spelled out
        in the message (`copilotCommentsMessage`) instead. Coda: feedback is
-       kept only for threads an agent may read (`Feedback.vetted`;
-       `GetRepoFeedback` hides older entries kept before this unless Copilot's),
-       and a Coda run's `prs/<repo>.md` leaves out unblessed text of others and
-       says how much (`parsePrs` takes a trust). Check names in the Fix-CI
+       kept only for threads an agent may read (`Feedback.vetted`); what was
+       kept before the repo went public has no adversarial comments in it
+       (the user's call) and stays readable. A Coda run's `prs/<repo>.md`
+       leaves out unblessed text of others and says how much (`parsePrs`
+       takes a trust). Check names in the Fix-CI
        message are cut to one short line. Conflict hand-overs quote no PR text.
      - **Not covered, on purpose.** What the user does by hand (opening a
        feature from someone's PR, or typing into a chat) is the user's own
