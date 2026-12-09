@@ -1153,6 +1153,12 @@ export type AutopilotState = {
   seen?: Record<string, string>;
   /** What it waits for now, in words (shown in the feature's header). */
   waitingFor?: string;
+  /** What kind of thing it waits for: the window shows an icon for each (absent: not known, an older state). */
+  waitingKind?: AutopilotWait;
+  /** Waiting for CI: its checks done, of all, over the open PRs whose CI is still running (people's sign-offs aside). */
+  ci?: { done: number; total: number };
+  /** Since when it has been waiting for the same thing (waitingFor unchanged). */
+  waitingSince?: string;
   /**
    * Its goal: "merge" (✈ autopilot, absent) takes the PRs all the way to merged; "review" (🥊 fight) only
    * until a human can review them (conflicts, CI and Copilot's comments seen to, drafts marked ready), never merging.
@@ -1161,6 +1167,13 @@ export type AutopilotState = {
   /** Fight: per repo, the PR head Copilot was asked to review (once per head). */
   copilotAsked?: Record<string, string>;
 };
+
+/**
+ * What autopilot waits for, by kind (AutopilotState.waitingKind): "ci" CI running; "fix" a chat handed failing CI,
+ * comments or conflicts; "chat" a chat at its work (or opening the PRs); "copilot" Copilot's review; "people" a
+ * reviewer or a person's sign-off; "github" GitHub working something out; "you" a step left to the user; "merge" merging.
+ */
+export type AutopilotWait = "ci" | "fix" | "chat" | "copilot" | "people" | "github" | "you" | "merge";
 
 /** A step autopilot or a wish takes by itself, unless the feature turns it off (its ✈️ / 🧞 menu). */
 export type AutoStep = "createPr" | "conflicts" | "ci" | "feedback" | "merge" | "coda" | "archive";

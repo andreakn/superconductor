@@ -2380,7 +2380,7 @@ function startAutopilot(featureId: string, message?: string, opts?: { fight?: bo
   if (f.revision) features.setRevisionState(f.id, freshRevisions(f.revision));
   const fightOn = "Fight on: the PRs are kept free of conflicts, CI is fixed and Copilot's comments are answered until a human can review them; drafts are then marked ready, never merged. Control comes back to you only if it gets stuck.";
   if (message === undefined) {
-    features.setAutopilot(f.id, { since, ...goal, waitingFor: "a first look at where the feature stands" });
+    features.setAutopilot(f.id, { since, ...goal, waitingFor: "a first look at where the feature stands", waitingKind: "github", waitingSince: since });
     appendLog(f.folder, {
       from: "superconductor",
       text: fight ? fightOn : "Autopilot on, from where the feature stands: PRs opened once the chats are done, then kept up to date, revised and merged by themselves; control comes back to you only if it gets stuck.",
@@ -2393,7 +2393,7 @@ function startAutopilot(featureId: string, message?: string, opts?: { fight?: bo
   const turns = chats.state(c.id).turns;
   const sent = chats.send(c.id, message);
   if (!sent.ok) return sent;
-  features.setAutopilot(f.id, { since, ...goal, prsChat: c.id, prsTurns: turns, waitingFor: "the PRs to be opened" });
+  features.setAutopilot(f.id, { since, ...goal, prsChat: c.id, prsTurns: turns, waitingFor: "the PRs to be opened", waitingKind: "chat", waitingSince: since });
   appendLog(f.folder, { from: "superconductor", text: fight ? fightOn : "Autopilot on: the PRs are opened, kept up to date, revised and merged by themselves; control comes back to you only if it gets stuck." });
   setTimeout(() => void revise(), 60_000);
   return { ok: true, value: c.id };
@@ -3012,7 +3012,10 @@ const phoneFeatures: RemoteFeatureActions = {
     const merge = allCanMerge(repos);
     return {
       id,
-      ...(f.autopilot ? { autopilot: { since: f.autopilot.since, ...(f.autopilot.waitingFor ? { waitingFor: f.autopilot.waitingFor } : {}) } } : {}),
+      // The phone shows it in words: CI's progress joins them.
+      ...(f.autopilot
+        ? { autopilot: { since: f.autopilot.since, ...(f.autopilot.waitingFor ? { waitingFor: f.autopilot.waitingFor + (f.autopilot.ci ? ` (${f.autopilot.ci.done}/${f.autopilot.ci.total} checks done)` : "") } : {}) } }
+        : {}),
       canAutopilot: autopilotAllowed(f.repos, localConfig.repos, localConfig.lines, f.line),
       prs: ov.repos.flatMap((r) => (r.pr ? [{ repo: r.name, number: r.pr.number, state: r.pr.state, url: r.pr.url, checks: r.pr.checks.state }] : [])),
       create: f.autopilot ? null : prsToCreate(repos),
