@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { type ChatShow, type ChatView, EFFORTS, visibleItems } from "../../shared/chat.ts";
 import { type Feature, type FeatureSize, FEATURE_SIZES, isChat, type Result, type Sidebar, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents } from "../../shared/types.ts";
 import { cleanName, type InstanceIdentity } from "../../shared/claims.ts";
+import type { BlessItem } from "../../shared/github.ts";
 import { type Pane, paneOf } from "../../shared/panes.ts";
 import { updateBlocked, updateCount } from "../../shared/update.ts";
 import { addNode, findNode, localDay, removeNode, renameNode, toggleDone, type TodoList, visibleTodos } from "../../shared/todolist.ts";
@@ -45,7 +46,7 @@ export type RemoteOverview = {
    * `kind` and `wish` are the feature's own; `pane` is the left pane's tab it is listed in (shared/panes.ts
    * `paneOf`, decided here so the page does not repeat the rule).
    */
-  features: { id: string; name: string; title?: string; task?: string; autopilot?: boolean; kind?: "chat"; wish?: boolean; pane: Pane }[];
+  features: { id: string; name: string; title?: string; task?: string; autopilot?: boolean; /** Comments of others autopilot waits for the user to bless (the feature wants you). */ blessing?: number; kind?: "chat"; wish?: boolean; pane: Pane }[];
   /** The desktop sidebar's folders and order (fitted to the live features): the page groups by it. */
   tree: Sidebar;
   chats: { id: string; featureId: string; title: string; repo?: string; agent: string; running: boolean; waiting: boolean; lastAt?: string }[];
@@ -77,6 +78,8 @@ export type RemoteFeature = {
   merge: { repo: string; pr: number; method: string }[] | null;
   /** Every repo's PR is merged: time to archive it. */
   merged: boolean;
+  /** Comments of others on its PRs waiting for the user to bless or dismiss them (shared/github.ts awaitingBless). */
+  bless: (BlessItem & { repo: string; pr: number })[];
 };
 /** What archiving or deleting a feature does: the open PRs it closes and the work it loses. */
 export type RemoteRetirePlan = { archiveTo: string; closing: { repo: string; pr: number }[]; losing: { repo: string; uncommitted: number; unpushed: number }[] };
@@ -87,6 +90,8 @@ export type RemoteFeatureActions = {
   createPrs(id: string, draft: boolean): Promise<Result<void>>;
   /** Merges every cleared PR (looked at afresh first): what was merged. */
   merge(id: string): Promise<Result<string>>;
+  /** Blesses or dismisses a comment of someone else's as the page showed it (its hash). */
+  bless(id: string, url: string, hash: string, decision: "bless" | "dismiss"): Promise<Result<void>>;
   retirePlan(id: string): Promise<Result<RemoteRetirePlan>>;
   /** Archives or deletes it: what was done. */
   retire(id: string, mode: "archive" | "delete"): Promise<Result<string>>;
@@ -669,7 +674,7 @@ export class RemoteServer {
       const r = await this.d.newFeature({ repos, ...(text ? { text } : {}), ...(size ? { size } : {}), ...(hall ? { hall } : {}) });
       return r.ok ? this.json(res, 200, { featureId: r.value.featureId }) : this.json(res, 400, { error: r.error });
     }
-    const fm = /^\/api\/features\/([\w-]+)(?:\/(autopilot|prs|merge|retire))?$/.exec(path);
+    const fm = /^\/api\/features\/([\w-]+)(?:\/(autopilot|prs|merge|retire|bless))?$/.exec(path);
     if (fm) return this.featureRoute(req, res, fm[1], fm[2]);
     if (path === "/api/chats/new") {
       if (req.method !== "POST") return this.json(res, 405, { error: "Method not allowed." });
@@ -781,7 +786,7 @@ export class RemoteServer {
 
   /**
    * A live feature's header actions: GET its state (and GET retire: what archiving it would close and lose);
-   * POST autopilot {on}, prs {draft}, merge, retire {mode}.
+   * POST autopilot {on}, prs {draft}, merge, bless {url, hash, decision}, retire {mode}.
    */
   private async featureRoute(req: IncomingMessage, res: ServerResponse, id: string, action: string | undefined): Promise<void> {
     const fa = this.d.features;
@@ -803,6 +808,9 @@ export class RemoteServer {
         return reply(await fa.createPrs(id, b.draft === true));
       case "merge":
         return reply(await fa.merge(id));
+      case "bless":
+        if (typeof b.url !== "string" || typeof b.hash !== "string" || (b.decision !== "bless" && b.decision !== "dismiss")) return this.json(res, 400, { error: "Bad request." });
+        return reply(await fa.bless(id, b.url, b.hash, b.decision));
       default:
         if (b.mode !== "archive" && b.mode !== "delete") return this.json(res, 400, { error: "Bad request." });
         return reply(await fa.retire(id, b.mode));

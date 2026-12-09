@@ -746,7 +746,23 @@ export type WishVerdict =
   | { kind: "triage"; ready: boolean; plan?: string; questions?: string[]; needs?: string[] }
   | { kind: "verification"; approved: boolean; summary: string; fixes?: string[] };
 /** A wish: an open issue with the wish label in a repo's own GitHub issues. */
-export type Wish = { repo: string; number: number; title: string; body: string; url: string; labels: string[]; createdAt: string; author: string; stage: WishStage; agents?: WishAgents; claim?: Claim };
+export type Wish = {
+  repo: string;
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  labels: string[];
+  createdAt: string;
+  author: string;
+  stage: WishStage;
+  agents?: WishAgents;
+  claim?: Claim;
+  /** The issue was written by the trusted login (the one gh is logged in as) and nobody else edited it: only such wishes are worked on. */
+  trusted: boolean;
+  /** Why it is not (shown in the Wishlist): "written by alice", "edited by bob". */
+  untrustedWhy?: string;
+};
 /** The settings a line can have of its own, in the order Configure shows them. */
 export const LINE_SETTINGS = ["jira", "featuresRoot", "archiveRoot", "branchPrefix", "prInstructions", "releaseStages", "releaseStrategy", "azureTenants"] as const;
 
@@ -1147,8 +1163,10 @@ export type AutopilotState = {
   askedAgain?: boolean;
   /** Per repo: conflict resolutions asked (at most 3), and its chat's turns then. */
   conflicts?: Record<string, { n: number; turns: number }>;
-  /** Per repo: the PR head a "changes requested" review was handed over for. */
+  /** Per repo: the blessed review texts a "changes requested" review was handed over for (their URLs with their hashes). */
   changes?: Record<string, string>;
+  /** How many comments of others wait for the user's blessing (autopilot waits for it: the feature wants the user). */
+  blessing?: number;
   /** When each repo's PR was first seen open (CI gets 2 minutes to start). */
   seen?: Record<string, string>;
   /** What it waits for now, in words (shown in the feature's header). */
@@ -1572,6 +1590,11 @@ export type SuperconductorApi = {
   startAutopilot(featureId: string, message?: string, opts?: { fight?: boolean }): Promise<Result<string | null>>;
   /** Manual control: autopilot off. */
   stopAutopilot(featureId: string): Promise<Result<void>>;
+  /**
+   * Blesses or dismisses a comment of someone else's on a feature's PR as the user saw it (`hash`: of its whole text):
+   * blessed, it is handed to the agents like the user's own; dismissed, never. An edited comment must be decided anew.
+   */
+  blessComment(featureId: string, url: string, hash: string, decision: "bless" | "dismiss"): Promise<Result<void>>;
   /** Which steps autopilot (or its wish) takes by itself; merged into the feature's (absent: on). */
   setAutoSteps(featureId: string, steps: AutoSteps): Promise<Result<void>>;
   /** News from autopilot (merged, or handing control back). */

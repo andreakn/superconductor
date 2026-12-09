@@ -94,9 +94,79 @@ export function allCanMerge(repos: FeatureRepoPr[]): string[] | null {
   return pending.length > 0 && pending.every(cleared) ? pending.map((r) => r.name) : null;
 }
 
+/**
+ * Whose text it is, as far as agents are concerned (the decision is in docs/DECISIONS.md, 333):
+ * - `copilot`: Copilot's own review comments (a bot account named so, never another bot);
+ * - `me`: the login gh is logged in as on this machine (Superconductor and its agents post as it too);
+ * - `blessed`: someone else's text the user blessed, as it reads now (its content hash);
+ * - `other`: anyone else's: it never reaches an agent until the user blesses it;
+ * - `dismissed`: someone else's text the user dismissed: it never reaches an agent.
+ * Text edited by someone else than its author (or than the trusted login) is `other` whoever wrote it.
+ */
+export type Trust = "copilot" | "me" | "blessed" | "other" | "dismissed";
+
+/** The accounts Copilot's reviews come from. A bot (not a person who took the name), or the name alone where that is not known. */
+const COPILOT_LOGIN = /^(copilot-pull-request-reviewer|copilot)(\[bot\])?$/i;
+export const isCopilotLogin = (login: string, bot?: boolean): boolean => COPILOT_LOGIN.test(login) && bot !== false;
+
 /** An unresolved review thread on a PR. */
-/** An unresolved review thread: its first comment, and how many replies it has. `id`: the thread's node id (to resolve it). */
-export type PrThread = { id?: string; path: string; line: number | null; outdated: boolean; author: string; body: string; url: string; replies: number };
+/**
+ * An unresolved review thread: its first comment, and how many replies it has. `id`: the thread's node id (to resolve it).
+ * `trust` and `hash` (of the comment's whole text) are set where the PR is read (core/prdetails.ts); without `trust` it is
+ * Copilot's only by its login. `editedBy`: someone else edited the comment after its author.
+ */
+export type PrThread = { id?: string; path: string; line: number | null; outdated: boolean; author: string; body: string; url: string; replies: number; bot?: boolean; trust?: Trust; hash?: string; editedBy?: string };
+
+/** Text on a PR that is not in a thread: the body of a review (`state` says which), or a comment on the PR. */
+export type PrNote = { kind: "review" | "comment"; url: string; author: string; body: string; at?: string; state?: string; bot?: boolean; trust?: Trust; hash?: string; editedBy?: string };
+
+/** Whose a thread is (fail closed: not known to be Copilot's means someone else's). */
+export const threadTrust = (t: PrThread): Trust => t.trust ?? (isCopilotLogin(t.author, t.bot) ? "copilot" : "other");
+export const noteTrust = (n: PrNote): Trust => n.trust ?? "other";
+
+/** Copilot's comments that nobody has answered (on lines still in the PR). */
+export const unansweredCopilotThreads = (pr: Pick<PrDetails, "threads">): PrThread[] => pr.threads.filter((t) => threadTrust(t) === "copilot" && t.replies === 0 && !t.outdated);
+/** The user's own and blessed comments that nobody has answered: the others' comments agents may be handed. */
+export const unansweredHandable = (pr: Pick<PrDetails, "threads">): PrThread[] =>
+  pr.threads.filter((t) => (threadTrust(t) === "me" || threadTrust(t) === "blessed") && t.replies === 0 && !t.outdated);
+
+/** A comment of someone else's waiting for the user to bless or dismiss it. `key`: its url, with `hash`: what it said when seen. */
+export type BlessItem = { key: string; url: string; hash: string; kind: "thread" | "review" | "comment"; author: string; body: string; path?: string; line?: number | null; at?: string; state?: string; editedBy?: string; bot?: boolean; blocking: boolean };
+
+/**
+ * What waits for the user's blessing on a PR: unanswered threads of others (bots' too), review bodies and comments of
+ * people. `blocking`: autopilot waits for it (a thread it would hand over, a review asking for changes); the rest is
+ * only offered (a comment on the PR nobody answers). Other bots' comments on the PR (coverage reports…) are left out.
+ */
+export function awaitingBless(pr: Pick<PrDetails, "threads" | "notes">): BlessItem[] {
+  const out: BlessItem[] = [];
+  for (const t of pr.threads) {
+    if (threadTrust(t) !== "other" || t.replies > 0 || t.outdated || !t.url) continue;
+    out.push({ key: t.url, url: t.url, hash: t.hash ?? "", kind: "thread", author: t.author, body: t.body, path: t.path, line: t.line, ...(t.editedBy ? { editedBy: t.editedBy } : {}), ...(t.bot ? { bot: true } : {}), blocking: true });
+  }
+  for (const n of pr.notes ?? []) {
+    if (noteTrust(n) !== "other" || !n.body.trim() || !n.url) continue;
+    if (n.bot || /\[bot\]$/i.test(n.author)) continue;
+    if (n.kind === "review" && n.state !== "COMMENTED" && n.state !== "CHANGES_REQUESTED") continue;
+    out.push({ key: n.url, url: n.url, hash: n.hash ?? "", kind: n.kind, author: n.author, body: n.body, ...(n.at ? { at: n.at } : {}), ...(n.state ? { state: n.state } : {}), ...(n.editedBy ? { editedBy: n.editedBy } : {}), blocking: n.kind === "review" && n.state === "CHANGES_REQUESTED" });
+  }
+  return out;
+}
+
+/** The comments autopilot waits on for the user's blessing (the others' threads it would hand over, a review asking for changes). */
+export const blockingBless = (pr: Pick<PrDetails, "threads" | "notes">): BlessItem[] => awaitingBless(pr).filter((b) => b.blocking);
+
+/** "waiting for you to bless 3 comments from alice and bob" (for autopilot's waiting text, the attention dot, the phone). */
+export function blessWaitText(items: { author: string }[]): string {
+  const who = [...new Set(items.map((b) => b.author || "someone"))];
+  const names = who.length > 2 ? `${who.slice(0, 2).join(", ")} and ${who.length - 2} more` : who.join(" and ");
+  return `you to bless ${items.length === 1 ? "a comment" : `${items.length} comments`} from ${names}`;
+}
+
+/** Blessed review bodies and comments on the PR (not the review asking for changes: autopilot's changes step hands those over), to hand over once. */
+export const blessedNotes = (pr: Pick<PrDetails, "notes">): PrNote[] => (pr.notes ?? []).filter((n) => noteTrust(n) === "blessed" && n.state !== "CHANGES_REQUESTED");
+/** Blessed review bodies that ask for changes. */
+export const blessedChangeReviews = (pr: Pick<PrDetails, "notes">): PrNote[] => (pr.notes ?? []).filter((n) => noteTrust(n) === "blessed" && n.kind === "review" && n.state === "CHANGES_REQUESTED");
 
 /** Everything the overview shows about one PR. */
 export type PrDetails = {
@@ -117,6 +187,10 @@ export type PrDetails = {
   author: string;
   updatedAt: string;
   threads: PrThread[];
+  /** Review bodies and comments on the PR (not in threads), the latest ones: see `awaitingBless`. */
+  notes?: PrNote[];
+  /** The login Superconductor trusts (gh's own) when the PR was read; absent when gh could not say. */
+  me?: string;
   approvals: string[];
   changesRequested: string[];
   requested: string[];
@@ -219,7 +293,7 @@ export const signedOff = (pr: PrDetails): string[] => pr.checks.signedOff ?? [];
 export const onlySignOffsPending = (pr: PrDetails): boolean => pr.checks.pending > 0 && (pr.checks.awaitingSignOff?.length ?? 0) >= pr.checks.pending;
 
 /** Copilot's threads Superconductor resolves by itself: answered, or on code that has changed since. */
-export const settledCopilotThreads = (pr: PrDetails): PrThread[] => pr.threads.filter((t) => t.id && /copilot/i.test(t.author) && (t.replies > 0 || t.outdated));
+export const settledCopilotThreads = (pr: PrDetails): PrThread[] => pr.threads.filter((t) => t.id && threadTrust(t) === "copilot" && (t.replies > 0 || t.outdated));
 
 /** "origin/main" → "main" */
 export function baseBranch(baseRef: string): string {
@@ -306,6 +380,9 @@ export function createPrsMessage(
     .join("\n");
 }
 
+/** A name from GitHub on one line, clipped: check names are set by whatever runs them, so they never carry paragraphs into a prompt. */
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 150);
+
 /** Failing CI on one PR or several: what failed, and how to go about it. */
 export function fixCiMessage(failing: { repo: string; pr: number; checks: { name: string; url?: string }[] }[]): string {
   const one = failing.length === 1;
@@ -315,7 +392,7 @@ export function fixCiMessage(failing: { repo: string; pr: number; checks: { name
       : "CI fails on these PRs of the feature (each repo's worktree is its folder):",
     ...failing.flatMap((f) => [
       ...(one ? [] : [`${f.repo}, PR #${f.pr}:`]),
-      ...f.checks.map((c) => `${one ? "" : "  "}- ${c.name}${c.url ? ` (${c.url})` : ""}`),
+      ...f.checks.map((c) => `${one ? "" : "  "}- ${oneLine(c.name)}${c.url ? ` (${oneLine(c.url)})` : ""}`),
     ]),
     "",
     `${one ? "Find out why" : "For each, find out why"}: \`gh pr checks\`, then \`gh run view <run-id> --log-failed\` in that repo's folder.`,

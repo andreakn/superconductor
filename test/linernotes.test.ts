@@ -15,7 +15,7 @@ import { CODA_RESUME, codaMessage } from "../src/main/core/codarun.ts";
 import { kickoff } from "../src/main/core/coordination.ts";
 import { briefIntro, noteFile, readArchiveSource, sourcePrs, writeIndexes, writeNote, type NotesGitHub } from "../src/main/core/linernotes.ts";
 import { RemoteServer } from "../src/main/core/remote.ts";
-import { copilotCommentsMessage } from "../src/main/core/revise.ts";
+import { blessedCommentsMessage, copilotCommentsMessage } from "../src/main/core/revise.ts";
 import { Store } from "../src/main/core/store.ts";
 import { IDLE_SECONDS, readWatch, Watching } from "../src/main/core/watching.ts";
 import { commentsMessage } from "../src/shared/diff.ts";
@@ -97,9 +97,9 @@ test("isCue knows Superconductor's own messages, and not the user's", () => {
     mergeConflictsMessage("app", "main", ["a.ts"], "rebase"),
     resolveConflictsMessage("app", { number: 3, baseRefName: "main" } as never),
     copilotCommentsMessage(3, [thread]),
-    copilotCommentsMessage(3, [thread], "alice, bob"),
+    blessedCommentsMessage(3, [thread], []),
     resolveMessage({ kind: "resolve", repo: "app", pr: 3, base: "main", n: 1, behind: true }),
-    changesMessage({ kind: "changes", repo: "app", pr: 3, reviewers: ["alice"] }),
+    changesMessage({ kind: "changes", repo: "app", pr: 3, reviewers: ["alice"], reviews: [{ author: "alice", body: "Fix it", url: "u" }] }),
     codaMessage({ name: "song", folder: "/f", archived: true, repos: [{ name: "app", branch: "b" }], chats: [] }, "/tmp/in"),
     CODA_RESUME,
     "/copilot-review 12",

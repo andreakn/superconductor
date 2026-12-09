@@ -77,7 +77,15 @@ export type Feedback = {
   at: string;
   /** The feature it was seen in (its song name). */
   feature: string;
+  /**
+   * Kept only because an agent may read it: the user's own, Copilot's or blessed by the user (shared/github.ts Trust).
+   * Older entries lack it (they were kept whoever wrote them): agents are shown those of Copilot's only (`agentMayRead`).
+   */
+  vetted?: boolean;
 };
+
+/** Whether a kept comment may be shown to an agent: vetted when kept, or (an older entry) written by Copilot. */
+export const agentMayRead = (f: Pick<Feedback, "vetted" | "author">): boolean => f.vetted === true || /^(copilot-pull-request-reviewer|copilot)(\[bot\])?$/i.test(f.author);
 
 /** Copilot or another bot, by login. */
 export const isBot = (login: string) => /copilot|\[bot\]$|-bot$|^github-actions/i.test(login);

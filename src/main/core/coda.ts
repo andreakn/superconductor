@@ -246,13 +246,13 @@ export class Coda {
     return s;
   }
 
-  /** Keeps the review threads of a feature's PR not seen before; the new ones. */
+  /** Keeps the review threads of a feature's PR not seen before; the new ones. Only threads an agent may read (the caller leaves the others out). */
   recordThreads(repo: string, feature: string, pr: number, threads: PrThread[]): Feedback[] {
     const seen = this.seenIn(repo);
     const at = this.now().toISOString();
     const fresh = threads
       .filter((t) => t.url && t.body.trim() && !seen.has(t.url))
-      .map((t): Feedback => ({ url: t.url, pr, path: t.path, line: t.line, author: t.author, people: !isBot(t.author), body: t.body, at, feature }));
+      .map((t): Feedback => ({ url: t.url, pr, path: t.path, line: t.line, author: t.author, people: !isBot(t.author), body: t.body, at, feature, vetted: true }));
     if (!fresh.length) return [];
     const dir = this.folder(repo);
     mkdirSync(dir, { recursive: true });

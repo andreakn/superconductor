@@ -68,6 +68,10 @@ input[type=checkbox] { min-height:0; }
 .pilot { display:flex; align-items:center; gap:10px; padding:8px 12px; border:1px solid var(--accent); border-radius:12px; background:var(--soft); }
 .pilot span { flex:1; }
 .prs { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:13px; }
+.bless { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border:1px solid var(--accent); border-radius:12px; background:var(--card); }
+.bless-item { display:flex; flex-direction:column; gap:6px; padding-top:8px; border-top:1px solid var(--border); }
+.bless-body { margin:0; padding:8px; max-height:220px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:13px; border-radius:8px; background:var(--soft); }
+.bless-item .opts { display:flex; gap:8px; }
 .retire { display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid var(--danger); border-radius:12px; background:var(--card); }
 .wish { max-width:560px; margin:16px auto; display:flex; flex-direction:column; gap:10px; }
 .wish textarea { resize:vertical; }
@@ -320,10 +324,12 @@ function walk(parent, into) {
   }
 }
 // A feature's heading (on home, and atop its chats): opens its page, with its PRs and what can be done with them.
+const n_ = (k, one, many) => (k === 1 ? one : k + " " + many);
 function featureHeading(f, label) {
   const h = el("button", "feat");
   h.append(el("span", "", label || featureLabel(f)));
   if (f.autopilot) h.append(el("span", "", "✈"));
+  if (f.blessing) { const w = el("span", "wants", "✋ " + f.blessing); w.title = n_(f.blessing, "a comment", "comments") + " to bless"; h.append(w); }
   h.append(el("span", "go", "›"));
   h.onclick = () => openFeature(f.id);
   return h;
@@ -366,6 +372,7 @@ function featureItems(f, s, full) {
     const b = el("button", "", "Manual control"); b.onclick = () => featureAct(f.id, b, "autopilot", { on: false });
     p.append(b); out.push(p);
   }
+  if (s.bless && s.bless.length) out.push(blessPanel(f, s));
   const o = el("div", "opts");
   if ((s.create || s.takeOff) && s.canAutopilot) {
     const b = el("button", "primary", "✈ Autopilot");
@@ -407,6 +414,24 @@ function featureItems(f, s, full) {
     out.push(prs);
   } else if (full) out.push(el("div", "muted small", "No PRs yet."));
   return out;
+}
+// Comments by others on its PRs: no agent reads them until they are blessed here (or on the desktop); dismissed, never.
+function blessPanel(f, s) {
+  const box = el("div", "bless");
+  box.append(el("b", "", "✋ " + n_(s.bless.length, "Comment", "Comments") + " to bless"), el("div", "muted small", "Written by others, so no agent reads them unless you bless them."));
+  for (const c of s.bless) {
+    const row = el("div", "bless-item");
+    const where = c.kind === "thread" ? c.path + (c.line ? ":" + c.line : "") : c.kind === "review" ? "review" + (c.state === "CHANGES_REQUESTED" ? " asking for changes" : "") : "comment on the PR";
+    const head = el("div", "muted small", c.author + (c.bot ? " (bot)" : "") + " · " + c.repo + " #" + c.pr + " · " + where + (c.editedBy ? " · edited by " + c.editedBy : "") + " ");
+    if (/^https:[/][/]/.test(c.url)) { const a = el("a", "", "open"); a.href = c.url; a.target = "_blank"; a.rel = "noopener noreferrer"; head.append(a); }
+    const body = el("pre", "bless-body", c.body);
+    const opts = el("div", "opts"), yes = el("button", "primary", "Bless"), no = el("button", "", "Dismiss");
+    yes.onclick = () => featureAct(f.id, yes, "bless", { url: c.url, hash: c.hash, decision: "bless" });
+    no.onclick = () => featureAct(f.id, no, "bless", { url: c.url, hash: c.hash, decision: "dismiss" });
+    opts.append(yes, no);
+    row.append(head, body, opts); box.append(row);
+  }
+  return box;
 }
 // Archive or delete: first what it would close and lose (as the desktop's dialog shows), then either.
 function openRetire(fid) {
@@ -471,7 +496,7 @@ function paneStats(p) {
   if (p === "todo") return { n: todos && todos.nodes ? countOpen(todos.nodes) : 0, working: 0, wants: 0 };
   const fs = inPane(p), ids = new Set(fs.map((f) => f.id));
   const cs = overview.chats.filter((c) => ids.has(c.featureId));
-  return { n: fs.length, working: fs.filter((f) => cs.some((c) => c.featureId === f.id && c.running)).length, wants: cs.filter((c) => c.waiting).length + waitingWishes().filter((w) => ids.has(w.featureId)).length };
+  return { n: fs.length, working: fs.filter((f) => cs.some((c) => c.featureId === f.id && c.running)).length, wants: cs.filter((c) => c.waiting).length + waitingWishes().filter((w) => ids.has(w.featureId)).length + fs.filter((f) => f.blessing).length };
 }
 function drawTabs() {
   const bar = $("tabs"); bar.replaceChildren(); bar.hidden = false;
@@ -545,8 +570,9 @@ function showHome() {
   const ub = updateBox(); if (ub) m.append(ub);
   const waiting = overview.chats.filter((c) => c.waiting);
   const ww = waitingWishes();
-  const n = waiting.length + ww.length; document.title = (n ? "(" + n + ") " : "") + "Offstage · " + overview.host;
-  if (n) { m.append(el("div", "section", "Needs you")); ww.forEach((w) => m.append(wishRow(w, false))); waiting.forEach((c) => m.append(chatRow(c, false))); }
+  const toBless = overview.features.filter((f) => f.blessing);
+  const n = waiting.length + ww.length + toBless.length; document.title = (n ? "(" + n + ") " : "") + "Offstage · " + overview.host;
+  if (n) { m.append(el("div", "section", "Needs you")); ww.forEach((w) => m.append(wishRow(w, false))); toBless.forEach((f) => m.append(featureHeading(f))); waiting.forEach((c) => m.append(chatRow(c, false))); }
   const shown = shownTab();
   if (shown === "todo") showTodos(m);
   else if (shown === "chats") {
@@ -858,6 +884,9 @@ async function showWishes() {
       meta.append(el("span", "stage", STAGES[w.stage] || w.stage));
       if (c) meta.append(el("span", "small" + (quiet ? " err" : " muted"), "🎵 " + (mine ? "here" : c.by) + (quiet ? " · quiet " + agoText(c.beat) : "")));
       if (needs.length) meta.append(el("span", "small" + (lacks.length ? " err" : " muted"), "needs " + needs.join(", ")));
+      // Written (or edited) by someone else than the login gh is logged in as: listed, never worked on, never read by an agent.
+      const foreign = w.trusted === false;
+      if (foreign) meta.append(el("span", "small err", "not this instance's · " + (w.untrustedWhy || "")));
       r.append(t, meta);
       const o = el("div", "opts");
       const act = async (b, path, body, ask) => {
@@ -866,7 +895,7 @@ async function showWishes() {
         try { const res = await api(path, body); if (res.message) alert(res.message); } catch (e) { alert(e.message); }
         showWishes();
       };
-      if (!mine && !lacks.length) {
+      if (!foreign && !mine && !lacks.length) {
         const b = el("button", c ? "" : "primary", c ? "Take over" : "Take");
         b.onclick = () => act(b, "wishes/take", { repo: w.repo, number: w.number }, c ? "Take #" + w.number + " over from " + c.by + "? It stops there (its feature is kept) and starts here again from triage." : "");
         o.append(b);

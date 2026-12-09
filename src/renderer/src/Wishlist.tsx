@@ -105,7 +105,8 @@ export function WishlistView({
       <p className="muted small">
         Wishes are each repo's own GitHub issues with the wish label. An orchestra working unsupervised picks them by itself (Configure →
         Orchestras); where each stands is a label on the issue (sc:…), and what it decided is in the issue's comments. 🎵 says which
-        Superconductor is on it{me ? ` (this one is ${me.name}: ${me.tags.join(", ")})` : ""}; a wish labelled sc:on:&lt;tag&gt; is taken only by one with that tag.
+        Superconductor is on it{me ? ` (this one is ${me.name}: ${me.tags.join(", ")})` : ""}; a wish labelled sc:on:&lt;tag&gt; is taken only by one with that tag. Only wishes written by the GitHub login this machine is logged in as (and not edited by anyone else) are worked on:
+        other people's stay listed, marked, and never reach an agent.
       </p>
       <div className="segmented small wishlist-lines">
         <button className={line === undefined ? "active" : ""} onClick={() => setLine(undefined)}>
@@ -141,7 +142,7 @@ export function WishlistView({
             const mine = Boolean(me && w.claim?.by === me.name);
             const quiet = Boolean(me && w.claim && !mine && isStale(w.claim, now, me.staleAfterMs));
             return (
-              <div key={w.number} className="wish-row">
+              <div key={w.number} className={`wish-row${w.trusted ? "" : " wish-foreign"}`}>
                 <span className={`wish-stage stage-${w.stage}`}>{STAGE_TEXT[w.stage]}</span>
                 <button className="link wish-title" onClick={() => void api.openUrl(w.url)} title={w.body.slice(0, 400)}>
                   #{w.number} {w.title}
@@ -149,6 +150,11 @@ export function WishlistView({
                 <span className="muted small">
                   {w.author} · {w.createdAt.slice(0, 10)}
                 </span>
+                {!w.trusted && (
+                  <span className="small del" title="Superconductor only works wishes written by the GitHub login this machine's gh is logged in as, and that nobody else edited. This one is shown, and never worked on (and never read by an agent) here.">
+                    not this instance's · {w.untrustedWhy}
+                  </span>
+                )}
                 {w.agents && <span className="muted small" title="The agents this wish names of its own">{pickText(w)}</span>}
                 {needs.length > 0 && (
                   <span className={`small ${lacks.length ? "del" : "muted"}`} title={lacks.length ? `This instance lacks ${lacks.join(", ")}: it does not take this wish` : "Only an instance with these tags takes it"}>
@@ -164,7 +170,7 @@ export function WishlistView({
                     {quiet ? ` · quiet ${ago(w.claim.beat, now)}` : ""}
                   </span>
                 )}
-                {me && !mine && !lacks.length && (
+                {w.trusted && me && !mine && !lacks.length && (
                   <button
                     className="link small"
                     disabled={busy === key}
@@ -177,7 +183,7 @@ export function WishlistView({
                     {busy === key ? "taking…" : w.claim ? "take over" : "take"}
                   </button>
                 )}
-                {mine && (
+                {w.trusted && mine && (
                   <button
                     className="link small"
                     disabled={busy === key}

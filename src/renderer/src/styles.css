@@ -1841,6 +1841,7 @@ button.attachment-chip:hover { border-color: var(--accent); }
 .wish-repo h3 { margin: 16px 0 6px; font-size: 14px; }
 .wish-row { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--border); }
 .wish-title { text-align: left; }
+.wish-row.wish-foreign .wish-title, .wish-row.wish-foreign .wish-stage { opacity: 0.55; }
 .wish-stage { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border); white-space: nowrap; color: var(--muted); }
 .wish-stage.stage-needs-human { color: var(--danger); border-color: var(--danger); }
 .wish-stage.stage-implementing, .wish-stage.stage-verifying, .wish-stage.stage-triaging { color: var(--warn); border-color: var(--warn); }
@@ -2754,3 +2755,11 @@ html:root[data-scheme="win311"] {
 [data-scheme="win311"] .error-boundary { background: #c0c0c0; color: #000; border: 2px solid #000; box-shadow: var(--raised), 3px 3px 0 #000; }
 [data-scheme="win311"] .error-boundary pre { background: #fff; color: #000; border: 1px solid #000; box-shadow: var(--sunken); }
 [data-scheme="win311"] .error-boundary summary, [data-scheme="win311"] .error-boundary-hint { color: #000; }
+
+/* Comments of others waiting for the user's blessing (Bless.tsx) */
+.bless-chip { font-weight: 600; color: var(--danger); }
+.bless-popover { left: 0; right: auto; width: min(560px, 80vw); display: grid; gap: 8px; }
+.bless-list { display: grid; gap: 10px; }
+.bless-item { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.bless-body { margin: 0; padding: 8px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12.5px; border-radius: 6px; background: var(--bg); }
+.bless-item .row { display: flex; gap: 8px; }
