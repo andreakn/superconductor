@@ -1,0 +1,181 @@
+import { copilotPending } from "../src/shared/types.ts";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pickMergeMethod } from "../src/shared/github.ts";
+import { buildQuery, githubSlug, PrDetailsCache, shape, STALLED_MS } from "../src/main/core/prdetails.ts";
+
+test("slugs from GitHub remotes", () => {
+  assert.equal(githubSlug("git@github.com:acme/shop-api.git"), "acme/shop-api");
+  assert.equal(githubSlug("https://github.com/andreakn/superconductor"), "andreakn/superconductor");
+  assert.equal(githubSlug("https://gitlab.com/x/y.git"), null);
+});
+
+test("one query for every repo; PRs shaped with threads, checks and reviews; cached", async () => {
+  let calls = 0;
+  const pr = {
+    number: 714, title: "Batch sync", url: "https://github.com/o/web/pull/714", state: "OPEN", isDraft: false,
+    reviewDecision: "CHANGES_REQUESTED", mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", additions: 10, deletions: 2, changedFiles: 3,
+    headRefName: "superconductor/ABC-2-finse", headRefOid: "head1", baseRefName: "main", updatedAt: "2026-11-06T10:00:00Z", author: { login: "me" },
+    reviewThreads: { nodes: [
+      { isResolved: false, isOutdated: false, path: "src/a.ts", line: 4, comments: { totalCount: 3, nodes: [{ author: { login: "copilot" }, body: "Null check?", url: "u1" }] } },
+      { isResolved: true, path: "src/b.ts", line: 1, comments: { totalCount: 1, nodes: [] } },
+    ] },
+    latestReviews: { nodes: [
+      { state: "APPROVED", author: { login: "ann" } },
+      { state: "CHANGES_REQUESTED", author: { login: "bob" } },
+      { state: "COMMENTED", author: { login: "copilot-pull-request-reviewer" }, submittedAt: "2026-11-10T09:29:14Z", commit: { oid: "head1" },
+        body: "<!-- ccr-overview-v2 -->\n\n### 🟢 Approval recommended\n\nNo active review issues remain.\n\n**No open issues** 🎉" },
+    ] },
+    reviewRequests: { nodes: [{ requestedReviewer: { login: "cid" } }, { requestedReviewer: {} }, { requestedReviewer: { login: "copilot-pull-request-reviewer" } }, { requestedReviewer: { name: "Shop Developers" } }] },
+    commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [
+      { __typename: "CheckRun", name: "build", conclusion: "SUCCESS", status: "COMPLETED", checkSuite: { workflowRun: { workflow: { name: "CI" } } } },
+      { __typename: "CheckRun", name: "test", conclusion: "FAILURE", status: "COMPLETED", detailsUrl: "t" },
+      { __typename: "StatusContext", context: "deploy", state: "PENDING" },
+    ] } } } }] },
+  };
+  const cache = new PrDetailsCache(async (file, args) => {
+    calls++;
+    assert.equal(file, "gh");
+    assert.match(args[3], /r0: repository\(owner: "o", name: "web"\)[\s\S]*headRefName: "superconductor\/ABC-2-finse"[\s\S]*r1: repository/);
+    return JSON.stringify({ data: { r0: { squashMergeAllowed: false, mergeCommitAllowed: true, rebaseMergeAllowed: false, pullRequests: { nodes: [pr] } }, r1: { pullRequests: { nodes: [] } } } });
+  });
+  const qs = [
+    { repo: "web", slug: "o/web", branch: "superconductor/ABC-2-finse" },
+    { repo: "api", slug: "o/api", branch: "superconductor/ABC-3-finse" },
+  ];
+  const r = await cache.get(qs);
+  assert.equal(r.prs.api, null);
+  const p = r.prs.web!;
+  assert.equal(p.state, "OPEN");
+  assert.deepEqual(p.threads, [{ path: "src/a.ts", line: 4, outdated: false, author: "copilot", body: "Null check?", url: "u1", replies: 2 }]);
+  assert.deepEqual([p.approvals, p.changesRequested, p.requested], [["ann"], ["bob"], ["cid", "copilot-pull-request-reviewer", "Shop Developers"]], "a team by its name");
+  assert.deepEqual(p.copilot, { verdict: "approve", summary: "Approval recommended", at: "2026-11-10T09:29:14Z", current: true }, "Copilot's green light, on the latest commit");
+  assert.equal(copilotPending(p), true, "Copilot (a bot) has been asked and not reviewed yet");
+  assert.equal(copilotPending({ requested: ["cid"] }), false);
+  assert.deepEqual(p.mergeMethods, ["merge"], "the repo allows merge commits only");
+  assert.deepEqual(p.checks, { state: "failing", total: 3, passed: 1, failed: [{ name: "test", url: "t" }], pending: 1 });
+  await cache.get(qs);
+  assert.equal(calls, 1, "cached");
+  await cache.get(qs, true);
+  assert.equal(calls, 2, "fresh bypasses the cache");
+  assert.match(buildQuery([{ repo: "x", slug: 'a"b/c', branch: "b" }]), /owner: "a\\"b"/);
+});
+
+test("a check queued with no runner for long, or cancelled, is stalled: not waited for once another passed, not failing", () => {
+  const now = Date.parse("2026-11-19T17:00:00Z");
+  const run = (name: string, status: string, startedAt: string, conclusion = "") => ({ __typename: "CheckRun", name, status, conclusion, startedAt, detailsUrl: name });
+  const checksOf = (...nodes: object[]) =>
+    shape("Vam", { number: 273, state: "OPEN", isDraft: true, headRefOid: "h", commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes } } } }] } }, undefined, now).checks;
+  const built = run("build", "COMPLETED", "2026-11-19T13:12:24Z", "SUCCESS");
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+  // Vam #273: Sonar's runner label has no runner; the build passed hours ago.
+  assert.deepEqual(checksOf(built, run("Build and analyze", "QUEUED", ago(4 * 3600_000))), {
+    state: "passing", total: 2, passed: 1, failed: [], pending: 0, stalled: [{ name: "Build and analyze", url: "Build and analyze" }],
+  });
+  assert.equal(checksOf(built, run("Build and analyze", "QUEUED", ago(STALLED_MS - 60_000))).state, "pending", "queued for a while only: a runner may still come");
+  assert.equal(checksOf(built, run("e2e", "IN_PROGRESS", ago(4 * 3600_000))).state, "pending", "running, however long: waited for");
+  assert.deepEqual(checksOf(built, run("Build and analyze", "COMPLETED", ago(60_000), "CANCELLED")).stalled, [{ name: "Build and analyze", url: "Build and analyze" }], "cancelled: not failing");
+  const alone = checksOf(run("Build and analyze", "QUEUED", ago(4 * 3600_000)));
+  assert.equal(alone.state, "pending", "nothing passed: nothing proves the PR builds, so it is still waited for");
+  assert.equal(alone.stalled, undefined);
+});
+
+test("Copilot's verdict from its review heading; asking again only helps when it has not seen the latest commit", async () => {
+  const { copilotVerdict } = await import("../src/shared/github.ts");
+  const { copilotWanted } = await import("../src/shared/types.ts");
+  assert.deepEqual(copilotVerdict("<!-- ccr-overview-v2 -->\n\n### 🟢 Approval recommended\n\nNo issues"), { verdict: "approve", summary: "Approval recommended" });
+  assert.deepEqual(copilotVerdict("### 🟡 Some issues to look at\n- a"), { verdict: "comments", summary: "Some issues to look at" });
+  assert.deepEqual(copilotVerdict("### 🔴 Changes needed"), { verdict: "changes", summary: "Changes needed" });
+  assert.deepEqual(copilotVerdict("## Pull request overview\nThis PR adds…"), { verdict: "reviewed", summary: "Pull request overview" });
+  assert.equal(copilotWanted({ requested: [] }), true, "never reviewed");
+  assert.equal(copilotWanted({ requested: [], copilot: { current: true } }), false, "already reviewed the latest commit");
+  assert.equal(copilotWanted({ requested: [], copilot: { current: false } }), true, "new commits since");
+  assert.equal(copilotWanted({ requested: ["copilot-pull-request-reviewer"] }), false, "pending");
+});
+
+test("merging uses the method last used if the repo allows it, else one it allows", () => {
+  assert.equal(pickMergeMethod("squash", ["merge"]), "merge", "squash not available: a merge commit");
+  assert.equal(pickMergeMethod("rebase", ["squash", "rebase"]), "rebase");
+  assert.equal(pickMergeMethod(null, ["merge", "rebase"]), "merge");
+  assert.equal(pickMergeMethod(null, undefined), "squash", "not known: squash, as before");
+  assert.equal(pickMergeMethod("merge", []), "merge");
+});
+
+test("the people's review: changes beat approvals beat comments beat waiting beat nobody; Copilot and bots left out", async () => {
+  const { humanReview } = await import("../src/shared/github.ts");
+  const copilot = { login: "copilot-pull-request-reviewer", state: "COMMENTED", bot: true, commit: "h" };
+  const bot = { login: "renovate[bot]", state: "APPROVED", commit: "h" };
+  assert.deepEqual(humanReview([], [], "h"), { state: "none", current: true, requested: [], people: [], reviewers: [] }, "nobody asked: ❓");
+  assert.equal(humanReview([copilot, bot], [{ login: "Copilot", bot: true }, { login: "dependabot", bot: true }], "h").state, "none", "machines do not count");
+  assert.deepEqual(humanReview([copilot], [{ login: "cid" }, { login: "Web Team", team: true }], "h"), { state: "requested", current: true, requested: ["cid", "Web Team"], people: ["cid"], reviewers: [] }, "asked, not reviewed yet: 💤 (a team is no one to nudge)");
+  const approved = humanReview([{ login: "ann", state: "APPROVED", commit: "h" }], [], "h");
+  assert.equal(approved.state, "approved");
+  assert.equal(approved.current, true, "on the latest commit");
+  const stale = humanReview([{ login: "ann", state: "APPROVED", commit: "old" }], [], "h");
+  assert.deepEqual([stale.state, stale.current], ["approved", false], "on an older commit: ↻");
+  const both = humanReview([{ login: "ann", state: "APPROVED", commit: "h" }, { login: "bob", state: "CHANGES_REQUESTED", commit: "old" }, copilot], [{ login: "cid" }], "h");
+  assert.equal(both.state, "changes", "changes requested beats an approval");
+  assert.equal(both.current, false, "the changes were asked on an older commit");
+  assert.deepEqual(both.requested, ["cid"]);
+  assert.deepEqual(both.reviewers.map((r) => r.login), ["ann", "bob"]);
+  assert.equal(humanReview([{ login: "dee", state: "COMMENTED", commit: "h" }], [{ login: "cid" }], "h").state, "commented", "a comment beats waiting");
+  assert.equal(humanReview([{ login: "eve", state: "DISMISSED" }, { login: "fay", state: "PENDING" }], [], "h").state, "none", "dismissed and draft reviews do not count");
+});
+
+test("a repo's recent reviewers: newest first, no one twice, at most three; a user and a team of the same name are two", async () => {
+  const { pushRecentReviewer } = await import("../src/shared/github.ts");
+  const ann = { kind: "user", login: "ann" } as const;
+  const bob = { kind: "user", login: "bob" } as const;
+  const web = { kind: "team", slug: "web", name: "Web" } as const;
+  const webUser = { kind: "user", login: "web" } as const;
+  let list = pushRecentReviewer([], ann);
+  list = pushRecentReviewer(list, bob);
+  assert.deepEqual(list, [bob, ann]);
+  list = pushRecentReviewer(list, { kind: "user", login: "ANN", name: "Ann" });
+  assert.deepEqual(list, [{ kind: "user", login: "ANN", name: "Ann" }, bob], "moved to the front, not twice (logins ignore case)");
+  list = pushRecentReviewer(list, web);
+  list = pushRecentReviewer(list, webUser);
+  assert.deepEqual(list, [webUser, web, { kind: "user", login: "ANN", name: "Ann" }], "capped at three; the team and the user both kept");
+});
+
+test("prdetails fills the people's review from GraphQL, apart from Copilot's", async () => {
+  const pr = {
+    number: 9, title: "t", url: "u", state: "OPEN", isDraft: false, reviewDecision: "REVIEW_REQUIRED", mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED",
+    headRefName: "b", headRefOid: "head2", baseRefName: "main", updatedAt: "2026-11-17T10:00:00Z", author: { login: "me" },
+    latestReviews: { nodes: [
+      { state: "APPROVED", author: { __typename: "User", login: "ann" }, commit: { oid: "head1" } },
+      { state: "COMMENTED", author: { __typename: "Bot", login: "copilot-pull-request-reviewer" }, commit: { oid: "head2" }, body: "### 🟡 Some issues" },
+      { state: "APPROVED", author: { __typename: "Bot", login: "helper" }, commit: { oid: "head2" } },
+    ] },
+    reviewRequests: { nodes: [
+      { requestedReviewer: { __typename: "Bot", login: "copilot-pull-request-reviewer" } },
+      { requestedReviewer: { __typename: "Team", name: "Web Team", slug: "web" } },
+      { requestedReviewer: { __typename: "User", login: "cid" } },
+    ] },
+  };
+  const cache = new PrDetailsCache(async (_f, args) => {
+    assert.match(args[3], /author \{ __typename login \}/);
+    assert.match(args[3], /\.\.\. on Team \{ name slug \}/);
+    return JSON.stringify({ data: { r0: { pullRequests: { nodes: [pr] } } } });
+  });
+  const p = (await cache.get([{ repo: "web", slug: "o/web", branch: "b" }])).prs.web!;
+  assert.deepEqual(p.human, { state: "approved", current: false, requested: ["Web Team", "cid"], people: ["cid"], reviewers: [{ login: "ann", state: "APPROVED", current: false }] }, "a team is asked, but only people can be nudged");
+  assert.equal(p.copilot?.verdict, "comments", "Copilot's own verdict unchanged");
+});
+
+test("a passed per-commit sign-off (a tester's verification) is told apart; threads keep their ids", () => {
+  const nodes = [
+    { __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-11-19T13:00:00Z" },
+    { __typename: "StatusContext", context: "tester-verification/SHOP-8859", state: "SUCCESS", createdAt: "2026-11-19T13:00:00Z" },
+    { __typename: "StatusContext", context: "tester-verification", state: "SUCCESS", createdAt: "2026-11-19T13:00:00Z" },
+  ];
+  const reviewThreads = { nodes: [{ id: "PRRT_1", isResolved: false, isOutdated: false, path: "a.ts", line: 1, comments: { totalCount: 1, nodes: [{ author: { login: "copilot-pull-request-reviewer" }, body: "x", url: "u" }] } }] };
+  const p = shape("web", { number: 1, state: "OPEN", headRefOid: "h", reviewThreads, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes } } } }] } });
+  assert.deepEqual(p.checks.signedOff, ["tester-verification/SHOP-8859", "tester-verification"]);
+  assert.equal(p.threads[0].id, "PRRT_1");
+  const plain = shape("web", { number: 1, state: "OPEN", headRefOid: "h", commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: nodes.slice(0, 1) } } } }] } });
+  assert.equal(plain.checks.signedOff, undefined);
+  const waiting = shape("web", { number: 1, state: "OPEN", headRefOid: "h", commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [nodes[0], { ...nodes[1], state: "PENDING" }] } } } }] } });
+  assert.deepEqual(waiting.checks.awaitingSignOff, ["tester-verification/SHOP-8859"]);
+  assert.equal(waiting.checks.state, "pending");
+});

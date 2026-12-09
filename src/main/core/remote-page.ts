@@ -1,0 +1,1067 @@
+// The remote page (see remote.ts): one self-contained HTML file, for a phone first. It builds every
+// element with textContent (never innerHTML), so nothing a chat says can become markup.
+// It calls itself Offstage (the host under it); the desktop app and the radio keep their names.
+export const REMOTE_PAGE = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="color-scheme" content="light dark"><title>Offstage · {{HOST}}</title>
+<meta name="apple-mobile-web-app-title" content="Offstage"><meta name="application-name" content="Offstage">
+<style>
+:root { --bg:#faf8f5; --card:#fff; --text:#1d1b19; --muted:#7a736b; --border:#e5dfd7; --accent:#c85a3a; --soft:#f6e5de; --ok:#2e8b57; --warn:#c08a1a; --danger:#c0392b; }
+@media (prefers-color-scheme: dark) { :root { --bg:#1d1b19; --card:#272422; --text:#ece7e1; --muted:#9a9189; --border:#3a3531; --accent:#e0795a; --soft:#3b2a24; --ok:#5cbf86; --warn:#e2b350; --danger:#e06c5d; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+code { font: 13px ui-monospace, Menlo, monospace; background: var(--soft); border-radius: 4px; padding: 0 3px; }
+body { margin:0; font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); padding-bottom: env(safe-area-inset-bottom); }
+.top { position:sticky; top:0; z-index:2; }
+header { display:flex; align-items:center; gap:10px; padding:12px 14px; background:var(--card); border-bottom:1px solid var(--border); }
+header .hd { flex:1; min-width:0; display:flex; flex-direction:column; }
+header h1 { font-size:16px; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+header .sub { font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+header select { flex:0 1 40%; }
+button { font:inherit; border:1px solid var(--border); background:var(--card); color:var(--text); border-radius:10px; padding:8px 12px; min-height:44px; }
+header button { min-width:44px; }
+.tabs { display:flex; background:var(--card); border-bottom:1px solid var(--border); }
+.tabs button { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:6px; border:none; border-bottom:3px solid transparent; border-radius:0; background:none; padding:6px 4px; color:var(--muted); }
+.tabs button.on { border-bottom-color:var(--accent); color:var(--text); font-weight:600; }
+.tabs .n { font-size:13px; font-weight:400; color:var(--muted); }
+.tabs .wants { min-width:20px; padding:0 6px; border-radius:10px; background:var(--accent); color:#fff; font-size:12px; line-height:20px; text-align:center; }
+.bar { display:flex; gap:8px; margin:0 0 10px; } .bar .row { flex:1; margin:0; min-width:0; }
+.newbtn { width:100%; margin:0 0 10px; }
+.row.sub { border-style:dashed; }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button.danger { color:var(--danger); }
+main { padding:10px 12px 120px; }
+.muted { color:var(--muted); } .small { font-size:13px; }
+.section { margin:14px 2px 6px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+.row { display:flex; align-items:center; gap:10px; min-height:44px; padding:11px 12px; background:var(--card); border:1px solid var(--border); border-radius:12px; margin-bottom:8px; }
+.row .t { flex:1; min-width:0; } .row .t b, .row .t span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dot { width:10px; height:10px; border-radius:50%; background:var(--muted); flex:none; }
+.dot.run { background:var(--warn); } .dot.wait { background:var(--accent); box-shadow:0 0 0 3px var(--soft); }
+.item { margin:8px 0; white-space:pre-wrap; word-wrap:break-word; }
+.user { background:var(--soft); border-radius:12px; padding:9px 12px; }
+.tool { font:12px ui-monospace, Menlo, monospace; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tool.err { color:var(--danger); }
+.ask { border:1px solid var(--accent); border-radius:12px; padding:10px 12px; background:var(--card); }
+.ask .opts { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.thinking { color:var(--muted); font-style:italic; }
+.showbar { display:flex; justify-content:flex-end; margin:0 0 6px; }
+.showbar button { font-size:13px; padding:5px 10px; color:var(--muted); }
+.showpanel { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:8px 12px; margin:0 0 10px; display:flex; flex-direction:column; gap:6px; }
+.showpanel label { display:flex; align-items:center; gap:10px; min-height:44px; }
+.showpanel label input { flex:none; width:20px; height:20px; margin:0; accent-color:var(--accent); }
+.showpanel .opts { display:flex; gap:8px; }
+.hidden-steps { width:100%; text-align:left; border-style:dashed; color:var(--muted); font-size:13px; padding:6px 10px; white-space:normal; }
+.composer { position:fixed; left:0; right:0; bottom:0; display:flex; gap:8px; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:var(--card); border-top:1px solid var(--border); }
+textarea, input, select { font:inherit; font-size:16px; flex:1; min-width:0; min-height:44px; border:1px solid var(--border); border-radius:10px; padding:9px 10px; background:var(--bg); color:var(--text); }
+textarea { resize:none; max-height:40vh; }
+input[type=checkbox] { min-height:0; }
+.pair { max-width:380px; margin:40px auto; display:flex; flex-direction:column; gap:12px; }
+.err { color:var(--danger); }
+.folder-h { display:flex; align-items:center; gap:6px; width:100%; min-height:44px; margin:12px 0 6px; padding:6px 4px; border:none; background:none; color:var(--text); font-weight:600; text-align:left; border-radius:8px; }
+.folder-h .n { color:var(--muted); font-weight:400; font-size:13px; }
+.folder-in { padding-left:12px; border-left:2px solid var(--border); margin-left:8px; }
+.feat { display:flex; align-items:center; gap:6px; width:100%; min-height:44px; margin:12px 0 6px; padding:4px 2px; border:none; background:none; border-radius:8px; font-size:13px; font-weight:600; color:var(--muted); text-align:left; }
+.feat .go { margin-left:auto; }
+.fbar { display:flex; flex-direction:column; gap:8px; margin:0 0 10px; }
+.fbar .opts { display:flex; flex-wrap:wrap; gap:8px; }
+.pilot { display:flex; align-items:center; gap:10px; padding:8px 12px; border:1px solid var(--accent); border-radius:12px; background:var(--soft); }
+.pilot span { flex:1; }
+.prs { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:13px; }
+.retire { display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid var(--danger); border-radius:12px; background:var(--card); }
+.wish { max-width:560px; margin:16px auto; display:flex; flex-direction:column; gap:10px; }
+.wish textarea { resize:vertical; }
+.wish .opts { display:flex; gap:8px; flex-wrap:wrap; }
+summary { display:flex; align-items:center; min-height:44px; cursor:pointer; }
+summary::before { content:"▸"; margin-right:8px; color:var(--muted); }
+details[open] > summary::before { content:"▾"; }
+.wish details summary { color:var(--muted); font-size:14px; }
+.wish .group { display:flex; flex-direction:column; gap:6px; margin-top:6px; }
+.wish .pick { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.chip { padding:4px 14px; border-radius:22px; font-size:14px; color:var(--muted); min-height:44px; }
+.chip.on { background:var(--soft); border-color:var(--accent); color:var(--text); }
+.chips input { flex:0 1 7em; padding:3px 8px; font-size:16px; }
+.chips { overflow-wrap:anywhere; }
+.wrow { display:block; }
+.wrow .meta { display:flex; flex-wrap:wrap; gap:4px 10px; margin-top:4px; }
+.wrow .opts { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+.wrow .opts button { width:100%; }
+.wrow a { display:block; padding:11px 0; min-height:44px; overflow-wrap:anywhere; }
+.wish > span a { display:inline-block; padding:14px 4px; }
+.wl > summary { padding:0 2px; margin:6px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+.wl > summary .n { margin-left:6px; }
+.stage { font-size:12px; border-radius:6px; padding:1px 6px; background:var(--soft); }
+.wish .q { display:flex; flex-direction:column; gap:6px; }
+.wish .q .item { margin:0; font-weight:600; }
+.wish label.full { display:flex; align-items:center; gap:10px; padding:4px 0; }
+.wish label.full input { flex:none; width:20px; height:20px; margin:0; accent-color:var(--accent); }
+.row.wishrow { border-color:var(--accent); }
+a { color:var(--accent); }
+.update button { align-self:stretch; }
+.update { display:flex; flex-direction:column; gap:6px; align-items:flex-start; padding:11px 12px; margin:4px 0 10px; background:var(--card); border:1px solid var(--accent); border-radius:12px; }
+.todo-add { display:flex; gap:8px; margin:0 0 10px; }
+.todo-row { display:flex; align-items:center; gap:6px; min-height:44px; padding:0 4px; background:var(--card); border:1px solid var(--border); border-radius:12px; margin-bottom:6px; }
+.todo-row label { flex:none; display:flex; align-items:center; justify-content:center; width:44px; height:44px; }
+.todo-row label input { width:22px; height:22px; margin:0; accent-color:var(--accent); }
+.todo-row .t { flex:1; min-width:0; padding:11px 0; overflow-wrap:anywhere; }
+.todo-row.done .t { text-decoration:line-through; color:var(--muted); }
+.todo-row .del { flex:none; border:none; background:none; color:var(--muted); min-width:44px; }
+.todo-row .edit { flex:1; }
+.todo-in { padding-left:12px; border-left:2px solid var(--border); margin-left:8px; }
+.update .log { white-space:pre-wrap; word-break:break-word; font:12px ui-monospace, Menlo, monospace; }
+</style></head>
+<body>
+<div class="top"><header><button id="back" hidden>‹</button><div class="hd"><h1 id="title">Offstage</h1><span id="sub" class="sub">{{HOST}}</span></div><select id="hall" aria-label="Concert hall" hidden></select><button id="stop" class="danger" hidden>Stop</button></header>
+<nav id="tabs" class="tabs" role="tablist" hidden></nav></div>
+<main id="main"></main>
+<div class="composer" id="composer" hidden><textarea id="text" rows="1" placeholder="Message…"></textarea><button class="primary" id="sendBtn">Send</button></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const api = async (path, body) => {
+  const r = await fetch("api/" + path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json", "x-superconductor": "1" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== "pair") { showPair(); throw new Error("not paired"); }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+};
+let chatId = null, overview = null, stream = null, refreshing = false, again = false, wishing = false, answering = null, featureView = null;
+
+function showPair(msg) {
+  chatId = null; featureView = null; wishing = false; answering = null; $("tabs").hidden = true; $("hall").hidden = true; $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
+  const m = $("main"); m.replaceChildren();
+  const box = el("div", "pair");
+  box.append(el("b", "", "Pair this device"), el("span", "muted small", "In Superconductor: Configure → System → Remote access → Pair a device. Type the code it shows."));
+  const code = el("input"); code.inputMode = "numeric"; code.placeholder = "6-digit code"; code.autocomplete = "one-time-code";
+  const name = el("input"); name.placeholder = "Name of this device (e.g. My phone)";
+  const go = el("button", "primary", "Pair");
+  const err = el("span", "err small", msg || "");
+  go.onclick = async () => { try { await api("pair", { code: code.value, name: name.value }); start(); } catch (e) { err.textContent = e.message; } };
+  box.append(code, name, go, err); m.append(box);
+}
+
+// Opened from the QR code made by "Pair a device": the code is in the #fragment (never sent to a server).
+// Pair at once, then drop it from the address.
+const fromQr = (/[#&]pair=([0-9]{6})/.exec(location.hash) || [])[1];
+if (fromQr) history.replaceState(null, "", location.pathname);
+// A link to one chat (a pager notification's): #chat=<id> opens it, and back goes home.
+const fromLink = (/[#&]chat=([A-Za-z0-9_-]{1,100})/.exec(location.hash) || [])[1];
+if (fromLink) { history.replaceState(null, "", location.pathname); chatId = fromLink; history.pushState({ chatId }, ""); }
+const deviceName = () => /iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) ? "iPad" : /Android/.test(navigator.userAgent) ? "Android phone" : "Browser";
+async function pairFromQr() {
+  try { await api("pair", { code: fromQr, name: deviceName() }); } catch (e) { return showPair(e.message); }
+  start();
+}
+async function start() {
+  if (!stream) { stream = new EventSource("api/stream"); stream.onmessage = (e) => { const d = JSON.parse(e.data); if (!chatId || !d.chatId || d.chatId === chatId) refresh(); }; }
+  refresh();
+  if (!updateTimer) {
+    loadUpdate(true);
+    updateTimer = setInterval(() => loadUpdate(true), 10 * 60000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") loadUpdate(false); });
+  }
+}
+
+// Superconductor's own update: "New version (n)" as the desktop shows it, and updating it from here. The app
+// restarts when it is done: the page follows the update, waits for the app to come back, then reloads.
+let update = null, updateTimer = null, followingUpdate = false;
+const onHome = () => overview && !chatId && !featureView && !wishing && !answering;
+async function loadUpdate(askGitHub) {
+  try { update = await api("update" + (askGitHub ? "?fetch=1" : "")); } catch (e) { return; }
+  if (update.run && (update.run.state === "running" || update.run.state === "restarting")) followUpdate();
+  if (onHome()) showHome();
+}
+function updateBox() {
+  const u = update;
+  if (!u) return null;
+  const run = u.run;
+  if (!run && !u.count && !u.blocked) return null;
+  const box = el("div", "update");
+  if (run && run.state === "running") {
+    box.append(el("b", "", "Updating…"), el("div", "muted small log", run.log.length ? run.log[run.log.length - 1] : "Pulling and building"));
+    return box;
+  }
+  if (run && run.state === "waiting") box.append(el("div", "muted small", "Restarts when no agent is working" + (run.working ? " (" + run.working + " working now)" : "") + ", or update now:"));
+  if (run && run.state === "restarting") { box.append(el("b", "", "Restarting into the new version…"), el("div", "muted small", "This page reloads when it is back.")); return box; }
+  if (run && run.state === "failed") box.append(el("b", "err", "The update failed"), el("div", "muted small log", run.error || ""));
+  if (u.count) {
+    box.append(el("b", "", "⬆ New version (" + u.count + ")"));
+    if (u.commits.length) box.append(el("div", "muted small log", u.commits.slice(0, 5).join("\\n")));
+    const go = el("button", "primary", "Update & restart");
+    go.onclick = async () => {
+      if (!confirm("Update " + overview.label + " and restart it into the new version? Its running chats and programs are stopped.")) return;
+      try { const r = await api("update", {}); update.run = r.run; showHome(); followUpdate(); } catch (e) { alert(e.message); }
+    };
+    box.append(go);
+  } else if (u.blocked) box.append(el("div", "muted small", u.blocked));
+  return box;
+}
+async function followUpdate() {
+  if (followingUpdate) return;
+  followingUpdate = true;
+  let gone = false;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000));
+    let j = null;
+    try { const r = await fetch("api/update"); if (r.ok) j = await r.json(); } catch (e) {}
+    if (!j) {
+      // Not answering: the app is restarting.
+      gone = true;
+      if (update && update.run) update.run.state = "restarting";
+      if (onHome()) showHome();
+      continue;
+    }
+    // Back, as a new process (it has no update under way): the new version.
+    if (gone || !j.run) { location.reload(); return; }
+    update = j;
+    if (onHome()) showHome();
+    if (j.run.state === "failed") { followingUpdate = false; return; }
+  }
+}
+async function refresh() {
+  if (refreshing) { again = true; return; }
+  refreshing = true;
+  // The wish forms are left alone while open (a refresh would wipe what is being typed).
+  try {
+    overview = await api("overview" + (hall ? "?hall=" + encodeURIComponent(hall) : ""));
+    // A hall that is gone: back to following the desktop's.
+    if (hall && overview.hall && overview.hall !== hall) setHall(null);
+    // While a todo is being typed (added or renamed), the Todo tab is not drawn again: that would wipe it.
+    const typing = tab === "todo" && onHome() && document.activeElement && document.activeElement.tagName === "INPUT" && $("main").contains(document.activeElement);
+    // The Todo tab's count needs the list once; after that it is fetched again only while the tab is shown.
+    if (((tab === "todo" && !chatId && !featureView) || !todos) && !typing) await loadTodos();
+    if (!wishing && !answering && !typing) chatId ? await showChat(chatId) : featureView ? showFeature(featureView) : showHome();
+  } catch (e) { if (e.message !== "not paired") console.warn(e); }
+  refreshing = false;
+  if (again) { again = false; refresh(); }
+}
+
+// The concert hall the page follows: its own pick (kept on this device), else the one the desktop shows. Picking
+// one here never changes the desktop's. Every hall runs at once: this only filters what is listed.
+const HALL = "sc-remote-hall";
+let hall = (() => { try { return localStorage.getItem(HALL); } catch (e) { return null; } })();
+function setHall(id) { hall = id; try { id ? localStorage.setItem(HALL, id) : localStorage.removeItem(HALL); } catch (e) {} }
+function drawHalls() {
+  const sel = $("hall"), hs = overview.halls || [];
+  sel.hidden = hs.length < 2;
+  if (sel.hidden) return;
+  sel.replaceChildren(...hs.map((h) => { const o = el("option", "", h.name); o.value = h.id; return o; }));
+  sel.value = overview.hall;
+}
+$("hall").onchange = () => { setHall($("hall").value); featureView = null; chatId = null; refresh(); };
+
+// A chat: under its feature (in the tree) its title and repo; on its own ("Needs you") its feature too.
+function chatRow(c, inTree) {
+  const f = overview.features.find((x) => x.id === c.featureId);
+  const r = el("div", "row");
+  r.append(el("span", "dot" + (c.waiting ? " wait" : c.running ? " run" : "")));
+  const t = el("div", "t");
+  const status = c.waiting ? "needs you · " : c.running ? "working · " : "";
+  if (inTree) t.append(el("b", "", c.title + (c.repo ? " · " + c.repo : "")), el("span", "muted small", status + c.agent));
+  else t.append(el("b", "", (f ? (f.task ? f.task + " " : "") + (f.title || f.name) : "") + (c.repo ? " · " + c.repo : "")), el("span", "muted small", status + c.title + " · " + c.agent));
+  r.append(t); r.onclick = () => { chatId = c.id; history.pushState({ chatId }, ""); refresh(); };
+  return r;
+}
+
+// A wish worked unsupervised that waits for you (triage's questions, or something else it needs): opens its answer form.
+const waitingWishes = () => (overview && overview.wishes) || [];
+function wishRow(w, inTree) {
+  const r = el("div", "row wishrow");
+  r.append(el("span", "dot wait"));
+  const t = el("div", "t");
+  const n = (w.questions || []).length;
+  const what = n ? n + (n === 1 ? " question" : " questions") + " for you" : w.note || "needs you";
+  t.append(el("b", "", inTree ? "Wish #" + w.number + " needs your answers" : "#" + w.number + " " + w.title + " · " + w.repo), el("span", "muted small", "wish · " + what));
+  r.append(t); r.onclick = () => { history.pushState({ answer: w.key }, ""); showAnswer(w.key); };
+  return r;
+}
+
+// Folders open or closed: as on the desktop, until toggled here (kept on this device only, never sent back).
+const FOLDERS = "sc-remote-folders";
+const folderState = () => { try { return JSON.parse(localStorage.getItem(FOLDERS) || "{}"); } catch (e) { return {}; } };
+const isClosed = (id) => { const st = folderState(); return id in st ? !st[id] : overview.tree.collapsed.includes(id); };
+const toggleFolder = (id) => { const st = folderState(); st[id] = isClosed(id); localStorage.setItem(FOLDERS, JSON.stringify(st)); showHome(); };
+const featureLabel = (f) => (f.task ? f.task + " · " : "") + (f.title || f.name);
+// How many features a folder holds, at any depth.
+function featuresIn(id) {
+  let n = 0;
+  for (const k of overview.tree.children[id] || []) n += k.startsWith("f:") ? (overview.features.some((f) => "f:" + f.id === k) ? 1 : 0) : featuresIn(k.slice(2));
+  return n;
+}
+// The sidebar's tree, in its order: folders (collapsible), then features with their chats under them.
+function walk(parent, into) {
+  const kids = overview.tree.children[parent] || [];
+  for (const k of kids) {
+    if (k.startsWith("d:")) {
+      const id = k.slice(2);
+      const d = overview.tree.folders.find((x) => x.id === id);
+      if (!d) continue;
+      const closed = isClosed(id);
+      const h = el("button", "folder-h");
+      h.append(el("span", "", closed ? "▸" : "▾"), el("span", "", d.name), el("span", "n", String(featuresIn(id))));
+      h.onclick = () => toggleFolder(id);
+      into.append(h);
+      if (!closed) {
+        const inner = el("div", "folder-in");
+        walk(id, inner);
+        if (!inner.childNodes.length) inner.append(el("p", "muted small", "empty"));
+        into.append(inner);
+      }
+    } else {
+      const f = overview.features.find((x) => "f:" + x.id === k);
+      if (!f) continue;
+      into.append(featureHeading(f));
+      waitingWishes().filter((w) => w.featureId === f.id).forEach((w) => into.append(wishRow(w, true)));
+      const cs = overview.chats.filter((c) => c.featureId === f.id);
+      if (cs.length) cs.forEach((c) => into.append(chatRow(c, true)));
+      else into.append(el("p", "muted small", "no chats"));
+    }
+  }
+}
+// A feature's heading (on home, and atop its chats): opens its page, with its PRs and what can be done with them.
+function featureHeading(f, label) {
+  const h = el("button", "feat");
+  h.append(el("span", "", label || featureLabel(f)));
+  if (f.autopilot) h.append(el("span", "", "✈"));
+  h.append(el("span", "go", "›"));
+  h.onclick = () => openFeature(f.id);
+  return h;
+}
+function openFeature(id) { chatId = null; featureView = id; retireFor = null; history.pushState({ feature: id }, ""); refresh(); }
+
+// The feature header's buttons, as on the desktop: autopilot on and off, Create PRs, Merge PRs, Archive or
+// delete. The server decides which apply (as the desktop does); looked at again every 15 s at most, and at once
+// after a button or when autopilot changed by itself.
+const featureCache = {}, featureLoading = {};
+let retireFor = null;
+function loadFeature(fid) {
+  if (!featureLoading[fid]) featureLoading[fid] = api("features/" + fid).then((s) => { featureCache[fid] = { at: Date.now(), state: s }; return s; }).finally(() => { delete featureLoading[fid]; });
+  return featureLoading[fid];
+}
+const PR_STATE = { OPEN: "open", DRAFT: "draft", MERGED: "merged", CLOSED: "closed" };
+const CHECKS = { passing: "✓", failing: "✗ CI", pending: "… CI", none: "" };
+async function featureAct(fid, b, path, body, ask) {
+  if (ask && !confirm(ask)) return;
+  b.disabled = true;
+  try { const r = await api("features/" + fid + "/" + path, body); if (r.message) alert(r.message); } catch (e) { alert(e.message); }
+  delete featureCache[fid]; refresh();
+}
+function featureBar(f, full) {
+  const box = el("div", "fbar");
+  const draw = (s) => box.replaceChildren(...featureItems(f, s, full));
+  const c = featureCache[f.id];
+  if (c) draw(c.state); else if (full) box.append(el("p", "muted small", "Looking at its PRs…"));
+  if (!c || Date.now() - c.at > 15000 || Boolean(c.state && c.state.autopilot) !== Boolean(f.autopilot))
+    loadFeature(f.id).then((s) => { if (box.isConnected) draw(s); }, (e) => { if (full && box.isConnected) box.replaceChildren(el("p", "err small", e.message)); });
+  return box;
+}
+function featureItems(f, s, full) {
+  if (!s) return [];
+  const out = [];
+  const n = (k, one, many) => (k === 1 ? one : many + " (" + k + ")");
+  if (s.autopilot) {
+    const p = el("div", "pilot");
+    p.append(el("span", "", "✈ Autopilot" + (s.autopilot.waitingFor ? ": waiting for " + s.autopilot.waitingFor : "")));
+    const b = el("button", "", "Manual control"); b.onclick = () => featureAct(f.id, b, "autopilot", { on: false });
+    p.append(b); out.push(p);
+  }
+  const o = el("div", "opts");
+  if ((s.create || s.takeOff) && s.canAutopilot) {
+    const b = el("button", "primary", "✈ Autopilot");
+    const what = s.create
+      ? "create " + n(s.create.length, "the PR", "the PRs") + " for " + s.create.join(", ") + ", then take them all the way (conflicts, review comments, CI) and merge once cleared?"
+      : s.takeOff === "prs"
+        ? "take the open PRs from here (conflicts, review comments, CI) and merge once cleared?"
+        : "once every chat is done with the work, have the PRs opened, then take them all the way and merge once cleared?";
+    b.onclick = () => featureAct(f.id, b, "autopilot", { on: true }, "Autopilot: " + what + " It hands control back only if it gets stuck.");
+    o.append(b);
+  }
+  if (s.create) {
+    const b = el("button", "primary", n(s.create.length, "Create PR", "Create PRs"));
+    b.onclick = () => featureAct(f.id, b, "prs", { draft: false }, "Ask the feature's chat to open a PR for " + s.create.join(", ") + "?");
+    const d = el("button", "", n(s.create.length, "Draft PR", "Draft PRs"));
+    d.onclick = () => featureAct(f.id, d, "prs", { draft: true }, "Ask the feature's chat to open a draft PR for " + s.create.join(", ") + "?");
+    o.append(b, d);
+  }
+  if (s.merge) {
+    const b = el("button", "primary", "✓ " + n(s.merge.length, "Merge PR", "Merge PRs"));
+    b.onclick = () => featureAct(f.id, b, "merge", {}, "Merge " + s.merge.map((p) => p.repo + " #" + p.pr + " (" + p.method + ")").join(", ") + "?");
+    o.append(b);
+  }
+  if ((full || s.merged) && !(retireFor && retireFor.id === f.id)) {
+    const b = el("button", s.merged ? "primary" : "danger", s.merged ? "Archive…" : "Archive or delete…");
+    b.onclick = () => openRetire(f.id);
+    o.append(b);
+  }
+  if (s.merged) out.push(el("div", "muted small", "Every PR is merged: it can be archived."));
+  if (o.childNodes.length) out.push(o);
+  if (retireFor && retireFor.id === f.id) out.push(retirePanel(f));
+  if (s.prs.length) {
+    const prs = el("div", "prs");
+    for (const p of s.prs) {
+      const a = el("a", "", p.repo + " #" + p.number + " · " + (PR_STATE[p.state] || p.state) + (p.state === "OPEN" && CHECKS[p.checks] ? " " + CHECKS[p.checks] : ""));
+      if (/^https:[/][/]/.test(p.url)) { a.href = p.url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+      prs.append(a);
+    }
+    out.push(prs);
+  } else if (full) out.push(el("div", "muted small", "No PRs yet."));
+  return out;
+}
+// Archive or delete: first what it would close and lose (as the desktop's dialog shows), then either.
+function openRetire(fid) {
+  retireFor = { id: fid, plan: null, error: "", busy: "" };
+  refresh();
+  api("features/" + fid + "/retire").then((p) => { if (retireFor && retireFor.id === fid) { retireFor.plan = p; refresh(); } }, (e) => { if (retireFor && retireFor.id === fid) { retireFor.error = e.message; refresh(); } });
+}
+function retirePanel(f) {
+  const r = retireFor, box = el("div", "retire");
+  box.append(el("b", "", "Archive or delete " + featureLabel(f)));
+  if (r.error) box.append(el("div", "err small", r.error));
+  else if (!r.plan) box.append(el("div", "muted small", "Looking at its repos, branches and PRs…"));
+  else {
+    box.append(el("div", "muted small", "Either way, its open PRs are closed and its branches deleted, here and on GitHub. Archive moves its folder and chat logs to " + r.plan.archiveTo + "; delete deletes them."));
+    if (r.plan.closing.length) box.append(el("div", "err small", "Closes " + r.plan.closing.map((p) => p.repo + " #" + p.pr).join(", ") + "."));
+    for (const l of r.plan.losing) box.append(el("div", "err small", "⚠ " + l.repo + " loses " + [l.uncommitted && l.uncommitted + " uncommitted change(s)", l.unpushed && l.unpushed + " unpushed commit(s)"].filter(Boolean).join(", ") + "."));
+  }
+  const o = el("div", "opts");
+  const go = (mode) => async () => {
+    if (mode === "delete" && !confirm("Delete " + featureLabel(f) + " for good? Its folder and chat logs are not kept anywhere.")) return;
+    r.busy = mode; refresh();
+    try { const res = await api("features/" + f.id + "/retire", { mode }); retireFor = null; featureView = null; chatId = null; alert(res.message); } catch (e) { r.busy = ""; r.error = e.message; }
+    refresh();
+  };
+  const cancel = el("button", "", "Cancel"); cancel.onclick = () => { retireFor = null; refresh(); };
+  const del = el("button", "danger", r.busy === "delete" ? "Deleting…" : "Delete"); del.onclick = go("delete");
+  const arc = el("button", "primary", r.busy === "archive" ? "Archiving…" : "Archive"); arc.onclick = go("archive");
+  del.disabled = arc.disabled = !r.plan || Boolean(r.busy); cancel.disabled = Boolean(r.busy);
+  o.append(cancel, del, arc); box.append(o);
+  return box;
+}
+// A feature's page: its PRs and buttons, then the wishes and chats in it.
+function showFeature(fid) {
+  const f = overview.features.find((x) => x.id === fid);
+  if (!f) { featureView = null; retireFor = null; return showHome(); }
+  document.title = featureLabel(f); $("title").textContent = featureLabel(f);
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  const m = $("main"); m.replaceChildren();
+  m.append(featureBar(f, true));
+  waitingWishes().filter((w) => w.featureId === f.id).forEach((w) => m.append(wishRow(w, true)));
+  m.append(el("div", "section", "Chats"));
+  const cs = overview.chats.filter((c) => c.featureId === f.id);
+  if (cs.length) cs.forEach((c) => m.append(chatRow(c, true)));
+  else m.append(el("p", "muted small", "no chats"));
+}
+
+// The home screen's tabs, as the desktop's left pane: Music (the folder tree), Chats (standalone chats) and, when
+// some orchestra works its wishlist unsupervised, Wishes. The server decides each feature's tab (pane). The
+// choice is kept on this device only, like the folders.
+const TAB = "sc-remote-tab", PANES = ["features", "chats", "wishes", "todo"], TAB_LABEL = { features: "Music", chats: "Chats", wishes: "Wishes", todo: "Todo" };
+let tab = (() => { try { const t = localStorage.getItem(TAB); return PANES.includes(t) ? t : "features"; } catch (e) { return "features"; } })();
+// A remembered Wishes tab falls back to Music while it is hidden.
+const shownTab = () => (tab === "wishes" && !overview.wishesTab ? "features" : tab);
+function setTab(t) {
+  tab = t; try { localStorage.setItem(TAB, t); } catch (e) {} history.replaceState({ tab: t }, "");
+  if (t === "todo") loadTodos().then(() => { if (onHome()) showHome(); }, () => {});
+  showHome();
+}
+const inPane = (p) => overview.features.filter((f) => f.pane === p);
+const chatsOf = (f) => overview.chats.filter((c) => c.featureId === f.id);
+function paneStats(p) {
+  if (p === "todo") return { n: todos && todos.nodes ? countOpen(todos.nodes) : 0, working: 0, wants: 0 };
+  const fs = inPane(p), ids = new Set(fs.map((f) => f.id));
+  const cs = overview.chats.filter((c) => ids.has(c.featureId));
+  return { n: fs.length, working: fs.filter((f) => cs.some((c) => c.featureId === f.id && c.running)).length, wants: cs.filter((c) => c.waiting).length + waitingWishes().filter((w) => ids.has(w.featureId)).length };
+}
+function drawTabs() {
+  const bar = $("tabs"); bar.replaceChildren(); bar.hidden = false;
+  const shown = shownTab();
+  for (const p of PANES) {
+    if (p === "wishes" && !overview.wishesTab) continue;
+    const s = paneStats(p);
+    const b = el("button", p === shown ? "on" : "");
+    b.setAttribute("role", "tab"); b.setAttribute("aria-selected", p === shown ? "true" : "false");
+    b.setAttribute("aria-label", TAB_LABEL[p] + ", " + s.n + (s.working ? ", " + s.working + " working" : "") + (s.wants ? ", " + s.wants + " need you" : ""));
+    b.append(el("span", "", TAB_LABEL[p]));
+    if (s.n) b.append(el("span", "n", String(s.n)));
+    if (s.working) { const d = el("span", "dot run"); d.title = s.working + " working"; b.append(d); }
+    if (s.wants) { const w = el("span", "wants", String(s.wants)); w.title = s.wants + " need you"; b.append(w); }
+    b.onclick = () => setTab(p);
+    bar.append(b);
+  }
+}
+// A standalone chat: its title and state; opens its chat.
+function standaloneRow(f) {
+  const cs = chatsOf(f), c = cs[0];
+  const r = el("div", "row");
+  const waiting = cs.some((x) => x.waiting), running = cs.some((x) => x.running);
+  r.append(el("span", "dot" + (waiting ? " wait" : running ? " run" : "")));
+  const t = el("div", "t");
+  t.append(el("b", "", featureLabel(f)), el("span", "muted small", (waiting ? "needs you · " : running ? "working · " : "") + (c ? c.agent : "no chat")));
+  r.append(t);
+  if (c) r.onclick = () => { chatId = c.id; history.pushState({ chatId }, ""); refresh(); };
+  return r;
+}
+// A wish feature: a paused one (a wish waiting for you) is marked and opens its answer form; the rest open the feature's page.
+function wishFeatureRow(f) {
+  const cs = chatsOf(f), w = waitingWishes().find((x) => x.featureId === f.id);
+  const waiting = cs.some((x) => x.waiting), running = cs.some((x) => x.running);
+  const r = el("div", "row" + (w ? " wishrow" : ""));
+  r.append(el("span", "dot" + (w || waiting ? " wait" : running ? " run" : "")));
+  const t = el("div", "t");
+  const n = w ? (w.questions || []).length : 0;
+  const state = w ? "paused · " + (n ? n + (n === 1 ? " question" : " questions") + " for you" : w.note || "needs you") : waiting ? "needs you" : running ? "working" : "idle";
+  t.append(el("b", "", w ? "#" + w.number + " " + w.title : featureLabel(f)), el("span", "muted small", state));
+  r.append(t, el("span", "muted", "›"));
+  r.onclick = () => { if (w) { history.pushState({ answer: w.key }, ""); showAnswer(w.key); } else openFeature(f.id); };
+  return r;
+}
+async function newChat(b) {
+  b.disabled = true;
+  try { const r = await api("chats/new", overview.hall ? { hall: overview.hall } : {}); chatId = r.chatId; history.pushState({ chatId }, ""); refresh(); } catch (e) { alert(e.message); b.disabled = false; }
+}
+// How many wishes are open (on GitHub): asked at most once a minute, and not shown when it cannot be told.
+let wishCount = null, wishCountAt = 0;
+function loadWishCount(label) {
+  if (Date.now() - wishCountAt < 60000) return;
+  wishCountAt = Date.now();
+  api("wishes/list").then((j) => { wishCount = j.wishes.length; if (label.isConnected) label.textContent = "🎵 Wishlist · " + wishCount + " open"; }, () => { wishCount = null; });
+}
+// The Wishlist link (with how many wishes are open) and + Wish. In the Wishes tab; without that tab, atop Music (as the desktop keeps its Wishlist link there).
+function wishBar(m) {
+  const bar = el("div", "bar");
+  const wl = el("div", "row"); const wlLabel = el("div", "t", "🎵 Wishlist" + (wishCount === null ? "" : " · " + wishCount + " open")); wl.append(wlLabel, el("span", "muted", "›"));
+  wl.onclick = () => { history.pushState({ wishes: true }, ""); showWishes(); };
+  const add = el("button", "primary", "+ Wish"); add.onclick = () => { history.pushState({ wish: true }, ""); showWish(); };
+  bar.append(wl, add); m.append(bar);
+  loadWishCount(wlLabel);
+}
+function showHome() {
+  wishing = false; answering = null;
+  $("title").textContent = "Offstage";
+  $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
+  drawTabs(); drawHalls();
+  const m = $("main"); m.replaceChildren();
+  const ub = updateBox(); if (ub) m.append(ub);
+  const waiting = overview.chats.filter((c) => c.waiting);
+  const ww = waitingWishes();
+  const n = waiting.length + ww.length; document.title = (n ? "(" + n + ") " : "") + "Offstage · " + overview.host;
+  if (n) { m.append(el("div", "section", "Needs you")); ww.forEach((w) => m.append(wishRow(w, false))); waiting.forEach((c) => m.append(chatRow(c, false))); }
+  const shown = shownTab();
+  if (shown === "todo") showTodos(m);
+  else if (shown === "chats") {
+    const nb = el("button", "primary newbtn", "+ New chat"); nb.onclick = () => newChat(nb);
+    m.append(nb);
+    const chats = inPane("chats").reverse();
+    if (!chats.length) m.append(el("p", "muted", "No chats yet. A chat is for thinking out loud before there is a feature."));
+    chats.forEach((f) => m.append(standaloneRow(f)));
+  } else if (shown === "wishes") {
+    wishBar(m);
+    const wishes = inPane("wishes").reverse();
+    if (!wishes.length) m.append(el("p", "muted", "No wishes being worked. Wishes picked up unsupervised show here while they are worked."));
+    wishes.forEach((f) => m.append(wishFeatureRow(f)));
+  } else {
+    const nf = el("button", "primary newbtn", "+ New feature"); nf.onclick = () => { history.pushState({ newFeature: true }, ""); showNewFeature(); };
+    m.append(nf);
+    if (!overview.wishesTab) wishBar(m);
+    if (inPane("features").length) walk("root", m);
+    else m.append(el("p", "muted", "No live features."));
+  }
+  // The liner notes (summaries of archived features): a static site under notes/, relative so it works under the ether's path too.
+  const notes = el("a", "", "Liner notes"); notes.href = "notes/index.html";
+  const foot = el("p", "muted small"); foot.append(notes);
+  m.append(foot);
+  m.append(el("p", "muted small", "Paired as " + overview.device + "."));
+}
+
+// The personal Todo list (the desktop's Todo view): folders as headings (open or closed on this device only),
+// items with a check. Tap an item's text to rename it (Enter saves, Esc cancels); ✕ deletes it. Done items stay
+// on the day they were done, as on the desktop. Every change is sent at once and the list comes back.
+let todos = null, todoEditing = null, todoAdding = null;
+const TODO_FOLDERS = "sc-remote-todo-folders";
+const todoFolders = () => { try { return JSON.parse(localStorage.getItem(TODO_FOLDERS) || "{}"); } catch (e) { return {}; } };
+const todoClosed = (n) => { const st = todoFolders(); return n.id in st ? !st[n.id] : Boolean(n.collapsed); };
+function toggleTodoFolder(n) { const st = todoFolders(); st[n.id] = todoClosed(n); try { localStorage.setItem(TODO_FOLDERS, JSON.stringify(st)); } catch (e) {} showHome(); }
+function countOpen(nodes) { let k = 0; for (const x of nodes) k += x.kind === "item" ? (x.done ? 0 : 1) : countOpen(x.children || []); return k; }
+async function loadTodos() {
+  // Left alone while an item is being renamed (a reload would wipe what is being typed).
+  if (todoEditing) return;
+  try { todos = await api("todos"); } catch (e) { if (e.message === "not paired") throw e; todos = { nodes: [], error: e.message }; }
+}
+async function todoAct(body) {
+  try { todos = await api("todos", body); } catch (e) { alert(e.message); }
+  if (onHome()) showHome();
+}
+function todoAddField(parentId, placeholder) {
+  const bar = el("div", "todo-add");
+  const input = el("input"); input.placeholder = placeholder; input.maxLength = 500; input.enterKeyHint = "done";
+  const go = el("button", "primary", "Add");
+  const add = async () => {
+    const t = input.value.trim(); if (!t) return;
+    go.disabled = true; todoAdding = null;
+    await todoAct(parentId ? { op: "add", title: t, parentId } : { op: "add", title: t });
+  };
+  go.onclick = add;
+  input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } else if (e.key === "Escape" && parentId) { todoAdding = null; showHome(); } };
+  bar.append(input, go);
+  if (parentId) setTimeout(() => input.focus(), 0);
+  return bar;
+}
+function todoItem(n) {
+  const r = el("div", "todo-row" + (n.done ? " done" : ""));
+  const lab = el("label"); const cb = el("input"); cb.type = "checkbox"; cb.checked = Boolean(n.done);
+  cb.setAttribute("aria-label", (n.done ? "Uncheck " : "Check off ") + n.title);
+  cb.onchange = () => todoAct({ op: "done", id: n.id, done: cb.checked });
+  lab.append(cb); r.append(lab);
+  if (todoEditing === n.id) {
+    const input = el("input", "edit"); input.value = n.title; input.maxLength = 500; input.enterKeyHint = "done";
+    let left = false;
+    const save = () => {
+      if (left) return;
+      left = true; todoEditing = null;
+      const t = input.value.trim();
+      if (t && t !== n.title) todoAct({ op: "edit", id: n.id, title: t }); else showHome();
+    };
+    input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") { left = true; todoEditing = null; showHome(); } };
+    input.onblur = save;
+    r.append(input);
+    setTimeout(() => input.focus(), 0);
+  } else {
+    const t = el("div", "t", n.title); t.title = "Tap to rename";
+    t.onclick = () => { todoEditing = n.id; showHome(); };
+    r.append(t);
+  }
+  const del = el("button", "del", "✕"); del.setAttribute("aria-label", "Delete " + n.title);
+  del.onclick = () => { if (confirm("Delete “" + n.title + "”?")) todoAct({ op: "delete", id: n.id }); };
+  r.append(del);
+  return r;
+}
+function todoTree(nodes, into) {
+  for (const n of nodes) {
+    if (n.kind !== "folder") { into.append(todoItem(n)); continue; }
+    const closed = todoClosed(n);
+    const h = el("button", "folder-h");
+    h.append(el("span", "", closed ? "▸" : "▾"), el("span", "", n.title));
+    const open = countOpen(n.children || []); if (open) h.append(el("span", "n", String(open)));
+    h.onclick = () => toggleTodoFolder(n);
+    into.append(h);
+    if (closed) continue;
+    const inner = el("div", "todo-in");
+    if (todoAdding === n.id) inner.append(todoAddField(n.id, "Add to " + n.title));
+    else { const a = el("button", "row sub", "+ Add to " + n.title); a.onclick = () => { todoAdding = n.id; showHome(); }; inner.append(a); }
+    todoTree(n.children || [], inner);
+    into.append(inner);
+  }
+}
+function showTodos(m) {
+  if (!todos) { m.append(el("p", "muted small", "Loading the Todo list…")); return; }
+  if (todos.error) m.append(el("p", "err small", todos.error));
+  m.append(todoAddField(null, "Add a todo"));
+  if (!todos.nodes.length) m.append(el("p", "muted", "Nothing to do. This is the Todo list of the desktop."));
+  todoTree(todos.nodes, m);
+}
+
+// Starting a feature: the repos to start with (their worktrees are made at once) and, if you like, what you want
+// done, which the conductor starts on. Nothing picked and nothing written makes an empty feature, as on the desktop.
+const FEATURE_SIZE = "sc-remote-feature-size";
+async function showNewFeature() {
+  wishing = true; answering = null; chatId = null; featureView = null;
+  document.title = "New feature"; $("title").textContent = "New feature";
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  const m = $("main"); m.replaceChildren(el("p", "muted", "Loading repos…"));
+  let repos;
+  try { repos = (await api("features/repos")).repos; } catch (e) { m.replaceChildren(el("p", "err", e.message)); return; }
+  if (!wishing) return;
+  const picked = new Set();
+  const box = el("div", "wish");
+  const text = el("textarea"); text.rows = 6; text.maxLength = 20000;
+  text.placeholder = "What you want done, in your words (optional). The conductor starts on it, and proposes more repos if it needs them.";
+  const size = el("select");
+  const last = localStorage.getItem(FEATURE_SIZE) || "piece";
+  for (const [v, l] of [["sketch", "Sketch: small, archives itself"], ["piece", "Piece"], ["symphony", "Symphony: big"]]) { const o = el("option", "", l); o.value = v; size.append(o); }
+  size.value = last;
+  const find = el("input"); find.placeholder = "Find a repo"; find.type = "search";
+  const list = el("div", "chips");
+  const count = el("span", "muted small");
+  const go = el("button", "primary", "Start feature"); const err = el("span", "err small");
+  // A feature never mixes orchestras: once a repo on one is picked, the repos of other orchestras are left out.
+  const lineOf = () => { for (const r of repos) if (picked.has(r.name) && r.line) return r.line; return null; };
+  const draw = () => {
+    const q = find.value.trim().toLowerCase(), line = lineOf();
+    list.replaceChildren();
+    for (const r of repos) {
+      const label = r.label || r.name;
+      if (q && !(label + " " + r.name + " " + (r.line || "")).toLowerCase().includes(q) && !picked.has(r.name)) continue;
+      const off = Boolean(line && r.line && r.line !== line);
+      const b = el("button", "chip" + (picked.has(r.name) ? " on" : ""), (picked.has(r.name) ? "✓ " : "") + label + (r.line ? " · " + r.line : ""));
+      b.disabled = off; if (off) b.title = "Plays in the " + r.line + " orchestra: a feature never mixes orchestras.";
+      b.onclick = () => { picked.has(r.name) ? picked.delete(r.name) : picked.add(r.name); draw(); };
+      list.append(b);
+    }
+    if (!list.childNodes.length) list.append(el("span", "muted small", repos.length ? "No repo matches." : "No repos are set up on the desktop yet."));
+    count.textContent = picked.size ? picked.size + (picked.size === 1 ? " repo" : " repos") + " picked" : "No repo picked: an empty feature, built out later.";
+  };
+  find.oninput = draw; draw();
+  const opts = el("div", "opts"); opts.append(go);
+  box.append(el("span", "muted small", "Repos to start with"), find, list, count, text, el("span", "muted small", "Size"), size, opts, err);
+  m.replaceChildren(box);
+  go.onclick = async () => {
+    go.disabled = true; go.textContent = "Starting…"; err.textContent = "";
+    try {
+      const r = await api("features/new", { repos: [...picked], text: text.value, size: size.value, hall: overview.hall });
+      try { localStorage.setItem(FEATURE_SIZE, size.value); } catch (e) {}
+      // The form's history entry becomes the feature's page, so back goes home.
+      wishing = false; chatId = null; featureView = r.featureId; retireFor = null;
+      history.replaceState({ feature: r.featureId }, ""); refresh();
+    } catch (e) { err.textContent = e.message; go.textContent = "Start feature"; go.disabled = false; }
+  };
+}
+
+// Adding a wish: an issue in the repo's GitHub with its wish label, as Superconductor's Wishlist makes it.
+const WISH_REPO = "sc-remote-wish-repo";
+function showWish() {
+  wishing = true; answering = null; chatId = null;
+  document.title = "Add a wish"; $("title").textContent = "Add a wish";
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  const m = $("main"); m.replaceChildren();
+  const box = el("div", "wish");
+  const repo = el("select"); repo.append(el("option", "", "Loading repos…")); repo.disabled = true;
+  const title = el("input"); title.placeholder = "What you wish for, in a line"; title.maxLength = 256;
+  const body = el("textarea"); body.rows = 7; body.maxLength = 20000;
+  body.placeholder = "The details: what it should do, how to know it is done (acceptance criteria), anything it must not change. The better specified, the more it can do on its own.";
+  const go = el("button", "primary", "Add wish"); go.disabled = true;
+  const err = el("span", "err small");
+  const opts = el("div", "opts"); opts.append(go);
+  // Agents and Needs are options: title and details come first.
+  const optionsBox = el("details"); optionsBox.append(el("summary", "", "Options: agents and needs"));
+  const group = el("div", "group"); optionsBox.append(group);
+  // Who triages and verifies it: by default the orchestra's (or the repo's); a pick here is the wish's own.
+  const agentsBox = el("div", "group"); agentsBox.append(el("span", "muted small", "Agents (the orchestra's or the repo's by default)"));
+  const roles = [["triage", "Triage"], ["verifier", "Verification"]].map(([role, label]) => {
+    const agent = el("select"); agent.append(el("option", "", "Default (orchestra/repo)")); agent.options[0].value = "";
+    const model = el("select"); model.hidden = true;
+    const pick = el("div", "pick"); pick.append(el("span", "muted small", label), agent, model);
+    agentsBox.append(pick);
+    return { role, agent, model };
+  });
+  // Needs: sc:on:<tag> labels; only a Superconductor with every tag picked takes the wish.
+  const needs = new Set();
+  const needsBox = el("div", "chips");
+  const needsHint = el("div", "muted small");
+  let known = ["mac", "windows", "linux"], repoNeeds = {};
+  const drawNeeds = () => {
+    needsBox.replaceChildren(el("span", "muted small", "Needs"));
+    for (const t of [...new Set([...known, ...needs])]) {
+      const b = el("button", "chip" + (needs.has(t) ? " on" : ""), (needs.has(t) ? "✓ " : "") + t);
+      b.onclick = () => { needs.has(t) ? needs.delete(t) : needs.add(t); drawNeeds(); };
+      needsBox.append(b);
+    }
+    const add = el("input"); add.placeholder = "+ tag"; add.maxLength = 40;
+    const addIt = () => { const t = add.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""); if (t) { needs.add(t); drawNeeds(); } };
+    add.onkeydown = (e) => { if (e.key === "Enter") addIt(); };
+    add.onchange = addIt;
+    needsBox.append(add);
+    const own = repoNeeds[repo.value] || [];
+    needsHint.textContent = own.length ? repo.value + "'s wishes need " + own.join(", ") + " anyway." : "None: any Superconductor may take it.";
+  };
+  drawNeeds();
+  api("wishes/me").then((me) => { repoNeeds = me.repoNeeds || {}; known = [...new Set([...known, ...me.tags, ...Object.values(repoNeeds).flat()])]; drawNeeds(); }, () => {});
+  repo.onchange = drawNeeds;
+  group.append(needsBox, needsHint, agentsBox);
+  box.append(el("span", "muted small", "Repo"), repo, title, body, optionsBox, opts, err);
+  let choices = [];
+  const fillModels = (r) => {
+    const c = choices.find((x) => x.value === r.agent.value);
+    r.model.replaceChildren(); r.model.hidden = !c;
+    if (!c) return;
+    const d = el("option", "", "Default model"); d.value = ""; r.model.append(d);
+    for (const m of c.models) { if (m.value === "default") continue; const o = el("option", "", m.label); o.value = m.value; r.model.append(o); }
+  };
+  api("wishes/agents").then((j) => {
+    choices = j.agents;
+    for (const r of roles) {
+      for (const c of choices) { const o = el("option", "", c.label); o.value = c.value; r.agent.append(o); }
+      r.agent.onchange = () => fillModels(r);
+    }
+  }, () => { agentsBox.hidden = true; });
+  const pickedAgents = () => {
+    const out = {};
+    for (const r of roles) if (r.agent.value) out[r.role] = r.model.value ? { agent: r.agent.value, model: r.model.value } : { agent: r.agent.value };
+    return Object.keys(out).length ? out : undefined;
+  };
+  m.append(box);
+  const ready = () => { go.disabled = repo.disabled || !title.value.trim(); };
+  title.oninput = ready;
+  api("wishes/repos").then((j) => {
+    repo.replaceChildren();
+    for (const r of j.repos) repo.append(el("option", "", r));
+    if (!j.repos.length) { err.textContent = "No repo here takes wishes (on GitHub, with wishes on)."; return; }
+    const last = localStorage.getItem(WISH_REPO);
+    if (last && j.repos.includes(last)) repo.value = last;
+    repo.disabled = false; ready(); drawNeeds(); title.focus();
+  }, (e) => { err.textContent = e.message; });
+  go.onclick = async () => {
+    go.disabled = true; go.textContent = "Adding…"; err.textContent = "";
+    try {
+      const r = await api("wishes", { repo: repo.value, title: title.value, body: body.value, agents: pickedAgents(), needs: needs.size ? [...needs] : undefined });
+      localStorage.setItem(WISH_REPO, repo.value);
+      const done = el("div", "wish");
+      done.append(el("b", "", "Added #" + r.number + " to " + repo.value));
+      if (/^https:[/][/]/.test(r.url)) { const a = el("a", "", r.url); a.href = r.url; a.target = "_blank"; a.rel = "noopener noreferrer"; done.append(a); }
+      const o = el("div", "opts");
+      const again = el("button", "", "Add another"); again.onclick = () => showWish();
+      const back = el("button", "primary", "Done"); back.onclick = () => history.back();
+      o.append(again, back); done.append(o);
+      m.replaceChildren(done);
+    } catch (e) { err.textContent = e.message; go.textContent = "Add wish"; ready(); }
+  };
+}
+
+// The wishlist, as the desktop's: each wish with who holds it (its claim) and what it needs; take over, let go.
+const STAGES = { new: "new", triaging: "reading it", planned: "planned", implementing: "in progress", verifying: "checking", pr: "PR open", merged: "done", "needs-human": "needs you" };
+const agoText = (iso) => { const min = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return min < 90 ? min + " min" : min < 2880 ? Math.round(min / 60) + " h" : Math.round(min / 1440) + " d"; };
+const closedRepos = new Set();
+async function showWishes() {
+  wishing = true; answering = null; chatId = null;
+  document.title = "Wishlist"; $("title").textContent = "Wishlist";
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  const m = $("main"); m.replaceChildren(el("p", "muted", "Looking…"));
+  let j;
+  try { j = await api("wishes/list"); } catch (e) { m.replaceChildren(el("p", "err", e.message)); return; }
+  m.replaceChildren();
+  const me = j.me;
+  wishCount = j.wishes.length; wishCountAt = Date.now();
+  const addWish = el("button", "primary newbtn", "+ Wish"); addWish.onclick = () => { history.pushState({ wish: true }, ""); showWish(); };
+  m.append(addWish);
+  m.append(el("p", "muted small", "This one is " + me.name + " (" + me.tags.join(", ") + "). 🎵 says which Superconductor is on a wish; a wish that needs a tag is taken only by one with it."));
+  for (const e of j.errors) m.append(el("p", "err small", e.repo + ": " + e.error));
+  if (!j.wishes.length) m.append(el("p", "muted", "No open wishes."));
+  const repos = [...new Set(j.wishes.map((w) => w.repo))];
+  for (const repo of repos) {
+    // One collapsible section per repo; what is folded stays folded when the list is drawn again.
+    const mine = j.wishes.filter((x) => x.repo === repo);
+    const sec = el("details", "wl"); sec.open = !closedRepos.has(repo);
+    const sum = el("summary", "", repo); sum.append(el("span", "n", String(mine.length)));
+    sec.append(sum); sec.ontoggle = () => { sec.open ? closedRepos.delete(repo) : closedRepos.add(repo); };
+    m.append(sec);
+    for (const w of mine) {
+      const key = w.repo + "#" + w.number;
+      const needs = [...new Set([...w.labels.filter((l) => l.startsWith("sc:on:")).map((l) => l.slice(6)), ...(me.repoNeeds[w.repo] || [])])];
+      const lacks = needs.filter((t) => !me.tags.includes(t));
+      const c = w.claim;
+      const mine = Boolean(c && c.by === me.name);
+      const quiet = Boolean(c && !mine && Date.now() - Date.parse(c.beat) > me.staleAfterMs);
+      const r = el("div", "row wrow");
+      const t = el("a", "", "#" + w.number + " " + w.title);
+      if (/^https:[/][/]/.test(w.url)) { t.href = w.url; t.target = "_blank"; t.rel = "noopener noreferrer"; }
+      const meta = el("div", "meta");
+      meta.append(el("span", "stage", STAGES[w.stage] || w.stage));
+      if (c) meta.append(el("span", "small" + (quiet ? " err" : " muted"), "🎵 " + (mine ? "here" : c.by) + (quiet ? " · quiet " + agoText(c.beat) : "")));
+      if (needs.length) meta.append(el("span", "small" + (lacks.length ? " err" : " muted"), "needs " + needs.join(", ")));
+      r.append(t, meta);
+      const o = el("div", "opts");
+      const act = async (b, path, body, ask) => {
+        if (ask && !confirm(ask)) return;
+        b.disabled = true;
+        try { const res = await api(path, body); if (res.message) alert(res.message); } catch (e) { alert(e.message); }
+        showWishes();
+      };
+      if (!mine && !lacks.length) {
+        const b = el("button", c ? "" : "primary", c ? "Take over" : "Take");
+        b.onclick = () => act(b, "wishes/take", { repo: w.repo, number: w.number }, c ? "Take #" + w.number + " over from " + c.by + "? It stops there (its feature is kept) and starts here again from triage." : "");
+        o.append(b);
+      }
+      if (mine && waitingWishes().some((x) => x.key === key)) {
+        const b = el("button", "primary", "Answer");
+        b.onclick = () => { history.pushState({ answer: key }, ""); showAnswer(key); };
+        o.append(b);
+      }
+      if (mine) {
+        const b = el("button", "danger", "Let go");
+        b.onclick = () => act(b, "wishes/release", { key }, "Let go of #" + w.number + "? Its chats stop here, its feature is kept, and it is new again for the other instances.");
+        o.append(b);
+      }
+      if (o.childNodes.length) r.append(o);
+      sec.append(r);
+    }
+  }
+}
+
+// Answering a wish that waits for you: one answer per question triage asked (or one for what else it
+// needs). Sent as a comment on its issue; Fully answered (on by default) also removes sc:needs-human, so it
+// carries on from triage. Left off: what is written is added, and it keeps waiting.
+async function showAnswer(key) {
+  answering = key; chatId = null; wishing = false;
+  const w0 = waitingWishes().find((x) => x.key === key);
+  const name = w0 ? "#" + w0.number + " " + w0.title : key;
+  document.title = name; $("title").textContent = name;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  const m = $("main"); m.replaceChildren(el("p", "muted small", "Loading the issue…"));
+  let j;
+  try { j = await api("wish?key=" + encodeURIComponent(key)); } catch (e) { if (answering === key) m.replaceChildren(el("p", "err", e.message)); return; }
+  if (answering !== key) return;
+  const w = j.wish;
+  $("title").textContent = "#" + w.number + " " + w.title;
+  const box = el("div", "wish");
+  const head = el("span", "muted small", w.repo + " · wish #" + w.number + " · ");
+  if (/^https:[/][/]/.test(w.url)) { const a = el("a", "", "the issue"); a.href = w.url; a.target = "_blank"; a.rel = "noopener noreferrer"; head.append(a); }
+  box.append(head);
+  const fields = [];
+  const field = (rows) => { const t = el("textarea"); t.rows = rows; t.maxLength = 20000; t.placeholder = "Your answer"; fields.push(t); return t; };
+  if (w.questions && w.questions.length) {
+    box.append(el("b", "", w.questions.length === 1 ? "Triage asks" : "Triage asks " + w.questions.length + " questions"));
+    for (const q of w.questions) { const d = el("div", "q"); d.append(md("item", q), field(3)); box.append(d); }
+  } else {
+    const d = el("div", "q"); d.append(md("item", w.note || "It needs you: see the issue."), field(4)); box.append(d);
+  }
+  if (j.answers.length) {
+    box.append(el("span", "muted small", "On the issue since it asked:"));
+    for (const c of j.answers) { const d = md("item user", c.body); d.prepend(el("div", "muted small", c.author)); box.append(d); }
+  }
+  const fullBox = el("label", "full"); const full = el("input"); full.type = "checkbox"; full.checked = true;
+  fullBox.append(full, el("span", "", "Fully answered: it carries on (removes sc:needs-human)"));
+  const go = el("button", "primary"); const err = el("span", "err small");
+  const label = () => { const any = fields.some((t) => t.value.trim()); go.textContent = full.checked ? (any ? "Send & carry on" : "Carry on") : "Send answer"; go.disabled = !full.checked && !any; };
+  fields.forEach((t) => (t.oninput = label)); full.onchange = label; label();
+  const opts = el("div", "opts"); opts.append(go);
+  box.append(fullBox, opts, err);
+  m.replaceChildren(box);
+  go.onclick = async () => {
+    go.disabled = true; err.textContent = ""; const was = go.textContent; go.textContent = "Sending…";
+    try {
+      const r = await api("wish/answer", { key, answers: fields.map((t) => t.value), fullyAnswered: full.checked });
+      const done = el("div", "wish");
+      done.append(el("b", "", r.message));
+      const o = el("div", "opts"); const back = el("button", "primary", "Done"); back.onclick = () => history.back(); o.append(back); done.append(o);
+      m.replaceChildren(done);
+    } catch (e) { err.textContent = e.message; go.textContent = was; go.disabled = false; }
+  };
+}
+
+// **bold** and code in backticks, as elements (never as HTML). No backslashes: this is a template string.
+function md(cls, text) {
+  const d = el("div", cls);
+  const tick = String.fromCharCode(96);
+  const re = new RegExp("([*][*][^*]+[*][*]|" + tick + "[^" + tick + "]+" + tick + ")");
+  for (const part of String(text).split(re)) {
+    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) d.append(el("b", "", part.slice(2, -2)));
+    else if (part.length > 2 && part[0] === tick && part.endsWith(tick)) d.append(el("code", "", part.slice(1, -1)));
+    else if (part) d.append(document.createTextNode(part));
+  }
+  return d;
+}
+const toolLine = (i) => { const inp = i.input || {}; const s = inp.command || inp.file_path || inp.path || inp.pattern || inp.url || inp.description || ""; return "🔧 " + i.name + (s ? " " + String(s) : ""); };
+const SHOW_KEY = "superconductor-chat-show";
+const SHOW_OPTIONS = [
+  ["notes", "Progress notes", "What the agent says between steps (its last message of a turn is always shown)"],
+  ["thinking", "Thinking", "The agent's reasoning"],
+  ["tools", "Tool calls", "Commands run, files read and edited, searches"],
+];
+// One choice for all chats, kept on this phone (as on the desktop); the default is everything.
+const getShow = () => { try { const s = JSON.parse(localStorage.getItem(SHOW_KEY) || "{}"); return { notes: s.notes !== false, thinking: s.thinking !== false, tools: s.tools !== false }; } catch (e) { return { notes: true, thinking: true, tools: true }; } };
+const setShow = (s) => { localStorage.setItem(SHOW_KEY, JSON.stringify(s)); if (chatId) showChat(chatId); };
+const openTurns = new Set(); let showPanel = false;
+const showQuery = () => { const s = getShow(); return "?notes=" + (s.notes ? 1 : 0) + "&thinking=" + (s.thinking ? 1 : 0) + "&tools=" + (s.tools ? 1 : 0) + (openTurns.size ? "&open=" + encodeURIComponent([...openTurns].join(",")) : ""); };
+const hiddenSummary = (h) => {
+  const parts = [h.tools && h.tools + " tool call" + (h.tools === 1 ? "" : "s"), h.notes && h.notes + " note" + (h.notes === 1 ? "" : "s"), h.thinking && h.thinking + " thought" + (h.thinking === 1 ? "" : "s")].filter(Boolean);
+  return "··· " + (parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0]) + " hidden";
+};
+function showBar() {
+  const s = getShow(); const on = SHOW_OPTIONS.filter((o) => s[o[0]]);
+  const label = on.length === SHOW_OPTIONS.length ? "everything" : on.length ? "answers + " + on.map((o) => o[1].toLowerCase()).join(", ") : "answers";
+  const box = el("div"); const bar = el("div", "showbar"); const b = el("button", "", "Show: " + label + " ▾");
+  b.onclick = () => { showPanel = !showPanel; showChat(chatId); };
+  bar.append(b); box.append(bar);
+  if (showPanel) {
+    const p = el("div", "showpanel");
+    p.append(el("div", "muted small", "Always: your messages, the answers, and anything that needs you."));
+    for (const o of SHOW_OPTIONS) {
+      const l = el("label"); l.title = o[2]; const c = el("input"); c.type = "checkbox"; c.checked = s[o[0]];
+      c.onchange = () => setShow({ ...s, [o[0]]: c.checked });
+      l.append(c, el("span", "", o[1])); p.append(l);
+    }
+    const r = el("div", "opts");
+    const a = el("button", "", "Answers only"); a.onclick = () => setShow({ notes: false, thinking: false, tools: false });
+    const e = el("button", "", "Everything"); e.onclick = () => setShow({ notes: true, thinking: true, tools: true });
+    r.append(a, e); p.append(r); box.append(p);
+  }
+  return box;
+}
+async function showChat(id) {
+  const c = overview.chats.find((x) => x.id === id);
+  if (!c) { chatId = null; return showHome(); }
+  $("tabs").hidden = true; $("hall").hidden = true;
+  const v = await api("chats/" + id + showQuery());
+  const f = overview.features.find((x) => x.id === c.featureId);
+  $("title").textContent = (c.repo ? c.repo + " · " : "") + c.title;
+  $("back").hidden = false; $("stop").hidden = !v.running; $("composer").hidden = false;
+  $("text").placeholder = "Message " + c.agent + (v.running ? " (queued until it is done)" : "") + "…";
+  const m = $("main"); const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+  m.replaceChildren();
+  if (f) m.append(featureHeading(f), featureBar(f, false));
+  waitingWishes().filter((w) => w.featureId === c.featureId).forEach((w) => m.append(wishRow(w, true)));
+  m.append(showBar());
+  // The server has already filtered, so hidden steps do not take the place of answers in the last 80.
+  for (const i of v.items.slice(-80)) {
+    if (i.kind === "hidden") { const b = el("button", "hidden-steps", hiddenSummary(i)); b.onclick = () => { openTurns.add(i.turn); showChat(id); }; m.append(b); }
+    else if (i.kind === "user") m.append(el("div", "item user", i.text));
+    else if (i.kind === "text") m.append(md("item", i.text));
+    else if (i.kind === "tool") m.append(el("div", "item tool" + (i.result && i.result.isError ? " err" : ""), toolLine(i)));
+    else if (i.kind === "error") m.append(el("div", "item err", "⚠ " + i.text));
+    else if (i.kind === "result" && !i.ok) m.append(el("div", "item err", "✗ " + (i.error || "failed")));
+    else if (i.kind === "result") m.append(el("div", "item muted small", "Done · " + Math.round(i.durationMs / 1000) + " s"));
+    else if (i.kind === "proposal") m.append(el("div", "item muted", "📦 Proposed repos: " + i.repos.map((r) => r.name).join(", ") + (i.answer ? "" : " (answer in Superconductor)")));
+    else if (i.kind === "permission") {
+      const a = el("div", "item ask"); a.append(el("b", "", "May it use " + i.tool + "?"), el("div", "tool", JSON.stringify(i.input).slice(0, 300)));
+      if (i.answer === undefined) {
+        const o = el("div", "opts");
+        for (const [label, ans] of [["Allow", "allow"], ["Always", "always"], ["Deny", "deny"]]) { const b = el("button", ans === "deny" ? "danger" : "primary", label); b.onclick = () => api("chats/" + id + "/permission", { id: i.id, answer: ans }).then(refresh); o.append(b); }
+        a.append(o);
+      } else a.append(el("div", "muted small", i.answer ? "allowed" : "denied"));
+      m.append(a);
+    } else if (i.kind === "question") {
+      const a = el("div", "item ask"); const chosen = {};
+      for (const q of i.questions) {
+        a.append(el("b", "", q.question));
+        const o = el("div", "opts");
+        for (const op of q.options) {
+          const b = el("button", "", op.label); b.title = op.description || "";
+          if (i.answered) b.disabled = true;
+          b.onclick = () => {
+            if (q.multiSelect) { const s = new Set((chosen[q.question] || "").split(", ").filter(Boolean)); s.has(op.label) ? s.delete(op.label) : s.add(op.label); chosen[q.question] = [...s].join(", "); b.className = s.has(op.label) ? "primary" : ""; }
+            else { chosen[q.question] = op.label; [...o.children].forEach((x) => x.className = ""); b.className = "primary"; }
+          };
+          o.append(b);
+        }
+        a.append(o);
+      }
+      if (!i.answered) { const send = el("button", "primary", "Answer"); send.onclick = () => api("chats/" + id + "/question", { id: i.id, answers: chosen }).then(refresh); a.append(el("div", "opts")); a.lastChild.append(send); }
+      else a.append(el("div", "muted small", "answered" + (i.answers ? ": " + Object.values(i.answers).join("; ") : "")));
+      m.append(a);
+    }
+  }
+  if (v.draft) m.append(el("div", "item " + (v.draft.kind === "thinking" ? "thinking" : ""), v.draft.text));
+  else if (v.running) m.append(el("div", "item thinking", c.agent + " is working…"));
+  v.queued.forEach((q) => m.append(el("div", "item user muted", "queued: " + q)));
+  if (atEnd) window.scrollTo(0, document.body.scrollHeight);
+}
+
+$("back").onclick = () => history.back();
+window.onpopstate = (e) => {
+  chatId = (e.state && e.state.chatId) || null;
+  if (e.state && PANES.includes(e.state.tab)) { tab = e.state.tab; try { localStorage.setItem(TAB, tab); } catch (x) {} }
+  featureView = (e.state && e.state.feature) || null; retireFor = null;
+  if (e.state && e.state.wish) return showWish();
+  if (e.state && e.state.newFeature) return showNewFeature();
+  if (e.state && e.state.wishes) return showWishes();
+  if (e.state && e.state.answer) return showAnswer(e.state.answer);
+  wishing = false; answering = null; refresh();
+};
+$("stop").onclick = () => chatId && api("chats/" + chatId + "/stop", {}).then(refresh);
+$("sendBtn").onclick = async () => {
+  const t = $("text").value.trim(); if (!t || !chatId) return;
+  try { await api("chats/" + chatId + "/send", { text: t }); $("text").value = ""; $("text").rows = 1; refresh(); } catch (e) { alert(e.message); }
+};
+$("text").oninput = () => { $("text").rows = Math.min(8, $("text").value.split("\\n").length); };
+fetch("api/overview").then((r) => (r.status === 401 && fromQr ? pairFromQr() : start()));
+</script></body></html>`;

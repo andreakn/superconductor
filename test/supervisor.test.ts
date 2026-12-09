@@ -1,0 +1,1018 @@
+// Unsupervised work on a wishlist: which wishes start, and a wish's way from triage to merged (or to the
+// user), with every outside thing (gh, chats, features, GitHub's PR) faked.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type Ask, describeAsk } from "../src/shared/asks.ts";
+import type { Chat } from "../src/shared/chat.ts";
+import type { PrDetails } from "../src/shared/github.ts";
+import type { Feature, UnsupervisedSettings, Wish, WishAgents, WishRun, WishStage } from "../src/shared/types.ts";
+import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, Supervisor, type SupervisorDeps } from "../src/main/core/supervisor.ts";
+import { stageOf } from "../src/main/core/wishes.ts";
+import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
+import { type Claim, holderOf, type InstanceIdentity } from "../src/shared/claims.ts";
+
+const wish = (number: number, repo = "web", stage: WishStage = "new", createdAt = `2026-11-0${number}T00:00:00Z`) => ({ repo, number, title: `Wish ${number}`, body: "Do it", url: `u${number}`, labels: [], createdAt, author: "me", stage });
+
+test("new wishes start oldest first, within the orchestra's and each repo's limits", () => {
+  const o = { line: "chn", settings: { enabled: true, parallel: 2 }, repos: [{ name: "web", path: "/w", parallel: 1 }, { name: "api", path: "/a" }] };
+  assert.deepEqual(pickWishes(o, [wish(3, "api"), wish(1), wish(2)], []).map((w) => w.number), [1, 3], "web only one at a time");
+  const running = [{ key: "api#9", repo: "api", line: "chn", stage: "implementing" } as WishRun];
+  assert.deepEqual(pickWishes(o, [wish(1), wish(2, "api")], running).map((w) => w.number), [1], "one slot left");
+  assert.deepEqual(pickWishes(o, [wish(1, "web", "needs-human"), wish(2, "web", "planned")], []), [], "only new ones");
+  assert.deepEqual(pickWishes(o, [wish(1)], [{ key: "web#1", line: "chn", stage: "needs-human" } as WishRun]), [], "one it already knows (paused) is not started again");
+});
+
+const pr = (over: Partial<PrDetails> = {}): PrDetails =>
+  ({ number: 12, state: "OPEN", base: "main", mergeable: "MERGEABLE", mergeState: "CLEAN", checks: { state: "passing", total: 2, passed: 2, failed: [], pending: 0 }, requested: [], threads: [], mergeMethods: ["squash", "merge"], ...over }) as PrDetails;
+
+test("needsBaseMerge and nextConflictCount: only consecutive failures count", () => {
+  assert.equal(needsBaseMerge(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" })), true);
+  assert.equal(needsBaseMerge(pr({ mergeState: "BEHIND" })), true);
+  assert.equal(needsBaseMerge(pr()), false);
+  assert.equal(nextConflictCount(1, pr({ mergeState: "DIRTY" })), 2, "still needs the base: one more failed try");
+  assert.equal(nextConflictCount(0, pr({ mergeState: "BEHIND" })), 1);
+  assert.equal(nextConflictCount(2, pr()), 0, "seen clean: starts afresh");
+  assert.equal(nextConflictCount(2, pr({ mergeable: "UNKNOWN", mergeState: "UNKNOWN" })), 2, "not known yet: unchanged");
+  assert.equal(nextConflictCount(2, pr({ state: "CLOSED" })), 2);
+});
+
+test("a PR is merged only when GitHub says CLEAN, CI ran and passed, Copilot is done, and 15 s have passed", () => {
+  const t = 1_000_000;
+  assert.deepEqual(mergeReadiness(pr(), t, t + 16_000), { merge: true, how: "CI passed" });
+  assert.equal(mergeReadiness(pr(), t, t + 5_000).merge, false, "too soon");
+  const noCi = { checks: { state: "none" as const, total: 0, passed: 0, failed: [], pending: 0 }, headOid: "abc123" };
+  assert.equal((mergeReadiness(pr(noCi), t, t + 60_000, "abc123") as { wait?: string }).wait, "giving CI time to start");
+  const merged = mergeReadiness(pr(noCi), t, t + 3 * 60_000, "abc123");
+  assert.ok(merged.merge && /verifier's build/.test(merged.how ?? ""), "no CI on PRs: merged on the verified commit");
+  assert.match(String((mergeReadiness(pr(noCi), t, t + 3 * 60_000, "other") as { human?: string }).human), /changed after verification/, "changed since it was verified: asks the user");
+  assert.match(String((mergeReadiness(pr(noCi), t, t + 3 * 60_000) as { human?: string }).human), /nothing proves it builds/, "never verified: asks the user");
+  assert.equal((mergeReadiness(pr({ checks: { state: "pending", total: 2, passed: 1, failed: [], pending: 1 } }), t, t + 60_000) as { wait?: string }).wait, "checks running");
+  assert.equal(mergeReadiness(pr({ requested: ["Copilot"] }), t, t + 60_000).merge, false);
+  assert.equal(mergeReadiness(pr({ threads: [{ path: "a", line: 1, outdated: false, author: "copilot-pull-request-reviewer", body: "x", url: "", replies: 0 }] }), t, t + 60_000).merge, false);
+  assert.equal(mergeReadiness(pr({ mergeState: "BLOCKED" }), t, t + 60_000).merge, false);
+  assert.match(String((mergeReadiness(pr({ mergeState: "BEHIND" }), t, t + 60_000) as { wait?: string }).wait), /behind/, "behind its base: says so");
+});
+
+/** Issue #1 as GitHub has it: shared by the instances of a test (its labels and its claim comments). */
+export type FakeIssue = { labels: string[]; claims: Claim[]; nextId: number };
+export const fakeIssue = (): FakeIssue => ({ labels: ["wish"], claims: [], nextId: 100 });
+const clock = { now: Date.parse("2026-11-14T10:00:00Z") };
+
+/** A world of fakes: one orchestra, one repo, chats that do nothing until told; `as`: this instance, on a shared issue and clock. */
+function world(
+  settings: UnsupervisedSettings = { enabled: true, maxRounds: 2 },
+  agents: { repo?: WishAgents; wish?: WishAgents } = {},
+  as: { me?: Partial<InstanceIdentity>; issue?: FakeIssue; repoNeeds?: string[]; shared?: boolean; list?: () => Wish[] } = {},
+) {
+  if (!as.shared) clock.now = Date.parse("2026-11-14T10:00:00Z");
+  const issue = as.issue ?? fakeIssue();
+  const me: InstanceIdentity = { name: "pc", tags: ["windows"], staleAfterMs: 2 * 3_600_000, ...as.me };
+  let runs: WishRun[] = [];
+  const comments: string[] = [];
+  const stages: WishStage[] = [];
+  const sent: { chat: string; text: string }[] = [];
+  const chats: (Chat & { turns: number; running: boolean; waiting?: string | Ask })[] = [];
+  let feature: Feature | undefined;
+  let thePr: PrDetails | null = null;
+  const merged: number[] = [];
+  const configured: { chat: string; model?: string; effort?: string }[] = [];
+  const paused: string[] = [];
+  const logs: string[] = [];
+  const resumed: string[] = [];
+  const followed: string[] = [];
+  const d: SupervisorDeps = {
+    now: () => clock.now,
+    me: () => me,
+    repoNeeds: () => as.repoNeeds ?? [],
+    runs: () => runs,
+    saveRuns: (fn) => void (runs = fn(runs)),
+    orchestras: () => [{ line: "chn", settings, repos: [{ name: "web", path: "/w" }] }],
+    settingsOf: () => settings,
+    repoPath: () => "/w",
+    repoAgents: () => agents.repo,
+    listWishes: async () => {
+      if (as.list) return as.list();
+      const claim = holderOf(issue.claims);
+      return [{ ...wish(1), labels: [...issue.labels], stage: stageOf(issue.labels), ...(claim ? { claim } : {}) }];
+    },
+    issue: {
+      comment: async (_p, _n, body) => void comments.push(body),
+      setStage: async (_p, _n, s) => {
+        stages.push(s);
+        issue.labels = [...issue.labels.filter((l) => !l.startsWith("sc:") || l.startsWith("sc:by:") || l.startsWith("sc:on:")), ...(s === "new" ? [] : [WISH_STAGE_LABELS[s].label])];
+      },
+      labels: async () => issue.labels,
+      claims: async () => [...issue.claims],
+      claim: async (_p, _n, c) => {
+        const id = issue.nextId++;
+        issue.claims.push({ id, ...c });
+        return id;
+      },
+      beat: async (_p, id, c) => {
+        const i = issue.claims.findIndex((x) => x.id === id);
+        if (i < 0) throw new Error("HTTP 404");
+        issue.claims[i] = { id, ...c };
+      },
+      unclaim: async (_p, id) => void (issue.claims = issue.claims.filter((x) => x.id !== id)),
+      setHolder: async (_p, _n, by) => void (issue.labels = [...issue.labels.filter((l) => !l.startsWith("sc:by:")), ...(by ? [`sc:by:${by}`] : [])]),
+      addNeeds: async (_p, _n, tags) => void (issue.labels = [...new Set([...issue.labels, ...tags.map((t) => `sc:on:${t}`)])]),
+      open: async () => true,
+      view: async () => ({ title: "Wish 1", body: "Do it", comments: comments.map((body) => ({ author: "sc", body })), ...(agents.wish ? { agents: agents.wish } : {}) }),
+    },
+    createFeature: async (input) => {
+      feature = { id: "f1", name: "song", folder: "/tmp/f", createdAt: "", archived: false, port: 1, repos: [{ name: "web", source: "/w", path: "/tmp/f/web", branch: "b", baseRef: "origin/main", setup: "none" }], wish: input.wish } as Feature;
+      return { ok: true, value: feature };
+    },
+    feature: () => feature,
+    chat: {
+      create: (featureId, agent) => {
+        const c = { id: `c${chats.length + 1}`, featureId, title: "New chat", agent: agent ?? "claude", turns: 0, running: false } as Chat & { turns: number; running: boolean };
+        chats.push(c);
+        return { ok: true, value: c };
+      },
+      configure: async (chat, patch) => void configured.push({ chat, ...patch }),
+      send: (chat, text) => {
+        sent.push({ chat, text });
+        const c = chats.find((x) => x.id === chat)!;
+        c.running = true;
+        return { ok: true, value: undefined };
+      },
+      rename: (id, title) => void (chats.find((x) => x.id === id)!.title = title),
+      state: (id) => {
+        const c = chats.find((x) => x.id === id)!;
+        return { running: c.running, waiting: Boolean(c.waiting), turns: c.turns };
+      },
+      waitingOn: (id) => {
+        const c = chats.find((x) => x.id === id);
+        const w = c?.waiting;
+        if (!c || !w) return undefined;
+        return { ...(typeof w === "string" ? { short: w, detail: `asks: ${w}` } : w), title: `web · ${c.title}` };
+      },
+      main: () => chats.filter((c) => !/^(Triage|Verify \d+)$/.test(c.title)).at(-1),
+      interrupt: async () => {},
+    },
+    pr: async () => thePr,
+    head: async () => "abc123",
+    merge: async (_p, n) => void merged.push(n),
+    prMessage: () => "Open the PR. Closes #1",
+    pause: (id) => void paused.push(id),
+    stageChanged: (id, stage) => void followed.push(`${id}:${stage}`),
+    resume: (id) => void resumed.push(id),
+    log: (_f, text) => void logs.push(text),
+    notify: () => {},
+  };
+  /** A chat finishes its turn. */
+  const finish = (title: string | RegExp) => {
+    const c = chats.filter((x) => (typeof title === "string" ? x.title === title : title.test(x.title))).at(-1)!;
+    c.running = false;
+    c.turns++;
+    return c;
+  };
+  return {
+    s: new Supervisor(d),
+    runs: () => runs,
+    comments,
+    stages,
+    sent,
+    chats,
+    configured,
+    finish,
+    merged,
+    tick: (ms = 1000) => ((clock.now += ms), undefined),
+    setPr: (p: PrDetails | null) => void (thePr = p),
+    setLabels: (l: string[]) => void (issue.labels = l),
+    issue,
+    paused,
+    logs,
+    resumed,
+    followed,
+    d,
+  };
+}
+
+test("a wish goes triage → implement → verify (a round of fixes) → PR → merged, every step on its issue", async () => {
+  const w = world();
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging");
+  assert.match(w.sent[0].text, /TriageVerdict/);
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  assert.match(w.s.verdict("f1", "nope", { kind: "triage", ready: true, plan: "x" }), /Only the triage chat/, "only its own chat");
+  assert.match(w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add it. 2. npm test" }), /Recorded/);
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.match(w.comments.at(-1)!, /plan/);
+  const main = w.chats.find((c) => c.title === "New chat")!;
+  assert.match(w.sent.at(-1)!.text, /1\. Add it/);
+
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing", "still working");
+  w.finish("New chat");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "verifying");
+  const verify1 = w.chats.find((c) => c.title === "Verify 1")!;
+  assert.match(w.sent.at(-1)!.text, /GetWorkspaceDiff[\s\S]*VerificationVerdict/);
+
+  w.s.verdict("f1", verify1.id, { kind: "verification", approved: false, summary: "Tests fail", fixes: ["Fix the null case"] });
+  w.finish("Verify 1");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.equal(w.runs()[0].rounds, 1);
+  assert.match(w.sent.at(-1)!.text, /Fix the null case/);
+  assert.equal(w.sent.at(-1)!.chat, main.id, "the same implementer fixes it");
+
+  w.finish("New chat");
+  await w.s.tick();
+  const verify2 = w.chats.find((c) => c.title === "Verify 2")!;
+  assert.ok(verify2, "a fresh verifier each round");
+  w.s.verdict("f1", verify2.id, { kind: "verification", approved: true, summary: "Builds, tests pass, does it" });
+  w.finish("Verify 2");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "pr");
+  assert.match(w.sent.at(-1)!.text, /Closes #1/);
+
+  w.finish("New chat"); // it opened the PR
+  w.setPr(pr());
+  await w.s.tick();
+  assert.deepEqual(w.merged, [], "not within 15 s of the PR");
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+  assert.equal(w.runs()[0].stage, "merged");
+  assert.deepEqual(w.stages, ["triaging", "implementing", "verifying", "implementing", "verifying", "pr", "merged"]);
+  // Its feature's status follows each stage change (the first, triaging, is where a new feature starts: planning).
+  assert.deepEqual(w.followed, ["f1:implementing", "f1:verifying", "f1:implementing", "f1:verifying", "f1:pr", "f1:merged"]);
+});
+
+test("who triages and who verifies: the wish's pick, else the repo's, else the orchestra's, each role on its own", () => {
+  const o: WishAgents = { triage: { agent: "copilot" }, verifier: { agent: "claude", model: "opus" } };
+  assert.deepEqual(agentsFor(undefined, undefined, undefined), {}, "none: the built-in default (Claude)");
+  assert.deepEqual(agentsFor(o, undefined, undefined), o, "the orchestra's");
+  assert.deepEqual(agentsFor(o, { verifier: { agent: "local:titan", model: "qwen" } }, undefined), { triage: { agent: "copilot" }, verifier: { agent: "local:titan", model: "qwen" } }, "the repo's verifier, the orchestra's triage");
+  assert.deepEqual(
+    agentsFor(o, { verifier: { agent: "local:titan" }, triage: { agent: "claude", model: "haiku" } }, { triage: { agent: "copilot", model: "gpt-5" } }),
+    { triage: { agent: "copilot", model: "gpt-5" }, verifier: { agent: "local:titan" } },
+    "the wish's triage over the repo's; the repo's verifier",
+  );
+  assert.deepEqual(agentsFor({}, {}, { verifier: { agent: "copilot" } }), { verifier: { agent: "copilot" } }, "only the wish names one");
+});
+
+test("the triage and verify chats get the resolved agent and model", async () => {
+  const w = world(
+    { enabled: true, maxRounds: 2, triage: { agent: "claude", model: "sonnet" }, verifier: { agent: "claude", model: "opus", effort: "high" } },
+    { repo: { verifier: { agent: "copilot", model: "gpt-5" } }, wish: { triage: { agent: "local:titan", model: "qwen" } } },
+  );
+  await w.s.tick();
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  assert.equal(triage.agent, "local:titan", "the wish's triage");
+  assert.deepEqual(w.configured.find((c) => c.chat === triage.id), { chat: triage.id, model: "qwen" });
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "Do it" });
+  w.finish("Triage");
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  const verify = w.chats.find((c) => c.title === "Verify 1")!;
+  assert.equal(verify.agent, "copilot", "the repo's verifier over the orchestra's");
+  assert.deepEqual(w.configured.find((c) => c.chat === verify.id), { chat: verify.id, model: "gpt-5" });
+
+  const plain = world({ enabled: true, verifier: { agent: "copilot" } });
+  await plain.s.tick();
+  assert.equal(plain.chats.find((c) => c.title === "Triage")!.agent, "claude", "nothing set: Claude");
+  assert.deepEqual(plain.configured, [], "nor a model");
+});
+
+test("a wish not specified well enough goes back with questions, and carries on once the user removes sc:needs-human", async () => {
+  const w = world();
+  await w.s.tick();
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: false, questions: ["Which page?"] });
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.match(w.comments.at(-1)!, /Which page\?/);
+  w.setLabels(["wish", "sc:needs-human"]);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human", "still waiting for the user");
+  w.setLabels(["wish"]);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging");
+  assert.match(w.sent.at(-1)!.text, /The user has answered/);
+  assert.equal(w.sent.at(-1)!.chat, triage.id, "in the same feature and triage chat");
+});
+
+test("it asks the user when verification fails the last round, the implementer asks something, or a step ends without a verdict twice", async () => {
+  const w = world({ enabled: true, maxRounds: 1 });
+  await w.s.tick();
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  w.finish("Triage");
+  await w.s.tick();
+  assert.match(w.sent.at(-1)!.text, /Give your verdict/, "asked once more");
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.match(w.comments.at(-1)!, /without a verdict/);
+  void triage;
+
+  const w2 = world({ enabled: true, maxRounds: 1 });
+  await w2.s.tick();
+  w2.s.verdict("f1", w2.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w2.finish("Triage");
+  await w2.s.tick();
+  w2.chats.find((c) => c.title === "New chat")!.waiting = "Which colour?";
+  await w2.s.tick();
+  assert.equal(w2.runs()[0].stage, "needs-human");
+  assert.match(w2.comments.at(-1)!, /Which colour\?/);
+
+  const w3 = world({ enabled: true, maxRounds: 1 });
+  await w3.s.tick();
+  w3.s.verdict("f1", w3.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w3.finish("Triage");
+  await w3.s.tick();
+  w3.finish("New chat");
+  await w3.s.tick();
+  w3.s.verdict("f1", w3.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: false, summary: "Wrong" });
+  w3.finish("Verify 1");
+  await w3.s.tick();
+  assert.equal(w3.runs()[0].stage, "needs-human");
+  assert.match(w3.comments.at(-1)!, /Not verified after 1 round/);
+});
+
+test("what a wish waits for is kept in words, for 🔁 and the Wishlist", async () => {
+  const w = world();
+  await w.s.tick();
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  await w.s.tick();
+  assert.equal(w.runs()[0].waitingFor, "the implementer", "what it waits for, in words");
+});
+
+test("a wish feature without a run (lost on a restart) gets its run back, paused for the user, never a second feature", async () => {
+  const w = world();
+  const lostFeature = { id: "f9", name: "x", title: "#4 Better clicks", folder: "/f", createdAt: "", archived: false, port: 1, repos: [], line: "chn", wish: { repo: "web", number: 4, url: "u4" } } as unknown as Feature;
+  assert.equal(w.s.restore([lostFeature], () => "t1"), 1);
+  const r = w.runs().find((x) => x.key === "web#4")!;
+  assert.equal(r.stage, "needs-human");
+  assert.equal(r.featureId, "f9");
+  assert.equal(r.title, "Better clicks");
+  assert.equal(w.s.restore([lostFeature], () => "t1"), 0, "once");
+});
+
+test("state survives a restart, wish runs included", async () => {
+  const { Store } = await import("../src/main/core/store.ts");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const file = join(mkdtempSync(join(tmpdir(), "superconductor-store-")), "state.json");
+  new Store(file).update((s) => ({ ...s, wishRuns: [{ key: "web#1" } as WishRun], releaseNews: ["f:prod"] }));
+  const again = new Store(file).get();
+  assert.equal(again.wishRuns?.[0].key, "web#1");
+  assert.deepEqual(again.releaseNews, ["f:prod"]);
+});
+
+test("a PR that conflicts with its base is resolved by the implementer, verified again, pushed to the same PR, then merged", async () => {
+  const w = world();
+  await w.s.tick();
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.finish("Verify 1");
+  await w.s.tick();
+  w.finish("New chat"); // opened the PR
+  w.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" }));
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.equal(w.runs()[0].conflicts, 1);
+  assert.match(w.sent.at(-1)!.text, /git merge origin\/main/);
+  assert.match(w.comments.at(-1)!, /conflicts with `main`/);
+
+  w.finish("New chat");
+  await w.s.tick();
+  const verify2 = w.chats.find((c) => c.title === "Verify 2")!;
+  assert.match(w.sent.at(-1)!.text, /resolve conflicts/, "the verifier looks at the resolution");
+  w.s.verdict("f1", verify2.id, { kind: "verification", approved: true, summary: "resolution keeps both" });
+  w.finish("Verify 2");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "pr");
+  assert.match(w.sent.at(-1)!.text, /Push your commits to PR #12/, "pushed to the PR that is open, not a new one");
+
+  w.setPr(pr());
+  await w.s.tick();
+  assert.deepEqual(w.merged, [], "still pushing");
+  w.finish("New chat");
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+});
+
+test("conflicts that keep coming back go to the user after 3 attempts", async () => {
+  const w = world();
+  await w.s.tick();
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.finish("Verify 1");
+  await w.s.tick();
+  w.finish("New chat");
+  w.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" }));
+  for (let round = 2; round <= 4; round++) {
+    await w.s.tick(); // asks to resolve
+    w.finish("New chat");
+    await w.s.tick(); // verifies
+    w.s.verdict("f1", w.chats.find((c) => c.title === `Verify ${round}`)!.id, { kind: "verification", approved: true, summary: "ok" });
+    w.finish(`Verify ${round}`);
+    await w.s.tick(); // asks to push
+    w.finish("New chat");
+  }
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.match(w.comments.at(-1)!, /still conflicts with main after 3 consecutive attempts/);
+});
+
+// Drives a world to a PR that is open (implemented, verified, PR opened), ready for a conflict to appear.
+const toOpenPr = async (w: ReturnType<typeof world>) => {
+  await w.s.tick();
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.finish("Verify 1");
+  await w.s.tick();
+  w.finish("New chat"); // opened the PR
+};
+// One successful resolution: the implementer merges, it is verified (round n), pushed.
+const resolve = async (w: ReturnType<typeof world>, round: number) => {
+  await w.s.tick(); // asks to resolve
+  w.finish("New chat");
+  await w.s.tick(); // verifies
+  w.s.verdict("f1", w.chats.find((c) => c.title === `Verify ${round}`)!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.finish(`Verify ${round}`);
+  await w.s.tick(); // asks to push
+  w.finish("New chat");
+};
+
+test("a resolution that cleared the conflict resets the count: later conflicts get 3 fresh tries and never stop the wish", async () => {
+  const w = world();
+  await toOpenPr(w);
+  for (let i = 1; i <= 5; i++) {
+    w.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" }));
+    await w.s.tick();
+    assert.equal(w.runs()[0].stage, "implementing", `conflict ${i} is resolved, not escalated`);
+    assert.equal(w.runs()[0].conflicts, 1, "attempt 1 of 3 each time");
+    assert.match(w.comments.at(-1)!, /attempt 1 of 3/);
+    await resolve(w, i + 1);
+    w.setPr(pr()); // the push cleared it
+    await w.s.tick();
+    assert.equal(w.runs()[0].conflicts, 0, "seen clean after the push");
+  }
+  assert.equal(w.runs()[0].stage, "pr");
+  assert.deepEqual(w.merged, []);
+});
+
+test("a PR that is behind its base is brought up to date like a conflict, then merged", async () => {
+  const w = world();
+  await toOpenPr(w);
+  w.setPr(pr({ mergeState: "BEHIND" }));
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.equal(w.runs()[0].conflicts, 1);
+  assert.match(w.sent.at(-1)!.text, /git merge origin\/main/);
+  assert.match(w.sent.at(-1)!.text, /behind/);
+  assert.match(w.sent.at(-1)!.text, /git merge --abort/);
+  assert.match(w.comments.at(-1)!, /is behind `main`/);
+
+  w.finish("New chat");
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 2")!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.finish("Verify 2");
+  await w.s.tick();
+  assert.match(w.sent.at(-1)!.text, /Push your commits to PR #12/);
+  w.setPr(pr());
+  await w.s.tick();
+  w.finish("New chat");
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+});
+
+// Several instances on one wishlist: claims on the issue (shared/claims.ts), the same fake issue and clock for both.
+const two = (opts: { a?: Partial<InstanceIdentity>; b?: Partial<InstanceIdentity>; repoNeeds?: string[] } = {}) => {
+  const issue = fakeIssue();
+  const a = world(undefined, undefined, { issue, me: { name: "pc", tags: ["windows"], ...opts.a }, repoNeeds: opts.repoNeeds });
+  const b = world(undefined, undefined, { issue, me: { name: "mac", tags: ["mac"], ...opts.b }, repoNeeds: opts.repoNeeds, shared: true });
+  return { a, b, issue };
+};
+
+test("a wish is claimed on its issue before it starts; another instance leaves it alone", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  assert.equal(a.runs()[0].stage, "triaging");
+  assert.equal(issue.claims.length, 1);
+  assert.equal(issue.claims[0].by, "pc");
+  assert.equal(a.runs()[0].claimId, issue.claims[0].id);
+  assert.ok(issue.labels.includes("sc:by:pc"), "the holder's label, to see on GitHub");
+  issue.labels = issue.labels.filter((l) => l !== "sc:triaging"); // even with no stage label (sc:needs-human removed by the user)
+  await b.s.tick();
+  assert.deepEqual(b.runs(), [], "the other instance does not start it");
+});
+
+test("two instances racing for a wish: the earlier claim wins, the later takes its own back and starts nothing", async () => {
+  const issue = fakeIssue();
+  // mac claimed it a moment before pc's list (which still showed it free) came back.
+  issue.claims.push({ id: 99, by: "mac", at: "2026-11-14T10:00:00Z", beat: "2026-11-14T10:00:00Z" });
+  const a = world(undefined, undefined, { issue, list: () => [wish(1)] });
+  await a.s.tick();
+  assert.deepEqual(a.runs(), [], "no run, no feature");
+  assert.deepEqual(issue.claims.map((c) => c.by), ["mac"], "its own claim taken back");
+  assert.equal(a.chats.length, 0);
+});
+
+test("a holder says it is alive every 5 minutes; quiet for longer than staleAfter, another instance takes the wish over", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  const first = issue.claims[0].beat;
+  a.tick(6 * 60_000);
+  await a.s.tick();
+  assert.notEqual(issue.claims[0].beat, first, "the heartbeat edits the claim");
+
+  a.tick(90 * 60_000); // pc quiet for 1.5 h: not stale yet
+  await b.s.tick();
+  assert.deepEqual(b.runs(), []);
+  a.tick(60 * 60_000); // 2.5 h: stale
+  await b.s.tick();
+  assert.equal(b.runs()[0]?.stage, "triaging", "mac took it over");
+  assert.equal(holderOf(issue.claims)?.by, "mac");
+  assert.equal(holderOf(issue.claims)?.over, "pc");
+  assert.ok(issue.labels.includes("sc:by:mac") && !issue.labels.includes("sc:by:pc"));
+  assert.match(b.sent[0].text, /pc \(another Superconductor\) was working on this wish before/, "triage is told, to look for its branch or PR");
+
+  // pc wakes up: it is no longer its wish; it stops and keeps its feature, paused.
+  await a.s.tick();
+  assert.equal(a.runs()[0].handedOff?.to, "mac");
+  assert.deepEqual(a.paused, ["f1"]);
+  const before = a.sent.length;
+  a.finish("Triage");
+  await a.s.tick();
+  assert.equal(a.sent.length, before, "nothing more is asked of its chats");
+  assert.equal(a.runs().length, 1, "and it does not start the wish again while mac holds it");
+});
+
+test("a wish waiting for a person is not taken over automatically, however quiet its holder", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  issue.labels = ["wish", "sc:by:pc", "sc:needs-human"];
+  a.tick(5 * 3_600_000);
+  await b.s.tick();
+  assert.deepEqual(b.runs(), []);
+});
+
+test("Take over by hand: whoever holds it, the wish is this instance's now, and the old holder stops", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  assert.deepEqual(await b.s.takeOver("web", 1), { ok: true, value: "Taken over from pc." });
+  assert.equal(holderOf(issue.claims)?.by, "mac");
+  await a.s.tick();
+  assert.equal(a.runs()[0].handedOff?.to, "mac");
+  assert.deepEqual(await b.s.takeOver("web", 1), { ok: false, error: "This instance is working on it already." });
+  // pc takes it back by hand: a fresh run (and feature) in place of the one it lost.
+  assert.equal((await a.s.takeOver("web", 1)).ok, true);
+  assert.equal(a.runs().length, 1);
+  assert.equal(a.runs()[0].handedOff, undefined);
+  await b.s.tick();
+  assert.equal(b.runs()[0].handedOff?.to, "pc");
+});
+
+test("a deleted claim frees the wish: its holder stops", async () => {
+  const { a, issue } = two();
+  await a.s.tick();
+  issue.claims = [];
+  await a.s.tick();
+  assert.equal(a.runs()[0].handedOff?.to, undefined);
+  assert.ok(a.runs()[0].handedOff?.at);
+  assert.deepEqual(a.paused, ["f1"]);
+});
+
+test("only an instance with every sc:on:* tag (and the repo's) takes a wish", async () => {
+  const { a, b, issue } = two();
+  issue.labels.push("sc:on:mac");
+  await a.s.tick();
+  assert.deepEqual(a.runs(), [], "pc (windows) has no mac tag");
+  assert.match(String(((await a.s.takeOver("web", 1)) as { error?: string }).error), /needs mac/, "not by hand either");
+  await b.s.tick();
+  assert.equal(b.runs()[0].stage, "triaging");
+
+  const repo = two({ repoNeeds: ["mac"], b: { tags: ["mac", "xcode"] } });
+  await repo.a.s.tick();
+  assert.deepEqual(repo.a.runs(), [], "the repo's own default");
+  await repo.b.s.tick();
+  assert.equal(repo.b.runs().length, 1);
+});
+
+test("Let go: the wish is new again for the others, and this instance does not take it again by itself", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  assert.deepEqual(await a.s.release("web#1"), { ok: true, value: undefined });
+  assert.deepEqual(issue.claims, []);
+  assert.deepEqual(issue.labels, ["wish"]);
+  assert.equal(a.runs()[0].handedOff?.released, true);
+  await a.s.tick();
+  assert.equal(a.runs().length, 1, "not started again here");
+  await b.s.tick();
+  assert.equal(b.runs()[0].stage, "triaging");
+});
+
+test("a run from before claims claims its wish on the next tick", async () => {
+  const { a, issue } = two();
+  await a.s.tick();
+  a.d.saveRuns((runs) => runs.map((r) => ({ ...r, claimId: undefined })));
+  issue.claims = [];
+  await a.s.tick();
+  assert.equal(a.runs()[0].claimId, issue.claims[0].id);
+  assert.equal(a.runs()[0].handedOff, undefined);
+});
+
+test("mayTake: tags, claims, quiet holders", () => {
+  const me = { name: "pc", tags: ["windows"], staleAfterMs: 3_600_000 };
+  const now = Date.parse("2026-11-14T12:00:00Z");
+  const claim = (by: string, beat: string): Claim => ({ id: 1, by, at: beat, beat });
+  assert.equal(mayTake(wish(1), me, now), true);
+  assert.equal(mayTake({ ...wish(1), labels: ["sc:on:mac"] }, me, now), false);
+  assert.equal(mayTake(wish(1), me, now, ["windows"]), true, "the repo needs what it has");
+  assert.equal(mayTake(wish(1, "web", "implementing"), me, now), false, "in flight, from before claims: not by itself");
+  assert.equal(mayTake({ ...wish(1, "web", "implementing"), claim: claim("mac", "2026-11-14T11:30:00Z") }, me, now), false, "held");
+  assert.equal(mayTake({ ...wish(1, "web", "implementing"), claim: claim("mac", "2026-11-14T10:30:00Z") }, me, now), true, "quiet for 1.5 h");
+  assert.equal(mayTake({ ...wish(1, "web", "implementing"), claim: claim("pc", "2026-11-14T11:30:00Z") }, me, now), true, "its own (no run for it any more)");
+});
+
+test("triage finds the wish needs a mac: the label goes on the issue, and an instance without one lets it go for one that has it", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  assert.match(a.sent[0].text, /This machine has: windows/, "triage is told what this machine has");
+  const triage = a.chats.find((c) => c.title === "Triage")!;
+  a.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add the widget. 2. xcodebuild test", needs: ["Mac"] });
+  a.finish("Triage");
+  await a.s.tick();
+  assert.ok(issue.labels.includes("sc:on:mac"), "the tag, cleaned, on the issue");
+  assert.deepEqual(issue.claims, [], "its claim taken back");
+  assert.ok(!issue.labels.some((l) => l.startsWith("sc:by:") || l === "sc:triaging"), "new again, nobody on it");
+  assert.match(a.comments.at(-1)!, /needs mac[\s\S]*pc \(windows\) lacks mac[\s\S]*xcodebuild test/, "why, with triage's plan for whoever takes it");
+  assert.equal(a.runs()[0].handedOff?.released, true);
+  assert.deepEqual(a.paused, ["f1"]);
+  assert.equal(a.chats.filter((c) => c.title === "New chat").length, 0, "nothing implemented here");
+
+  await a.s.tick();
+  assert.equal(a.runs().length, 1, "it does not take it again");
+  await b.s.tick();
+  assert.equal(b.runs()[0].stage, "triaging", "the mac takes it");
+});
+
+test("triage names a tag this instance has: it carries on", async () => {
+  const { a, issue } = two();
+  await a.s.tick();
+  const triage = a.chats.find((c) => c.title === "Triage")!;
+  a.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "Use the Windows API", needs: ["windows"] });
+  a.finish("Triage");
+  await a.s.tick();
+  assert.ok(issue.labels.includes("sc:on:windows"));
+  assert.equal(a.runs()[0].stage, "implementing");
+  assert.equal(a.runs()[0].handedOff, undefined);
+});
+
+test("triage has questions and needs a mac: the questions go on the issue, and once answered a mac takes it, not this instance", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  const triage = a.chats.find((c) => c.title === "Triage")!;
+  a.s.verdict("f1", triage.id, { kind: "triage", ready: false, questions: ["Which iOS version?"], needs: ["mac"] });
+  a.finish("Triage");
+  await a.s.tick();
+  assert.match(a.comments.at(-1)!, /Which iOS version\?[\s\S]*a Superconductor with mac takes it/);
+  assert.ok(issue.labels.includes("sc:needs-human") && issue.labels.includes("sc:on:mac"));
+  assert.deepEqual(issue.claims, []);
+  await b.s.tick();
+  assert.deepEqual(b.runs(), [], "not while it waits for an answer");
+
+  issue.labels = issue.labels.filter((l) => l !== "sc:needs-human"); // answered
+  await a.s.tick();
+  assert.equal(a.runs().length, 1);
+  assert.equal(a.sent.filter((m) => /Triage a wish/.test(m.text)).length, 1, "this instance does not triage it again");
+  await b.s.tick();
+  assert.equal(b.runs()[0].stage, "triaging");
+});
+
+test("a wish taken over while it waited for the user is not resumed by the old holder once answered", async () => {
+  const { a, b, issue } = two({ b: { tags: ["mac", "windows"] } });
+  await a.s.tick();
+  const triage = a.chats.find((c) => c.title === "Triage")!;
+  a.s.verdict("f1", triage.id, { kind: "triage", ready: false, questions: ["Which one?"] });
+  a.finish("Triage");
+  await a.s.tick();
+  assert.equal(a.runs()[0].stage, "needs-human");
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  await a.s.tick();
+  assert.equal(a.runs()[0].handedOff?.to, "mac");
+  issue.labels = issue.labels.filter((l) => l !== "sc:needs-human");
+  const before = a.sent.length;
+  await a.s.tick();
+  assert.equal(a.sent.length, before, "the old holder stays out of it");
+});
+
+test("the answers to a paused wish: each question quoted with its answer, blank ones left out", () => {
+  assert.equal(answerComment(["Which page?", "Which colours?"], ["Settings", "  "]), "> Which page?\n\nSettings");
+  assert.equal(answerComment(["Two\nlines?"], ["Yes"]), "> Two\n> lines?\n\nYes");
+  assert.equal(answerComment([], [" It is fine now. "]), "It is fine now.", "no questions: the answer as it is");
+  assert.equal(answerComment(["Q?"], [""]), "");
+  const c = (body: string) => ({ body });
+  assert.deepEqual(answersSince([c("plan"), c("🎼 **Superconductor needs more before it can do this:**\n- Q?"), c("A1"), c("A2")]), [c("A1"), c("A2")]);
+  assert.deepEqual(answersSince([c("⏸ **Superconductor needs you:** CI?"), c("fixed")]), [c("fixed")]);
+  assert.deepEqual(answersSince([c("hello")]), [], "it never asked");
+});
+
+/** A world whose wish waits for the user with triage's questions. */
+async function asked(settings: UnsupervisedSettings = { enabled: true, maxRounds: 2 }, questions = ["Which page?", "Which colours?"]) {
+  const w = world(settings);
+  await w.s.tick();
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: false, questions });
+  w.finish("Triage");
+  await w.s.tick();
+  return { w, triage };
+}
+
+test("answering triage's questions from the phone: a comment on the issue; fully answered removes sc:needs-human and carries on at once", async () => {
+  const { w, triage } = await asked();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.deepEqual(w.runs()[0].questions, ["Which page?", "Which colours?"], "kept for the page");
+  assert.deepEqual((await w.s.waitingWish("web#1"))?.answers, [], "nothing answered yet");
+
+  assert.equal((await w.s.answer("web#1", ["", ""], false)).ok, false, "nothing to send");
+  const partly = await w.s.answer("web#1", ["The settings page", ""], false);
+  assert.ok(partly.ok && /still waits/.test(partly.value));
+  assert.equal(w.comments.at(-1), "> Which page?\n\nThe settings page");
+  assert.equal(w.runs()[0].stage, "needs-human", "not fully answered: it keeps waiting");
+  assert.ok(w.issue.labels.includes("sc:needs-human"));
+  assert.deepEqual((await w.s.waitingWish("web#1"))?.answers.map((a) => a.body), ["> Which page?\n\nThe settings page"], "the answers so far");
+
+  const n = w.comments.length;
+  const done = await w.s.answer("web#1", ["", "Dark and light"], true);
+  assert.ok(done.ok && /triage reads your answers/.test(done.value), done.ok ? done.value : done.error);
+  assert.equal(w.comments.length, n + 1);
+  assert.ok(!w.issue.labels.includes("sc:needs-human"), "sc:needs-human removed");
+  assert.equal(w.runs()[0].stage, "triaging", "it carries on at once");
+  assert.equal(w.runs()[0].questions, undefined);
+  assert.equal(w.sent.at(-1)!.chat, triage.id, "in the same triage chat");
+  assert.match(w.sent.at(-1)!.text, /The user has answered[\s\S]*Dark and light/);
+  assert.equal((await w.s.answer("web#1", ["x"], true)).ok, false, "no longer waiting");
+});
+
+test("fully answered with nothing written still carries on; with Unsupervised off it waits for the switch", async () => {
+  const settings = { enabled: true, maxRounds: 2 };
+  const { w } = await asked(settings, ["Which page?"]);
+  settings.enabled = false;
+  const n = w.comments.length;
+  const off = await w.s.answer("web#1", [""], true);
+  assert.ok(off.ok && /switched on/.test(off.value));
+  assert.equal(w.comments.length, n, "nothing written: no empty comment");
+  assert.equal(w.runs()[0].stage, "needs-human");
+  settings.enabled = true;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging", "the label is gone: the next tick carries on");
+});
+
+test("a wish handed to another instance is not answered here", async () => {
+  const { w } = await asked();
+  assert.deepEqual(await w.s.release("web#1"), { ok: true, value: undefined });
+  assert.equal(await w.s.waitingWish("web#1"), undefined);
+  const n = w.comments.length;
+  assert.equal((await w.s.answer("web#1", ["x", "y"], true)).ok, false);
+  assert.equal(w.comments.length, n, "nothing posted");
+});
+
+test("an answer from the wish's chat: every question quoted, then the one answer; no questions, the text alone", () => {
+  assert.equal(chatAnswerComment(["Which page?", "Which colours?"], " Settings, dark and light "), "> 1. Which page?\n> 2. Which colours?\n\nSettings, dark and light");
+  assert.equal(chatAnswerComment(["Two\nlines?"], "Yes"), "> Two\n> lines?\n\nYes");
+  assert.equal(chatAnswerComment([], " It is fine now. "), "It is fine now.");
+  assert.equal(chatAnswerComment(["Q?"], "  "), "", "nothing written: nothing to post");
+});
+
+test("answering from the wish's chat: one comment quoting the questions, sc:needs-human removed, triage carries on, the log says the chat", async () => {
+  const { w, triage } = await asked();
+  const n = w.comments.length;
+  const done = await w.s.answer("web#1", ["The settings page, dark and light"], true, FROM_CHAT);
+  assert.ok(done.ok, done.ok ? "" : done.error);
+  assert.equal(w.comments.length, n + 1, "one comment");
+  assert.equal(w.comments.at(-1), "> 1. Which page?\n> 2. Which colours?\n\nThe settings page, dark and light");
+  assert.ok(!w.issue.labels.includes("sc:needs-human"));
+  assert.equal(w.runs()[0].stage, "triaging");
+  assert.equal(w.sent.at(-1)!.chat, triage.id);
+  assert.match(w.logs.at(-1)!, /answered from the chat/);
+  assert.equal((await w.s.answer("web#1", ["again"], true, FROM_CHAT)).ok, false, "a second answer finds it no longer waiting");
+});
+
+test("answering from the chat, not fully: the comment only, it keeps waiting", async () => {
+  const { w } = await asked();
+  const r = await w.s.answer("web#1", ["The settings page"], false, FROM_CHAT);
+  assert.ok(r.ok && /still waits/.test(r.value));
+  assert.match(w.comments.at(-1)!, /^> 1\. Which page\?[\s\S]*The settings page$/);
+  assert.ok(w.issue.labels.includes("sc:needs-human"));
+  assert.equal(w.runs()[0].stage, "needs-human");
+});
+
+test("a wish's triage and implementer prompts say that replies in the chat go on the issue", async () => {
+  const { w } = await asked();
+  const triagePrompt = w.sent.find((m) => /^Triage a wish/.test(m.text))!;
+  assert.match(triagePrompt.text, /This is wish web#1\. The user's replies in this chat while the wish is waiting are posted on the issue/);
+});
+
+test("a permission request pauses the wish with the request in full: which chat, the command; carry on from the desktop resumes it where it was", async () => {
+  const w = world();
+  const notes: string[] = [];
+  w.d.notify = (t) => void notes.push(t);
+  await w.s.tick();
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  const main = w.chats.find((c) => c.title === "New chat")!;
+  main.waiting = describeAsk({ kind: "permission", id: "p1", tool: "Bash", input: { command: "./scripts/x.sh", description: "Runs x" }, reason: "Not in the allow list" });
+  await w.s.tick();
+  const run = w.runs()[0];
+  assert.equal(run.stage, "needs-human");
+  assert.equal(run.askingChatId, main.id, "the chat that asks is kept");
+  const comment = w.comments.at(-1)!;
+  assert.ok(comment.startsWith("⏸ **Superconductor needs you:**"), "still the needs-you comment (answersSince finds it)");
+  assert.ok(comment.includes('The implementer (chat "web · New chat") asks to run Bash:\n\n```sh\n./scripts/x.sh\n```'), comment);
+  assert.match(comment, /Runs x[\s\S]*Not in the allow list/, "its description and reason");
+  assert.match(comment, /answer it in that chat in Superconductor[\s\S]*sc:needs-human/, "how to carry on");
+  assert.equal(run.pausedFrom, "implementing", "the stage it paused in is kept");
+  assert.match(run.note ?? "", /The implementer \(chat "web · New chat"\)[\s\S]*\.\/scripts\/x\.sh/, "the note has it too");
+  assert.equal(notes.at(-1), 'web#1 needs you: The implementer (chat "web · New chat") asks: may it use Bash?', "the notification stays one line");
+
+  main.waiting = undefined;
+  const done = await w.s.answer("web#1", [], true, "Superconductor");
+  assert.ok(done.ok, done.ok ? done.value : done.error);
+  assert.ok(!w.issue.labels.includes("sc:needs-human"), "sc:needs-human removed");
+  assert.equal(w.runs()[0].stage, "implementing", "its chat was answered: it carries on where it was, not from triage");
+  assert.ok(w.issue.labels.includes("sc:in-progress"));
+  assert.equal(w.runs()[0].askingChatId, undefined, "no chat asks any more");
+  assert.deepEqual(w.resumed, ["f1"], "the feature is worked again");
+});
+
+/** A wish whose implementer asks to run Bash: paused, the main chat waiting. */
+async function implementerAsks() {
+  const w = world();
+  await w.s.tick();
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  const main = w.chats.find((c) => c.title === "New chat")!;
+  main.waiting = describeAsk({ kind: "permission", id: "p1", tool: "Bash", input: { command: "rm -rf $(x)" } });
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  return { w, main };
+}
+
+test("allowing the request in the chat carries the wish on where it was, at once; the implementer's turn then goes to verification", async () => {
+  const { w, main } = await implementerAsks();
+  main.waiting = undefined; // allowed in the chat
+  await w.s.chatAnswered(main.id);
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.ok(!w.issue.labels.includes("sc:needs-human") && w.issue.labels.includes("sc:in-progress"));
+  assert.deepEqual(w.resumed, ["f1"]);
+  assert.equal(w.sent.filter((x) => x.chat === main.id).length, 1, "the implementer is not asked again: it goes on with its turn");
+  w.finish("New chat");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "verifying");
+});
+
+test("a chat answered while a tick is under way carries on at the next tick; another chat's answer, or a stopped chat, does not", async () => {
+  const { w, main } = await implementerAsks();
+  await w.s.chatAnswered("someone-else");
+  main.waiting = undefined;
+  main.running = false; // stopped: its request is denied, but not by the user
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human", "a stopped chat does not carry the wish on");
+  main.waiting = describeAsk({ kind: "permission", id: "p2", tool: "Bash", input: { command: "x" } });
+  await w.s.chatAnswered(main.id);
+  assert.equal(w.runs()[0].stage, "needs-human", "the chat still waits for another answer");
+  main.waiting = undefined;
+  // A tick is under way: the answer is kept and acted on at the next one.
+  const slow = w.d.issue.open;
+  let release!: () => void;
+  w.d.issue.open = () => new Promise<boolean>((r) => (release = () => r(true)));
+  const ticking = w.s.tick();
+  while (!release) await new Promise((r) => setImmediate(r));
+  await w.s.chatAnswered(main.id);
+  assert.equal(w.runs()[0].answeredInChat, true);
+  assert.equal(w.runs()[0].stage, "needs-human", "not while the tick is under way");
+  release();
+  await ticking;
+  w.d.issue.open = slow;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+});
+
+test("Carry on while the chat still waits: it carries on from triage, as before", async () => {
+  const { w } = await implementerAsks();
+  const done = await w.s.answer("web#1", [], true, "Superconductor");
+  assert.ok(done.ok);
+  assert.equal(w.runs()[0].stage, "triaging");
+});
+
+test("a chat's question pauses the wish with its questions, to answer one by one", async () => {
+  const w = world();
+  await w.s.tick();
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  triage.waiting = describeAsk({
+    kind: "question",
+    id: "q1",
+    questions: [{ question: "Which colour?", header: "Colour", options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }], multiSelect: false }],
+    answered: false,
+    answers: null,
+  });
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.equal(w.runs()[0].askingChatId, triage.id);
+  assert.deepEqual(w.runs()[0].questions, ["Which colour?"]);
+  assert.ok(w.comments.at(-1)!.includes('Triage (chat "web · Triage") asks:\n\n- Which colour? (Red / Blue)'), w.comments.at(-1)!);
+});
+
+/** A wish taken through triage and verification, up to where the PR is asked for (its 🧞 steps set first). */
+async function toVerified(steps: Feature["autoSteps"]) {
+  const w = world();
+  await w.s.tick();
+  w.d.feature("f1")!.autoSteps = steps;
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.finish("Verify 1");
+  await w.s.tick();
+  return w;
+}
+
+test("🧞 menu, Create PR off: not asked for; the wish waits for you to open it, then carries on (and asks once turned on again)", async () => {
+  const w = await toVerified({ createPr: false });
+  assert.equal(w.runs()[0].stage, "pr");
+  assert.ok(!w.sent.some((m) => /Closes #1/.test(m.text)), "prMessage not sent");
+  assert.match(w.runs()[0].waitingFor ?? "", /you to open the PR/);
+  w.tick(60_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "pr", "never 'none is there'");
+  assert.equal(w.paused.length, 0);
+  // Turned on again: asked for now.
+  w.d.feature("f1")!.autoSteps = {};
+  await w.s.tick();
+  assert.match(w.sent.at(-1)!.text, /Closes #1/);
+  assert.equal(w.runs()[0].prLeft, undefined);
+});
+
+test("🧞 menu, Create PR off: a PR opened by hand is merged as usual", async () => {
+  const w = await toVerified({ createPr: false });
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+});
+
+test("🧞 menu, Merge PR off: it waits for you to merge; merged by hand, it is done", async () => {
+  const w = await toVerified({ merge: false });
+  w.finish("New chat");
+  w.setPr(pr());
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, []);
+  assert.match(w.runs()[0].waitingFor ?? "", /you to merge PR #12 \(auto-merge is off\)/);
+  assert.equal(w.runs()[0].stage, "pr");
+  w.setPr(pr({ state: "MERGED" }));
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "merged");
+});
+
+test("🧞 menu, conflicts off: no base merge asked; it waits for the PR to be brought up to date", async () => {
+  const w = await toVerified({ conflicts: false });
+  w.finish("New chat");
+  w.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" }));
+  const before = w.sent.length;
+  for (let i = 0; i < 5; i++) await w.s.tick();
+  assert.equal(w.runs()[0].stage, "pr");
+  assert.equal(w.sent.length, before, "nothing handed to the implementer");
+  assert.match(w.runs()[0].waitingFor ?? "", /web #12 to be brought up to date with main/);
+});
+
+test("🧞 menu, CI or feedback off: merge waits say they are yours", () => {
+  const t = 1_000_000;
+  const failing = pr({ checks: { state: "failing", total: 1, passed: 0, failed: [{ name: "b" }], pending: 0 } as PrDetails["checks"] });
+  assert.match(String((mergeReadiness(failing, t, t + 60_000, undefined, { ci: false }) as { wait?: string }).wait), /yours/);
+  assert.match(String((mergeReadiness(failing, t, t + 60_000) as { wait?: string }).wait), /revisions fix CI/);
+});

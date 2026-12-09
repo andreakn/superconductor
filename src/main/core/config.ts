@@ -1,0 +1,482 @@
+// This machine's config (superconductor.local.json in the Superconductor checkout,
+// gitignored) and each repo's .devtools/config.json.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { type Agent, type AgentProfile, DEFAULT_PROFILES } from "../../shared/chat.ts";
+import { favouriteYear } from "../../shared/songs.ts";
+import type { HallPaths } from "./halls.ts";
+import { mainLineFile } from "./mainline.ts";
+import { slackDomain } from "../../shared/slack.ts";
+import type { AzureTenant, ConfigInput, ConfigView, JiraConcert, JiraConfig, JiraInput, JiraView, LineSettings, LineView, LocalConfig, LocalLlm, LocalLlmInput, RepoConfig, RepoEntry, Secret, SlackConfig, SlackInput, SpotifyConfig, SpotifyView } from "../../shared/types.ts";
+
+/** Encrypts secrets for the config file (Electron's safeStorage in the app). */
+export type SecretCodec = { canEncrypt: boolean; encrypt(s: string): string; decrypt(s: string): string };
+export const plainCodec: SecretCodec = { canEncrypt: false, encrypt: (s) => s, decrypt: (s) => s };
+
+const FILE = "superconductor.local.json";
+
+function readJson<T>(file: string): T {
+  if (!existsSync(file)) return {} as T;
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as T;
+  } catch (e) {
+    throw new Error(`${file} is not valid JSON: ${(e as Error).message}`);
+  }
+}
+
+export type ResolvedLocalConfig = {
+  featuresRoot: string;
+  /** Where standalone chats go (absent: the features folder). */
+  chatsRoot?: string;
+  archiveRoot: string;
+  /** The liner notes' static site (core/linernotes.ts); absent: liner-notes/ beside the archive folder. */
+  linerNotesRoot?: string;
+  /** Coda's lessons and feedback, per repo (core/coda.ts). */
+  codaRoot?: string;
+  branchPrefix: string;
+  repos: RepoEntry[];
+  jira: JiraConfig;
+  bashPath?: string;
+  shellPath?: string;
+  terminalFont?: string;
+  prInstructions?: string;
+  monikersFile?: string;
+  releaseStages?: LocalConfig["releaseStages"];
+  openWith?: LocalConfig["openWith"];
+  defaultAgent: Agent;
+  defaultMode: NonNullable<LocalConfig["defaultMode"]>;
+  /** The agent profiles (the defaults until the user sets their own) and the one New feature picks first. */
+  agentProfiles?: AgentProfile[];
+  defaultProfile?: string;
+  favouriteYear?: number;
+  /** Lines' own settings, paths expanded. */
+  lines: Record<string, LineSettings>;
+  localLlms?: LocalLlm[];
+  remote?: LocalConfig["remote"];
+  radio?: LocalConfig["radio"];
+  instance?: LocalConfig["instance"];
+  spotify?: LocalConfig["spotify"];
+};
+
+/** The settings a feature on `line` works with: the line's own where it has them, else the general ones. */
+export type Effective = Pick<ResolvedLocalConfig, "jira" | "featuresRoot" | "archiveRoot" | "branchPrefix" | "prInstructions" | "releaseStages">;
+
+export function forLine(c: ResolvedLocalConfig, line?: string): Effective {
+  const own = (line && c.lines[line]) || {};
+  return {
+    jira: own.jira ?? c.jira,
+    featuresRoot: own.featuresRoot ?? c.featuresRoot,
+    archiveRoot: own.archiveRoot ?? c.archiveRoot,
+    branchPrefix: own.branchPrefix ?? c.branchPrefix,
+    prInstructions: own.prInstructions ?? c.prInstructions,
+    releaseStages: own.releaseStages ?? c.releaseStages,
+  };
+}
+
+/** Every folder features can be in (the general one and the lines'). */
+export const featureRoots = (c: ResolvedLocalConfig) => [...new Set([c.featuresRoot, c.chatsRoot ?? c.featuresRoot, ...Object.values(c.lines).flatMap((l) => (l.featuresRoot ? [l.featuresRoot] : []))])];
+
+/** Neutral, like everything else that ends up in repos: branches are pushed for others to see. */
+export const DEFAULT_BRANCH_PREFIX = "feature";
+
+export const configFile = (superconductorDir: string) => join(superconductorDir, FILE);
+export const configExists = (superconductorDir: string) => existsSync(configFile(superconductorDir));
+
+/** The config as written, without defaults. */
+export function readLocalConfig(superconductorDir: string): LocalConfig {
+  return readJson<LocalConfig>(configFile(superconductorDir));
+}
+
+export function defaultFeaturesRoot(): string {
+  return join(homedir(), "superconductor", "features");
+}
+
+export function defaultArchiveRoot(): string {
+  return join(homedir(), "superconductor", "archive");
+}
+
+export function defaultCodaRoot(): string {
+  return join(homedir(), "superconductor", "coda");
+}
+
+/** Where the liner notes are written: the setting, else liner-notes/ beside the (general) archive folder. */
+export const linerNotesRootOf = (c: Pick<ResolvedLocalConfig, "linerNotesRoot" | "archiveRoot">): string => c.linerNotesRoot ?? join(dirname(c.archiveRoot), "liner-notes");
+
+/** The config with defaults filled in. */
+export function loadLocalConfig(superconductorDir: string): ResolvedLocalConfig {
+  const c = readLocalConfig(superconductorDir);
+  return {
+    featuresRoot: c.featuresRoot ? expandHome(c.featuresRoot) : defaultFeaturesRoot(),
+    chatsRoot: expandHome(c.chatsRoot || c.featuresRoot || defaultFeaturesRoot()),
+    archiveRoot: c.archiveRoot ? expandHome(c.archiveRoot) : defaultArchiveRoot(),
+    // Beside the archive by default, so a throwaway config with its archive in tmp keeps its notes there too.
+    linerNotesRoot: c.linerNotesRoot ? expandHome(c.linerNotesRoot) : join(dirname(c.archiveRoot ? expandHome(c.archiveRoot) : defaultArchiveRoot()), "liner-notes"),
+    codaRoot: c.codaRoot ? expandHome(c.codaRoot) : defaultCodaRoot(),
+    branchPrefix: c.branchPrefix ?? DEFAULT_BRANCH_PREFIX,
+    repos: (c.repos ?? []).map((r) => ({ ...r, path: expandHome(r.path) })),
+    jira: { level: "off", ...c.jira },
+    bashPath: c.bashPath,
+    shellPath: c.shellPath,
+    terminalFont: c.terminalFont,
+    prInstructions: c.prInstructions,
+    monikersFile: c.monikersFile ? expandHome(c.monikersFile) : undefined,
+    releaseStages: c.releaseStages,
+    defaultAgent: c.defaultAgent ?? "claude",
+    defaultMode: c.defaultMode ?? "bypassPermissions",
+    agentProfiles: c.agentProfiles?.length ? c.agentProfiles : DEFAULT_PROFILES,
+    defaultProfile: c.defaultProfile,
+    openWith: c.openWith,
+    favouriteYear: favouriteYear(c.favouriteYear),
+    localLlms: c.localLlms ?? [],
+    remote: c.remote,
+    radio: c.radio,
+    instance: c.instance,
+    spotify: c.spotify,
+    lines: Object.fromEntries(
+      Object.entries(c.lines ?? {}).map(([name, l]) => [
+        name,
+        {
+          ...l,
+          ...(l.featuresRoot ? { featuresRoot: expandHome(l.featuresRoot) } : {}),
+          ...(l.archiveRoot ? { archiveRoot: expandHome(l.archiveRoot) } : {}),
+          ...(l.jira ? { jira: { ...l.jira, level: l.jira.level ?? "off" } } : {}),
+        },
+      ]),
+    ),
+  };
+}
+
+/**
+ * The config as the active hall sees it: the hall's folders over the settings' ones. The default hall is
+ * the settings' own folders, so nothing changes; another hall also drops the lines' own features and
+ * archive folders (they belong to the default hall's way of keeping things).
+ */
+export function applyHall(c: ResolvedLocalConfig, p: HallPaths): ResolvedLocalConfig {
+  if (p.isDefault) return c;
+  const lines = Object.fromEntries(Object.entries(c.lines).map(([name, l]) => [name, { ...l, featuresRoot: undefined, archiveRoot: undefined }]));
+  return { ...c, featuresRoot: p.featuresRoot, chatsRoot: p.chatsRoot, archiveRoot: p.archiveRoot, codaRoot: p.codaRoot, linerNotesRoot: p.linerNotesRoot, lines };
+}
+
+/** What the window may see: never the token itself, and nothing of the radio (it has its own status, without the name). */
+export function configView(c: LocalConfig, codec?: SecretCodec): ConfigView {
+  const { jira, lines, localLlms, radio: _radio, spotify, ...rest } = c;
+  return {
+    ...rest,
+    ...(spotify ? { spotify: spotifyView(spotify) } : {}),
+    ...(jira ? { jira: jiraView(jira, codec) } : {}),
+    ...(lines ? { lines: Object.fromEntries(Object.entries(lines).map(([n, l]) => [n, lineView(l, codec)])) } : {}),
+    ...(localLlms ? { localLlms: localLlms.map(({ apiKey, ...l }) => ({ ...l, hasApiKey: Boolean(apiKey) })) } : {}),
+  };
+}
+
+function jiraView(j: JiraConfig, codec?: SecretCodec): JiraView {
+  const { token, ...v } = j;
+  return { ...v, hasToken: Boolean(token), ...(tokenReadable(j, codec) ? {} : { tokenUnreadable: true }) };
+}
+
+/** An orchestra's settings as the window sees them: no tokens, only whether there are. */
+function lineView(l: LineSettings, codec?: SecretCodec): LineView {
+  const { jira, slack, ...rest } = l;
+  const out: LineView = rest;
+  if (jira) out.jira = jiraView(jira, codec);
+  if (slack) {
+    const { token, ...v } = slack;
+    out.slack = { ...v, hasToken: Boolean(token) };
+  }
+  return out;
+}
+
+/** Spotify as the window sees it: the Client ID and playlist, and only whether there is a login. */
+export function spotifyView(s: SpotifyConfig): SpotifyView {
+  const { refreshToken, ...v } = s;
+  return { ...v, connected: Boolean(refreshToken) };
+}
+
+/**
+ * The Spotify settings changed (the rest of the config as it is): a Client ID trimmed, a new refresh token
+ * sealed, null removes the token or the playlist, absent keeps it.
+ */
+export function setSpotify(
+  stored: LocalConfig,
+  patch: { clientId?: string; refreshToken?: string | null; playlistId?: string | null },
+  codec: SecretCodec,
+): LocalConfig {
+  const before = stored.spotify ?? {};
+  const clientId = patch.clientId === undefined ? before.clientId : patch.clientId.trim() || undefined;
+  const refreshToken = patch.refreshToken === undefined ? before.refreshToken : patch.refreshToken ? seal(patch.refreshToken, codec) : undefined;
+  const playlistId = patch.playlistId === undefined ? before.playlistId : patch.playlistId || undefined;
+  const spotify: SpotifyConfig = { ...(clientId ? { clientId } : {}), ...(refreshToken ? { refreshToken } : {}), ...(playlistId ? { playlistId } : {}) };
+  const { spotify: _old, ...rest } = stored;
+  return Object.keys(spotify).length ? { ...rest, spotify } : rest;
+}
+
+/** The Spotify refresh token; throws when it was sealed with another keychain. */
+export function spotifyRefreshToken(s: SpotifyConfig | undefined, codec: SecretCodec): string | undefined {
+  if (!s?.refreshToken) return undefined;
+  try {
+    return unseal(s.refreshToken, codec);
+  } catch {
+    throw new Error("The saved Spotify login cannot be read here: click Connect again in Configure → Music & Jira → Spotify.");
+  }
+}
+
+/** A local LLM source's id: lowercase letters, digits and dashes (it is part of the agent's name). */
+export const localLlmId = (s: string) =>
+  s
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/** The local LLM sources as saved: ids made safe and unique, a new key sealed, no key kept as it was, null or "" removes it. */
+function localLlmsOf(input: LocalLlmInput[], stored: LocalLlm[] | undefined, codec: SecretCodec): LocalLlm[] {
+  const out: LocalLlm[] = [];
+  for (const l of input) {
+    const id = localLlmId(l.id || l.name);
+    const baseUrl = l.baseUrl?.trim().replace(/\/+$/, "");
+    if (!id || !baseUrl || out.some((x) => x.id === id)) continue;
+    const before = stored?.find((x) => x.id === (l.renamedFrom ?? l.id));
+    const key = l.apiKey === undefined ? before?.apiKey : l.apiKey === null || !l.apiKey.trim() ? undefined : seal(l.apiKey.trim(), codec);
+    const models = (l.models ?? []).map((m) => m.trim()).filter(Boolean);
+    out.push({
+      id,
+      name: l.name?.trim() || id,
+      baseUrl,
+      ...(key ? { apiKey: key } : {}),
+      ...(l.defaultModel?.trim() ? { defaultModel: l.defaultModel.trim() } : {}),
+      ...(models.length ? { models } : {}),
+    });
+  }
+  return out;
+}
+
+/** A local LLM source's API key, if it has one; throws when it was sealed with another app's key. */
+export function localLlmKey(l: LocalLlm, codec: SecretCodec): string | undefined {
+  const t = l.apiKey;
+  if (!t) return undefined;
+  if (!("enc" in t)) return t.plain;
+  try {
+    return codec.decrypt(t.enc);
+  } catch {
+    throw new Error(`The saved API key of ${l.name} cannot be read here: paste it again in Configure → Agents.`);
+  }
+}
+
+/** A Jira setup as saved: a new token sealed, no token kept as it was, null or "" removes it. */
+function jiraOf(input: JiraInput, stored: JiraConfig | undefined, codec: SecretCodec): JiraConfig {
+  const { token, hasToken: _h, concerts, ...j } = input;
+  const kept = token === undefined ? stored?.token : token === null || token.trim() === "" ? undefined : seal(token.trim(), codec);
+  const saved = concertsOf(concerts);
+  return { ...cleanStrings(j), level: j.level, ...(kept ? { token: kept } : {}), ...(saved.length ? { concerts: saved } : {}) };
+}
+
+/** An orchestra's Slack as saved: the domain as "acme", a new token sealed, none kept as it was, null or "" removes it; its nudge template when it has one. */
+function slackOf(input: SlackInput, stored: SlackConfig | undefined, codec: SecretCodec): SlackConfig | undefined {
+  const kept = input.token === undefined ? stored?.token : input.token === null || input.token.trim() === "" ? undefined : seal(input.token.trim(), codec);
+  const domain = slackDomain(input.domain);
+  const nudgeTemplate = input.nudgeTemplate?.trim();
+  const out: SlackConfig = { ...(domain ? { domain } : {}), ...(kept ? { token: kept } : {}), ...(nudgeTemplate ? { nudgeTemplate } : {}) };
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** An orchestra's Slack token; throws when it was sealed with another app's key. */
+export function slackToken(slack: SlackConfig | undefined, codec: SecretCodec): string | undefined {
+  if (!slack?.token) return undefined;
+  try {
+    return unseal(slack.token, codec);
+  } catch {
+    throw new Error("The saved Slack token cannot be read here: paste it again in Configure → Orchestras → Slack.");
+  }
+}
+
+/** Concerts as saved: named (each name once), strings trimmed, empty parts left out. */
+export function concertsOf(input: JiraConcert[] | undefined): JiraConcert[] {
+  const out: JiraConcert[] = [];
+  for (const c of input ?? []) {
+    const name = c.name?.trim();
+    if (!name || out.some((x) => x.name === name)) continue;
+    const labels = (c.labels ?? []).map((l) => l.trim()).filter(Boolean);
+    const fields = c.fields && typeof c.fields === "object" && !Array.isArray(c.fields) && Object.keys(c.fields).length ? c.fields : undefined;
+    out.push({
+      ...cleanStrings({ name, filterId: c.filterId, jql: c.jql, project: c.project?.trim().toUpperCase() }),
+      ...(labels.length ? { labels } : {}),
+      ...(fields ? { fields } : {}),
+    });
+  }
+  return out;
+}
+
+/** Merges what the window saved into the stored config, encrypting a new token. */
+export function applyConfigInput(stored: LocalConfig, input: ConfigInput, codec: SecretCodec): LocalConfig {
+  // Spotify is saved by its own controls (spotify:*), never by the form.
+  const { jira, lines, localLlms, spotify: _spotify, ...rest } = input as ConfigInput & { spotify?: unknown };
+  const out: LocalConfig = cleanStrings(rest);
+  if (jira) out.jira = jiraOf(jira, stored.jira, codec);
+  if (localLlms) {
+    const saved = localLlmsOf(localLlms, stored.localLlms, codec);
+    if (saved.length) out.localLlms = saved;
+    else delete out.localLlms;
+  }
+  if (lines) {
+    const saved: Record<string, LineSettings> = {};
+    for (const [rawName, l] of Object.entries(lines)) {
+      const name = rawName.trim();
+      if (!name) continue;
+      const { jira: lj, slack: ls, renamedFrom, releaseStages, azureTenants, ...plain } = l;
+      const tenants = azureTenantsOf(azureTenants);
+      const slack = ls ? slackOf(ls, stored.lines?.[renamedFrom ?? rawName]?.slack, codec) : undefined;
+      const settings: LineSettings = {
+        ...cleanStrings(plain),
+        ...(releaseStages ? { releaseStages } : {}),
+        ...(tenants.length ? { azureTenants: tenants } : {}),
+        ...(lj ? { jira: jiraOf(lj, stored.lines?.[renamedFrom ?? rawName]?.jira, codec) } : {}),
+        ...(slack ? { slack } : {}),
+      };
+      if (Object.keys(settings).length) saved[name] = settings;
+    }
+    if (Object.keys(saved).length) out.lines = saved;
+    else delete out.lines;
+  }
+  if (out.agentProfiles) {
+    const names = new Set<string>();
+    out.agentProfiles = out.agentProfiles.flatMap((p) => {
+      const name = p.name?.trim();
+      if (!name || names.has(name)) return [];
+      names.add(name);
+      return [{ name, models: p.models ?? {} }];
+    });
+    if (!out.agentProfiles.length) delete out.agentProfiles;
+  }
+  if (out.defaultProfile && !(out.agentProfiles ?? DEFAULT_PROFILES).some((p) => p.name === out.defaultProfile)) delete out.defaultProfile;
+  // Caboose's home area (a point on its station map) has no meaning here.
+  delete (out as { home?: unknown }).home;
+  if ("favouriteYear" in out) {
+    const year = favouriteYear(out.favouriteYear);
+    if (year) out.favouriteYear = year;
+    else delete out.favouriteYear;
+  }
+  if (out.repos) {
+    out.repos = out.repos
+      .filter((r) => r.name && r.path)
+      .map((r) => {
+        // A repo's mute in Tuning is saved by its own control (tuning:mute): a Save from the form, however old, keeps it as stored.
+        const { label, line, tuningMute: _formMute, ...rest } = r;
+        const mute = stored.repos?.find((s) => s.name === r.name)?.tuningMute;
+        const out: RepoEntry = {
+          ...rest,
+          ...(label?.trim() ? { label: label.trim() } : {}),
+          ...(line?.trim() ? { line: line.trim() } : {}),
+          ...(mute ? { tuningMute: mute } : {}),
+        };
+        return out.localFiles ? { ...out, localFiles: out.localFiles.map((p) => p.trim()).filter(Boolean) } : out;
+      });
+  }
+  return out;
+}
+
+/** A line's Azure tenants as saved: trimmed, each with a name and a tenant id, names unique. */
+export function azureTenantsOf(list: AzureTenant[] | undefined): AzureTenant[] {
+  const out: AzureTenant[] = [];
+  for (const t of list ?? []) {
+    const name = t.name?.trim();
+    const tenantId = t.tenantId?.trim();
+    if (!name || !tenantId || out.some((x) => x.name === name)) continue;
+    out.push({ name, tenantId, ...(t.configDir?.trim() ? { configDir: t.configDir.trim() } : {}) });
+  }
+  return out;
+}
+
+export function saveLocalConfig(superconductorDir: string, c: LocalConfig): void {
+  writeFileSync(configFile(superconductorDir), `${JSON.stringify(c, null, 2)}\n`);
+}
+
+export const TOKEN_UNREADABLE =
+  "The saved Jira API token cannot be read here: it was encrypted by another app (each app has its own key in the keychain, so a token in a config copied from Caboose cannot be read by Superconductor). Paste the token again in Configure.";
+
+/** The Jira token; throws TOKEN_UNREADABLE when it was sealed with another app's key. */
+export function jiraToken(jira: JiraConfig, codec: SecretCodec): string | undefined {
+  const t = jira.token;
+  if (!t) return undefined;
+  if (!("enc" in t)) return t.plain;
+  try {
+    return codec.decrypt(t.enc);
+  } catch {
+    throw new Error(TOKEN_UNREADABLE);
+  }
+}
+
+/**
+ * One Jira token replaced (sealed with this app's key) or removed: the general one (line null) or an
+ * orchestra's own. Only where a Jira setup exists; the rest of the config is left as it is.
+ */
+export function setJiraSecret(stored: LocalConfig, line: string | null, token: string | null, codec: SecretCodec): LocalConfig {
+  const put = (j: JiraConfig): JiraConfig => {
+    const { token: _old, ...rest } = j;
+    return token?.trim() ? { ...rest, token: seal(token.trim(), codec) } : rest;
+  };
+  if (line === null) {
+    if (!stored.jira) throw new Error("There is no Jira setup to keep a token for.");
+    return { ...stored, jira: put(stored.jira) };
+  }
+  const l = stored.lines?.[line];
+  if (!l?.jira) throw new Error(`The ${line} orchestra has no Jira of its own.`);
+  return { ...stored, lines: { ...stored.lines, [line]: { ...l, jira: put(l.jira) } } };
+}
+
+/** Whether a saved token can be read (false: sealed with another app's key, so it must be pasted again). */
+function tokenReadable(j: JiraConfig, codec: SecretCodec | undefined): boolean {
+  if (!codec || !j.token || !("enc" in j.token) || !codec.canEncrypt) return true;
+  try {
+    jiraToken(j, codec);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A secret for the config: encrypted with the OS keychain where there is one, else kept as it is. */
+export function seal(secret: string, codec: SecretCodec): Secret {
+  return codec.canEncrypt ? { enc: codec.encrypt(secret) } : { plain: secret };
+}
+
+/** A sealed secret read back; throws when it was encrypted with another keychain. */
+export function unseal(secret: Secret, codec: SecretCodec): string {
+  return "enc" in secret ? codec.decrypt(secret.enc) : secret.plain;
+}
+
+/** Drops empty strings so defaults apply; keeps other values as they are. */
+function cleanStrings<T extends object>(o: T): T {
+  return Object.fromEntries(
+    Object.entries(o)
+      .filter(([, v]) => !(typeof v === "string" && v.trim() === "") && v !== undefined)
+      .map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]),
+  ) as T;
+}
+
+/** The folder in a repo where Superconductor's files can live, to keep the repo's root tidy. */
+export const REPO_DIR = ".devtools";
+
+/**
+ * A repo's own config, `.devtools/config.json`, as on the repo's main line
+ * (origin's default branch); where origin has none, the main checkout's copy.
+ * The folder has a neutral name on purpose: it is committed to repos other
+ * people work in, and should not carry this app's name.
+ */
+export function loadRepoConfig(repoPath: string): RepoConfig {
+  const fromMain = mainLineFile(repoPath, `${REPO_DIR}/config.json`);
+  if (fromMain !== null) return parseJson<RepoConfig>(fromMain, `${repoPath} (main line)`);
+  return readJson<RepoConfig>(join(repoPath, REPO_DIR, "config.json"));
+}
+
+function parseJson<T>(text: string, where: string): T {
+  try {
+    return JSON.parse(text) as T;
+  } catch (e) {
+    throw new Error(`${where}: not valid JSON: ${(e as Error).message}`);
+  }
+}
+
+export function expandHome(p: string): string {
+  return p === "~" || p.startsWith("~/") || p.startsWith("~\\") ? join(homedir(), p.slice(1)) : p;
+}

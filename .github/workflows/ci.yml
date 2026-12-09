@@ -1,0 +1,49 @@
+# Typecheck, tests and a build on the three systems Superconductor runs on, at every push.
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      # The tests run real git (commits, worktrees, a bare origin).
+      - run: git config --global user.email ci@superconductor.local && git config --global user.name "Superconductor CI" && git config --global init.defaultBranch main
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npm run typecheck
+      # A hung test fails with its name instead of holding the job for hours. Force-exit:
+      # on Windows, node-pty's ConPTY keeps a test process alive after its terminals are closed.
+      - run: node --test --test-timeout=60000 --test-force-exit --test-reporter=spec test/
+      - run: npm run build
+
+  # The ether relay (ether/): its own package, built and tested in the Workers runtime.
+  ether:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ether
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ether/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test

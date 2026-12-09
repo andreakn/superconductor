@@ -1,0 +1,18 @@
+{
+  "name": "ether",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-06-28",
+
+  // One Durable Object per channel (worker/channel.ts): the instance's WebSocket and the requests over it.
+  // It stores nothing; the SQLite class is only the current default for new Durable Objects.
+  "durable_objects": { "bindings": [ { "name": "Channel", "class_name": "Channel" } ] },
+  "migrations": [ { "tag": "v1", "new_sqlite_classes": ["Channel"] } ],
+
+  // Without routes, `wrangler deploy` serves the relay at https://ether.<your-subdomain>.workers.dev.
+  // To serve it on a domain of your own (its zone must be on your Cloudflare account), add:
+  // "routes": [ { "pattern": "ether.example.com", "custom_domain": true } ],
+
+  // Errors and our own logs only: invocation logs would record every URL, and a URL holds a channel
+  // (the capability to reach an instance). The Worker never logs what passes through it.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }
+}

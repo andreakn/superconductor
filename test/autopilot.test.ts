@@ -1,0 +1,400 @@
+// Autopilot: a feature's PRs opened, kept up to date, revised and merged by themselves; control handed back only when stuck.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type AutopilotInput, autopilotStep, MAX_CONFLICTS, needsFreshLook } from "../src/main/core/autopilot.ts";
+import { autopilotAllowed, autopilotStage, autoStepsPassed, fightOffered } from "../src/shared/autopilot.ts";
+import type { PrDetails, PrThread } from "../src/shared/github.ts";
+import { AUTO_STEPS, autoOn, type AutopilotState } from "../src/shared/types.ts";
+
+const NOW = Date.parse("2026-11-15T12:00:00Z");
+const long = new Date(NOW - 10 * 60_000).toISOString();
+const pr = (over: Partial<PrDetails> = {}) =>
+  ({
+    number: 7,
+    state: "OPEN",
+    base: "main",
+    mergeable: "MERGEABLE",
+    mergeState: "CLEAN",
+    threads: [],
+    requested: [],
+    changesRequested: [],
+    checks: { state: "passing", total: 1, passed: 1, failed: [], pending: 0 },
+    headOid: "c1",
+    mergeMethods: ["squash"],
+    ...over,
+  }) as PrDetails;
+const thread = (over: Partial<PrThread> = {}): PrThread => ({ path: "a.ts", line: 3, outdated: false, author: "alice", body: "Rename this", url: "u1", replies: 0, ...over });
+const idle = { running: false, waiting: false, turns: 1 };
+const state = (over: Partial<AutopilotState> = {}): AutopilotState => ({ since: long, prsTurns: 0, seen: { web: long, api: long }, ...over });
+const input = (over: Partial<AutopilotInput> = {}): AutopilotInput => ({
+  now: NOW,
+  repos: [{ name: "web", base: "main", work: true, pr: pr(), chat: idle }],
+  central: idle,
+  chats: [],
+  revision: {},
+  ...over,
+});
+
+test("every PR cleared: merged, all of them together", () => {
+  const d = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr() }, { name: "api", base: "main", work: true, pr: pr({ number: 3 }) }] }));
+  assert.deepEqual(d.actions, [{ kind: "merge", prs: [{ repo: "web", pr: 7, methods: ["squash"] }, { repo: "api", pr: 3, methods: ["squash"] }] }]);
+  assert.equal(d.stop, undefined);
+});
+
+test("one PR not cleared holds every merge; waiting on people is waiting, not stopping", () => {
+  const cases: [Partial<PrDetails>, RegExp][] = [
+    [{ checks: { state: "pending", total: 1, passed: 0, failed: [], pending: 1 } }, /CI on web #7/],
+    [{ checks: { state: "failing", total: 1, passed: 0, failed: [{ name: "build" }], pending: 0 } }, /to be fixed/],
+    [{ requested: ["Copilot"] }, /Copilot to review/],
+    [{ threads: [thread()] }, /review comments/],
+    [{ mergeState: "BLOCKED" }, /blocked/],
+    [{ mergeable: "UNKNOWN" }, /work out/],
+  ];
+  for (const [over, why] of cases) {
+    const d = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr(over) }, { name: "api", base: "main", work: true, pr: pr({ number: 3 }) }] }));
+    assert.deepEqual(d.actions, [], JSON.stringify(over));
+    assert.equal(d.stop, undefined);
+    assert.match(d.state.waitingFor ?? "", why);
+  }
+});
+
+test("no CI: two minutes for it to start, then merged", () => {
+  const noCi = pr({ checks: { state: "none", total: 0, passed: 0, failed: [], pending: 0 } });
+  const fresh = autopilotStep(state({ seen: { web: new Date(NOW - 30_000).toISOString() } }), input({ repos: [{ name: "web", base: "main", work: true, pr: noCi }] }));
+  assert.match(fresh.state.waitingFor ?? "", /to start/);
+  assert.equal(autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: noCi }] })).actions[0]?.kind, "merge");
+});
+
+test("a chat working holds merging; a chat asking hands control back", () => {
+  assert.match(autopilotStep(state(), input({ chats: [{ ...idle, running: true, title: "web" }] })).state.waitingFor ?? "", /"web" to finish/);
+  const d = autopilotStep(state(), input({ chats: [{ ...idle, waiting: true, question: "Which name?", title: "web" }] }));
+  assert.match(d.stop ?? "", /Which name\?/);
+});
+
+test("conflicts: the repo's chat resolves them, at most 3 times, then control is handed back", () => {
+  const dirty = pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" });
+  let s = state();
+  for (let n = 1; n <= MAX_CONFLICTS; n++) {
+    const d = autopilotStep(s, input({ repos: [{ name: "web", base: "main", work: true, pr: dirty, chat: { ...idle, turns: n } }] }));
+    assert.deepEqual(d.actions, [{ kind: "resolve", repo: "web", pr: 7, base: "main", n, behind: false }]);
+    s = d.state;
+    // Its chat has not got to it yet: nothing more.
+    assert.deepEqual(autopilotStep(s, input({ repos: [{ name: "web", base: "main", work: true, pr: dirty, chat: { ...idle, turns: n } }] })).actions, []);
+  }
+  const d = autopilotStep(s, input({ repos: [{ name: "web", base: "main", work: true, pr: dirty, chat: { ...idle, turns: 9 } }] }));
+  assert.match(d.stop ?? "", /still conflicts/);
+});
+
+test("behind its base: brought up to date like a conflict; a draft is marked ready", () => {
+  assert.equal((autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ mergeState: "BEHIND" }) }] })).actions[0] as { behind: boolean }).behind, true);
+  assert.deepEqual(autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "DRAFT" }) }] })).actions, [{ kind: "ready", repo: "web", pr: 7 }]);
+});
+
+test("changes requested in a review's text: handed over once per set of reviewers, then it waits for them", () => {
+  const asked = pr({ changesRequested: ["bob"], mergeState: "BLOCKED" });
+  const d = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: asked }] }));
+  assert.deepEqual(d.actions, [{ kind: "changes", repo: "web", pr: 7, reviewers: ["bob"] }]);
+  const again = autopilotStep(d.state, input({ repos: [{ name: "web", base: "main", work: true, pr: asked }] }));
+  assert.deepEqual(again.actions, []);
+  assert.match(again.state.waitingFor ?? "", /bob to review web #7 again/);
+});
+
+test("PRs not opened yet: waits for the chat asked, asks once more, then hands back", () => {
+  const none = input({ repos: [{ name: "web", base: "main", work: true, pr: null }] });
+  assert.deepEqual(autopilotStep(state({ prsTurns: 1 }), { ...none, central: { ...idle, running: true, turns: 1 } }).actions, []);
+  const d = autopilotStep(state({ prsTurns: 0 }), none);
+  assert.deepEqual(d.actions, [{ kind: "askPrs", repos: ["web"], draft: true }]);
+  assert.match(autopilotStep({ ...d.state, prsTurns: 0 }, none).stop ?? "", /Asked twice/);
+});
+
+test("landed once every PR is merged; a PR closed or revisions run out hands control back", () => {
+  assert.deepEqual(autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "MERGED" }) }] })).landed, ["web"]);
+  assert.match(autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "CLOSED" }) }] })).stop ?? "", /was closed/);
+  assert.match(autopilotStep(state(), input({ revision: { web: { copilot: 3, ci: 0, usedUp: ["copilot"] } } })).stop ?? "", /revisions ran out/);
+});
+
+test("allowed when every repo allows it: its own setting, else its orchestra's", () => {
+  const lines = { acme: { autopilot: true }, mine: {} };
+  const entries = [{ name: "web" }, { name: "api", autopilot: false }, { name: "tool", autopilot: true }];
+  assert.equal(autopilotAllowed([{ name: "web" }], entries, lines, "acme"), true);
+  assert.equal(autopilotAllowed([{ name: "web" }, { name: "api" }], entries, lines, "acme"), false);
+  assert.equal(autopilotAllowed([{ name: "web" }], entries, lines, "mine"), false);
+  assert.equal(autopilotAllowed([{ name: "tool" }], entries, lines, "mine"), true);
+  assert.equal(autopilotAllowed([], entries, lines, "acme"), false);
+});
+
+test("autoOn: a step absent (or no setting at all) is on; only false turns it off", () => {
+  assert.equal(autoOn({}, "merge"), true);
+  assert.equal(autoOn(undefined, "merge"), true);
+  assert.equal(autoOn({ autoSteps: { merge: true } }, "merge"), true);
+  assert.equal(autoOn({ autoSteps: { merge: false } }, "merge"), false);
+  assert.equal(autoOn({ autoSteps: { merge: false } }, "ci"), true);
+  assert.deepEqual(AUTO_STEPS.map((s) => s.value), ["createPr", "conflicts", "ci", "feedback", "merge", "coda", "archive"]);
+});
+
+test("✈️ menu, all steps absent or on: the same decisions as without a setting", () => {
+  const cases: Partial<AutopilotInput>[] = [
+    {},
+    { repos: [{ name: "web", base: "main", work: true, pr: pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" }) }] },
+    { repos: [{ name: "web", base: "main", work: true, pr: pr({ changesRequested: ["bob"], mergeState: "BLOCKED" }) }] },
+    { repos: [{ name: "web", base: "main", work: true, pr: null }] },
+  ];
+  const allOn = Object.fromEntries(AUTO_STEPS.map((s) => [s.value, true]));
+  for (const c of cases) {
+    const plain = autopilotStep(state(), input(c));
+    assert.deepEqual(autopilotStep(state(), input({ ...c, steps: {} })), plain);
+    assert.deepEqual(autopilotStep(state(), input({ ...c, steps: allOn })), plain);
+  }
+});
+
+test("✈️ menu, Merge PR off: every PR cleared, yet no merge; it waits for you to merge them", () => {
+  const d = autopilotStep(state(), input({ steps: { merge: false } }));
+  assert.deepEqual(d.actions, []);
+  assert.equal(d.stop, undefined);
+  assert.match(d.state.waitingFor ?? "", /you to merge web #7 \(auto-merge is off\)/);
+  // Merged by hand: landed as usual.
+  assert.deepEqual(autopilotStep(state(), input({ steps: { merge: false }, repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "MERGED" }) }] })).landed, ["web"]);
+});
+
+test("✈️ menu, conflicts off: never resolved by a chat, never handed back after 3; it waits", () => {
+  const dirty = pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" });
+  let s = state();
+  for (let n = 1; n <= MAX_CONFLICTS + 2; n++) {
+    const d = autopilotStep(s, input({ steps: { conflicts: false }, repos: [{ name: "web", base: "main", work: true, pr: dirty, chat: { ...idle, turns: n } }] }));
+    assert.deepEqual(d.actions, []);
+    assert.equal(d.stop, undefined);
+    assert.match(d.state.waitingFor ?? "", /web #7 to be brought up to date with main \(by you\)/);
+    s = d.state;
+  }
+  // Turned on again: resolved.
+  assert.equal(autopilotStep(s, input({ repos: [{ name: "web", base: "main", work: true, pr: dirty, chat: idle }] })).actions[0]?.kind, "resolve");
+});
+
+test("✈️ menu, PR feedback off: changes requested are not handed over; a draft is still marked ready", () => {
+  const asked = pr({ changesRequested: ["bob"], mergeState: "BLOCKED" });
+  const d = autopilotStep(state(), input({ steps: { feedback: false }, repos: [{ name: "web", base: "main", work: true, pr: asked }] }));
+  assert.ok(!d.actions.some((a) => a.kind === "changes"));
+  assert.match(d.state.waitingFor ?? "", /bob to review web #7 again \(the changes by you\)/);
+  assert.match(autopilotStep(state(), input({ steps: { feedback: false }, repos: [{ name: "web", base: "main", work: true, pr: pr({ threads: [thread()] }) }] })).state.waitingFor ?? "", /answered \(by you\)/);
+  assert.deepEqual(autopilotStep(state(), input({ steps: { feedback: false }, repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "DRAFT" }) }] })).actions, [{ kind: "ready", repo: "web", pr: 7 }]);
+});
+
+test("✈️ menu, CI off: failing CI waits for you", () => {
+  const failing = pr({ checks: { state: "failing", total: 1, passed: 0, failed: [{ name: "build" }], pending: 0 } });
+  assert.match(autopilotStep(state(), input({ steps: { ci: false }, repos: [{ name: "web", base: "main", work: true, pr: failing }] })).state.waitingFor ?? "", /to be fixed \(by you\)/);
+});
+
+test("✈️ menu, Create PR off: never asked for, never 'Asked twice'; it waits for you to open them", () => {
+  const none = input({ steps: { createPr: false }, repos: [{ name: "web", base: "main", work: true, pr: null }] });
+  let s = state({ prsTurns: 0, askedAgain: true });
+  for (let i = 0; i < 3; i++) {
+    const d = autopilotStep(s, none);
+    assert.deepEqual(d.actions, []);
+    assert.equal(d.stop, undefined);
+    assert.match(d.state.waitingFor ?? "", /you to open the PRs for web/);
+    s = d.state;
+  }
+});
+
+test("started while the work goes on: waits for every chat, then asks for the PRs once (asked again once more)", () => {
+  const busy = { ...idle, running: true };
+  const fresh: AutopilotState = { since: long };
+  // No work yet, a chat at it: waits instead of 'no work'.
+  const early = autopilotStep(fresh, input({ central: undefined, repos: [{ name: "web", base: "main", work: false, pr: null }], chats: [{ ...busy, title: "Main" }] }));
+  assert.equal(early.stop, undefined);
+  assert.match(early.state.waitingFor ?? "", /"Main" to finish the work/);
+  // Work, a chat still at it: waits.
+  const working = input({ central: undefined, repos: [{ name: "web", base: "main", work: true, pr: null }], chats: [{ ...busy, title: "Main" }] });
+  const w = autopilotStep(fresh, working);
+  assert.deepEqual(w.actions, []);
+  assert.match(w.state.waitingFor ?? "", /"Main" to finish before the PRs for web/);
+  // Every chat done: asked once, the first time (not 'again').
+  const d = autopilotStep(fresh, { ...working, chats: [{ ...idle, title: "Main" }] });
+  assert.deepEqual(d.actions, [{ kind: "askPrs", repos: ["web"], first: true, draft: true }]);
+  assert.equal(d.state.askedAgain, undefined);
+  // Nothing at all to do and nobody working: handed back.
+  assert.match(autopilotStep(fresh, input({ central: undefined, repos: [{ name: "web", base: "main", work: false, pr: null }] })).stop ?? "", /No repo has work/);
+});
+
+test("started with the PRs open: takes them on without asking for PRs; records the steps it sees to", () => {
+  const fresh: AutopilotState = { since: long, seen: { web: long } };
+  const d = autopilotStep(fresh, input({ central: undefined }));
+  assert.deepEqual(d.actions, [{ kind: "merge", prs: [{ repo: "web", pr: 7, methods: ["squash"] }] }]);
+  assert.deepEqual(d.took, ["conflicts", "ci", "feedback"]);
+  // Asked for the PRs itself: Create PR is its too; a step turned off is not.
+  const asked = autopilotStep(state(), input({ steps: { ci: false }, repos: [{ name: "web", base: "main", work: true, pr: pr({ checks: { state: "pending", total: 1, passed: 0, failed: [], pending: 1 } }) }] }));
+  assert.deepEqual(asked.took, ["createPr", "conflicts", "feedback"]);
+  // Before the PRs are open, nothing is recorded.
+  assert.equal(autopilotStep(state({ prsTurns: 1 }), input({ central: { ...idle, running: true }, repos: [{ name: "web", base: "main", work: true, pr: null }] })).took, undefined);
+});
+
+test("autopilotStage: where autopilot would take a feature on from", () => {
+  const work = { uncommitted: 0, aheadBase: 2 };
+  assert.equal(autopilotStage([{ name: "web", pr: null, local: work }], false), "work");
+  assert.equal(autopilotStage([{ name: "web", pr: null }], true), "work");
+  assert.equal(autopilotStage([{ name: "web", pr: null }], false), null);
+  assert.equal(autopilotStage([{ name: "web", pr: pr(), local: work }], false), "prs");
+  assert.equal(autopilotStage([{ name: "web", pr: pr(), local: work }, { name: "api", pr: null, local: work }], false), "work");
+  assert.equal(autopilotStage([{ name: "web", pr: pr({ state: "MERGED" }), local: work }], true), null);
+  assert.equal(autopilotStage([{ name: "web", pr: undefined, local: work }], false), null);
+});
+
+test("autoStepsPassed: Create PR once every PR is open, the PR steps once all are merged, Coda once it ran", () => {
+  const work = { uncommitted: 0, aheadBase: 2 };
+  assert.deepEqual(autoStepsPassed([{ name: "web", pr: null, local: work }], {}), []);
+  assert.deepEqual(autoStepsPassed([{ name: "web", pr: pr(), local: work }, { name: "api", pr: null, local: work }], {}), []);
+  assert.deepEqual(autoStepsPassed([{ name: "web", pr: pr(), local: work }, { name: "api", pr: null }], {}), ["createPr"]);
+  assert.deepEqual(autoStepsPassed([{ name: "web", pr: pr({ state: "MERGED" }), local: work }, { name: "api", pr: pr({ state: "DRAFT" }) }], {}), ["createPr"]);
+  assert.deepEqual(autoStepsPassed([{ name: "web", pr: pr({ state: "MERGED" }), local: work }], { coda: { prs: [], at: "" } }), ["createPr", "conflicts", "ci", "feedback", "merge", "coda"]);
+});
+
+// 🥊 Fight: the same passes with goal "review": up to a human reviewer, never merging.
+const fight = (over: Partial<AutopilotState> = {}) => state({ goal: "review", ...over });
+const reviewed = { verdict: "comments" as const, summary: "Some comments", at: "2026-11-15T11:00:00Z", current: true };
+const copilotThread = (over: Partial<PrThread> = {}) => thread({ author: "Copilot", ...over });
+const kinds = (d: { actions: { kind: string }[] }) => d.actions.map((x) => x.kind);
+
+test("fight: a draft with failing CI is not marked ready; it waits for CI to be fixed", () => {
+  const d = autopilotStep(fight(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "DRAFT", copilot: reviewed, checks: { state: "failing", total: 1, passed: 0, failed: [{ name: "build" }], pending: 0 } }), chat: idle }] }));
+  assert.deepEqual(d.actions, []);
+  assert.equal(d.reviewReady, undefined);
+  assert.match(d.state.waitingFor ?? "", /CI on web #7 to be fixed/);
+});
+
+test("fight: a draft with Copilot's comments unanswered waits for them; never a merge", () => {
+  const d = autopilotStep(fight(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "DRAFT", copilot: reviewed, threads: [copilotThread()] }), chat: idle }] }));
+  assert.deepEqual(d.actions, []);
+  assert.equal(d.reviewReady, undefined);
+  assert.match(d.state.waitingFor ?? "", /Copilot's comments on web #7/);
+  for (const over of [{}, { mergeState: "BLOCKED" as const }, { threads: [thread()] }]) {
+    const e = autopilotStep(fight(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ copilot: reviewed, ...over }), chat: idle }] }));
+    assert.ok(!kinds(e).includes("merge"), JSON.stringify(over));
+  }
+});
+
+test("fight: no Copilot review of the head: asked once per head, then it waits for Copilot", () => {
+  const draft = pr({ state: "DRAFT" });
+  const d = autopilotStep(fight(), input({ repos: [{ name: "web", base: "main", work: true, pr: draft, chat: idle }] }));
+  assert.deepEqual(d.actions, [{ kind: "copilot", repo: "web", pr: 7 }]);
+  assert.match(d.state.waitingFor ?? "", /Copilot to review web #7/);
+  const again = autopilotStep(d.state, input({ repos: [{ name: "web", base: "main", work: true, pr: draft, chat: idle }] }));
+  assert.deepEqual(again.actions, []);
+  assert.match(again.state.waitingFor ?? "", /Copilot to review web #7/);
+  // A new head (pushed meanwhile, its old review out of date): asked again.
+  const pushed = autopilotStep(again.state, input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "DRAFT", headOid: "c2", copilot: { ...reviewed, current: false } }), chat: idle }] }));
+  assert.deepEqual(pushed.actions, [{ kind: "copilot", repo: "web", pr: 7 }]);
+  // Pending: not asked.
+  assert.deepEqual(autopilotStep(fight(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ requested: ["Copilot"] }), chat: idle }] })).actions, []);
+});
+
+test("fight: conflicts are resolved by the repo's chat, as on autopilot, drafts included", () => {
+  const d = autopilotStep(fight(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "DRAFT", mergeable: "CONFLICTING", mergeState: "DIRTY", copilot: reviewed }), chat: idle }] }));
+  assert.deepEqual(d.actions, [{ kind: "resolve", repo: "web", pr: 7, base: "main", n: 1, behind: false }]);
+});
+
+test("fight: cleared but blocked, with a person's comment and changes requested: drafts marked ready, review ready, no merge", () => {
+  const blocked = { copilot: reviewed, mergeState: "BLOCKED" as const, threads: [thread(), copilotThread({ replies: 1 })], changesRequested: ["alice"] };
+  const d = autopilotStep(
+    fight(),
+    input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "DRAFT", ...blocked }), chat: idle }, { name: "api", base: "main", work: true, pr: pr({ number: 3, ...blocked }), chat: idle }] }),
+  );
+  assert.deepEqual(d.actions, [{ kind: "ready", repo: "web", pr: 7 }]);
+  assert.deepEqual(d.reviewReady, ["web #7", "api #3"]);
+  assert.equal(d.stop, undefined);
+});
+
+test("fight: an open PR already out of draft, all clear: review ready without a ready action", () => {
+  const d = autopilotStep(fight(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ copilot: reviewed }), chat: idle }] }));
+  assert.deepEqual(d.actions, []);
+  assert.deepEqual(d.reviewReady, ["web #7"]);
+});
+
+test("fight: PRs not opened yet are asked for as drafts", () => {
+  const d = autopilotStep(fight({ prsTurns: undefined }), input({ repos: [{ name: "web", base: "main", work: true, pr: null }] }));
+  assert.deepEqual(d.actions, [{ kind: "askPrs", repos: ["web"], first: true, draft: true }]);
+  // Autopilot (goal absent: merge) asks for drafts too: they are marked ready once they build.
+  assert.deepEqual(autopilotStep(state({ prsTurns: undefined }), input({ repos: [{ name: "web", base: "main", work: true, pr: null }] })).actions, [{ kind: "askPrs", repos: ["web"], first: true, draft: true }]);
+});
+
+test("fightOffered: an open PR with Copilot's feedback, in a feature not on autopilot or fighting", () => {
+  const base = { state: "OPEN" as const, threads: [] as PrThread[] };
+  assert.equal(fightOffered({ ...base, threads: [copilotThread()] }, {}), true);
+  assert.equal(fightOffered({ ...base, state: "DRAFT", copilot: reviewed }, {}), true);
+  assert.equal(fightOffered({ ...base, copilot: { ...reviewed, verdict: "approve" } }, {}), false);
+  assert.equal(fightOffered({ ...base, copilot: { ...reviewed, current: false } }, {}), false);
+  assert.equal(fightOffered({ ...base, threads: [copilotThread({ replies: 1 }), thread()] }, {}), false);
+  assert.equal(fightOffered({ ...base, state: "MERGED", threads: [copilotThread()] }, {}), false);
+  assert.equal(fightOffered({ ...base, threads: [copilotThread()] }, { autopilot: { since: long } }), false);
+  assert.equal(fightOffered({ ...base, threads: [copilotThread()] }, { autopilot: { since: long, goal: "review" } }), false);
+});
+
+test("a chat done with commits it did not push hands control back, for autopilot and fight alike", () => {
+  const unanswered = pr({ threads: [thread({ author: "copilot-pull-request-reviewer" })], copilot: { verdict: "comments", summary: "", at: long, current: true } });
+  for (const goal of [undefined, "review" as const]) {
+    const d = autopilotStep(state({ ...(goal ? { goal } : {}) }), input({ repos: [{ name: "web", base: "main", work: true, pr: unanswered, chat: idle, unpushed: 1 }] }));
+    assert.match(d.stop ?? "", /web has 1 commit its chat did not push to PR #7/, String(goal));
+    assert.deepEqual(d.actions, []);
+  }
+  // Still working: it may yet push.
+  const working = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: unanswered, chat: { ...idle, running: true }, unpushed: 2 }], chats: [{ ...idle, running: true, title: "web" }] }));
+  assert.equal(working.stop, undefined);
+  // Nothing unpushed: waits on the comments as before.
+  const waiting = autopilotStep(state({ goal: "review" }), input({ repos: [{ name: "web", base: "main", work: true, pr: unanswered, chat: idle }] }));
+  assert.equal(waiting.stop, undefined);
+  assert.match(waiting.state.waitingFor ?? "", /Copilot's comments on web #7/);
+});
+
+test("a draft is marked ready only once it is up to date and its CI passes", () => {
+  const draft = (over: Partial<PrDetails>) => [{ name: "web", base: "main", work: true, pr: pr({ state: "DRAFT", ...over }), chat: idle }];
+  const pending = autopilotStep(state(), input({ repos: draft({ checks: { state: "pending", total: 1, passed: 0, failed: [], pending: 1 } }) }));
+  assert.deepEqual(pending.actions, []);
+  assert.match(pending.state.waitingFor ?? "", /CI on web #7/);
+  assert.deepEqual(autopilotStep(state(), input({ repos: draft({ checks: { state: "failing", total: 1, passed: 0, failed: [{ name: "build" }], pending: 0 } }) })).actions, []);
+  assert.deepEqual(autopilotStep(state(), input({ repos: draft({}) })).actions, [{ kind: "ready", repo: "web", pr: 7 }]);
+});
+
+test("Copilot's answered or outdated threads are resolved; unanswered ones and people's are not", () => {
+  const threads: PrThread[] = [
+    { id: "T1", path: "a.ts", line: 1, outdated: false, author: "copilot-pull-request-reviewer", body: "x", url: "u1", replies: 1 },
+    { id: "T2", path: "a.ts", line: 2, outdated: true, author: "copilot-pull-request-reviewer", body: "x", url: "u2", replies: 0 },
+    { id: "T3", path: "a.ts", line: 3, outdated: false, author: "alice", body: "x", url: "u3", replies: 1 },
+  ];
+  const d = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ threads, mergeState: "BLOCKED" }), chat: idle }] }));
+  assert.deepEqual(d.actions, [{ kind: "resolveThreads", repo: "web", pr: 7, threads: ["T1", "T2"] }]);
+});
+
+test("a PR a tester signed off is not pushed to: control goes back when it needs a push", () => {
+  const signed = { state: "failing" as const, total: 2, passed: 1, failed: [{ name: "build" }], pending: 0, signedOff: ["tester-verification/SHOP-1"] };
+  const d = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ checks: signed }), chat: idle }] }));
+  assert.match(d.stop ?? "", /tester-verification\/SHOP-1 passed/);
+  // Nothing to push: it goes on as usual.
+  const clean = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ checks: { ...signed, state: "passing", failed: [], passed: 2 } }), chat: idle }] }));
+  assert.equal(clean.stop, undefined);
+});
+
+test("a draft waiting only for a tester's sign-off is marked ready (the tester comes after review); merging waits for it", () => {
+  const awaiting = { state: "pending" as const, total: 2, passed: 1, failed: [], pending: 1, awaitingSignOff: ["tester-verification/SHOP-1"] };
+  const draft = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "DRAFT", checks: awaiting }), chat: idle }] }));
+  assert.deepEqual(draft.actions, [{ kind: "ready", repo: "web", pr: 7 }]);
+  const open = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ checks: awaiting }), chat: idle }] }));
+  assert.deepEqual(open.actions, []);
+  assert.match(open.state.waitingFor ?? "", /tester-verification\/SHOP-1 on web #7 \(a person signs off each commit\)/);
+});
+
+test("asking for PRs, asking again and giving up are looked at afresh: a PR opened moments ago is not in the cache yet", () => {
+  const none = input({ repos: [{ name: "web", base: "main", work: true, pr: null }], central: { ...idle, turns: 2 } });
+  // First ask, asked again, and "Asked twice … none came": each only on fresh PRs.
+  assert.ok(needsFreshLook(autopilotStep(state({ prsTurns: undefined }), none)));
+  const again = autopilotStep(state({ prsTurns: 1 }), none);
+  assert.equal(again.actions[0]?.kind, "askPrs");
+  assert.ok(needsFreshLook(again));
+  const gaveUp = autopilotStep(state({ prsTurns: 1, askedAgain: true }), none);
+  assert.match(gaveUp.stop ?? "", /Asked twice/);
+  assert.ok(needsFreshLook(gaveUp));
+  // Fresh, the PR is there: no ask, no giving up.
+  const fresh = autopilotStep(state({ prsTurns: 1, askedAgain: true }), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ state: "DRAFT" }) }], central: { ...idle, turns: 2 } }));
+  assert.equal(fresh.stop, undefined);
+  assert.ok(!fresh.actions.some((a) => a.kind === "askPrs"));
+  // Waiting on CI, or marking a draft ready, goes on with cached PRs.
+  assert.ok(!needsFreshLook(fresh));
+});

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Superconductor's app icon: a conductor's baton mid-gesture, its tip a spark. scripts/make-icon.mjs renders icon.png from it. -->
+  <defs>
+    <linearGradient id="hall" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2a2466"/>
+      <stop offset="0.55" stop-color="#1b1a45"/>
+      <stop offset="1" stop-color="#0f1030"/>
+    </linearGradient>
+    <radialGradient id="stage" cx="0.5" cy="1.05" r="0.75">
+      <stop offset="0" stop-color="#7a4fd0" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#7a4fd0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sweep" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#f2b84b" stop-opacity="0"/>
+      <stop offset="0.45" stop-color="#f2b84b" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#ffe7a3" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="shaft" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e9e6f7"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <linearGradient id="cork" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9a066"/>
+      <stop offset="1" stop-color="#8f5a2c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fffbe6" stop-opacity="1"/>
+      <stop offset="0.35" stop-color="#ffe08a" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#ffcf5c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- The hall: a rounded square, lit from the stage below. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#hall)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#stage)"/>
+
+  <!-- The gesture: two gold sweeps the baton has just drawn. -->
+  <path d="M 230 640 Q 360 300 676 336" fill="none" stroke="url(#sweep)" stroke-width="30" stroke-linecap="round"/>
+  <path d="M 270 735 Q 470 470 700 430" fill="none" stroke="url(#sweep)" stroke-width="16" stroke-linecap="round" opacity="0.6"/>
+
+  <!-- The baton: cork handle low left, the shaft tapering up to the tip. -->
+  <g transform="translate(512 512) rotate(-47)">
+    <polygon points="-150,-15 -150,15 236,4 236,-4" fill="url(#shaft)"/>
+    <rect x="-282" y="-34" width="140" height="68" rx="34" fill="url(#cork)"/>
+    <rect x="-150" y="-19" width="16" height="38" rx="4" fill="#c9c4e3"/>
+  </g>
+
+  <!-- The spark at the tip. -->
+  <circle cx="676" cy="336" r="118" fill="url(#glow)"/>
+  <path d="M 676 262 L 692 320 L 750 336 L 692 352 L 676 410 L 660 352 L 602 336 L 660 320 Z" fill="#fffdf2"/>
+</svg>

@@ -1,0 +1,923 @@
+// Unsupervised work: an orchestra with "unsupervised" on picks wishes (its repos' GitHub issues with the
+// wish label) and works each through these stages, one feature per wish, every step a chat in it:
+//
+//   new → triaging → implementing ⇄ verifying (≤ maxRounds) → pr → merged
+//                 ↘ needs-human (questions, a question from the agent, a cap reached, no CI…)
+//
+// The stages are decided here, in code; agents only do a step and report a verdict through a tool
+// (TriageVerdict, VerificationVerdict). Where a wish stands is also on its issue (an sc:* label), with
+// what was decided as comments, so the user can follow on GitHub. needs-human pauses the wish; once the
+// user has answered on the issue and removed sc:needs-human (or answered on the remote page or in the
+// wish's chat with Fully answered: answer()), it carries on from triage, in the same feature. Merging waits for GitHub to say
+// CLEAN, for CI to have run and passed (no CI: it asks the user, as nothing proves it builds), for Copilot
+// to be done, and at least 15 s after the PR appeared.
+//
+// Several instances (on other machines) may work the same wishlists: an instance claims a wish on its issue
+// before it starts (shared/claims.ts), says it is alive every 5 minutes, and checks every tick that the wish
+// is still its own; one that lost it (taken over, by hand or because it went quiet) stops and keeps its
+// feature, paused. It takes only wishes whose sc:on:* tags (and its repo's) it has.
+//
+// The feature's 🧞 menu turns single steps off (Feature.autoSteps, read afresh every tick): opening the PR,
+// bringing it up to date with its base, CI and PR feedback (the revisions), merging. A step that is off is
+// left to the user and the wish waits on it (waitingFor says so) instead of asking; done by hand or turned on
+// again, it carries on.
+import type { Ask } from "../../shared/asks.ts";
+import type { Agent, Chat } from "../../shared/chat.ts";
+import { BEAT_MS, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, missingTags, needsOf } from "../../shared/claims.ts";
+import type { PrDetails } from "../../shared/github.ts";
+import { isHeld } from "../../shared/wishchat.ts";
+import {
+  type AgentPick,
+  autoOn,
+  type Feature,
+  type NewFeature,
+  type Result,
+  UNSUPERVISED_DEFAULTS,
+  type UnsupervisedSettings,
+  type Wish,
+  WISH_AGENT_ROLES,
+  type WishAgents,
+  type WishRun,
+  type WishStage,
+} from "../../shared/types.ts";
+
+export type Orchestra = { line: string; settings: UnsupervisedSettings; repos: { name: string; path: string; parallel?: number }[] };
+
+/**
+ * Who triages and who verifies a wish, each role on its own: the wish's own pick, else its repo's, else
+ * the orchestra's; a role none of them names is left out (the default: Claude, its default model).
+ */
+export function agentsFor(orchestra: WishAgents | undefined, repo: WishAgents | undefined, wish: WishAgents | undefined): WishAgents {
+  const out: WishAgents = {};
+  for (const role of WISH_AGENT_ROLES) {
+    const pick: AgentPick | undefined = wish?.[role] ?? repo?.[role] ?? orchestra?.[role];
+    if (pick) out[role] = pick;
+  }
+  return out;
+}
+
+export type SupervisorDeps = {
+  now(): number;
+  /** This instance: its name in claims, its tags, how long a holder may be quiet. */
+  me(): InstanceIdentity;
+  /** The tags every wish in a repo needs (its Configure default). */
+  repoNeeds(repo: string): string[];
+  runs(): WishRun[];
+  saveRuns(fn: (runs: WishRun[]) => WishRun[]): void;
+  /** Orchestras with unsupervised on, and their repos whose wishlists count. */
+  orchestras(): Orchestra[];
+  /** Every orchestra's settings (also those switched off: their runs in flight finish). */
+  settingsOf(line: string): UnsupervisedSettings;
+  repoPath(repo: string): string | undefined;
+  /** The triage and verifier picks a repo has of its own (Configure → Orchestras → Unsupervised). */
+  repoAgents(repo: string): WishAgents | undefined;
+  listWishes(repo: { name: string; path: string }, label: string): Promise<Wish[]>;
+  issue: {
+    comment(path: string, n: number, body: string): Promise<void>;
+    setStage(path: string, n: number, stage: WishStage): Promise<void>;
+    labels(path: string, n: number): Promise<string[]>;
+    /** Whether the issue is still open. */
+    open(path: string, n: number): Promise<boolean>;
+    /** The issue, its body without the hidden agents marker, and the agents the marker names. */
+    view(path: string, n: number): Promise<{ title: string; body: string; agents?: WishAgents; comments: { author: string; body: string; at?: string }[] }>;
+    /** The claims on the issue now. */
+    claims(path: string, n: number): Promise<Claim[]>;
+    /** Claims it: the claim comment's id. */
+    claim(path: string, n: number, c: Omit<Claim, "id">): Promise<number>;
+    beat(path: string, id: number, c: Omit<Claim, "id">): Promise<void>;
+    unclaim(path: string, id: number): Promise<void>;
+    /** The sc:by:* label: this holder's, or none. */
+    setHolder(path: string, n: number, by: string | undefined): Promise<void>;
+    /** Adds sc:on:* labels: the wish needs these tags. */
+    addNeeds(path: string, n: number, tags: string[]): Promise<void>;
+  };
+  createFeature(input: NewFeature): Promise<Result<Feature>>;
+  feature(id: string): Feature | undefined;
+  chat: {
+    create(featureId: string, agent?: Agent): Result<Chat>;
+    configure(chatId: string, patch: { model?: string; effort?: string }): Promise<void>;
+    send(chatId: string, text: string): Result<void>;
+    rename(chatId: string, title: string): void;
+    state(chatId: string): { running: boolean; waiting: boolean; turns: number };
+    /** The question or permission request it waits on, in words (in one line and in full), and the chat's title. */
+    waitingOn(chatId: string): (Ask & { title?: string }) | undefined;
+    /** The feature's main chat (the implementer). */
+    main(featureId: string): Chat | undefined;
+    interrupt(chatId: string): Promise<void>;
+  };
+  /** The PR of the wish's repo in its feature (null: none). Throws when GitHub cannot be asked. */
+  pr(featureId: string): Promise<PrDetails | null>;
+  /** The commit checked out in the wish's worktree. */
+  head(featureId: string): Promise<string>;
+  merge(path: string, pr: number, method: "squash" | "merge" | "rebase"): Promise<void>;
+  /** The message asking the main chat to push and open the PR (with the orchestra's PR instructions). */
+  prMessage(f: Feature): string;
+  pause(featureId: string): void;
+  /** A wish's stage changed: its feature's status follows (shared/linernotes.ts autoStatus). */
+  stageChanged?(featureId: string, stage: WishStage): void;
+  /** The feature is worked again (its status back from paused). */
+  resume(featureId: string): void;
+  log(featureId: string, text: string): void;
+  notify(text: string): void;
+};
+
+/** What a wish waits for while opening its PR is left to the user. */
+const PR_LEFT = "you to open the PR (auto-create is off)";
+const ACTIVE: WishStage[] = ["triaging", "implementing", "verifying", "pr"];
+export const isActive = (r: WishRun) => ACTIVE.includes(r.stage) && !r.handedOff;
+export { isHeld };
+const MERGE_WAIT_MS = 15_000;
+/** How long a PR waits for CI to start; after that, no CI is taken to mean the repo has none on PRs. */
+const NO_CI_MS = 2 * 60_000;
+/** A step that takes longer than this (a hung call) is given up on until the next tick. */
+const STEP_MS = 2 * 60_000;
+const withTimeout = <T>(p: Promise<T>, what: string): Promise<T> =>
+  Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${what} took more than ${STEP_MS / 60_000} minutes`)), STEP_MS))]);
+
+const settingsWith = (s: UnsupervisedSettings) => ({ ...UNSUPERVISED_DEFAULTS, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) }) as Required<
+  Pick<UnsupervisedSettings, "label" | "parallel" | "maxRounds" | "maxHours">
+> &
+  UnsupervisedSettings;
+
+const anyone: InstanceIdentity = { name: "", tags: [], staleAfterMs: DEFAULT_STALE_MINUTES * 60_000 };
+
+/** Whether this instance may take a wish: it has the tags, and nobody holds it (or its holder went quiet, or it is this one). */
+export function mayTake(w: Wish, me: InstanceIdentity, now: number, repoNeeds: string[] = []): boolean {
+  if (missingTags(needsOf(w.labels, repoNeeds), me.tags).length) return false;
+  const c = w.claim;
+  if (!c) return w.stage === "new";
+  if (c.by === me.name) return true;
+  // Waiting for a person: nobody gets further by taking it over (by hand still can).
+  return isStale(c, now, me.staleAfterMs) && w.stage !== "needs-human";
+}
+
+/**
+ * Which wishes to start now: the oldest this instance may take (mayTake), within the orchestra's and each
+ * repo's limits. Wishes it already works, waits on or let go are not started again; one taken from it may be.
+ */
+export function pickWishes(o: Orchestra, wishes: Wish[], runs: WishRun[], me: InstanceIdentity = anyone, now = Date.now(), repoNeeds: (repo: string) => string[] = () => []): Wish[] {
+  const s = settingsWith(o.settings);
+  const active = runs.filter((r) => r.line === o.line && isActive(r));
+  let room = s.parallel - active.length;
+  const out: Wish[] = [];
+  const known = new Set(runs.filter((r) => !r.handedOff || r.handedOff.released).map((r) => r.key));
+  for (const w of [...wishes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    if (room <= 0) break;
+    if (known.has(`${w.repo}#${w.number}`) || !mayTake(w, me, now, repoNeeds(w.repo))) continue;
+    const cap = o.repos.find((r) => r.name === w.repo)?.parallel;
+    const inRepo = active.filter((r) => r.repo === w.repo).length + out.filter((x) => x.repo === w.repo).length;
+    if (cap !== undefined && inRepo >= cap) continue;
+    out.push(w);
+    room--;
+  }
+  return out;
+}
+
+/** The PR needs its base merged in: it conflicts with it, or the repo requires an up-to-date branch and it is behind. */
+export function needsBaseMerge(pr: Pick<PrDetails, "mergeable" | "mergeState">): boolean {
+  return pr.mergeable === "CONFLICTING" || pr.mergeState === "DIRTY" || pr.mergeState === "BEHIND";
+}
+
+/**
+ * The count of consecutive failed resolutions, as it stands after seeing the PR: a PR that still needs
+ * the base merged in after a resolution counts one more; a PR seen open and mergeable (the push cleared
+ * it) starts afresh, so conflicts from newly merged work later get their own 3 tries.
+ */
+export function nextConflictCount(count: number, pr: Pick<PrDetails, "state" | "mergeable" | "mergeState">): number {
+  if (needsBaseMerge(pr)) return count + 1;
+  return pr.state === "OPEN" && pr.mergeable === "MERGEABLE" ? 0 : count;
+}
+
+/**
+ * Whether a PR may be merged now, and if not, why (or that the user is needed). With CI on the PR it
+ * must have run and passed. Without (none started within 2 minutes: the repo has no CI on PRs), the
+ * verifier's own build and test run is the proof, so the PR's head must be exactly the commit it approved.
+ */
+export function mergeReadiness(
+  pr: PrDetails,
+  seenAt: number,
+  now: number,
+  verifiedHead?: string,
+  auto: { ci?: boolean; feedback?: boolean } = {},
+): { merge: true; how?: string } | { merge: false; wait?: string; human?: string } {
+  if (pr.state === "MERGED") return { merge: false, wait: "merged already" };
+  if (pr.state !== "OPEN") return { merge: false, human: `The PR is ${pr.state.toLowerCase()}.` };
+  if (now - seenAt < MERGE_WAIT_MS) return { merge: false, wait: "giving checks time to start" };
+  if (pr.mergeable === "CONFLICTING" || pr.mergeState === "DIRTY") return { merge: false, wait: "conflicts with its base" };
+  if (pr.mergeState === "BEHIND") return { merge: false, wait: "behind its base" };
+  const noCi = pr.checks.total === 0;
+  if (noCi && now - seenAt <= NO_CI_MS) return { merge: false, wait: "giving CI time to start" };
+  if (noCi && (!verifiedHead || !pr.headOid || pr.headOid !== verifiedHead))
+    return { merge: false, human: "No CI runs on this repo's PRs, and the PR is not the commit the verifier built and tested (it changed after verification): nothing proves it builds." };
+  if (pr.checks.state === "pending") return { merge: false, wait: "checks running" };
+  if (pr.checks.state === "failing") return { merge: false, wait: auto.ci === false ? "checks failing (fixing them is yours: auto CI is off)" : "checks failing (the revisions fix CI)" };
+  if (pr.requested.some((l) => /copilot/i.test(l))) return { merge: false, wait: "Copilot is reviewing" };
+  if (pr.threads.some((t) => /copilot/i.test(t.author) && t.replies === 0 && !t.outdated)) return { merge: false, wait: auto.feedback === false ? "Copilot's comments unanswered (answering them is yours: auto feedback is off)" : "Copilot's comments unanswered (the revisions answer them)" };
+  if (pr.mergeState !== "CLEAN" && pr.mergeState !== "HAS_HOOKS") return { merge: false, wait: `GitHub says ${pr.mergeState}` };
+  return noCi ? { merge: true, how: "no CI on PRs here: merged on the verifier's build and tests of this very commit" } : { merge: true, how: "CI passed" };
+}
+
+const issueText = (w: { title: string; body: string }, comments: { author: string; body: string }[]) =>
+  [`# ${w.title}`, "", w.body || "(no description)", ...(comments.length ? ["", "## Comments", ...comments.map((c) => `**${c.author}:** ${c.body}`)] : [])].join("\n");
+
+// How the comments that pause a wish for the user begin (triage's questions; anything else it asks).
+const ASKED_QUESTIONS = "🎼 **Superconductor needs more before it can do this:**";
+const ASKED_NEEDS_YOU = "⏸ **Superconductor needs you:**";
+
+/** The issue's comments since Superconductor last asked the user something: the answers given so far. */
+export function answersSince<C extends { body: string }>(comments: C[]): C[] {
+  let i = comments.length;
+  while (i > 0 && !comments[i - 1].body.startsWith(ASKED_QUESTIONS) && !comments[i - 1].body.startsWith(ASKED_NEEDS_YOU)) i--;
+  return i === 0 ? [] : comments.slice(i);
+}
+
+/**
+ * The comment that answers a paused wish: each answered question quoted, its answer under it (blank ones
+ * left out). Without questions (it asked something else), the first answer as it is. Empty: nothing to say.
+ */
+export function answerComment(questions: string[], answers: string[]): string {
+  const quote = (s: string) =>
+    s
+      .split("\n")
+      .map((l) => `> ${l}`)
+      .join("\n");
+  if (!questions.length) return (answers[0] ?? "").trim();
+  return questions
+    .map((q, i) => ({ q, a: (answers[i] ?? "").trim() }))
+    .filter((x) => x.a)
+    .map((x) => `${quote(x.q)}\n\n${x.a}`)
+    .join("\n\n");
+}
+
+/**
+ * The comment for an answer written in the wish's chat: one free-form answer to the whole set, so every
+ * question is quoted (a list when there are several), then the text. Without questions, the text alone.
+ */
+export function chatAnswerComment(questions: string[], text: string): string {
+  const a = text.trim();
+  if (!a || !questions.length) return a;
+  const quoted = questions.length === 1 ? questions[0].split("\n").map((l) => `> ${l}`) : questions.flatMap((q, i) => q.split("\n").map((l, j) => `> ${j ? "   " : `${i + 1}. `}${l}`));
+  return `${quoted.join("\n")}\n\n${a}`;
+}
+
+/** `from` for an answer written in the wish's own chat (Supervisor.answer): its comment is chatAnswerComment's. */
+export const FROM_CHAT = "the chat";
+
+/** One sentence for a wish's chats: their replies while it waits go on the issue (decision 280). */
+const wishChatNote = (repo: string, n: number) =>
+  `This is wish ${repo}#${n}. The user's replies in this chat while the wish is waiting are posted on the issue by Superconductor; the issue is the record.`;
+
+export class Supervisor {
+  private d: SupervisorDeps;
+  private busy = false;
+
+  constructor(d: SupervisorDeps) {
+    this.d = d;
+  }
+
+  private update(key: string, patch: Partial<WishRun>): WishRun {
+    let out!: WishRun;
+    let was: WishStage | undefined;
+    this.d.saveRuns((runs) => runs.map((r) => (r.key === key ? ((was = r.stage), (out = { ...r, ...patch, updatedAt: new Date(this.d.now()).toISOString() })) : r)));
+    // Its feature's status follows the stage (autoStatus).
+    if (out && patch.stage && patch.stage !== was && out.featureId) this.d.stageChanged?.(out.featureId, patch.stage);
+    return out;
+  }
+
+  /** A verdict from a triage or verification chat: kept for the next tick. The answer to the agent. */
+  verdict(featureId: string, chatId: string | undefined, v: import("../../shared/types.ts").WishVerdict): string {
+    const run = this.d.runs().find((r) => r.featureId === featureId && isActive(r));
+    if (!run) return "This feature is not an unsupervised wish being worked.";
+    if (v.kind === "triage" && (run.stage !== "triaging" || chatId !== run.triageChatId)) return "Only the triage chat gives the triage verdict, while triaging.";
+    if (v.kind === "verification" && (run.stage !== "verifying" || chatId !== run.verifyChatId)) return "Only the verification chat gives the verification verdict, while verifying.";
+    if (v.kind === "triage" && v.ready && !v.plan?.trim()) return "Ready needs a plan: give it.";
+    if (v.kind === "triage" && !v.ready && !v.questions?.length) return "Not ready needs the questions that block you.";
+    this.update(run.key, { verdict: v });
+    return "Recorded. Superconductor takes it from here: end your turn.";
+  }
+
+  /** Every 30 s: advance the wishes in flight, look again at paused ones, and start new ones where there is room. */
+  async tick(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      for (const r of this.d.runs()) {
+        try {
+          if (isHeld(r) && !(await withTimeout(this.hold(r), "Looking at the claim"))) continue;
+          if (isActive(r)) await withTimeout(this.advance(this.run(r.key) ?? r), "This step");
+          else if (r.stage === "needs-human" && !r.handedOff) await withTimeout(this.resumeIfAnswered(r), "Looking at the issue");
+        } catch (e) {
+          // Shown where the wish stands, and logged once per kind of trouble.
+          const msg = (e as Error).message.split("\n")[0];
+          if (this.run(r.key)?.waitingFor !== `trouble: ${msg}`) {
+            this.update(r.key, { waitingFor: `trouble: ${msg}` });
+            if (r.featureId) this.d.log(r.featureId, `Unsupervised: ${r.key}: ${msg} (trying again every 30 s)`);
+          }
+        }
+      }
+      for (const o of this.d.orchestras()) await withTimeout(this.startNew(o), "Looking for new wishes").catch(() => {});
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async startNew(o: Orchestra): Promise<void> {
+    const s = settingsWith(o.settings);
+    const all: Wish[] = [];
+    for (const r of o.repos) all.push(...(await this.d.listWishes(r, s.label).catch(() => [])));
+    for (const w of pickWishes(o, all, this.d.runs(), this.d.me(), this.d.now(), (repo) => this.d.repoNeeds(repo))) await this.start(o, w);
+  }
+
+  /** Claims a wish on its issue: the claim, or who was first (this instance's own claim taken back). */
+  private async claim(path: string, n: number, over?: string): Promise<{ id: number; at: string } | { lost: Claim | undefined }> {
+    const me = this.d.me();
+    const at = new Date(this.d.now()).toISOString();
+    const id = await this.d.issue.claim(path, n, { by: me.name, at, beat: at, ...(over ? { over } : {}) });
+    const holder = holderOf(await this.d.issue.claims(path, n));
+    if (holder?.id === id) return { id, at };
+    await this.d.issue.unclaim(path, id).catch(() => {});
+    return { lost: holder };
+  }
+
+  /** Starts a wish: claimed first (taken over if another holds it), then a feature of its own, from triage. */
+  private async start(o: Orchestra, w: Wish): Promise<boolean> {
+    const path = this.d.repoPath(w.repo);
+    if (!path) return false;
+    const me = this.d.me();
+    const key = `${w.repo}#${w.number}`;
+    const over = w.claim && w.claim.by !== me.name ? w.claim.by : undefined;
+    let claimId = w.claim?.by === me.name ? w.claim.id : undefined;
+    let beatAt = w.claim?.by === me.name ? w.claim.beat : undefined;
+    if (!claimId) {
+      const c = await this.claim(path, w.number, over);
+      if ("lost" in c) return false; // another instance was first: it is theirs
+      claimId = c.id;
+      beatAt = c.at;
+    }
+    await this.d.issue.setHolder(path, w.number, me.name).catch(() => {});
+    const at = new Date(this.d.now()).toISOString();
+    const f = await this.d.createFeature({ title: `#${w.number} ${w.title}`, repos: [w.repo], line: o.line, size: "sketch", wish: { repo: w.repo, number: w.number, url: w.url } });
+    if (!f.ok) {
+      this.d.notify(`Unsupervised: could not start ${key}: ${f.error}`);
+      return false;
+    }
+    // A run this instance had for it before (taken from it, or let go) gives way to the new one.
+    this.d.saveRuns((runs) => [
+      ...runs.filter((r) => r.key !== key),
+      { key, repo: w.repo, number: w.number, title: w.title, url: w.url, line: o.line, stage: "triaging", featureId: f.value.id, rounds: 0, startedAt: at, updatedAt: at, claimId, beatAt },
+    ]);
+    if (over) this.d.log(f.value.id, `Unsupervised: took ${key} over from ${over}.`);
+    await this.d.issue.setStage(path, w.number, "triaging");
+    const note = over
+      ? [
+          `${over} (another Superconductor) was working on this wish before and has stopped (it went quiet, or it was taken over by hand): this is a fresh start.`,
+          `Its comments on the issue say how far it got. Look for a branch or PR of its own for this issue (gh pr list --state all --search "${w.number}", and the issue's linked PRs): build on it in your plan if it is good, or say that you start over; an open PR of its own is to be closed or replaced by yours.`,
+        ].join(" ")
+      : undefined;
+    await this.triage(key, f.value, w, note);
+    return true;
+  }
+
+  /**
+   * Whether the wish is still this instance's (its claim holds it); says it is alive every BEAT_MS. A run
+   * from before claims claims it now. One that lost it stops (handOff).
+   */
+  private async hold(r: WishRun): Promise<boolean> {
+    const path = this.d.repoPath(r.repo);
+    if (!path) return true;
+    if (!r.claimId) {
+      const c = await this.claim(path, r.number);
+      if ("lost" in c) {
+        await this.handOff(r, c.lost?.by);
+        return false;
+      }
+      this.update(r.key, { claimId: c.id, beatAt: c.at });
+      await this.d.issue.setHolder(path, r.number, this.d.me().name).catch(() => {});
+      return true;
+    }
+    const holder = holderOf(await this.d.issue.claims(path, r.number));
+    if (!holder || holder.id !== r.claimId) {
+      await this.handOff(r, holder?.by);
+      return false;
+    }
+    if (this.d.now() - (Date.parse(r.beatAt ?? "") || 0) >= BEAT_MS) {
+      const beat = new Date(this.d.now()).toISOString();
+      await this.d.issue.beat(path, r.claimId, { by: holder.by, at: holder.at, beat, ...(holder.over ? { over: holder.over } : {}) });
+      this.update(r.key, { beatAt: beat });
+    }
+    return true;
+  }
+
+  /** The wish is no longer this instance's: its chats stopped, its feature paused and kept. */
+  private async handOff(r: WishRun, to: string | undefined, released = false, reason?: string): Promise<void> {
+    for (const id of [r.triageChatId, r.verifyChatId, r.featureId ? this.d.chat.main(r.featureId)?.id : undefined]) if (id) await this.d.chat.interrupt(id).catch(() => {});
+    this.update(r.key, { handedOff: { ...(to ? { to } : {}), at: new Date(this.d.now()).toISOString(), ...(released ? { released } : {}) }, waitingFor: undefined, verdict: undefined });
+    const why = reason ?? (released ? "let go from here" : to ? `${to} has taken it over` : "its claim on the issue is gone");
+    if (r.featureId) {
+      this.d.pause(r.featureId);
+      this.d.log(r.featureId, `Unsupervised: ${r.key} is no longer worked here (${why}); this feature stops, and is kept.`);
+    }
+    this.d.notify(`${r.key}: ${why}.`);
+  }
+
+  /**
+   * "Take over" by hand: this instance claims the wish whoever holds it (quiet or not), and starts it from
+   * triage, outside the orchestra's limits (it was asked for).
+   */
+  async takeOver(repo: string, number: number): Promise<Result<string>> {
+    const o = this.d.orchestras().find((x) => x.repos.some((r) => r.name === repo));
+    if (!o) return { ok: false, error: `Unsupervised is not on here for ${repo}'s orchestra.` };
+    const r = o.repos.find((x) => x.name === repo)!;
+    const w = (await this.d.listWishes(r, settingsWith(o.settings).label)).find((x) => x.number === number);
+    if (!w) return { ok: false, error: `#${number} is not an open wish in ${repo}.` };
+    const me = this.d.me();
+    const missing = missingTags(needsOf(w.labels, this.d.repoNeeds(repo)), me.tags);
+    if (missing.length) return { ok: false, error: `It needs ${missing.join(", ")}, which this instance (${me.name}) does not have.` };
+    const mine = this.d.runs().find((x) => x.key === `${repo}#${number}` && isHeld(x));
+    if (mine && w.claim && w.claim.id === mine.claimId) return { ok: false, error: "This instance is working on it already." };
+    const from = w.claim && w.claim.by !== me.name ? w.claim.by : undefined;
+    if (!(await this.start(o, w))) return { ok: false, error: "Another instance claimed it at the same moment." };
+    return { ok: true, value: from ? `Taken over from ${from}.` : "Taken." };
+  }
+
+  /**
+   * Triage found the wish needs tags this instance lacks (e.g. a Mac for an iOS app): it lets the wish go for
+   * one that has them, with triage's plan (or questions) on the issue for whoever takes it. Ready: new again;
+   * questions: sc:needs-human, and once answered, an instance with the tags takes it.
+   */
+  private async backOff(r: WishRun, path: string, v: { ready: boolean; plan?: string; questions?: string[] }, needs: string[], lacks: string[]): Promise<void> {
+    const me = this.d.me();
+    const intro = `🎵 **Triage found this wish needs ${needs.join(", ")}.** ${me.name} (${me.tags.join(", ")}) lacks ${lacks.join(", ")}, so it lets the wish go for a Superconductor that has ${lacks.length > 1 ? "them" : "it"}.`;
+    const rest = v.ready
+      ? `Its plan, for whoever takes it:\n\n${v.plan}`
+      : `It needs more first:\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\nAnswer in a comment, then remove the \`sc:needs-human\` label: a Superconductor with ${needs.join(", ")} takes it from there.`;
+    await this.d.issue.comment(path, r.number, `${intro}\n\n${rest}`).catch(() => {});
+    if (r.claimId) await this.d.issue.unclaim(path, r.claimId).catch(() => {});
+    await this.d.issue.setHolder(path, r.number, undefined).catch(() => {});
+    await this.d.issue.setStage(path, r.number, v.ready ? "new" : "needs-human").catch(() => {});
+    await this.handOff(r, undefined, true, `it needs ${lacks.join(", ")}, which this instance lacks: let go for one that has ${lacks.length > 1 ? "them" : "it"}`);
+  }
+
+  /** "Let go": this instance stops working the wish and gives it back (new again: another instance may take it). */
+  async release(key: string): Promise<Result<void>> {
+    const r = this.d.runs().find((x) => x.key === key && isHeld(x));
+    if (!r) return { ok: false, error: `${key} is not worked here.` };
+    const path = this.d.repoPath(r.repo);
+    if (path) {
+      if (r.claimId) await this.d.issue.unclaim(path, r.claimId).catch(() => {});
+      await this.d.issue.setHolder(path, r.number, undefined).catch(() => {});
+      await this.d.issue.setStage(path, r.number, "new").catch(() => {});
+      await this.d.issue.comment(path, r.number, `🎵 **${this.d.me().name}** has let this wish go: another Superconductor may take it.`).catch(() => {});
+    }
+    await this.handOff(r, undefined, true);
+    return { ok: true, value: undefined };
+  }
+
+  /** Asks a triage chat (its own model) whether the wish is specified well enough, and for a plan. */
+  private async triage(key: string, f: Feature, w: { number: number; repo: string }, note?: string): Promise<void> {
+    const s = settingsWith(this.d.settingsOf(this.run(key)!.line));
+    const path = this.d.repoPath(w.repo)!;
+    const issue: { title: string; body: string; agents?: WishAgents; comments: { author: string; body: string }[] } = await this.d.issue
+      .view(path, w.number)
+      .catch(() => ({ title: this.run(key)!.title, body: "", comments: [] }));
+    let chatId = this.run(key)?.triageChatId;
+    if (!chatId) {
+      const pick = agentsFor(s, this.d.repoAgents(w.repo), issue.agents).triage;
+      const c = this.d.chat.create(f.id, pick?.agent);
+      if (!c.ok) return this.escalate(this.run(key)!, `Could not start the triage chat: ${c.error}`);
+      chatId = c.value.id;
+      this.d.chat.rename(chatId, "Triage");
+      if (pick?.model) await this.d.chat.configure(chatId, { model: pick.model, ...(pick.effort ? { effort: pick.effort } : {}) });
+    }
+    const message = [
+      `Triage a wish for unsupervised work: GitHub issue #${w.number} in ${w.repo} (${this.run(key)!.url}). ${wishChatNote(w.repo, w.number)}`,
+      note ? `\n${note}\n` : "",
+      "Read it (below) and look at the code in the repo as much as you need, without changing anything. Decide whether it is specified well enough to implement and verify without asking anyone.",
+      "Then call TriageVerdict: ready=true with a plan (concrete steps, the files, the build and test commands that prove it works, acceptance criteria), or ready=false with the questions that block you. Do not implement anything.",
+      `If it truly can only be built and tested on a particular kind of machine (an iOS or macOS app needs a Mac, a Windows-only API needs Windows…), also give needs with those tags (mac, windows, linux, or a tag of your own). This machine has: ${this.d.me().tags.join(", ")}; if it lacks one, the wish goes to a machine that has it.`,
+      "",
+      issueText(issue, issue.comments),
+    ].join("\n");
+    this.update(key, { stage: "triaging", triageChatId: chatId, verdict: undefined, nudged: false, waitTurns: this.d.chat.state(chatId).turns });
+    const sent = this.d.chat.send(chatId, message);
+    if (!sent.ok) return this.escalate(this.run(key)!, `Could not ask the triage chat: ${sent.error}`);
+  }
+
+  /** Notes what a wish waits for (only when it changes). */
+  private waiting(r: WishRun, what: string | undefined): void {
+    if (this.run(r.key)?.waitingFor !== what) this.update(r.key, { waitingFor: what });
+  }
+
+  private run(key: string): WishRun | undefined {
+    return this.d.runs().find((r) => r.key === key);
+  }
+
+  /** One step forward for a wish in flight, if its current step is done. */
+  async advance(r: WishRun): Promise<void> {
+    const f = r.featureId ? this.d.feature(r.featureId) : undefined;
+    const path = this.d.repoPath(r.repo);
+    if (!f || !path) return this.escalate(r, "Its feature or repo is gone.");
+    const s = settingsWith(this.d.settingsOf(r.line));
+    if (this.d.now() - Date.parse(r.startedAt) > s.maxHours * 3_600_000) return this.escalate(r, `It has taken more than ${s.maxHours} hour(s).`);
+
+    switch (r.stage) {
+      case "triaging": {
+        const v = r.verdict;
+        if (v?.kind === "triage") {
+          // It can only be done on some machines: said on the issue; this instance backs off if it is not one of them.
+          const needs = [...new Set((v.needs ?? []).map(cleanName).filter(Boolean))];
+          if (needs.length) {
+            await this.d.issue.addNeeds(path, r.number, needs);
+            const lacks = missingTags(needs, this.d.me().tags);
+            if (lacks.length) return this.backOff(r, path, v, needs, lacks);
+          }
+          if (!v.ready) {
+            await this.d.issue.comment(path, r.number, `${ASKED_QUESTIONS}\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\nAnswer in a comment, then remove the \`sc:needs-human\` label: it carries on from there.`);
+            return this.pauseFor(r, "Questions on the issue.", v.questions);
+          }
+          await this.d.issue.comment(path, r.number, `🎼 **Superconductor's plan:**\n\n${v.plan}`);
+          await this.d.issue.setStage(path, r.number, "implementing");
+          return this.implement(this.update(r.key, { plan: v.plan, verdict: undefined }), f, `Implement it by this plan:\n\n${v.plan}`);
+        }
+        return this.waitOrNudge(r, r.triageChatId, "Give your verdict with TriageVerdict (ready with a plan, or not ready with your questions).");
+      }
+      case "implementing": {
+        const main = this.d.chat.main(f.id);
+        if (!main) return this.escalate(r, "Its main chat is gone.");
+        const st = this.d.chat.state(main.id);
+        if (st.waiting) return this.chatAsks(r, main.id, "The implementer");
+        if (st.running || st.turns <= (r.waitTurns ?? 0)) return this.waiting(r, "the implementer");
+        return this.verify(r, f);
+      }
+      case "verifying": {
+        const v = r.verdict;
+        if (v?.kind === "verification") {
+          const round = r.rounds + 1;
+          if (v.approved) {
+            const head = await this.d.head(f.id).catch(() => undefined);
+            if (head) this.update(r.key, { verifiedHead: head });
+            await this.d.issue.comment(path, r.number, `✅ **Verified** (round ${round}${head ? `, commit ${head.slice(0, 8)}` : ""}):\n\n${v.summary}`);
+            await this.d.issue.setStage(path, r.number, "pr");
+            const main = this.d.chat.main(f.id);
+            if (!main) return this.escalate(r, "Its main chat is gone.");
+            const at = this.d.chat.state(main.id).turns;
+            // Opening the PR left to the user (the 🧞 menu): it waits for one to appear.
+            if (!r.pr && !autoOn(f, "createPr")) {
+              this.update(r.key, { stage: "pr", rounds: round, verdict: undefined, waitTurns: at, afterConflicts: false, prLeft: true });
+              return this.waiting(r, PR_LEFT);
+            }
+            // A PR already open (conflicts were resolved, or fixes made after it): push to it, no second PR.
+            const message = r.pr
+              ? `Verification passed. Push your commits to PR #${r.pr}'s branch (git push; it is already open: do not open another PR), then end your turn.`
+              : this.d.prMessage(f);
+            const sent = this.d.chat.send(main.id, message);
+            if (!sent.ok) return this.escalate(r, `Could not ask for the PR: ${sent.error}`);
+            // The CI start window (and the merge wait) count from this push.
+            this.update(r.key, { stage: "pr", rounds: round, verdict: undefined, waitTurns: at, afterConflicts: false, ...(r.pr ? { prSeenAt: new Date(this.d.now()).toISOString() } : {}) });
+            return;
+          }
+          const fixes = (v.fixes ?? []).map((x) => `- ${x}`).join("\n");
+          await this.d.issue.comment(path, r.number, `🔁 **Not yet** (round ${round} of ${s.maxRounds}):\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}`);
+          if (round >= s.maxRounds) return this.escalate(this.update(r.key, { rounds: round }), `Not verified after ${round} round(s).`);
+          await this.d.issue.setStage(path, r.number, "implementing");
+          return this.implement(this.update(r.key, { rounds: round, verdict: undefined }), f, `The verification found problems. Fix them:\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}`);
+        }
+        return this.waitOrNudge(r, r.verifyChatId, "Give your verdict with VerificationVerdict (approved, or not with the fixes).");
+      }
+      case "pr": {
+        const pr = await this.d.pr(f.id);
+        const main = this.d.chat.main(f.id);
+        if (main && this.d.chat.state(main.id).waiting) return this.chatAsks(r, main.id, "The implementer");
+        if (!pr || pr.state === "CLOSED") {
+          if (!autoOn(f, "createPr")) {
+            if (!r.prLeft) this.update(r.key, { prLeft: true });
+            return this.waiting(r, PR_LEFT);
+          }
+          if (r.prLeft) {
+            // Auto-create turned on again: asked for now.
+            if (!main) return this.escalate(r, "Its main chat is gone.");
+            const at = this.d.chat.state(main.id).turns;
+            const sent = this.d.chat.send(main.id, this.d.prMessage(f));
+            if (!sent.ok) return this.escalate(r, `Could not ask for the PR: ${sent.error}`);
+            this.update(r.key, { prLeft: undefined, waitTurns: at });
+            return this.waiting(r, "the PR to be opened");
+          }
+          if (main && !this.d.chat.state(main.id).running && this.d.chat.state(main.id).turns > (r.waitTurns ?? 0)) return this.escalate(r, "It was asked to open the PR, and none is there.");
+          return this.waiting(r, "the PR to be opened");
+        }
+        const seen = r.prSeenAt ? Date.parse(r.prSeenAt) : this.d.now();
+        if (!r.prSeenAt || r.pr !== pr.number || r.prLeft) this.update(r.key, { pr: pr.number, prSeenAt: new Date(seen).toISOString(), prLeft: undefined });
+        if (pr.state === "MERGED") return this.merged(r, path, pr.number);
+        // Still pushing (or doing anything else): let it finish first.
+        if (main && this.d.chat.state(main.id).running) return this.waiting(r, "the implementer to push");
+        // Other work merged meanwhile and the PR conflicts with its base (or is behind it, where the repo
+        // requires up-to-date branches): the implementer merges the base in and resolves them, and that is
+        // verified again like any change. Only consecutive failed tries count (3, then the user): a PR seen
+        // clean after a resolution starts the count afresh.
+        if (needsBaseMerge(pr)) {
+          if (!autoOn(f, "conflicts"))
+            return this.waiting(r, `${r.repo} #${pr.number} to be brought up to date with ${pr.base} (by you: auto-conflicts is off)`);
+          const n = nextConflictCount(r.conflicts ?? 0, pr);
+          const behind = pr.mergeable !== "CONFLICTING" && pr.mergeState !== "DIRTY";
+          if (n > 3) return this.escalate(r, `PR #${pr.number} still ${behind ? `is behind ${pr.base}` : `conflicts with ${pr.base}`} after 3 consecutive attempts to bring it up to date; the implementer's resolutions did not clear it. Merge \`${pr.base}\` into the branch by hand, or tell it what to do.`);
+          const what = behind ? `is behind \`${pr.base}\`` : `conflicts with \`${pr.base}\``;
+          await this.d.issue.comment(path, r.number, `🔀 **PR #${pr.number} ${what}** (other work was merged meanwhile): bringing it up to date (attempt ${n} of 3), then verifying again.`).catch(() => {});
+          await this.d.issue.setStage(path, r.number, "implementing");
+          return this.implement(
+            this.update(r.key, { conflicts: n, afterConflicts: true, verdict: undefined }),
+            f,
+            [
+              behind
+                ? `PR #${pr.number} is behind ${pr.base} (the repo requires up-to-date branches): other work was merged there meanwhile.`
+                : `PR #${pr.number} conflicts with ${pr.base}: other work was merged there meanwhile.`,
+              `Fetch, and merge origin/${pr.base} into your branch (git fetch origin && git merge origin/${pr.base}). Resolve every conflict so that both sides' changes keep doing what they were meant to: read what the other change did before choosing. Run the build and the tests and make them pass. Commit the merge.`,
+              `Resolving this is your job: do not ask the user for it. Ask only if the right resolution depends on a product decision you cannot infer from either side's changes. If the merge cannot be completed, run git merge --abort and say why.`,
+            ].join("\n"),
+          );
+        }
+        if (r.conflicts && nextConflictCount(r.conflicts, pr) === 0) this.update(r.key, { conflicts: 0 });
+        if (f.revision?.[r.repo]?.usedUp?.length) return this.escalate(r, `The revisions ran out (${f.revision[r.repo].usedUp!.join(", ")}): Copilot's comments or CI need you.`);
+        if (!autoOn(f, "merge")) return this.waiting(r, `you to merge PR #${pr.number} (auto-merge is off)`);
+        if (s.merge === false) return this.waiting(r, `you to merge PR #${pr.number} (merging is off for this orchestra)`);
+        const ready = mergeReadiness(pr, seen, this.d.now(), this.run(r.key)?.verifiedHead, { ci: autoOn(f, "ci"), feedback: autoOn(f, "feedback") });
+        if (!ready.merge) return ready.human ? this.escalate(r, ready.human) : this.waiting(r, `PR #${pr.number}: ${ready.wait}`);
+        const method = pr.mergeMethods?.includes("squash") || !pr.mergeMethods?.length ? "squash" : pr.mergeMethods[0];
+        await this.d.merge(path, pr.number, method);
+        if (r.featureId && ready.how) this.d.log(r.featureId, `Unsupervised: merging PR #${pr.number} (${ready.how}).`);
+        return this.merged(r, path, pr.number, ready.how);
+      }
+    }
+  }
+
+  private async merged(r: WishRun, path: string, pr: number, how?: string): Promise<void> {
+    await this.d.issue.comment(path, r.number, `🎉 **Merged** in #${pr}${how ? ` (${how})` : ""}.`).catch(() => {});
+    await this.d.issue.setStage(path, r.number, "merged").catch(() => {});
+    this.update(r.key, { stage: "merged", pr, waitingFor: undefined });
+    if (r.featureId) this.d.log(r.featureId, `Unsupervised: merged PR #${pr}; wish ${r.key} is done.`);
+    this.d.notify(`${r.key} merged (#${pr}): ${r.title}`);
+  }
+
+  /** The feature's main chat implements (or fixes); its turn's end moves the wish on to verification. */
+  private async implement(r: WishRun, f: Feature, what: string): Promise<void> {
+    const main = this.d.chat.main(f.id) ?? (() => {
+      const c = this.d.chat.create(f.id);
+      return c.ok ? c.value : undefined;
+    })();
+    if (!main) return this.escalate(r, "Could not start the implementer's chat.");
+    const repo = f.repos.find((x) => x.name === r.repo);
+    const message = [
+      `You are working on wish #${r.number} in ${r.repo} (${r.url}), unsupervised: nobody watches, so decide what is yours to decide. ${wishChatNote(r.repo, r.number)}`,
+      "",
+      what,
+      "",
+      `Work in ${r.repo}/${repo ? ` (branch ${repo.branch})` : ""}. Add or update tests where it makes sense. Run the build and the tests and make them pass. Commit your work; do not push or open a PR (that comes after verification).`,
+      "If something comes up you cannot decide or do yourself, ask with your question tool: that pauses the wish for the user. When you are done, end your turn with a short summary.",
+    ].join("\n");
+    const at = this.d.chat.state(main.id).turns;
+    const sent = this.d.chat.send(main.id, message);
+    if (!sent.ok) return this.escalate(r, `Could not ask the implementer: ${sent.error}`);
+    this.update(r.key, { stage: "implementing", waitTurns: at, verdict: undefined, nudged: false });
+  }
+
+  /** A fresh chat (the verifier's model) that has not seen the implementer's checks the work. */
+  private async verify(r: WishRun, f: Feature): Promise<void> {
+    const s = settingsWith(this.d.settingsOf(r.line));
+    const path = this.d.repoPath(r.repo)!;
+    await this.d.issue.setStage(path, r.number, "verifying");
+    const issue: { title: string; body: string; agents?: WishAgents; comments: { author: string; body: string }[] } = await this.d.issue
+      .view(path, r.number)
+      .catch(() => ({ title: r.title, body: "", comments: [] }));
+    const pick = agentsFor(s, this.d.repoAgents(r.repo), issue.agents).verifier;
+    const c = this.d.chat.create(f.id, pick?.agent);
+    if (!c.ok) return this.escalate(r, `Could not start the verification chat: ${c.error}`);
+    this.d.chat.rename(c.value.id, `Verify ${r.rounds + 1}`);
+    if (pick?.model) await this.d.chat.configure(c.value.id, { model: pick.model, ...(pick.effort ? { effort: pick.effort } : {}) });
+    const message = [
+      `Verify the work on wish #${r.number} in ${r.repo} (${r.url}), independently: you have not seen how it was done, and should not take anyone's word for it.`,
+      "",
+      "The wish (the issue, with its comments):",
+      issueText(issue, issue.comments),
+      ...(r.plan ? ["", "The plan:", r.plan] : []),
+      "",
+      ...(this.run(r.key)?.afterConflicts
+        ? ["", `This round follows merging the base into the branch to resolve conflicts with work merged meanwhile: check the resolution above all (both sides' changes still do what they were meant to; nothing dropped or doubled).`]
+        : []),
+      "",
+      `The changes are in ${r.repo}/ (committed on its branch, not pushed). Read them with GetWorkspaceDiff, run the build and the tests yourself, and check them against the wish and the plan: errors, misunderstandings, things left out, things changed that should not be. Do not change code.`,
+      "Then call VerificationVerdict: approved only if it builds, the tests pass and it does what was asked; else not, with the concrete fixes.",
+    ].join("\n");
+    const sent = this.d.chat.send(c.value.id, message);
+    if (!sent.ok) return this.escalate(r, `Could not ask the verifier: ${sent.error}`);
+    this.update(r.key, { stage: "verifying", verifyChatId: c.value.id, verdict: undefined, nudged: false, waitTurns: 0 });
+  }
+
+  /** A step's chat ended its turn without a verdict: ask once more, then the user. */
+  private async waitOrNudge(r: WishRun, chatId: string | undefined, ask: string): Promise<void> {
+    if (!chatId) return this.escalate(r, "Its chat is gone.");
+    const st = this.d.chat.state(chatId);
+    if (st.waiting) return this.chatAsks(r, chatId, r.stage === "triaging" ? "Triage" : "The verifier");
+    if (st.running || st.turns <= (r.waitTurns ?? 0)) return this.waiting(r, r.stage === "triaging" ? "triage" : "the verifier");
+    if (r.nudged) return this.escalate(r, "Its chat ended twice without a verdict.");
+    this.update(r.key, { nudged: true, waitTurns: st.turns });
+    this.d.chat.send(chatId, ask);
+  }
+
+  /**
+   * One of the wish's chats waits for the user (a permission request, a question): the wish pauses with
+   * the request in full (which chat, the tool, what it would do, why), and that chat kept as the one asking.
+   */
+  private async chatAsks(r: WishRun, chatId: string, role: string): Promise<void> {
+    const ask = this.d.chat.waitingOn(chatId);
+    const who = `${role}${ask?.title ? ` (chat "${ask.title}")` : ""}`;
+    if (!ask) return this.escalate(r, `${who} waits for you: see its chat.`, { chatId });
+    return this.escalate(r, `${who} ${ask.detail}`, { chatId, short: `${who} asks: ${ask.short}`, questions: ask.questions });
+  }
+
+  /**
+   * Pauses a wish for the user: said on the issue, the feature paused. `chatId`: the chat that asks (kept on
+   * the run, so Superconductor can open it); `short`: the note in one line, for the notification.
+   */
+  private async pauseFor(r: WishRun, note: string, questions?: string[], opts: { chatId?: string; short?: string } = {}): Promise<void> {
+    const path = this.d.repoPath(r.repo);
+    if (path) await this.d.issue.setStage(path, r.number, "needs-human").catch(() => {});
+    this.update(r.key, {
+      stage: "needs-human",
+      note,
+      questions: questions?.length ? questions : undefined,
+      askingChatId: opts.chatId,
+      pausedFrom: opts.chatId && ACTIVE.includes(r.stage) ? r.stage : undefined,
+      answeredInChat: undefined,
+      verdict: undefined,
+      waitingFor: undefined,
+    });
+    if (r.featureId) {
+      this.d.pause(r.featureId);
+      this.d.log(r.featureId, `Unsupervised: paused for the user: ${note}`);
+    }
+    this.d.notify(`${r.key} needs you: ${opts.short ?? note}`);
+  }
+
+  async escalate(r: WishRun, why: string, opts: { chatId?: string; short?: string; questions?: string[] } = {}): Promise<void> {
+    const path = this.d.repoPath(r.repo);
+    const how = opts.chatId
+      ? "To carry on, either answer it in that chat in Superconductor (it carries on where it was by itself), or answer here in a comment and remove the `sc:needs-human` label: it carries on from triage."
+      : "Answer in a comment (or fix it), then remove the `sc:needs-human` label: it carries on from there.";
+    if (path) await this.d.issue.comment(path, r.number, `${ASKED_NEEDS_YOU} ${why}\n\n${how}`).catch(() => {});
+    return this.pauseFor(r, why, opts.questions, opts);
+  }
+
+  /** A wish this instance holds that waits for the user, with the answers given on its issue since it asked (for the remote page). */
+  async waitingWish(key: string): Promise<{ run: WishRun; answers: { author: string; body: string; at?: string }[] } | undefined> {
+    const r = this.run(key);
+    const path = r && this.d.repoPath(r.repo);
+    if (!r || !isHeld(r) || r.stage !== "needs-human" || !path) return undefined;
+    const issue = await this.d.issue.view(path, r.number);
+    return { run: r, answers: answersSince(issue.comments) };
+  }
+
+  /**
+   * The user's answers to a paused wish: a comment on its issue. From the remote page, one answer per
+   * question (each question quoted, its answer under it); from the wish's chat, one free-form answer to
+   * them all (chatAnswerComment). Fully answered: sc:needs-human is removed too, and it carries on from
+   * triage at once (or at the next tick, if one is under way). What happened, in words.
+   */
+  async answer(key: string, answers: string[], fullyAnswered: boolean, from = "the remote page"): Promise<Result<string>> {
+    const r = this.run(key);
+    // Only a wish this instance holds: one handed to another instance is answered there (or on GitHub).
+    if (!r || !isHeld(r) || r.stage !== "needs-human") return { ok: false, error: "This wish is not waiting for you here." };
+    const path = this.d.repoPath(r.repo);
+    if (!path) return { ok: false, error: `${r.repo} is not configured here.` };
+    const text = from === FROM_CHAT ? chatAnswerComment(r.questions ?? [], answers.join("\n\n")) : answerComment(r.questions ?? [], answers);
+    if (!text && !fullyAnswered) return { ok: false, error: "Nothing to send: write an answer, or tick Fully answered." };
+    // Its chat asked and has been answered there: it carries on where it was, not from triage.
+    const inPlace = fullyAnswered && this.inChatAnswered(r);
+    try {
+      if (text) await this.d.issue.comment(path, r.number, text);
+      if (!fullyAnswered) return { ok: true, value: "Answer added to the issue. It still waits for you." };
+      if (inPlace) this.update(r.key, { answeredInChat: true });
+      else await this.d.issue.setStage(path, r.number, "new");
+    } catch (e) {
+      return { ok: false, error: (e as Error).message.split("\n")[0] };
+    }
+    if (r.featureId && !inPlace) this.d.log(r.featureId, `Unsupervised: answered from ${from}${text ? "" : " (on the issue)"}; carrying on.`);
+    if (!this.d.settingsOf(r.line).enabled) return { ok: true, value: "Answered. Unsupervised is off for its orchestra: it carries on once it is switched on." };
+    if (!(await this.resumeNow(this.run(key) ?? r))) return { ok: true, value: "Answered. It carries on within half a minute." };
+    const stage = this.run(key)?.stage;
+    return { ok: true, value: stage === "triaging" && !inPlace ? "Answered. It carries on: triage reads your answers." : stage === "needs-human" ? "Answered. It carries on within half a minute." : "It carries on where it was." };
+  }
+
+  /**
+   * The user answered a chat's permission request or question (in the window, or on the remote page). If that
+   * chat's request paused a wish and the chat waits for nothing more, the wish carries on where it was.
+   */
+  async chatAnswered(chatId: string): Promise<void> {
+    const r = this.d.runs().find((x) => isHeld(x) && x.stage === "needs-human" && x.askingChatId === chatId);
+    if (!r || this.d.chat.state(chatId).waiting) return;
+    this.update(r.key, { answeredInChat: true });
+    await this.resumeNow(this.run(r.key) ?? r).catch(() => {});
+  }
+
+  /** Looks at a paused wish at once (unless a tick is under way: it does so within half a minute). Whether it looked. */
+  private async resumeNow(r: WishRun): Promise<boolean> {
+    if (this.busy) return false;
+    this.busy = true;
+    try {
+      await withTimeout(this.resumeIfAnswered(r), "Carrying on");
+    } catch {
+      // Tried again at the next tick.
+    } finally {
+      this.busy = false;
+    }
+    return true;
+  }
+
+  /** The stage a chat's request paused the wish in (runs from before pausedFrom: from which chat asked). */
+  private pausedStage(r: WishRun): WishStage | undefined {
+    if (!r.askingChatId) return undefined;
+    if (r.pausedFrom) return r.pausedFrom;
+    if (r.askingChatId === r.triageChatId) return "triaging";
+    if (r.askingChatId === r.verifyChatId) return "verifying";
+    return r.featureId && this.d.chat.main(r.featureId)?.id === r.askingChatId ? "implementing" : undefined;
+  }
+
+  /** A chat's request paused it, and that chat waits for nothing any more (the user answered it there). */
+  private inChatAnswered(r: WishRun): boolean {
+    return Boolean(this.pausedStage(r) && r.askingChatId && !this.d.chat.state(r.askingChatId).waiting);
+  }
+
+  /**
+   * A paused wish carries on: where it was, once the user has answered the chat whose request paused it;
+   * else, once the user removed its sc:needs-human label, triaged again with the issue's new comments.
+   */
+  private async resumeIfAnswered(r: WishRun): Promise<void> {
+    const path = this.d.repoPath(r.repo);
+    if (!path) return;
+    // Done meanwhile (the user merged its PR, or closed the issue): no longer waiting for anyone.
+    const f = r.featureId ? this.d.feature(r.featureId) : undefined;
+    const pr = f && !f.archived ? await this.d.pr(f.id).catch(() => null) : null;
+    if (pr?.state === "MERGED") return this.merged(r, path, pr.number, "merged by you");
+    if (!(await this.d.issue.open(path, r.number))) {
+      this.update(r.key, { stage: "merged", note: "Its issue was closed.", waitingFor: undefined });
+      return;
+    }
+    if (!f || f.archived) return;
+    const settings = this.d.settingsOf(r.line);
+    if (!settings.enabled) return;
+    const stage = this.pausedStage(r);
+    if (r.answeredInChat && stage && this.inChatAnswered(r)) {
+      await this.d.issue.setStage(path, r.number, stage);
+      this.update(r.key, { stage, note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString() });
+      this.d.resume(f.id);
+      this.d.log(f.id, `Unsupervised: answered in its chat; carrying on (${stage}).`);
+      return;
+    }
+    const labels = await this.d.issue.labels(path, r.number);
+    if (labels.includes("sc:needs-human")) return;
+    await this.d.issue.setStage(path, r.number, "triaging");
+    this.update(r.key, { stage: "triaging", note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString() });
+    this.d.resume(f.id);
+    await this.triage(r.key, f, { number: r.number, repo: r.repo }, "The user has answered (see the issue's comments). Work done so far is in the repo; plan the rest.");
+  }
+
+  /**
+   * Features working a wish that has no run (state from before runs were kept across restarts): their runs
+   * again, paused for the user, so removing sc:needs-human carries on in the same feature instead of
+   * starting the wish over in a new one.
+   */
+  restore(features: Feature[], triageChatOf: (featureId: string) => string | undefined): number {
+    const known = new Set(this.d.runs().map((r) => r.featureId));
+    const lost = features.filter((f) => f.wish && !f.archived && !known.has(f.id));
+    if (!lost.length) return 0;
+    const at = new Date(this.d.now()).toISOString();
+    this.d.saveRuns((runs) => [
+      ...runs,
+      ...lost.map((f): WishRun => {
+        const triageChatId = triageChatOf(f.id);
+        return {
+          key: `${f.wish!.repo}#${f.wish!.number}`,
+          repo: f.wish!.repo,
+          number: f.wish!.number,
+          title: (f.title ?? "").replace(/^#\d+ /, ""),
+          url: f.wish!.url,
+          line: f.line ?? "",
+          stage: "needs-human",
+          featureId: f.id,
+          rounds: 0,
+          startedAt: at,
+          updatedAt: at,
+          ...(triageChatId ? { triageChatId } : {}),
+          note: "Restored after a restart: remove sc:needs-human on the issue to carry on.",
+        };
+      }),
+    ]);
+    return lost.length;
+  }
+
+  /** The stop switch: every wish in flight is paused (its chats stopped), and nothing new starts until it is switched on again. */
+  async pauseAll(): Promise<void> {
+    for (const r of this.d.runs().filter(isActive)) {
+      for (const id of [r.triageChatId, r.verifyChatId, r.featureId ? this.d.chat.main(r.featureId)?.id : undefined]) if (id) await this.d.chat.interrupt(id).catch(() => {});
+      await this.pauseFor(r, "Paused from Superconductor (the stop switch).");
+    }
+  }
+}

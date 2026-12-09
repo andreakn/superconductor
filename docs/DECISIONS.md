@@ -1,0 +1,3361 @@
+# Decisions
+
+Made while Andreas was away (2026-11-05). Each one is easy to reverse; the
+questions at the bottom are the ones that need an answer.
+
+1. **Run from a clone, no installers.** Every machine does `git clone`, `npm
+   install`, `npm start`. Packaging/signing moves to "maybe later" in the plan.
+2. **No native modules (yet).** SQLite (`better-sqlite3`) is dropped for now:
+   native modules must be rebuilt for Electron on every OS, which fights
+   "clone and run". App state is one JSON file (`state.json`, written
+   atomically). Chat transcripts will not need a database either: Claude Code
+   already stores sessions and the SDK resumes them by ID. `node-pty` (Phase 6)
+   will be the first native module; it ships prebuilt binaries.
+3. **Two kinds of local config.**
+   - `caboose.local.json` in the Caboose checkout (gitignored, example in
+     `caboose.local.example.json`): this machine's settings — workspaces
+     folder, branch prefix, bash path.
+   - App state (repos, workspaces, setup logs) lives in Electron's per-user
+     data folder (`~/Library/Application Support/Caboose`,
+     `%APPDATA%\Caboose`, `~/.config/Caboose`), so re-cloning Caboose loses
+     nothing. `CABOOSE_DATA=<dir>` points the app elsewhere.
+4. **Per-repo config is `caboose.json` in the repo**: `setup`, `run`,
+   `archive`, `copy`. Scripts run through `bash -lc` on every OS (Git for
+   Windows' bash on Windows, found next to `git.exe`), so one file works on
+   all machines. Scripts get `CABOOSE_WORKSPACE_NAME/PATH`, `CABOOSE_ROOT_PATH`,
+   `CABOOSE_BRANCH`.
+5. **Workspaces**: `~/caboose/workspaces/<repo>/<station>`, branch
+   `caboose/<station>` (prefix configurable), branched from
+   `origin/HEAD` (else the current branch) after a `git fetch` that is allowed
+   to fail offline. The branch is created **without** upstream tracking so a
+   plain `git push` can never push to main.
+6. **Names are Nordic railway stations** (Norway, Sweden, Denmark, Finland), in ASCII.
+7. **`.context/` is excluded via `.git/info/exclude`**, not the repo's
+   `.gitignore`, so Caboose never makes a change you did not ask for.
+8. **Archive = run archive script, remove worktree, keep branch.** Restore
+   checks the branch out again at the same path and re-runs setup.
+9. **Removing a repo** is refused while it has live workspaces.
+10. **Electron 45 + electron-vite 6 + React 19 + TypeScript 7.** ESM
+    throughout; the preload is ESM, so the window runs with `sandbox: false`
+    (it only ever loads our own files; navigation is blocked, links open in
+    the browser).
+11. **npm's install-script allowlist**: only `electron` may run an install
+    script (to download its binary); `fsevents` is denied. Recorded in
+    `package.json` → `allowScripts`.
+12. **Core logic has no Electron imports** (`src/main/core/`), so it is tested
+    with plain `node --test` against real git repos.
+13. **Theme**: own light/dark palette with a caboose-red accent, following the
+    OS. Not linked to the family theme.css.
+
+## Phase 3: chat (2026-11-05)
+
+14. **Caboose uses the SDK's own Claude Code binary**, not the `claude` on
+    PATH. npm installs the right one per OS (macOS, Windows, Linux x64/arm64,
+    musl too), and `package-lock.json` pins the version, so every machine runs
+    the same Claude Code. Update with `npm update @anthropic-ai/claude-agent-sdk`.
+    Login is shared with your installed Claude Code.
+15. **One live Claude Code process per open chat**, fed through streaming
+    input; it stays alive between messages and is ended when the tab closes,
+    the workspace is archived or the app quits. After a restart the next
+    message resumes the session by id (verified with real Claude).
+16. **Our own transcript** per chat (`chats/<id>.jsonl` in the app data
+    folder): a small event format we control (`src/shared/chat.ts`), used
+    both for live updates and replay. Claude Code's own session files are
+    still what `resume` uses.
+17. **Messages sent while Claude works are queued by Caboose** (shown dimmed)
+    and sent when the turn ends; Stop (or Esc) interrupts and drops the queue.
+18. **Approvals arrived early** (planned for Phase 4): in "Ask before acting"
+    and "Accept edits" modes, tool calls that need permission show
+    Allow / Always allow / Deny. AskUserQuestion is still answered with "ask
+    in plain text" until Phase 4.
+19. **Defaults for a new chat**: the workspace's previous chat's settings,
+    else default model, effort high, **Accept edits** (file edits in the
+    worktree go through; commands ask).
+20. **Subagents' own messages are hidden** from the transcript; the Agent
+    tool's result shows their report. They are read, though, for the Agents
+    overview (`core/agents/subagents.ts`): the `task_*` events say what each
+    is and how it ends, their own messages give the model and the context
+    each request re-reads (what costs quota). The overview shows them under
+    their chat, with a Stop button; a chat with a running subagent counts as
+    working (restarting would stop it).
+21. **Settings, CLAUDE.md, MCP servers and hooks load like in the terminal**
+    (the SDK default: user, project and local settings).
+22. **Tabs arrived early** (planned for Phase 8). Closing a tab deletes its
+    transcript, after a confirm.
+
+## Phases 4–5: questions, Caboose tools, changes (2026-11-05)
+
+23. **Claude's multiple-choice questions** (Claude Code's own AskUserQuestion
+    tool) are answered in a card in the chat: pick options, or type "Other".
+    Typing a normal message while a question is open answers it in words
+    instead (Claude is told you replied in the chat).
+24. **Caboose's own tools for Claude** are an in-process MCP server named
+    `caboose`: `GetWorkspaceDiff`, `DiffComment`, `GetDiffComments`. They run
+    without asking (they only read the diff or write review comments).
+    `GetTerminalOutput` waits for the terminal in Phase 6.
+25. **A short note is appended to Claude Code's system prompt** in every
+    chat: that it runs in Caboose, which worktree/branch/base, `.context/`,
+    and the tools above. Claude Code's own prompt stays as is.
+26. **"Changes" means everything a PR would show once committed**: committed
+    on the branch since the merge-base with the base ref, plus staged,
+    unstaged and untracked files.
+27. **The Changes view polls** (every 4 s while the window is visible, and on
+    focus) instead of watching files: file watchers behave differently on
+    macOS, Windows and Linux (inotify limits), and a few git commands are
+    cheap. *(Linux-relevant: avoids inotify.)*
+28. **Our own unified diff view** instead of a diff library: it was the
+    simplest way to put comments under lines. Side-by-side may come later.
+    Diffs over 4000 lines and binary files are not shown.
+29. **Review comments live in the app state** (`comments` in `state.json`),
+    per workspace, on a line of the new file (or the old file for removed
+    lines). "Send N comments to Claude" sends one message to the open chat tab
+    and marks them sent; Claude can also read them with `GetDiffComments`.
+    Claude's own comments show with a green edge.
+30. **Chat and Changes are two views** of a workspace (switch at the top),
+    not side by side: a side-by-side split was too tight at laptop widths.
+
+## Phase 6: terminals and the run script (2026-11-05)
+
+31. **Terminals use `@lydell/node-pty`**, a repackaging of Microsoft's
+    node-pty with ready-built binaries per OS as optional npm packages (like
+    the Claude SDK). No compiler, no install script, and it loads in Electron
+    without a rebuild. *(Linux: x64 and arm64 with glibc are covered; musl
+    distros such as Alpine are not. Upstream `node-pty` would compile on Linux
+    and needs build tools there.)* It is a beta version; if it ever lags,
+    switching to upstream `node-pty` is a one-line change.
+32. **Shell**: `$SHELL -l` on macOS/Linux, PowerShell (7 if installed) on
+    Windows; `shellPath` in `caboose.local.json` overrides. The run script
+    always goes through bash, like setup, so `caboose.json` works everywhere.
+33. **Each workspace gets 10 ports** starting at 41000 (`CABOOSE_PORT` = the
+    first), set in setup/run scripts and terminals and told to Claude. Kept
+    per workspace in the state; freed when archived. Caboose does not set
+    `PORT` itself: do `PORT=$CABOOSE_PORT npm run dev` in `run` if wanted.
+34. **Terminals live in memory**: they end when the app quits (or the
+    workspace is archived) and are not restored. Run again with ▶ Run.
+35. **Stopping** hangs up the whole process group on macOS/Linux; on Windows
+    closing the ConPTY ends its processes.
+36. **Terminal output is batched per frame** (16 ms) on its way to the window,
+    and each terminal keeps its last 256 KB for redraws and for Claude.
+37. **`GetTerminalOutput`** gives Claude the last lines (escape codes
+    stripped) of the Run terminal, or a terminal by title.
+38. **Terminal font**: a list of common Nerd/Powerline fonts first (your
+    zsh prompt uses those symbols), then monospace; `terminalFont` in
+    `caboose.local.json` overrides.
+39. **`scripts/drive.ts`** drives the real app over the Chrome DevTools
+    protocol (evaluate JS, wait, screenshot), so UI changes can be checked
+    end to end without clicking by hand.
+
+## Phase 7: GitHub (2026-11-05)
+
+40. **`gh` owns the GitHub login**; Caboose calls `gh` and `git` and keeps no
+    tokens. Without `gh`, or for repos whose `origin` is not on GitHub, the
+    bar only shows the local branch status and says why.
+41. **Judgement goes to Claude, mechanics to Caboose.** "Create PR" / "Draft
+    PR", "Fix checks" and "Resolve conflicts" send Claude a message in the
+    open chat tab (commit what belongs, push, `gh pr create --base <base>`,
+    follow the repo's conventions). Push, Merge, status, checks and branch
+    rename are run by Caboose directly.
+42. **Status refreshes** every 15 s while the window is visible, on focus,
+    after every chat turn in the workspace, and after each action.
+43. **Merge asks first** (with a warning for failing or running checks), uses
+    the method you last picked (squash by default), is disabled for drafts
+    and conflicts, and does **not** delete the branch: the worktree still has
+    it checked out. After merging, the bar offers "Archive workspace".
+44. **Renaming a branch is only offered before it is pushed**: renaming a
+    pushed branch would cut it off from its PR.
+45. **Links open in the browser** only for `https://` URLs.
+46. **Tested against GitHub for real**: a throwaway workspace on this repo,
+    "Draft PR" clicked in the app, Claude (Haiku) committed, pushed and
+    opened draft PR #1; it was closed and its branch deleted right after.
+    Merge is covered by a test of the `gh` call, not run against GitHub.
+
+## Phase 8: polish (2026-11-05)
+
+47. **Activity is tracked per chat in the window** (working / needs you /
+    finished unseen) and shown as dots on workspaces and chat tabs. A chat on
+    screen in a focused window counts as read.
+48. **System notifications only while Caboose is in the background**, for
+    "done" (silent) and "needs you" (with sound); clicking one opens that
+    chat. Switch off in Settings. The dock/taskbar badge counts chats that
+    finished unseen or wait for you *(Linux: badges only show on desktops that
+    support them, such as Unity/KDE; harmless elsewhere)*.
+49. **A real app menu** with the standard Edit/Window menus (copy/paste need
+    them on macOS) and Caboose's commands with shortcuts (README). Reload moved
+    to Cmd/Ctrl+Shift+R so Cmd/Ctrl+R can be Run.
+50. **Settings page** edits `caboose.local.json` and applies it without a
+    restart (new workspaces and terminals use it). Theme and notifications are
+    window preferences (localStorage), not in that file.
+51. **Theme**: follow the system, or force light/dark (also sets Electron's
+    `nativeTheme`, so menus and dialogs match).
+52. **Prerequisite checks** ("doctor"): git, bash, Claude Code (version and
+    login, asked from a Claude Code session that is started and ended without
+    sending anything), gh and its login, Node/Electron. Meant for setting up a
+    new machine, Windows especially.
+53. **Updating Caboose** = `git pull --ff-only` of its own checkout, `npm
+    install` only if `package.json`/lock changed, `npm run build`, restart.
+    Refused when the checkout has local changes or commits. *(Tested with a
+    fake app repo; not yet by updating Caboose itself.)*
+54. **The window opens where it was closed**, unless that place is no longer
+    on a screen.
+
+## GitHub Copilot as a second agent (2026-11-05)
+
+55. **Copilot runs through GitHub's official Copilot SDK** (`@github/copilot-sdk`),
+    which runs the Copilot CLI runtime that npm installs per OS (like the
+    Claude SDK; macOS, Windows, Linux x64/arm64 incl. musl). It uses the
+    user's own GitHub login and Copilot plan; Caboose keeps no tokens.
+56. **Login: the GitHub CLI's** (`gh auth login`) or the Copilot CLI's own.
+    Classic personal access tokens (`ghp_…`) in `GH_TOKEN`/`GITHUB_TOKEN` are
+    hidden from the Copilot runtime: Copilot rejects them, and they hid
+    Andreas's real gh login on this Mac. Other tokens pass through.
+57. **One engine, two adapters.** `core/chats.ts` owns transcripts, queue,
+    approvals and questions; `core/agents/claude.ts` and
+    `core/agents/copilot.ts` translate their SDKs (`core/agents/types.ts` is
+    the seam). A third agent (ACP, Codex…) is another adapter.
+58. **The agent is chosen per chat tab** ("+" → Claude Code / GitHub Copilot);
+    a new tab otherwise uses the open tab's agent. Old chats are Claude.
+59. **Copilot's models come from the user's plan** (disabled ones hidden);
+    effort is offered per model where Copilot supports it.
+60. **Permission modes map onto Copilot**: reads inside the worktree are
+    allowed; "Accept edits" also allows writes inside it; "Bypass" allows
+    everything; "Plan only" switches Copilot to its plan mode; everything else
+    shows the approval card ("Always allow" = for this session).
+61. **Copilot's questions** (`ask_user`) use the same question card; a reply in
+    the chat answers in words.
+62. **Caboose's tools for Copilot** are SDK tools (`caboose_get_workspace_diff`,
+    `caboose_diff_comment`, `caboose_get_diff_comments`,
+    `caboose_get_terminal_output`), same handlers as Claude's MCP tools, run
+    without asking.
+63. **koffi's install script is denied**: the Copilot SDK only needs it for its
+    experimental in-process mode, which Caboose does not use.
+64. Size: the Copilot runtime adds ~160 MB to `node_modules` per machine.
+65. **Tested for real** with Claude Haiku 4.5 through Copilot: Caboose's diff
+    tool, a question answered on the card, a shell command approved, the
+    answer; and a Claude chat afterwards, to check nothing broke.
+
+## Features replace workspaces (2026-11-06)
+
+Asked for by Andreas: a new session is a *feature* with a station name and its
+own folder; it can span several repos; it can be tied to Jira.
+
+66. **A feature is a folder** `<features folder>/<station>/` with one git
+    worktree per repo in a subfolder named after the repo, a `.context/`
+    scratch folder, and an optional `jira.txt`. Repos can be added later.
+    Archive removes the worktrees and keeps the branches and the folder;
+    restore puts them back.
+67. **Chats belong to the feature and run in the feature folder**, so the
+    agent sees every repo; its system note lists the repos, branches, ports
+    and Jira keys and says to run git inside each repo folder. Chat tabs stay
+    (one is enough, more cost nothing).
+68. **Changes, the GitHub/PR row and Run are per repo** (each repo gets its own
+    branch and PR). Caboose's agent tools take an optional `repo`.
+69. **Ports**: 100 per feature from 41000; repo *i* gets `CABOOSE_PORT` =
+    port + 10·i (also `CABOOSE_FEATURE_PORT`, `CABOOSE_FEATURE`,
+    `CABOOSE_FEATURE_PATH`, `CABOOSE_REPO`).
+70. **Terminals**: as many as wanted per feature, each opened in a chosen repo
+    or in the feature folder ("+" menu).
+71. **Branch names**: `<prefix>/<station>`, or `<prefix>/<KEY>-<station>` with
+    the repo's subtask key (else the feature's task key), so the branch
+    contains the Jira key — that is what links work to Jira. PR titles need no
+    key prefix.
+72. **Jira levels** (config): Off / Optional (link by hand, create subtasks on
+    request) / Expected (new features ask, one click to skip; Create PR warns
+    without a key) / Required (no feature without a task; each repo's subtask
+    is created automatically, in the task's project, with the project's
+    sub-task type).
+73. **Jira over its REST API** with email + API token (Andreas had the MCP
+    route in mind; trying this one first). The token is encrypted with the OS
+    keychain (Electron `safeStorage`) and never sent to the window. *(Linux:
+    needs a keyring such as GNOME Keyring or KWallet; without one the token is
+    stored in plain text in the config file, and Configure says so.)* Only
+    https sites are accepted (http only for localhost, for tests).
+74. **`jira.txt` is the record** of a feature's links (task on the first
+    line, `repo: KEY` lines after); Caboose reads it each time, so hand edits
+    count, and agents can read it.
+75. **The config file now holds the repos** (machine-specific paths) and Jira;
+    app data holds features and chats. First launch (no config file) opens
+    the Configure screen; "⚙ Configure" opens it later. Repos are added one at
+    a time or by scanning a folder such as `~/code`; names must be unique.
+76. **No migration** of the old one-repo workspaces (only demo data existed);
+    old chats and comments are ignored.
+77. `CABOOSE_CONFIG_DIR` points the app at another config folder (tests).
+78. **Tested end to end** in the app against a fake Jira server: first run,
+    Jira "Required" + connection test, a feature with two repos from an
+    existing task (two subtasks created, keys in the branch names and
+    jira.txt), a terminal per repo with its own port, and a Claude chat in the
+    feature folder reading both repos and jira.txt. Real Jira is untested.
+
+## Local files per repo (2026-11-06)
+
+Andreas: bringing the right gitignored files (.env, *.local.*) from the main
+checkout is essential for a repo to run in a feature, and each repo has its
+own rules.
+
+79. **Rules per repo in the machine config** (`repos[].localFiles`), so work
+    repos need no Caboose file of their own. A repo's `caboose.json` `copy`
+    list still adds to them. Repos without rules use the defaults
+    `.env*` and `*.local.*`.
+80. **Patterns work like .gitignore**: no slash = file name at any depth,
+    a slash = from the repo root, trailing slash = a whole folder, `**`,
+    `* ? {a,b}`, `!` to leave out (later lines win), `#` comments.
+81. **Only files git ignores are copied.** Tracked files are in every worktree
+    already, and untracked-but-not-ignored files are work in progress that
+    would show up as changes in the feature (and could be committed by an
+    agent). Configure's live preview lists those as "left out".
+82. **The search skips big generated folders** (node_modules, .venv, dist,
+    build, target, .next, vendor, …) and symlinks, and stops after 200 000
+    entries.
+83. **Copied before the setup script runs**, so `npm install`/dev servers see
+    them. The feature remembers what it copied (Feature details), and
+    "↻ copy again" brings them over again from the main checkout,
+    overwriting the feature's copies.
+
+## cross_conductor parity, phases 1–2 (2026-11-06)
+
+See `docs/CROSS_CONDUCTOR_PLAN.md` for the plan and Andreas's answers.
+
+84. **Import from Conductor** (Configure → Repositories): reads Conductor's
+    database read-only with Node's built-in `node:sqlite` (no native module;
+    works in Electron 45). Repos (one per checkout), their copy rules in
+    Conductor's order (`.worktreeinclude`, `file_include_globs` in
+    `.conductor/settings.local.toml` then `settings.toml`, the DB, the global
+    `~/.conductor/settings.toml`, else `.env*`), their scripts, and the global
+    create-PR prompt as Caboose's PR instructions. Only on macOS (where
+    Conductor is); nothing is written to Conductor.
+85. **Repos added by hand** pick up rules from `.worktreeinclude` /
+    `.conductor/*.toml` too, on any OS. A ~150-line TOML reader
+    (`core/toml.ts`) covers what those files use.
+86. **Scripts per repo in the machine config** (setup, named run scripts,
+    archive), with the repo's `caboose.json` adding to them. The Run menu lists
+    every repo's scripts; "Run all" starts each repo's first script. Each runs
+    in its own terminal tab (`<repo>: <script>`).
+87. **PR instructions** in the config are added to every Create PR request.
+    With a Jira key, Caboose only asks the agent to mention the key in the
+    description: the branch name is what links a PR to Jira (Andreas), so a
+    key prefix in the title is neither required nor forbidden.
+88. **Open in** per repo and for the feature folder: VS Code everywhere;
+    Rider on macOS/Windows (the single `.sln`/`.slnx` if there is one); Visual
+    Studio on Windows (`devenv`, newest year/edition found); terminal = iTerm,
+    Ghostty, Warp or Terminal on macOS, Windows Terminal (else PowerShell) on
+    Windows, the first of gnome-terminal/konsole/xfce4-terminal/kitty/alacritty/
+    wezterm/x-terminal-emulator/xterm on Linux; Finder/Explorer/xdg-open.
+    Only folders Caboose knows can be opened. `openWith` in the config
+    overrides any app with a command (`{path}`). *(Linux: no Rider/Visual
+    Studio, per Andreas; the terminal is whichever is installed.)*
+89. **Title and status** (planning, active, review, done, paused) on features;
+    the station name stays the id and folder name.
+90. **A feature with a Jira task gives every repo a subtask** (superseded by
+    305: the subtask now comes with the repo's PR) (when Jira is
+    connected), at any level, not only "required". Linking a task later
+    creates the missing subtasks and renames branches that are not pushed yet
+    to `<prefix>/<SUBTASK>-<station>`; pushed ones are left alone and reported.
+
+## cross_conductor parity, phases 3–4 (2026-11-06)
+
+91. **Feature files** in the feature folder, plain markdown, not in git:
+    `brief.md`, `plan.md` (a checklist; progress = share ticked),
+    `briefs/<repo>.md`, `log.md` (append-only; entries
+    `### <time> · <from>[ → <to>][ · status: <s>]`, xc's format). The Plan tab
+    shows them collapsed (first lines only) and edits them in place; it re-reads
+    them every 4 s while open, since agents write them too.
+92. **A chat can belong to a repo** (`Chat.repo`): it works in that repo's
+    worktree, can also read the feature folder (`additionalDirectories`), and
+    gets its own system note. Chats without a repo are the feature's central
+    chat (feature folder). Both kinds live side by side as tabs (⑂ marks repo
+    chats); start with the central chat and break out repos that need focused
+    follow-up, from the "+" menu, the repo row, the Plan tab, or by the central
+    chat itself.
+93. **Coordination tools** for the agents (Claude MCP / Copilot tools, one
+    table in `core/mcp.ts`): `ReportStatus` (queued, working, blocked,
+    needs-input, ready, in-review, done), `Log`, `GetFeatureStatus` (per repo:
+    reported status, chat state, git, PR and checks, Jira; plan progress; recent
+    log), `StartRepoChat` (creates the repo chat with a standalone kickoff: the
+    feature's files, how to report, "don't push/PR/Jira unless asked", the
+    task; if the repo has a chat, the task goes there), `MessageRepoChat`
+    (queued if busy), `GetRepoChat`.
+94. **Repo agents ask the user directly** (question cards in their own chat)
+    instead of relaying through the coordinator as xc's subagents had to. The
+    feature view's **Needs you** strip lists chats waiting for an answer or
+    approval and repos that reported needs-input/blocked; it is empty most of
+    the time.
+95. **Notes from the user** (Plan tab → Log) are logged and sent to the chats
+    they are for: a repo's chat (else the central chat, "about <repo>"), or
+    every chat. This replaces xc's inbox polling.
+96. **`prompt()` replaced** by an in-app dialog (`Dialog.tsx`): Electron has no
+    `window.prompt`, so the branch-rename and Jira-link buttons did nothing
+    before.
+97. **Tested for real** (Claude Haiku): the central chat wrote brief, plan and
+    a repo brief, broke out a `sheets` chat, which edited and committed in its
+    worktree, reported working → ready, logged the commit and ticked the plan.
+
+## cross_conductor parity, phase 5: overview (2026-11-06)
+
+98. **Signals first, words on demand** (Andreas found xc's dashboard too wordy):
+    one coloured dot per repo (red = needs you: needs-input/blocked, failing
+    checks, conflicts, changes requested, unresolved review comments; yellow =
+    working or checks running; blue = on track; green = merged/done; grey =
+    nothing yet), with the reason on hover; badges only for what needs you.
+99. **Board** (sidebar "▦ Board"): a row per live feature — name, title,
+    status, plan progress, repo dots, "n asking" / "n need you" badges, the
+    Jira task's status; expands to a line per repo.
+100. **Repo rows are one line**: dot, name, reported status, PR chip (#n with
+     ✓/✗/● for checks and 💬 for unresolved comments), Jira chip with its
+     status, a short local state, **the one action that matters now** (Create
+     PR / Fix checks / Resolve conflicts / Push / Merge) and a ⋯ menu with the
+     rest (draft PR, merge methods, open PR, open in apps, rename branch, Jira
+     link/create/unlink, the repo's chat). Click the line for the details.
+101. **PR details in one GitHub GraphQL call per feature** (`gh api graphql`):
+     the newest PR per repo branch with unresolved threads, reviews and
+     requested reviewers, checks (failed ones with links), merge state and
+     size; cached 60 s, refreshed every 30 s while shown, "Refresh" bypasses
+     the cache. Repos whose origin is not on GitHub show "not on GitHub".
+102. **Jira status** for the task and every subtask in one search, cached 60 s.
+103. **Pull requests tab**: totals as tiles (open, draft, merged, failing
+     builds, unresolved comments, approved, changes requested, repos without a
+     PR) and a row per repo that expands to its failing checks and comments.
+104. **Activity tab**: every chat of the feature in one feed, newest first, one
+     line per event (your messages, replies, tool calls, questions, errors),
+     filterable by chat; a click opens that chat. Chat events are now
+     time-stamped when saved (older transcripts have no times and are left
+     out of the feed).
+105. **Tested against live GitHub**: the caboose repo in a test feature, its
+     branch pointed at the old test PR #1, which showed up (closed, size,
+     merge state) on the board, the repo row and the PR tab. Jira statuses
+     from a fake Jira server.
+
+## New feature, Conductor-style (2026-11-06)
+
+106. **The New feature dialog is one optional text box** (plus the Jira task
+     when Jira is on). Enter with it empty creates an empty feature (no repos)
+     to build out with "+ Add a repo"; with a description, the feature is
+     created, titled from the first line, and the text goes to its central
+     chat as the first message.
+107. **The agent proposes repos; the user decides.** The central chat's
+     system note lists the configured repos it can add (main checkouts, to
+     read but never change) and, for an empty feature, asks it to work out
+     which repos the request needs. `ProposeRepos` shows a card: each
+     suggestion with its reason, ticked; the user can untick, add other repos
+     ("+ another repo…"), add the chosen ones, or decline all. Caboose adds
+     the worktrees (and Jira subtasks), then tells the chat what was added and
+     what was not. The agent can propose repos at any time, not just at start.
+108. **Proposals do not block the agent**: the tool returns at once and the
+     answer arrives as a message, so a long wait cannot time out a tool call,
+     and a card can still be answered after a restart. Unknown repo names are
+     refused with the list of real ones; repos already in the feature are
+     dropped from the card.
+109. **`SetFeatureTitle`** lets the central chat give the feature a short
+     title (it replaced "Add a line saying…" with "Touched by Caboose README
+     note" in the test).
+110. New chats take their settings (model, effort, mode) from the latest chat
+     anywhere when their feature has none yet.
+
+## Claude or Copilot as the main agent (2026-11-06)
+
+111. **A main agent setting** (`defaultAgent` in the config; Configure → Main
+     agent, also on the first-run screen): Claude Code or GitHub Copilot. Each
+     option shows whether that agent is logged in on this machine; on first
+     run the logged-in one is preselected (Claude if both or neither). New
+     features, new chats and repo chats use it unless another agent is picked
+     (the "+" menu on chat tabs, the switch in the New feature dialog).
+112. **Neither agent has to be installed separately**: both runtimes come with
+     Caboose through npm (Claude Code with the Agent SDK, the Copilot CLI
+     runtime with the Copilot SDK). Only a login is needed: Claude Code's own
+     (`/login`, in the copy that comes with Caboose or your own `claude`), or
+     the GitHub CLI's for Copilot.
+113. **The prerequisite checks mark the other agent optional** ("–" with a
+     muted hint) instead of failing.
+114. A new feature always gets its central chat at once, with the chosen
+     agent, so even an empty feature starts with the right one. Saving in
+     Configure now updates the open window straight away.
+
+## Permissions like Conductor (2026-11-06)
+
+115. **New chats start in "Bypass permissions"**, as Conductor runs Claude Code
+     (`--permission-mode=bypassPermissions`), so agents run commands without
+     asking. It is a setting (`defaultMode`; Configure → Permissions for new
+     chats: ask before acting / accept edits / plan only / bypass). Each chat
+     can still change its own mode in the picker under the message box.
+116. **The mode no longer follows the previous chat**: a new chat always
+     starts in the configured mode (model and effort still follow the last
+     chat with the same agent), so the setting is what you get.
+
+## The Run tab (2026-11-06)
+
+117. **A Run tab like cross_conductor's runner**: per repo, `run.sh` and
+     `run_<moniker>.sh` at the worktree's root (same regex), `# url:` lines
+     or a localhost URL in the header comment for 🌐, ▶ / ■ / ↻, "▶ all",
+     "▶ Run feature", "■ Stop all". The run scripts from Configure and
+     `caboose.json` are listed too, unless they only call one of those files.
+     The header's ▶ Run opens the tab; Cmd/Ctrl+R runs the whole feature.
+118. **Programs run in Caboose's own terminal tabs, not iTerm**, so it works
+     the same on macOS, Windows and Linux; "show" opens the terminal panel
+     on that tab. A program's state comes from its pty: running, exited (its
+     tab stays so you can read why; ↻ or ■ to close), or stopped (no tab).
+119. **Stop is graceful everywhere**: Ctrl-C into the pty, up to 10 s, then a
+     hang-up; the Run tab then closes the tab. The terminal panel's stop
+     button and archiving a feature use the same Ctrl-C-first stop.
+120. **Programs outside the Run tab** (cross_conductor's "strays"): anything
+     listening on TCP whose command line names a file in one of the
+     feature's worktrees and is not a descendant of a Caboose terminal.
+     Stopping one sends SIGTERM to it and up to three launchers above it
+     (`dotnet run`, `npm run dev`), never a shell, Caboose or Caboose's
+     direct children (the agents), then SIGKILL after 8 s. Whatever holds a
+     port a script's URL uses is shown on that script too, with where it
+     runs from (another feature, a main checkout). Caboose only stops
+     programs that run from a folder it knows or from its own terminals.
+     *Linux:* needs `lsof` or `ss` (iproute2) for this; without either the
+     tab works and says it cannot see strays. *Windows:* PowerShell's
+     Get-NetTCPConnection and Win32_Process (untested so far).
+121. **The moniker file is optional** (`monikersFile`, Configure →
+     Terminals), the same format cross_conductor reads; nothing depends on
+     it but labels.
+
+122. **Caboose follows the branch a worktree is on now**, not only the one it
+     made: an agent (or you) may switch to a branch named after the Jira
+     task (`ABC-8241_FixStartupMapping`). PRs are looked up by the
+     checked-out branch, and the recorded branch is updated, so push, merge
+     and renames use it too. A detached HEAD keeps the recorded one.
+
+123. **Pull and "Merge <base>" on the repo row.** Pull when the upstream has
+     commits you don't (fast-forward, else a merge); "Merge master" when the
+     base has moved (e.g. after a squash-merged PR), as the row's main
+     button when nothing more urgent is waiting. Both run locally; if a
+     merge conflicts it is aborted (nothing changes), the files are named,
+     and you can ask the agent to do the merge. A merge commit is chosen
+     over a reset: it works the same whether the PR was squashed or not and
+     never throws work away.
+124. **Caboose fetches origin while it shows a feature**, at most every
+     2 minutes per worktree (and right after merging a PR or before a pull
+     or merge), so "to pull" / "behind master" are current. The fetch never
+     prompts and gives up after 20 s.
+
+## Archive or delete (2026-11-06)
+
+125. **"Archive…" asks: archive or delete.** Both close the feature's open
+     and draft PRs (`gh pr close`, merged/closed ones are left alone) and
+     delete its branches, locally and on origin. Archive then moves the
+     feature folder (brief, plan, log, jira.txt) to
+     `<archiveRoot>/<yyyy-mm-dd_hh-mm>_<station>/` with its chats as
+     readable markdown plus the raw `.jsonl`, the setup logs, and a
+     `feature.json` record; delete deletes them. Either way Caboose forgets
+     the feature (no Restore: its branches are gone). `archiveRoot` defaults
+     to `~/caboose/archive` (Configure → Features).
+126. **The dialog first shows what would happen**: per repo the branch, the
+     PR and its state, and work that would be lost (uncommitted changes,
+     unpushed commits). Delete asks once more.
+127. **Order, so a failure cannot leave a half-dead feature**: PRs are
+     closed first and if one cannot be closed nothing else happens. After
+     that, chats, programs and terminals stop (Ctrl-C first), archive
+     scripts run, worktrees and branches go; failures there are reported as
+     warnings and the rest carries on. Main branches (main, master, develop,
+     trunk, the base) are never deleted. Features archived the old way
+     (worktrees removed, branches kept) still offer Restore, and the same
+     dialog.
+
+## Feature and repo levels, and Files (2026-11-06)
+
+128. **Two levels under the header**: a bar with **Feature** and one tab per
+     repo (health dot, changed-file count). Feature holds what the repos
+     share: the one-line repo rows, details, and Chat (every chat), Plan,
+     Run (all programs), Pull requests, Activity. A repo holds its own row
+     (Pull/Push/PR actions) and Files, Changes, Chat (its break-out chats,
+     or a button to start one) and Run (its programs). Changes are per repo
+     only; there is no feature-wide list any more. The level and the repo
+     tab are remembered.
+129. **Files is what git sees** (`git ls-files --cached --others
+     --exclude-standard`: tracked plus untracked, never ignored, so no
+     node_modules or bin/), as a tree with single-child folders on one line
+     (`apps/web/src`), change letters on files and a dot on folders with
+     changes, quick-find by typing (characters in order, file names first),
+     and "Show changes" for a changed file. The viewer shows text with line
+     numbers, markdown rendered (or source), images; binaries and files over
+     2 MB are only named. No syntax colouring yet. Reading refuses any path
+     that leaves the worktree, symlinks included.
+
+130. **A repo can have a friendly name** (`label` in its config entry;
+     Configure → Repositories, next to its name). It is what the screen
+     shows: repo tabs, repo rows, the sidebar, Run, Pull requests, the
+     Board, Plan, dialogs. The repo's `name` stays the id: folder name in a
+     feature, branch and Jira mapping, agent tools and instructions.
+
+131. **Merged is purple**, as on GitHub (`--merged`: #8250df light, #a371f7
+     dark): a repo's dot and PR chip once its PR is merged, and a feature's
+     sidebar dot once every repo's PR is merged (only an agent waiting for
+     you or working outranks it). The Board marks such features "all
+     merged".
+132. **When every branch of a feature is merged, the feature page offers to
+     archive it** (opens the archive-or-delete dialog). "Not now" hides the
+     offer until the set of PRs changes. A merged repo no longer makes
+     "Merge master" its main button (it stays in the ⋯ menu).
+
+133. **Tabs look like tabs, and each level is a panel of its own shade.**
+     The Feature/repo bar is a row of folder tabs opening onto a tinted
+     panel; that panel's tabs (Chat, Files…) open onto a card-coloured panel
+     inside it; chat tabs are a third, quieter row. The Feature level is
+     tinted with the accent (warm), a repo level with blue (`--info`), so the
+     colour says where you are. Shades are mixed from the theme tokens, so
+     light and dark both work.
+
+134. **Vertical room over repetition.** The Feature level no longer lists
+     the repo rows: they live in its **Repos** tab (was Pull requests), under
+     the PR totals. Repo tabs carry the PR number and its check mark. Inside
+     a repo, its status, main action and ⋯ sit at the end of its tab row,
+     with branch/report/PR details behind ⓘ. The header is one line (title
+     inline, "+ add a title" only on hover); feature details (folder, ports,
+     setup, copied files) moved behind ⓘ next to Open. One chat shows no
+     chat tab row ("+" in the corner); the message box starts one line high
+     and grows; gaps are tighter.
+
+135. **The diff viewer has three views: Diff, Original, Changed.** Original
+     is the file at the merge-base Changes compares with (`git show`; the old
+     path for renames), Changed is the worktree copy; images show as images,
+     markdown as source. The choice is remembered; a view a file cannot have
+     (Original of a new file, Changed of a deleted one) is disabled.
+136. **"VS Code ↗" opens the feature folder in VS Code at that file**, at the
+     first changed line from the diff (double-click a diff line for that
+     line; the Files viewer has the button too). It uses VS Code's own
+     command-line tool with `-g file:line`, so a window already showing the
+     feature is reused: on macOS the one inside the app bundle (no need for
+     "code" on PATH), on Windows `bin\code.cmd`, on Linux `code`/`codium`.
+     An `openWith.vscode` override gets the folder as `{path}` and `-g` added.
+
+137. **Sounds when an agent is done or needs you**, like Conductor's ping:
+     whenever a chat you are not looking at finishes, or asks a question or
+     for a permission (the same moments as the notifications). Configure →
+     Sounds: a sound per event (Ping, Chime, Bell, Pop, Train whistle, or
+     none; defaults Ping for done, Bell for needs you), volume, and "only
+     while Caboose is in the background". Synthesised with Web Audio, so no
+     sound files and the same on every OS; several chats at once ring once.
+     Kept per machine in the window's storage, like the theme.
+
+138. **Configure is split into tabs**: Agents (main agent, permissions, PR
+     instructions), Repositories, Features & Jira, Apps (open in, terminals,
+     moniker file), Look & sound (theme, notifications, sounds), System
+     (prerequisite checks, updates). The last tab is remembered; Save stays
+     at the bottom and saves every tab at once.
+
+139. **"Open in" is an app icon with ▾, like Conductor's**: the icon of the
+     app you opened last (one click opens there again) and a menu of the
+     others, with their real icons (macOS: Quick Look thumbnails of the .app,
+     as Electron's getFileIcon gives a generic one; Windows: the .exe's icon;
+     Linux: a glyph). The feature's sits next to ▶ Run in the header (the
+     feature folder), a repo's next to its Run tab (its worktree). The last
+     app is remembered across both.
+140. **Caboose never waits on macOS's "reopen windows?" prompt** after a
+     crash (`ApplePersistenceIgnoreState`): every Electron app run from a
+     clone shares the "Electron" app identity, so another one crashing made
+     Caboose start with no window, waiting on a dialog that could be
+     off-screen.
+
+141. **Stations have proper names on screen** (Bodø, Åndalsnes, Östersund,
+     Helsingør, Seinäjoki): `shared/stations.ts` keeps the ASCII id (folder,
+     branch, `CABOOSE_FEATURE`, archive folder) and the name, country and
+     position of every station. Non-ASCII ids were rejected: folders handle
+     æøå, but some Windows shells and build tools do not, macOS stores ø/å
+     in decomposed form (so text matching of paths, as the stray-program
+     check does, can miss), and branch names end up percent-encoded in URLs.
+142. **The map** (sidebar → Map): the Nordics as a metro map, the real lines
+     drawn as straight connections between stops, hubs (Oslo, Stockholm,
+     København, Helsinki…) always shown, and a station's dot only once a
+     feature has been named after it. Its colour is the feature's state:
+     green active, brown while GitHub checks run, purple merged; once ended,
+     light purple (merged, archived), grey (merged, deleted) or red
+     (abandoned: ended without every PR merged). Ended features are kept in
+     `visits` in the state file (station, title, repos, dates, how it ended)
+     for the map and for later gamification. The sidebar dot shows brown
+     while checks run too.
+
+143. **About 1,750 stations from OpenStreetMap instead of 122 hand-picked**
+     (`scripts/stations-from-osm.ts` → `src/shared/stations-data.ts`, run by
+     hand when the data should be refreshed; the queries are at the bottom of
+     the script). Kept: named railway stations and halts in the four
+     countries; dropped: metro, tram, light rail, heritage and tourist lines.
+     Countries: Sweden from its own query, the rest by position (south of
+     57.9°N is Danish, east of 20°E Finnish). Names lose "station"/"stasjon"
+     and the second language ("Mo i Rana / Måefie"). Track: consecutive stops
+     of every train route relation, express hops dropped, gaps filled from
+     the hand-drawn main lines where OSM has no route mapped (about 72% of
+     stations end up on a drawn line; the rest show as a dot alone). The
+     first 122 keep their ids, so existing features keep their names. The
+     map credits OpenStreetMap (ODbL).
+
+144. **The map zooms** (scroll or pinch around the pointer, double-click to
+     zoom in, drag to pan, + / − / ⟲ in the corner, up to 30×): it changes
+     the svg's viewBox, and dots, labels and line widths are scaled back so
+     they stay the same size on screen. The track no longer highlights on
+     hover.
+
+145. **Folders in the sidebar**: "+ Folder" under the features; folders
+     nest; drag features and folders to reorder them or drop them on a
+     folder to put them in it (top or bottom edge of a row = before/after,
+     a folder's middle = inside; a folder cannot go into itself). Click a
+     folder to open or close it, double-click or ⋯ to rename; deleting one
+     moves what it held up a level. The layout is `sidebar` in the state
+     file (folders, each folder's ordered contents, which are closed); new
+     features join the end of the top level, ended ones drop out, and
+     next/previous feature follow the tree's order. The logic is pure
+     (`shared/sidebar.ts`) and tested. Since 303 the tree shows under one
+     section per status.
+
+146. **Which release carries a feature** (optional): release *stages* are
+     named tag patterns, `release = *_v*`, `test = *_TEST_v*`,
+     `prod = *_PROD_v*` (Configure → Repositories → Releases, for all repos;
+     each repo can use its own or switch it off). Once a repo's PR is
+     merged, its merge commit (from GitHub) is looked up with
+     `git tag --contains`, and per stage the lowest version tag is shown
+     next to the PR: `🏷 shop_v1.114 · test ✓ · prod –`. A tag matching
+     several patterns counts for the last one, so `*_v*` does not also claim
+     `shop_TEST_v1.114`. Repos that tag several services (`orderws_v1.335`,
+     `stockws_v1.004`) get the lowest tag per prefix. Off until stages are set.
+
+147. **The sidebar shows how deployed a feature is**: per release stage
+     (environment) a small bar with a segment per repo that has tag rules,
+     filled once that repo has a tag for the stage (and "2/3" when there are
+     several). Repos without tag rules do not count. Shown once a tracked
+     repo has a PR; hover for which repos are tagged.
+
+148. **Flush panels**: the level panels no longer have side borders,
+     rounded corners or side padding, and the page margin is 12 px; the tint
+     (warm for the feature, blue for a repo) and the folder tabs are enough
+     to show the nesting, and the width goes to the content.
+
+149. **Changed lines are marked in the file viewers** (Files, and the diff
+     viewer's Changed view): a thin bar beside the line numbers, green for
+     new lines, amber for changed ones, and a red tick where lines were
+     removed, all against the branch's base. Within a change block, as many
+     added lines as were removed count as changed, the rest as new. The marks
+     are positioned by line number over the gutter, so the code stays one
+     plain block however long the file is.
+
+150. **Running programs are visible across features.** The sidebar shows
+     `▶ 1/3` next to a feature with programs running (green when all of its
+     programs run, amber when some; hover lists them), since a running
+     program holds its port. A start button for a program (same repo, same
+     script) already running in another feature gets an amber outline and
+     a "⚠ running in Korsør" tag beside it; hovering explains, clicking goes
+     to that feature.
+
+151. **Long chats stay reachable**: the repo proposal's button says "Add
+     selected (n)" instead of naming every repo; the chat turns off the
+     browser's scroll anchoring (it could fight the wheel while output
+     streams in above), and a "↓ Latest" button appears when you are scrolled
+     well up, jumping to the end.
+
+152. **Archiving or deleting is quick**: open PRs are closed all at once,
+     then every repo is handled at the same time; a worktree is moved into
+     `.caboose-trash` beside the features (same disk, so instant), git
+     forgets it (`worktree prune`) and the files are deleted in the
+     background (leftovers are cleared when Caboose starts); the remote
+     branch is deleted in one push (a missing one is fine) instead of a
+     check and a delete; the plan uses local git facts without fetching. A
+     7-repo feature with 20,000 files per worktree went from 5.6 s (local
+     remotes, more with GitHub's round-trips) to under 0.1 s.
+
+153. **CI on macOS, Windows and Linux** (`.github/workflows/ci.yml`):
+     typecheck, the tests and a build at every push, with real git; the
+     Electron binary is not downloaded (nothing needs it to test or build).
+154. **Agents can run what they build** (ListPrograms, StartProgram,
+     StopProgram, FetchLocal; for Claude and Copilot). Programs start in the
+     user's Run tab, where they see them and Caboose manages the ports;
+     StartProgram waits until the program's declared URL answers, it exits,
+     or the wait is up, and returns which, with its recent output and any
+     port conflict. FetchLocal only reaches http://localhost. The
+     instructions tell agents to use these instead of starting servers in a
+     shell, which leaves programs holding ports.
+
+155. **Releases are followed after a feature ends, and announced.** When a
+     feature is archived or deleted, its merged repos' merge commits are kept
+     with it (`visits[].releases`), and every few minutes Caboose reads the
+     tags of live and ended features alike. When every tracked repo of a
+     feature is tagged for a stage (test, prod…), a notification and the
+     "done" sound say so, once (`releaseNews` in the state; the very first
+     look only remembers what had already shipped). On the map a gold ring
+     marks a feature that has reached its last stage everywhere. Jira is not
+     touched: it follows the branch names.
+156. **Windows, from what CI found.** Closing terminals now waits for their
+     processes to end, and quitting waits up to 3 s for running ones: on
+     Windows a process that exits while a ConPTY is still closing can hang
+     in its exit. Tests run with `--test-force-exit` for the same reason.
+     Moniker paths that do not exist on the machine are compared resolved
+     (drive letters). Tests read git checkouts with CRLF in mind, since Git
+     for Windows converts line endings by default.
+157. **A home area, and names that spread from it.** The home area is a
+     point picked on the map (first-run setup, Features tab, or the Map page
+     later), saved as `home` in `caboose.local.json` since it is the
+     person's, not the repo's. A new feature is named after one of the 4
+     nearest free stations, so the map fills in outwards from home with a
+     little variety. Stations of ended features (visits) now count as taken
+     too, so every feature is a new dot; names only repeat ("-2") once all
+     1,757 are used. Without a home area, names come from anywhere, as before.
+158. **Lines: repos that belong together, so a feature never mixes them.**
+     For consultants with several customers (and their own projects). A
+     line is just a name on a repo (`line` in `caboose.local.json`); it
+     exists while some repo is on it, so there is nothing to create or
+     delete. A repo on no line serves every line, so nothing changes until
+     the first repo gets one: then New feature offers a line (Any by
+     default, or the last one used), the feature header shows a line chip,
+     and Configure lists repos per line. A feature on no line takes the line
+     of the first repo on one that joins it. Adding a repo from another line
+     is refused (create, add, the agents' proposals), and agents are only
+     told about the repos their feature can have. Named "line" (a railway
+     line) rather than "universe". Lines have settings of their own (159).
+159. **A line's own settings.** `lines.<name>` in `caboose.local.json` can
+     set the features folder, archive folder, branch prefix, PR instructions,
+     release tags and Jira; anything absent is the general setting
+     (`forLine` in config.ts, `lineConfig` for the window). Jira is taken as
+     a whole: a line with its own Jira has its own site, account, token and
+     project (or "off"), because mixing one customer's site with another's
+     token is never right. Tokens are sealed like the general one and follow
+     a rename (`renamedFrom`). A feature with no line chosen takes its first
+     repo's line at creation, so its folder and Jira are the line's from the
+     start. Release tags: a repo's own, else its line's, else the general
+     ones. Configure shows a Lines tab only while some repo is on a line.
+     The codebase stays generic: no customer's names, keys or services in
+     code, tests or docs (examples use Acme, ABC, shop).
+160. **What runs where, from the repo's own script.** Tags start deploys;
+     approval steps and failing pods mean a tag is not proof. A repo's
+     `.caboose/running.sh` prints `component env version` lines (two fields
+     for a repo with one component); a version starts with the tag that made
+     its release, so Caboose finds the longest tag it starts with (and that it
+     does not continue: v1.4 is not v1.43's) and asks git whether that tag
+     contains the merge commit. The script stays simple: it knows nothing
+     about features, PRs or Jira. It runs from the main checkout with the
+     user's credentials, cached a minute, 20 s limit; a failure shows as
+     "could not tell", never as "not running". Deploy progress counts what
+     runs where a repo has the script and tags elsewhere; tagged-not-running
+     is shown as pending. Ended features keep being checked until their
+     change runs everywhere. Announcements say "runs in" when confirmed.
+     Not modelled: an "approved" state (the script only sees what runs).
+161. **A feature's components.** For repos with several monikers, a feature
+     records which ones it touches (`Feature.components`), set in the picker
+     behind the running chips or by the agent (SetComponents, mentioned to
+     agents only when a repo has several components). Only those are shown
+     and counted; their release tags too. None chosen: all count.
+162. **A `.caboose/` folder in repos** holds Caboose's files to keep the
+     root tidy: `config.json` (else `caboose.json`), `run.sh`,
+     `run_<moniker>.sh` (run from the repo root; the root's wins on a clash)
+     and `running.sh`.
+163. **Slash-command completion in the message box** (like Conductor's).
+     Typing "/" lists what the chat's Claude session offers: skills (the
+     user's, the project's, plugins'), project commands and Claude Code's own,
+     from the SDK's `supportedCommands()` (minus internal, removed and renamed
+     ones). Without a live session in that folder, one is started only to ask
+     (no message, so no tokens; about 0.2 s) and closed; the list is cached
+     per folder for 5 minutes and refreshed for free by live sessions.
+     Copilot chats get none: its SDK has no way to list the user's skills.
+164. **A permission request shows enough to judge it.** It shows the
+     agent's own description of the command, why it asks (the SDK's
+     `decisionReason`: a hook's `permissionDecisionReason`, a rule), labels
+     for what a shell command does that matters (commits, pushes, posts to
+     GitHub, discards changes, deletes files, changes a PR or a cluster,
+     sends data; found anywhere in it, also inside a script it writes and
+     runs), and the whole command, not its first line. Asks in Bypass mode
+     come from the user's own hooks or rules, which win over the mode.
+165. **A PR GitHub would merge now gets a green "✓ Merge".** "Cleared" is
+     GitHub's own `mergeStateStatus` CLEAN (or HAS_HOOKS): required checks
+     and reviews done, no conflicts, up to date where that is required.
+     Otherwise the button stays as it was, and its tooltip says what is
+     missing (a review or check, the branch behind its base, a draft).
+166. **Archived features can be opened read-only, and continued.** They
+     are read from the archive folders (`feature.json`, `chats/NN-*.jsonl`,
+     brief/plan/briefs/log), not from the state, so older archives show up
+     too and moving an archive folder away is all it takes to hide one. They
+     are listed under "Archived" in the sidebar and open from the map. The
+     view shows each used chat as it ended (anything left open shown closed),
+     the files, and the repos with their deleted branches. **Continue…** makes
+     a new feature (a new station): the chosen repos still configured on that
+     line, on fresh branches from their base (the old ones were deleted), the
+     same line, title and Jira task with the repos' subtasks, the brief, plan
+     and briefs, the log with a note, and every chat's transcript in
+     `history/`. Its chats show the earlier conversation above a marker. The
+     agents start new sessions (Claude sessions are tied to the old folder,
+     and resuming them across folders is not something to rely on) and are
+     told the transcripts are in `history/`, so they read what they need.
+     The archive itself is left as it was; the feature records
+     `continuedFrom`, and the archived view says what it was continued as.
+167. **Caboose's own icon**: a red caboose at dusk (lit windows, cupola,
+     stove pipe, the red marker lamp at the end of the train), drawn as
+     `assets/icon.svg`. `assets/icon.png` (1024 px) is rendered from it with
+     Electron (`npx electron scripts/make-icon.mjs`, any OS) and committed.
+     Run from a clone, Caboose is Electron itself, so the icon is set at
+     runtime: the Dock icon on macOS, the window icon on Windows and Linux.
+168. **"Caboose", not "Electron", in Cmd-Tab, the Dock and the menu bar.**
+     macOS names an app after the bundle it launched, which from a clone is
+     node_modules' Electron.app. `npm start` now runs `scripts/start.mjs`:
+     on macOS it keeps `.caboose-app/Caboose.app` (gitignored), an APFS clone
+     of Electron.app with its own name, bundle id (`com.caboose.app`) and
+     icon, signed ad hoc like the original, made again when Electron or the
+     icon changes; then it starts that. Other OSes start Electron as before.
+     The new identity means macOS may ask once to let Caboose read its
+     keychain item (the sealed Jira tokens): Always Allow.
+169. **The user's to-do list** (`todo.md`, the To do tab): steps only the
+     user can do (run a migration in an environment, set a secret, change a
+     setting in a console). Agents add them with `AddTodo` (title, markdown
+     details with the exact commands, the repo; the asking chat is recorded),
+     and are told to do so instead of only mentioning such steps in a reply.
+     Plain markdown like the plan, so agents and the user can also edit it.
+     The tab shows open steps first, code blocks with a copy button; ticking
+     one is logged (so agents see it in the log and in GetFeatureStatus,
+     which lists open to-dos), and "Tell … it is done" messages the chat that
+     asked. The tab and the sidebar show how many are open. Separate from
+     plan.md, which is the work's checklist, not the user's chores.
+170. **How chatty a chat is: a Show picker under the message box.** Three
+     switches: progress notes (the agent's messages between steps), thinking
+     and tool calls. Always shown: the user's messages, each turn's last
+     message (its answer), and whatever needs the user or says what happened
+     (questions, permissions, repo proposals, errors, results). A finished
+     turn's hidden steps become one line ("··· 2 tool calls, 2 notes and 1
+     thought hidden") that opens that turn; a running turn hides them without
+     a line, and the working indicator says what the agent is doing ("is
+     working: Bash `npm test`"). A streaming message is shown (it may be the
+     answer); streaming thinking only when thinking is on. One choice for
+     every chat, kept on this machine; the default is everything, as before.
+     The filtering is shared code (`visibleItems`, tested).
+171. **Asking Copilot for a review**, for repos that do not do it on their
+     own: "Copilot review" on a repo with an open (or draft) PR, and "Copilot
+     review all (n)" in the feature's Repos tab. Both go through
+     `gh pr edit --add-reviewer @copilot` and skip PRs where a Copilot request
+     is already pending (it is a bot, `copilot-pull-request-reviewer`, so the
+     PR query now asks for bots among requested reviewers too); a pending one
+     shows as "Copilot reviewing…". Asking again after Copilot has reviewed
+     is allowed: it then reviews what is new.
+172. **The Files tab shows what git ignores too, faded** (translucent and
+     italic): ignored files (.env) one by one, and ignored folders
+     (node_modules, bin) as one entry that is read a level at a time when
+     opened, so huge folders cost nothing until looked into. Quick-find covers
+     ignored files and opened folders, not the insides of unopened ones.
+173. **Create PRs for the whole feature.** "Create PRs (n) ▾" in the
+     feature's Repos tab, for the repos on GitHub with work (uncommitted
+     changes, or commits their base does not have: the new `aheadBase`) and
+     no PR yet (or only a closed one); also as drafts. Like the per-repo
+     button it asks an agent rather than running `gh` itself: one message to
+     the feature's chat, which works across every repo, listing each repo's
+     branch, base and Jira key, with the same steps, the line's PR
+     instructions, and a request to note dependencies and merge order
+     between the PRs. With Jira "expected", repos without a key are named
+     before asking.
+174. **A repo tab says how far its change has shipped**: 🏷 release tagged,
+     🧪 in a test environment, 🚀 in production (the emoji by the stage's
+     name), the furthest stage reached by tags or, where the repo has a
+     running.sh, by what runs; the tooltip has every stage ("prod –
+     tagged, not running yet"). Once the PR is merged the changed-files
+     count leaves the tab: it says nothing new then, and the mark takes
+     its place.
+175. **Each repo says how its releases are made** (`releaseStrategy`, in
+     Configure → the repo's releases, or the repo's own
+     `.caboose/config.json`; this machine's setting wins):
+     - **"tag"**: someone cuts the next version. Caboose does it like the
+       user's tagdeploy script: fetch, the highest `<prefix>_v<major>.<minor>`
+       of a prefix (numerically; a patch part dropped, zero padding kept,
+       `ignoreTags` never counted nor produced), the minor + 1, tagged on
+       the tip of origin's base branch (so the checkout need not be on it),
+       and only that tag pushed. A merged repo with no release yet offers
+       "Tag release…" as its main action (and the ⋯ menu always): one row
+       per tag prefix with latest and next, the prefixes of the feature's
+       components ticked; it warns when the PR is not merged yet. The log
+       records the tag. The deploy-time timer of tagdeploy is left out:
+       Caboose follows releases itself.
+     - **"merge"**: every merge to the base is a release and goes to test
+       (the bff and storefront way), so a merged PR counts as reached for
+       the stages up to the first test-like one ("merged #12"); later
+       stages still need their tags (or a running.sh).
+176. **A repo's own Caboose files come from its main line**, not from
+     whatever the main checkout has on disk: `.caboose/config.json` (and
+     `caboose.json`) and `.caboose/running.sh` are read with
+     `git show origin/HEAD:<path>` (origin's default branch), origin fetched
+     in the background at most every 2 minutes; where origin has none, the
+     main checkout's copy is used (unpushed, or no origin). running.sh stays
+     one script per repo (one answer for every feature, and it still works
+     for ended features whose worktrees are gone), run as a temporary file
+     from the main checkout's folder; but a feature that changed running.sh
+     itself (since its branch left its base, committed or not) runs its own
+     copy from its worktree, so a new script can be tried before it is
+     merged. Run scripts stay on the feature branch, as before.
+177. **Which chats the Dock badge counts, and where they are.** The badge
+     counts chats that wait for an answer or finished unseen, in live
+     features only. A 🔔 with the same number in the sidebar header lists
+     them ("Torup · shop's chat · needs your answer"); a click opens that
+     chat where it lives (its repo's tab, or the feature's), which marks it
+     seen. On the way there: a count on each feature in the sidebar (and on
+     a closed folder), and a dot on the feature's Feature/repo tabs (red:
+     waiting for you; blue: finished). `openChat:<id>` is the one command
+     that opens a chat anywhere; notifications and "Needs you" use it.
+178. **"Open PRs" at the top of a feature once every repo is ready.** When
+     every repo without a PR has reported "ready" (work committed) and has
+     something to open a PR for, the header gets a green "Open PRs (n)" with
+     a ▾ for "Open draft PRs". It sends the same one message to the
+     feature's chat as "Create PRs" in the Repos tab (decision 173), for
+     those repos.
+179. **Before PRs are opened, Jira is offered for branches without it.**
+     Every way of opening PRs (the header's Open PRs, the Repos tab's Create
+     PRs, a repo's Create PR) first checks, unless Jira is off or not set
+     up: with no feature task, it asks to create one (summary prefilled with
+     the title; typing a key or issue link links an existing task instead)
+     and a subtask per repo; with a task but repos without subtasks, it asks
+     to create those under it. Keys go into branches not pushed yet (Jira
+     automation follows the branch name); pushed ones are named, as their
+     PR description is then where the key is. "Open without Jira" is offered
+     unless Jira is required. Creating a task for an existing feature is
+     new (`Features.createTask`); before, only a new feature could.
+180. **Jira issues get the fields their project requires.** Before creating
+     a task or subtask, Caboose reads the project's create metadata for that
+     issue type; a required field it would leave out (with no default) gets
+     the parent task's value (people by account id, options by id), or, for
+     a person field, the user; a field it cannot fill is named in the error
+     ("requires Team on a new Task…: create it in Jira and link its key")
+     instead of Jira's bare HTTP 400. Found with a project whose sub-tasks
+     require an "Owner".
+181. **A description that starts with a Jira key gives the feature its
+     task** ("SHOP-8259 Feature toggle…"), when the Jira field is empty and
+     Jira knows the key (so "UTF-8 everywhere" does not count); New feature
+     shows the key it will use and does not warn about a missing task.
+182. **"Fix CI" on failing builds, per repo and for the feature.** A repo
+     whose open PR fails its checks always shows a red "Fix CI" (before, a
+     "Fix checks" main action only appeared when nothing else came first),
+     asking its own chat (or the feature's) to look; the feature's header
+     shows "Fix CI (n)" when any repo fails, one message to the feature's
+     chat for all of them. The message lists each failing check with its
+     link, says how to read the failed run (`gh run view --log-failed`),
+     to fix, check locally and push; and, when a failure is not the
+     change's fault (flaky, runner, outage), to say so and re-run the failed
+     jobs instead of changing code.
+183. **Caboose's agent sessions are marked: `CABOOSE=1`** in their
+     environment (Claude sessions also `CABOOSE_FEATURE` and, for a repo
+     chat, `CABOOSE_REPO`; the Copilot client, shared by all chats, only
+     `CABOOSE=1`). Hooks inherit it, so the user's own hooks can treat
+     Caboose's sessions differently; e.g. a hook that asks before every
+     `git commit` can start with `[ -n "$CABOOSE" ] && exit 0;` to let
+     Caboose's agents commit on feature branches while still asking
+     everywhere else.
+184. **Notifications say what they are about**, not the chat's title (its
+     first message). Title: where and what happened ("Torup · shop: Claude
+     asks" / "needs your approval" / "is done" / "stopped"); body: the
+     question asked, what the approval is for and why it asks, the first
+     line of the final answer, or the error (`noticeBody`, tested).
+185. **Copilot's verdict is shown, and asking again only when it helps.**
+     Copilot reviews as comments (never GitHub "approvals"), with its verdict
+     as the review's heading ("### 🟢 Approval recommended"). Caboose reads
+     its latest review (body, time, the commit it reviewed) and shows a chip:
+     "Copilot 🟢 Approval recommended" (🟡 issues, 🔴 changes), faded with
+     "(older commit)" when there are newer commits it has not seen. The
+     Copilot review buttons (per repo, and "all" for the feature) only offer
+     PRs it has not reviewed at their latest commit and has not been asked
+     to; then the per-repo one reads "Copilot review again".
+186. **A line can set the default release strategy for its repos**
+     (Configure → Lines → "Releases are made by"). A repo's own setting
+     (Configure) wins, then its `.caboose/config.json`, then its line's
+     default; so a line whose repos are mostly tagged sets "tag" once, and
+     only the exceptions ("every merge is a release": bff, storefront) say
+     otherwise. A repo's releases link shows what applies ("as its line").
+187. **After a merge, a repo shows what is still relevant.** Copilot's
+     verdict and "N behind <base>" (status line, details, the merge-base
+     action) only while the PR is open. The Changes view keeps showing what
+     the branch brought in after a merge with a merge commit: where a
+     branch's tip is already part of its base, it is compared with the base
+     as it was before the merge that brought it in (that merge's first
+     parent), not with its own tip; a branch with no commits of its own is
+     not mistaken for one (every later merge's first parent already has it).
+188. **Approving a prod deploy is a click away.** When a repo's release has
+     reached the stage before a prod-like one (🚀) but not that one, the prod
+     chip reads "prod – approve ↗" and opens, in the browser, the workflow
+     run waiting for approval that one of the release's tags started (`gh run
+     list --status waiting`); if there is none, the repo's Actions list of
+     waiting runs. Never another run: a waiting run of another service's tag
+     is not this release's.
+189. **A check run again counts by its latest run.** GitHub keeps every run
+     of a check on a commit (a PR title fixed, a job re-run), so an old
+     failure stayed in the list and the PR read as failing. Both ways
+     Caboose reads checks (`gh pr view`, the PR details query) keep only each
+     check's latest run, by when it started.
+190. **A PR waiting for an approval says so.** When GitHub blocks the merge
+     and what is missing is an approving review (blocked, checks not failing
+     or running, no changes requested, nobody approved), the repo shows
+     "⏳ waiting for approval" (who was asked in its tooltip) and its Merge button reads
+     "Merge (blocked)". Review requests to teams are read too (by name);
+     before, only people and bots were, so a request to a team was invisible.
+191. **A Copilot verdict that is not a green light can be dismissed** (×),
+     once the user has looked at it. The dismissal is for that review (kept
+     per PR with the review's time, on this machine): a newer Copilot review
+     shows again.
+192. **The repo status line says it in icons.** The agent's report shows only
+     where git and GitHub cannot: 🧠 working, ✋ needs input, ⛔ blocked,
+     ⏸ queued ("ready", "in review" and "done" are hidden). The PR's merge
+     state is a mark on the PR chip (⚠️ conflicts, ✋ changes requested,
+     ⏳ waiting for approval, 🟢 ready to merge), not a chip of its own. Copilot
+     is one icon, which replaces its button too: 🤖… reviewing, 🤖 plus its
+     verdict (🟢 / 🟡 / 🔴 / 💬, ↻ when it has not seen the latest commit; a
+     click shows the verdict to dismiss or ask again), or 🤖↻ to ask for a
+     review. Tooltips carry the words.
+193. **Merge uses a method the repo allows.** The PR query reads the repo's
+     allowed merge methods (squash, merge commit, rebase); Merge uses the
+     method last used if the repo allows it, else the first it does, and the
+     menu offers only those. Before, it always squashed, which repos that
+     allow only merge commits refuse.
+194. **Azure sign-ins per tenant, per line.** A line lists its Azure tenants
+     (name, tenant id, store folder); each program (run script) picks one in
+     the Run tab, kept per repo in the machine's config, and starts with that
+     tenant's store as `AZURE_CONFIG_DIR`. That is what a shell script that
+     sets the variable before starting a service does, done in Caboose so it
+     works on machines without the script. A store is "signed in" only if
+     `az account get-access-token --tenant` succeeds: `az account show` keeps
+     answering after the sign-in has run out. Checks are cached a minute and
+     repeated every 5 minutes while the Run tab is open; Sign in runs `az
+     login --tenant` into the store (the browser opens). Starting a program
+     whose tenant is not signed in offers to sign in first.
+195. **Linking a repo to Jira is first-level.** A repo with no issue of its
+     own has a key box in its status line, next to the main action (a PR
+     wants the key): type or paste, Enter. Agents get a LinkJira tool and are
+     told a repo is linked only once it succeeds; before, a chat could only
+     write "linked" in the log, which linked nothing. The window re-reads the
+     links whenever the overview refreshes, so an agent's link shows up.
+196. **Platforms: a feature delivered in waves, one after another.** The
+     station (folder, chats, log, plan, to-dos, Jira task) stays; each
+     platform has its own goal, repos and branches. The next one starts once
+     the current one's work is merged or closed (an open PR, commits without
+     a PR or uncommitted changes block it). Repos that stay get a new branch
+     from their base, `<prefix>/<KEY>-<station>-p<n>`, in the same worktree,
+     so their chats keep their folder and carry on (unlike Continue, which
+     needs new sessions); repos that leave lose their worktree, new ones are
+     added. Jira, as chosen per platform: new subtasks named after the goal,
+     or the same subtasks and the task moved back to In Progress (through a
+     transition to an in-progress status, preferring one named so). The
+     ended platform is kept on the feature with its PRs and merged repos'
+     releases, followed like an ended feature's (and announced as
+     "platform n"), unless marked superseded; archiving carries the counted
+     ones over to the station visit. `plan.md` gets a section per platform,
+     and the agents' instructions and GetFeatureStatus say which platform it
+     is and what the earlier ones did. Platforms side by side (their own
+     worktrees, stacked branches) come later.
+197. **A branch's PR is found by the name it was pushed under.** A branch can
+     be pushed to origin under another name (`git push -u origin
+     caboose/x:ABC-1_Thing`, so the remote name carries a Jira key for
+     reporting); a PR's head is that remote name. The overview, the status
+     line, merging and archiving look the PR up by the upstream's name on
+     origin (else the local name), and Push pushes to that name again instead
+     of making a second remote branch with the local name.
+198. **Going to the feature or a repo opens its chat.** Clicking the Feature
+     tab or a repo's tab opens its Chat tab (now the leftmost of a repo's
+     tabs too) on its default chat: the feature's central chat (its first)
+     or the repo's first chat. Other tabs are a click away; a new repo view
+     starts on Chat as well.
+199. **🤖💭 in the sidebar while Copilot reviews** one of a feature's open
+     PRs (it was asked and has not answered), gently pulsing (still for
+     reduced motion); the tooltip names the repos and PRs.
+200. **What runs can be a commit, not only a tag.** Some repos deploy every
+     push to the main line untagged and version it by its short sha, which
+     running.sh then reports. A version no tag matches that is 7 to 40 hex
+     digits (then the end, or something that cannot continue it) is resolved
+     as a commit, and checked for the merge commit like a tag. Tags still
+     win. Components can stand for anything deployed on its own, such as one
+     app per brand, so a partial rollout shows per component.
+
+## Superconductor (from 2026-11-11)
+
+Caboose was copied to this repo as the starting point of Superconductor
+(andreakn/caboose@1de502d); the decisions above are Caboose's and still hold
+unless one below says otherwise.
+
+201. **Nothing in a repo carries the app's name.** What Superconductor reads
+     from the repos it works in, and what scripts there see, is committed to
+     repos other people work in, so it has a neutral name that will survive
+     any rebrand: the folder is `.devtools/` (config.json, running.sh, run
+     scripts), and scripts get `DEVTOOLS_PORT`, `DEVTOOLS_FEATURE`,
+     `DEVTOOLS_REPO` and the rest. `caboose.json` at a repo's root is no
+     longer read; no repo had one. Branch names were left alone (the user does
+     not mind them).
+202. **Superconductor is its own app, next to Caboose.** Everything named
+     Caboose is now Superconductor: the window, the macOS bundle
+     (`.superconductor-app/`, `com.superconductor.app`), the config file
+     (`superconductor.local.json`, copied from Caboose's), the data folder (a
+     fresh one: features and chats are not carried over; the user wanted a
+     clean start), the agents' tools (`mcp__superconductor__…`), the
+     `SUPERCONDUCTOR=1` marker in agent sessions (the user's commit hook
+     accepts it) and `SUPERCONDUCTOR_DATA` / `SUPERCONDUCTOR_CONFIG_DIR`. So
+     both can run at once, features take ports from 45000 (Caboose: 41000)
+     and live in `~/superconductor/features`. The default branch prefix is the
+     neutral `feature`. The icon is a conductor's baton mid-gesture, its tip
+     a spark.
+203. **The vocabulary is music; actions keep plain words.** In the window
+     (the code keeps its names where they are persisted or long-standing):
+     lines are **ensembles**, platforms are **movements** numbered I, II,
+     III ("II. Migrate the data" in plan.md, the log and the agents'
+     instructions), "superseded" is **cut**, archived features are the
+     **repertoire** and Continue… is **Encore…**, the feature's central chat
+     is the **concertmaster**, a paused feature shows a **fermata 𝄐**, the
+     train whistle is the oboe's **tuning A**, and "All aboard" is "Take
+     your seats". Release stages keep the user's names, with 🎼 recorded
+     (release), 🎧 in rehearsal (test) and 🎭 on stage (prod), and are
+     announced as "premiered in prod" / "in rehearsal in test". A stage's
+     kind is now decided by `stageKind` rather than by comparing emojis, and
+     "preprod" counts as a test environment (it matched "prod" before).
+     Merge, Create PR, Run, Archive and the like stay as they are.
+204. **Three sizes of feature, by how far they are followed.** A **sketch**
+     (🎵) is too small to follow: no Jira prompt unless Jira is required, no
+     release bars, news or following after it ends, and it archives itself
+     once merged. A **piece** (🎶, the default and what every feature was
+     before) is followed into prod and archives itself once every merged
+     repo tracked for prod is there (running, where the repo says what runs;
+     else tagged); with nothing tracked for prod it cannot be verified, so it
+     stays. A **symphony** (🎼) is delivered in movements and archived by hand;
+     a second movement makes any feature one, and a feature with movements
+     cannot be made smaller. Self-archiving (`autoarchive.ts`) runs after
+     each release check (every 5 minutes) and never while a chat runs or
+     waits for the user, a program runs, anything is uncommitted or a PR is
+     open; it logs why, archives exactly as the Archive… button does, and
+     notifies. Sizes use emoji rather than the musical-symbol characters,
+     which the system font draws too small.
+205. **Features are named after songs, and the map is a timeline.** About
+     5,000 well-known song titles with their years (`songs-data.ts`, built
+     from Wikidata by `scripts/make-songs.mjs`: songs and singles with
+     articles in at least 12 languages, plus songs and standards before 1965
+     with at least 4, so every decade has names; Latin-script titles only,
+     classical catalogue titles and words unfit for a work day left out).
+     The slug is the folder and branch name, the title what the window
+     shows. The home area becomes a **favourite year**: new names are picked
+     at random among the free songs of the years nearest it (every song of
+     those years, at least 5), so names vary and spread outwards as they are
+     used; once every song is taken, one comes round again as
+     `<song>-2`. The **timeline** replaces the station map: each feature (live
+     or ended) is a dot at its song's year, coloured by state as before, and
+     clicking the line sets the favourite year. The station names, map data
+     and home area are gone (Superconductor started with no features, so
+     nothing was named after a station; Caboose's `home` setting is dropped).
+206. **New feature picks its repos up front.** Repos are added one at a time
+     with "+ Add repo", a popup with a search box over the repos the feature
+     can have (↑/↓ and Enter, or a click; it stays open for the next, Esc
+     closes it), and shown as chips with × to leave one out; a list of every
+     repo at once was too much with dozens of them. Picked repos get their
+     worktrees as the feature is made, and
+     no description is needed (an empty one sends nothing to the
+     concertmaster). Picking a repo in an ensemble while none is chosen picks
+     that ensemble, and changing the ensemble keeps only the repos it can
+     have. A description is still optional, and with repos picked the
+     concertmaster starts on it with those repos already there. The same
+     popup (`RepoPicker.tsx`) adds a repo to an existing feature in its Repos
+     tab, where it says "Adding…" while the worktree is made.
+207. **The feature folder's "open in app" button sits in the tab bar**,
+     between the Feature tab and the repos' tabs (it was in the header, away
+     from what it opens); its menu opens to the right there. Each repo keeps
+     its own in its open tab.
+208. **A repo's "open in app" button is inside its tab while it is open**:
+     the open repo tab widens to hold it (it was at the end of the repo's
+     own row of tabs). Clicks on it stay with it, so opening its menu does
+     not switch the repo back to its Chat tab.
+209. **"Open in app" comes first in each inner tab row** (replacing 207 and
+     208, after trying both): the feature's, for the feature folder, before
+     its Chat tab; a repo's, for its worktree, before the repo's Chat tab.
+     The top bar holds only the Feature and repo tabs again.
+210. **A feature's name tells you about its song.** Hovering the name in the
+     header shows a card: the title and year, the genre, who performed and
+     wrote it and a line about it (built in: `song-trivia-data.ts`, made by
+     `scripts/make-songs.mjs` from Wikidata, kept in the main process), plus
+     the start of its English Wikipedia article (fetched from Wikipedia's
+     public summary API the first time it is shown, kept for the session,
+     asked again if it failed; nothing about the user is sent) and a link to
+     it. The folder and branch name is shown at the foot.
+211. **▶ Spotify looks the song up; it does not play it by itself (yet).**
+     The song card's button opens a Spotify search for the title and its
+     first performer (else its writer): in the Spotify app when one handles
+     `spotify:` links, else in the web player. Playing exactly that song at
+     once would take a Spotify track id, which Wikidata has for under a tenth
+     of the songs, or the Spotify Web API, which needs a Spotify developer
+     app of the user's own, a login, and Premium to start playback; and an
+     embedded player in the window would only play 30-second previews
+     (Electron has no Widevine, which full tracks need).
+212. **30-second previews play in the window.** "▶ Preview" in the song card
+     finds a preview with Apple's iTunes Search API (no account, no key),
+     else Deezer's: the title by the song's performer, else the title by
+     anyone (another artist's recording, when the original is not there),
+     else the first hit, kept for the session. Both give plain audio files,
+     so no DRM is involved; the window's content security policy allows
+     media from their hosts only. One player for the whole window keeps
+     playing when the card closes, shown at the foot of the sidebar with
+     pause/play, stop and how far along it is. "Spotify ↗" stays, for the
+     whole song.
+213. **Agent profiles decide a feature's models.** A profile ("easy", "hard",
+     "critical"; set up in Configure → Agents, with these three as the
+     starting point) names, per provider, the model and effort the feature's
+     concertmaster starts on and the ones its repo chats start on. New
+     feature picks one (the last used, else the default one), the feature
+     keeps it (`Feature.profile`), and every chat started in it takes its
+     model and effort from it; without a profile, a chat starts like the
+     last chat with that agent, as before. A chat can still change its own
+     model, and the header's profile chip changes the profile for the chats
+     started after that. Copilot's models depend on the user's plan, so the
+     starting profiles leave it on its default.
+214. **A new feature gets one first chat, not two.** The window made one
+     when it saw a feature without chats, which a new feature is for a
+     moment before the main process's first chat arrives; it now waits a
+     second and makes one only if none has come.
+215. **A "+" tab adds a repo, with its own model if wanted.** The last tab
+     after a feature's repo tabs (faded until pointed at) opens "Add a
+     repo": search, pick (↑/↓, Enter or a double-click adds it), and
+     optionally the model and effort its chats start on instead of the
+     profile's, for one agent (models differ per agent). The choice is kept
+     on the feature (`repoModels`) and beats the profile for that repo's
+     chats with that agent. The new repo's tab opens once it is added.
+216. **Exact Claude models, not just the kinds.** Claude's model list comes
+     from Claude Code itself (the SDK's supportedModels, asked once per run
+     by starting a session that sends nothing; the old short list if it
+     cannot be asked): the default ("Default (now Opus 5.5)"), the kinds that
+     follow new releases ("Opus: latest (now Opus 5.5)") and every exact
+     model ("Opus 4.8 · claude-opus-4-8"), which stays as it is. Every model
+     picker (chats, profiles, Add repo) shows them in those groups. The
+     starting profiles keep the kinds, so they move with new releases;
+     choose an exact model to pin one.
+217. **Recorded sounds: the baton and a marimba.** The user's recordings, of
+     a baton rapping a music stand (cropped to its three taps and the decay
+     after the last, 0.9 s) and of a marimba (1.6 s, with a 0.35 s curved
+     fade-out once it has rung out to about 5%), are mono 44.1 kHz WAVs in
+     `assets/`, made with `scripts/crop-sound.mjs` (Electron decodes any
+     format, trims the quiet, normalises and fades; `--from/--to/--fade` to
+     choose). They are bundled inline as data URLs and decoded with Web
+     Audio, so they need no fetch and no change to the content security
+     policy, and play at the sound volume like the synthesised ones. The
+     first baton crop cut its last tap's decay short; it now ends after the
+     tail has reached the noise floor.
+218. **No oboe tuning A** (from 203): it was too long and too loud for a
+     notification. A sound that is chosen but no longer exists falls back to
+     the default for its kind.
+219. **Attachments and artifacts.** A message can carry files: the 📎 button,
+     a drop on the message box, or a paste (a screenshot). They are copied
+     into the feature's `.context/attachments/<when>/` at once (so the agent
+     can read them wherever they came from, and they move to the archive with
+     the feature), and their paths go after the message under "[Attached
+     files: read them]"; the chat shows them as chips that open the file.
+     Keeping them in the text leaves the queue, the agents and the
+     transcripts as they were. **Artifacts** are what the agents make that is
+     not code to check in (reports, analyses, diagrams, exports,
+     screenshots): they are told to put them in the feature's `artifacts/`,
+     and the feature's Artifacts tab lists them newest first and shows
+     markdown rendered, images and text, and opens anything else in its app.
+     Reading is confined to `artifacts/`; opening a file is allowed only
+     inside a live feature's folder.
+220. **Features can be linked to others for context.** A feature keeps links
+     (by id, so a link survives the other being archived) to live or
+     archived features, set with "🔗 link" in its header (a search over
+     both) and shown as chips that open them. Chats started in it are told
+     where each linked feature is now and what to read there (brief, plan,
+     log, briefs, artifacts; an archived one's chats/*.md), may read those
+     folders (Claude's and Copilot's additional directories), and have a
+     LinkedFeatureChats tool for a live one's chats, which are not in its
+     folder. Linking is noted in the log, so chats already running learn of
+     it. The agents are told not to change linked features' files.
+221. **The repertoire is a search, not a list.** The sidebar's "Repertoire
+     (n)" opens a page that finds archived features by name or title, by when
+     they were archived (from/to, or the last 7 days, 30 days, this year)
+     and by a repo they included, newest first, each with its repos and
+     date; a click opens it as before. The search is kept while the app runs,
+     so coming back from a feature finds it as it was.
+222. **Revisions: a PR revised by itself, until good enough or N times.**
+     Each repo may allow it in Configure ("revise by itself": Copilot's
+     comments, failing CI); a feature with such a repo shows "revise ≤ N×"
+     in its header (default 3, "no revising" turns it off). Every 90 s, for
+     each such repo with an open PR (core/revise.ts decides, pure and
+     tested): failing CI on a commit not handed over yet goes to the repo's
+     chat (the "fix CI" message), first; otherwise a Copilot review not
+     handled yet with comments nobody has answered (not outdated, no reply)
+     goes to it as `/copilot-review <PR>` when Claude has that skill, else
+     spelled out (fix what is right, reply on each thread). Once that chat
+     has pushed, Copilot is asked to review again; its next review starts
+     the next revision, until no comment is left unanswered. Never while the
+     repo's chat works or waits for the user, never twice for one review or
+     commit, at most N per repo for each of the two; when they run out it is
+     said once (log, notification) and left to the user. Raising N carries
+     on. Each round is in the feature's log and a quiet notification.
+     "Revise", not "rehearse": it is what an editor asks for.
+223. **A secret the app cannot read is said, and fixed, in Configure →
+     System.** Secrets are sealed with a keychain key per app, so a token
+     in a config copied from Caboose cannot be read by Superconductor
+     (safeStorage: "Error while decrypting the ciphertext…"). That error
+     is now "the saved Jira API token cannot be read here … paste it
+     again". The window is told which tokens are unreadable (never the
+     tokens): the System tab gets a ⚠, its new "Saved secrets" section
+     lists each Jira token (general and ensembles') with its state and a
+     field to paste it again (sealed and tested at once) or remove it, and
+     Prerequisites now checks each Jira that is set up, linking to the tab
+     where it is configured. The token fields in Features & Jira and the
+     new-feature dialog say so too. Tokens are not migrated from Caboose's
+     key: that would mean reading another app's keychain entry.
+224. **Behind the base is its own finding, not a change.** A branch with no
+     commits of its own that fell behind origin/master showed master's new
+     commits as its changes: the "merged with a merge commit" lookup took
+     someone's "Merge branch 'master' into theirs" for the merge that
+     brought this branch in. Only merges on the base's own line (first
+     parents) count now. Being behind is shown on its own, as "↓ N behind
+     master" on the repo's row and tab, with the ways to catch up, the
+     recommended one first (also the repo's main button when nothing else
+     is due): no commits of its own, fast-forward; not pushed, rebase onto
+     it; pushed, merge it in (rebase is offered too, confirmed first, then
+     pushed with --force-with-lease). Uncommitted work is stashed and put
+     back; a rebase or merge that conflicts is undone, names the files and
+     offers to hand it to the agent. Each is noted in the feature's log.
+225. **A feature with a Jira task is known by it in the sidebar.** The song
+     name is a mnemonic for the time before there is a task. Once a task is
+     linked (at creation, later, or created), the sidebar row reads
+     "SHOP-8261 Retry cart lock…": the key, then its summary without its own
+     key or [tags] in front, cut off where it no longer fits; the song moves
+     to the small second line ("♪ Autumn Leaves", plus the title if it says
+     something else); hovering shows the whole summary. The key and summary
+     are kept in the feature's state (jira.txt stays the source of the link),
+     so the sidebar needs no Jira call: set when the task is linked, and kept
+     current by each overview (a summary renamed in Jira follows; an
+     overview that cannot reach Jira keeps the one known). The header, the
+     timeline and the folder keep the song name.
+226. **A repo can take over an existing branch or PR instead of a new
+     branch.** Adding a repo (the new-feature dialog's repo chips, the "+"
+     dialog, the Repos tab) has "⎇ new from master ▾": a search over the
+     repo's local and origin branches and its open PRs (by name, number, URL
+     or words in the title). Taking over is a true takeover, the same for
+     every origin: the branch keeps its name (never renamed for Jira, no
+     subtask created), and someone else's PR is worked on in place, so
+     pushes land in their PR (the log tells the agents to keep its history).
+     There is no Caboose import: what matters is that a worktree for the
+     branch already exists on this machine, and then that worktree is moved
+     into the feature (git worktree move), with its uncommitted work, local
+     files and installed dependencies; no setup runs. Refused: the repo's
+     main checkout (never moved; switch it first), a locked worktree, a
+     branch already in a feature here. Otherwise the local branch, or
+     origin's (tracked), is checked out; a fork's PR through gh pr checkout.
+     A Jira key in the branch name or PR title links the feature's task if
+     it has none (else it is the repo's subtask). Deleting a feature never
+     deletes someone else's taken-over branch.
+227. **A repo can be dropped from a feature, archived or deleted, and
+     revived later.** "Drop from this feature…" in a repo's menu (not while
+     its chat works or waits; its programs and terminals are stopped; the
+     dialog says what uncommitted work is lost). Archive: the worktree goes,
+     the branch and PR stay, and the feature keeps a record of it
+     (`dropped`); it is an orphan in the repertoire's "Dropped repos" (by
+     branch, feature, repo, date; a click opens its feature, live or
+     archived), in the feature's Repos tab, and in the archived feature's
+     page once the feature ends (archiving the feature keeps those
+     branches; deleting it deletes them). Delete: the PR is closed and the
+     branch deleted here and on origin, its chats with it (never a main
+     branch, and someone else's taken-over PR and branch are left alone).
+     Adding the repo again offers "revive <branch>" first in the branch
+     picker, chosen unless you pick otherwise (a new branch, or any other):
+     the branch comes back as it was (same base, same takeover record) in a
+     fresh worktree, set up as usual; the Repos tab has Revive too. Repo
+     chats of an archived drop stay with the feature and come back with it.
+228. **A taken-over branch is named as on origin.** Caboose pushed branches
+     under the Jira key's name (caboose/stanghelle locally,
+     fix/SHOP-7937-… on origin and in its PR). Taken over like that, the
+     names disagree: a plain `git push` refuses, and the agent saw "a
+     mismatch". Taking over now renames the local branch to the one it
+     tracks on origin (if that name is free here); repos taken over before
+     are renamed at start, noted in the log. This refines 226's "never
+     renamed": never away from origin's name. Merging the base in from the
+     "behind" chip now logs that pushing that merge is right (GitHub's
+     "Update branch"; the PR's diff is unchanged), so an agent does not
+     hold the push for "unrelated commits" or cherry-pick around it.
+229. **"Ensemble" is now "orchestra"**, everywhere it is shown (the
+     Orchestras tab, "the northwind orchestra", messages); in code and config it
+     is still `line`. Earlier decisions say ensemble. Configure →
+     Repositories has a filter (name, friendly name, path or orchestra;
+     Escape clears it) and each orchestra's group collapses and expands
+     (Collapse all / Expand all; remembered); a filter shows every match,
+     collapsed or not, with "n of m" per orchestra.
+230. **Names spread around the favourite year, not from it alone.** Picking
+     the nearest years until there were five choices gave songs from that
+     very year almost every time (most years have dozens). Now every free
+     song can be picked, weighted by a bell curve around the favourite year
+     (SPREAD_YEARS = 6: about two in three within 6 years, nearly all within
+     12), so names come from around then, likelier the nearer; years with
+     more songs come up more. Without a favourite year: any song, evenly.
+231. **Jira issue types are chosen by name, never by guessing a special
+     one.** Subtasks took the first sub-task type the project listed; one
+     project lists "Design Sub-Task" first, so every per-repo subtask (SHOP-8285…8366)
+     landed on the design team's board. Now a subtask is the plain type
+     ("Sub-task", "Subtask", "Underoppgave"…), else the one ordinary
+     sub-task type; a task is Task, else Story, else an ordinary type. A
+     type whose name says it is another kind of work (design, UX, bug, test,
+     QA, review, spike, support, epic…) is never picked: when only such
+     types exist, nothing is created and the error says which types there
+     are.
+232. **"↺ Same setup as last" in the new-feature dialog** picks again what
+     the last feature created here was started with: the concertmaster's
+     agent, size, profile, orchestra and repos (those that still exist and
+     fit). Not its text, Jira task or taken-over branches: those belong to
+     that feature. Kept per machine (localStorage), saved when a feature is
+     created; hovering says what it would pick, and it greys out once
+     everything already matches.
+233. **Local LLM sources are agents of their own, run by Claude Code.**
+     Configure → Agents → Local LLMs lists servers (name, OpenAI-style base
+     URL, optional API key sealed like the Jira token, default model); each
+     is an agent "local:<id>" beside Claude Code and GitHub Copilot: in the
+     main-agent choice, New feature, a chat's "+", the add-repo dialog and
+     the profiles. A chat on one is Claude Code with ANTHROPIC_BASE_URL at
+     the server (Ollama speaks Anthropic's Messages API from 0.14) and the
+     chosen model for every model Claude Code would use (main, background,
+     subagents), so it gets the same tools, MCP tools, permissions and chat
+     UI; never the user's Anthropic key, no Claude-only options (effort,
+     adaptive thinking). Models come from the server's /v1/models (":cloud"
+     ones grouped apart); Test says how many and whether the Messages API
+     answers. Whether a model calls tools properly is the model's: on one
+     server gpt-oss, glm-4.7-flash and qwen3.6 did; qwen3-coder wrote its
+     calls as text. Sources live only in the gitignored
+     superconductor.local.json (the example has a placeholder).
+234. **PR instructions: a default and each orchestra's own, in one place,
+     told to every chat.** Configure → Agents → Pull requests shows the
+     default and, per orchestra, "As the default" or "Its own" (starting
+     from a copy of the default); the Orchestras tab edits the same setting.
+     They used to reach the agent only through the Create PR buttons; now
+     every chat's instructions (Claude, Copilot, local) carry the feature's
+     orchestra's own, else the default, so a PR an agent opens by itself is
+     written the same way.
+235. **"custom": a feature's own models instead of a profile.** New
+     feature's Profile row has "custom" after the profiles: pick the
+     concertmaster's and repo chats' model (and effort; none for a local
+     model) for the agent chosen above. Kept on the feature
+     (`customModels`, per agent); its new chats start on them (a repo's own
+     model, chosen when it was added, still wins for that repo). Custom and
+     a profile exclude each other: the header's profile chip shows "custom"
+     with "edit" (a dialog per agent), and picking a profile there drops
+     the custom models. A custom choice naming no model is no choice.
+     "Same setup as last" carries custom models too.
+236. **Orchestras are configured in their own tab each.** Configure →
+     Orchestras is always there and has a tab per orchestra and a "+" tab
+     (a name; the orchestra is kept once it has a repo or a setting of its
+     own). Each tab has the orchestra's repos (× takes one out, "+ Add
+     repo" moves one in) and its settings; its PR instructions are "As the
+     default" (shown) or "Its own" (starting from a copy). Agents → Pull
+     requests keeps only the default, says which orchestras have their own
+     and links there. Replaces the per-orchestra rows of 234.
+237. **Remote access: a small web page served by the running app.**
+     Configure → System → Remote access (off by default) serves a
+     phone-first page from the main process: chats that need you, working
+     and by feature; a chat's conversation (tools as one line each, bold
+     and code shown); answering questions and permission requests; sending
+     (queued while it works); stopping. It updates live (server-sent
+     events, at most every 400 ms). Whoever gets in can drive the agents,
+     which run commands on this machine, so: it listens on one address,
+     Tailscale's by default (encrypted, reachable away from home) or the
+     local network (plain HTTP, said so); a device gets in only by pairing
+     with a one-time 6-digit code shown in the app (5 minutes, 5 tries),
+     which gives it a random token kept as an HttpOnly, SameSite=Strict
+     cookie, of which only the sha256 is stored, in the data folder (never
+     the config); devices are listed and can be revoked; every change needs
+     a custom header (no cross-site form can send it); the page is built
+     with textContent only, under a strict CSP. No push notifications (they
+     need HTTPS and a service worker): the page's title counts the chats
+     that need you.
+238. **Remote access has a switch in the sidebar.** Beside Configure: 📡
+     with a dot (grey off, green on with the number of pages open, red when
+     it cannot run, e.g. the port is taken or Tailscale is not up). A click
+     opens a panel: the switch, the address (copy), how it is reached and
+     how many devices are paired, "Pair a device" with the code, and
+     Settings…. The switch (and Configure's) saves at once; Configure's Save
+     keeps the stored on/off, so an older form cannot undo it. Where it
+     listens (Tailscale or local network, port) still applies on Save.
+239. **A QR code connects (and pairs) a phone.** The sidebar's remote panel
+     and Configure show a QR code of the page's address; "Pair a device"
+     turns it into the address with the one-time code in its #fragment
+     (browsers never send that to a server), and the page pairs at once
+     when opened from it (named after the device: iPhone, Android phone…),
+     then drops the code from its address. Typing the code still works.
+     QR codes are made in the app (the qrcode package), never by a web
+     service, so the address does not leave the machine.
+240. **Feature-level "Create PRs" and "Merge PRs".** In the feature's header:
+     "Create PRs (n)" (with drafts in its menu) once every repo can create
+     one: it has work and no open PR (or, as before, once every repo still
+     without a PR has reported ready); it asks the concertmaster, as the
+     Repos tab's button does. "✓ Merge PRs (n)" once every repo still to
+     merge has an open PR GitHub would merge now (CLEAN or HAS_HOOKS: checks
+     and reviews done, no conflicts, not a draft); merged repos and repos
+     with nothing to do do not count, and work without a PR blocks it. It
+     confirms the list (each with its repo's merge method: the last one
+     used, where the repo allows it) and merges them one after the other,
+     saying which did not merge. The rules are shared/github.ts's
+     allCanCreatePr and allCanMerge.
+241. **Wishlists, and unsupervised work on them.** A wish is an open issue
+     with the orchestra's wish label (default `wish`) in a repo's own
+     GitHub issues; Wishlist (sidebar) lists them per orchestra and adds
+     them. An orchestra with Unsupervised on picks the oldest new wishes,
+     within its limit and each repo's, and works each in a feature of its
+     own (a sketch on that repo, so it archives itself once merged), every
+     step a chat in it: Triage (its own agent/model) reads the issue and
+     the code and gives a verdict through TriageVerdict (a plan, or
+     questions); the feature's chat implements, builds, tests and commits;
+     a fresh Verify N chat (its own agent/model, which has not seen the
+     implementer's) reads the diff, builds, tests and gives a verdict
+     through VerificationVerdict; fixes go back to the same implementer, up
+     to maxRounds; then the implementer opens the PR (the orchestra's PR
+     instructions, "Closes #N"), the revisions answer Copilot and fix CI
+     (on for wish features whatever the repo says), and it is merged once
+     GitHub says CLEAN, CI has run and passed, Copilot is done and 15 s
+     have passed. Code decides every step (core/supervisor.ts, tested with
+     fakes); agents only report verdicts. Where a wish stands is an sc:*
+     label on its issue, what was decided its comments. Anything it cannot
+     decide (questions, the agent asking, a cap: rounds, hours, revisions;
+     no CI in 10 minutes, as nothing would prove it builds) is said on the
+     issue with sc:needs-human and the feature paused; removing the label
+     resumes it from triage, in the same feature. 🔁 in the sidebar lists
+     the wishes in flight and needing you, with Stop all (off everywhere,
+     every wish paused). The on/off switch saves at once. Jira as a source
+     comes later; Spec Kit's stages (clarify, plan, analyze) are what
+     triage and verification do, without depending on it.
+242. **Unsupervised merging, fixed: a light PR lookup, time limits, waits
+     shown, and repos without CI on PRs.** The first real run (a
+     wish in a repo without CI) stopped at the PR: the supervisor asked for the
+     whole feature status (fetches, tags, running scripts) and never saw PR
+     #12, without saying anything. It now asks GitHub for just the PR; every
+     step has a 2-minute limit (a hung call no longer stalls every wish);
+     what a wish waits for is kept in words and shown in 🔁 ("PR #12:
+     checks running", or trouble in red, logged once). And merging without
+     CI: that repo runs no CI on PRs, so "merge once CI passes"
+     would never merge. Now, when no check starts within 2 minutes, the
+     verifier's own build and test run is the proof: the PR is merged only
+     if its head is exactly the commit the verifier approved (kept when it
+     approves); anything changed after verification goes to the user.
+243. **Wish runs survive a restart.** The store reloads the state field by
+     field, and the new `wishRuns` (and `releaseNews`) were not among them:
+     a restart forgot every wish in flight, and once its sc:needs-human
+     label was removed, the wish would have looked new and started over in
+     a second feature. They are kept now (tested), and at start every
+     feature working a wish without a run gets its run back, paused for the
+     user, in the same feature. A paused wish whose PR the user merged, or
+     whose issue was closed, is marked done instead of needing them.
+244. **Who triages and verifies: per orchestra, per repo, per wish.** A repo
+     can name its own triage and verifier agent (and model) in its row of
+     Configure → Orchestras → Unsupervised (`RepoEntry.wishes.triage` /
+     `.verifier`), and a wish can name its own when it is added (Add a wish,
+     the remote page). Each role on its own: the wish's, else the repo's,
+     else the orchestra's, else Claude (`agentsFor` in supervisor.ts). A
+     wish's pick is kept on its issue, as a hidden HTML comment at the end
+     of the body (`<!-- superconductor:agents {...} -->`), like everything
+     else about a wish: it survives restarts, is the same on any machine,
+     and needs no store of its own. It is taken out of the body wherever the
+     body is read (`Wishes.list` / `view`), so no agent sees it; a missing or
+     malformed marker means no pick. The implementer stays the feature's
+     main chat.
+245. **A wish's PR that conflicts with its base is resolved, not waited on.**
+     Parallel wishes in one repo touch the same files; once one merges, the
+     next PR conflicts, and the revisions (Copilot, CI) never resolve
+     conflicts, so it waited for the hours cap. Now the supervisor asks the
+     implementer to merge the base in and resolve them (both sides keeping
+     their intent), build, test and commit; that is verified again like
+     any change (the verifier told to look at the resolution above all);
+     then the implementer pushes to the PR already open, and merging
+     carries on (the CI and 15 s windows count from that push). At most 3
+     resolutions, then the user.
+
+246. **Radio station: instances on one Tailscale network find each other by a
+     typed name, and prove they know it.** Configure → System → Radio station
+     (off by default): the name is normalized (trimmed, NFKC, lower case,
+     single spaces), a hint warns under 12 characters but never refuses, and
+     it is kept encrypted in the local config (as the Jira token is), never
+     shown back and never sent. Peers: `tailscale status --json` (the online
+     machines with a Tailscale IPv4 address), plus addresses typed in (a name
+     or IP, optional port); each is probed on its remote port every 10 s (the
+     tailnet list every minute). Protocol: SPAKE2 (RFC 9382's construction) on
+     P-256 with SHA-256, the fixed points M and N of RFC 9382 (checked against
+     pake-js's copies), the password scalars from scrypt (N=2^15, r=8, p=1) of
+     the normalized name. No maintained, audited SPAKE2 package for Node was
+     found (spake2 is from 2022 and says it is unaudited; @cipherman/pake-js is
+     pre-1.0 and says not to deploy unaudited; @serenity-kit/opaque is an
+     asymmetric OPAQUE that needs registration), so the protocol code is ours on
+     the audited @noble/curves (Andreas chose this over the HMAC fallback). The
+     RFC's test vectors are not checked; the tests cover agreement, a wrong or
+     missing name, tampering, and replay. Handshake: the caller's probe
+     (hello: its point in, a point out, the same shape with or without a
+     station, so it reveals nothing about either); then a mutual MAC
+     confirmation (confirm); then AES-256-GCM per direction, the sequence
+     number in the authenticated data, replays refused; idle sessions end after
+     30 min. Only reads cross the channel (the overview, a chat's view). Failed
+     confirmations per caller: three free, then a wait of 5 s doubling up to 30
+     min, forgotten after an hour, shown under Failed attempts; a caller's own
+     failed dials back off the same way. It listens on Remote access's server, so
+     Remote access must be on. Linux: all of it is pure JS and node:crypto (no
+     native module); the name uses the OS keychain where there is one, and is
+     plain text in the local config where there is none (as other secrets are);
+     Tailscale is found on PATH, in Program Files on Windows, in the app bundle on
+     macOS. Peers' ports default to this instance's remote port.
+
+247. **Stage 2: the top-left switcher makes a peer the window's instance.**
+     Selecting a peer (radio:select) routes the window's calls to it: each
+     IPC channel is registered through `handle()`, so a peer's call runs the
+     same handler there, and the window's invokes go to the selected peer
+     instead (main routes them; the radio's own channels and the remote-access
+     switch stay here). Its state and chat events come back as remote:state
+     and remote:chat, and preload shows only the events of the side that is
+     selected. Calls a peer may not make (src/shared/remote-api.ts): terminals
+     (term:*), shell, local pickers, artifacts:open, app update, run:browse,
+     azure login, agents:logins, and the radio and remote-access controls. Events:
+     each instance keeps its last 500 (chat events, state changes) with sequence
+     numbers; a peer follows with a long-poll (15 s) and a cursor, and reloads
+     when the cursor is too old or the peer restarted. The channel's replay
+     check accepts a window of 64 sequence numbers, since overlapping calls can
+     arrive out of order (a repeat is still refused). Version: REMOTE_API_VERSION
+     2 in the overview; a peer with another version is "update needed" and is
+     not called. Not yet: the native features (stage 3) and read-only mode; the
+     phone page is unchanged.
+
+248. **Stage 3: what stays on the window that asks, and station rotation.**
+     While a peer is shown, these do not go to it (they say so when tried; the
+     banner lists them): terminals (term:*, and this window's terminal events
+     are hidden), previews and run-browse, file and folder pickers, opening
+     files, folders or apps here, the app's update, Azure login and agent logins.
+     Opening a link (shell:openUrl: PR, issue and Jira pages) always happens
+     on the window that clicked it, and a peer may not ask this instance to
+     open one. The peer's features, chats, agents, runs and config are its own
+     and go to it. No view-only mode (not wanted). Rotation: changing the radio
+     (the name, or switching it off or on) ends every open channel and pending
+     handshake at once (RadioGate.forget), the caller drops its links, and the
+     window goes back to this instance; a peer must handshake again with the
+     new name, and the old name stops working immediately, with no grace period.
+249. **The radio after review: the seams.**
+     - A reloaded window starts on this instance, and so does the routing (it
+       went on sending calls to the peer while showing "this instance").
+     - Attachments over the radio: a file picked or dropped here is read here and
+       sent as its bytes (a path on this machine means nothing on the peer; at
+       most 25 MB a file); picking files runs here. Bytes cross the channel as
+       `{ $bytes: base64 }` both ways (JSON had turned a pasted screenshot into
+       an object the peer could not write). A call may be up to 64 MB, but only
+       from an open session: the answerer checks the session (a header) before
+       it reads the body; the handshake steps are capped at 16 KB.
+     - The radio is saved only by its own controls: Configure's Save keeps it as
+       stored (an older form had put back the name and switch it held), and the
+       window's config view leaves it out (it had carried the sealed name).
+     - The name is sealed like the Jira token (`{ enc }` with the OS keychain,
+       `{ plain }` where there is none); it had been encrypted directly, which
+       throws where there is no keychain. A name sealed with another keychain is
+       shown as unreadable: type it again.
+     - Handshakes: an unknown or expired one is refused without counting as a
+       guess (no name was tried), and pending ones are capped per caller (4) and
+       in all (256), so one caller's flood of probes cannot push out another's
+       handshake and get it rate-limited. Channels: at most 4 per caller, 64 in all.
+     - Who is connected: after the handshake a caller says its name (sealed);
+       Configure lists the peers with an open channel to this instance, and the
+       switcher shows 👁 n while any is viewing it (following its events or
+       calling a channel in the last minute; the heartbeat does not count).
+     - Failed attempts: one line per caller with a count, first and last
+       (instances on another station retry now and then; this keeps them to one
+       line each).
+     - Events: a new follower, a cursor older than the buffer, or one from
+       before a restart gets the current cursor and a reset at once (a new
+       follower used to get up to 500 old events, which showed user messages
+       twice; a restart waited 15 s); on a reset, open chats load their
+       transcript again.
+     - A call the peer refuses because the session ended there (rotation, idle,
+       restart) did not run: it is sent once more over a new handshake. A
+       network error is not retried (the call may have run).
+     - Configure while a peer is shown: its own Remote access, radio and updates
+       are not offered (the form is the peer's; changing its port from here
+       could cut the link); the form loads again when the instance changes.
+     - DECISIONS 246, corrected: SPAKE2 already makes a recorded handshake
+       useless for offline guessing; scrypt is a second layer.
+250. **The radio, run for real: two instances on one machine.** Two
+     Superconductors (throwaway data and config, the LAN address, ports 45001
+     and 45002, linked by hand) found each other and handshook in Electron's
+     own Node; one showed the other (its config, its state, a folder made there
+     appearing live), the peer saw it as viewing, a reload went back to this
+     instance, terminals were refused, attachments crossed as bytes. What the run
+     found and fixed:
+     - The app did not start since stage 2: `handle()` is hoisted but the map it
+       fills was declared further down; the registry now comes before the first
+       registration. (Typecheck cannot see this; only a run does.)
+     - A peer that changes its station (or turns radio off, updates, refuses, or
+       is gone for three polls) while shown: the window went on showing it, every
+       call failing. Now following ends, the window goes back to this instance,
+       and says why (remote:lost), naming the peer as it was known.
+     - The switcher's list was cut off by the sidebar; only live peers can be
+       picked (the others are listed, greyed, with why), each with its address
+       (two instances on one machine share a label).
+     - A file that cannot be read for a peer comes back as the attach's own
+       result (the chat shows it), not a thrown error the chat did not catch.
+     - Configure says whose setup it shows; the switcher's error has Electron's
+       "Error invoking remote method" prefix dropped.
+251. **Updating Superconductor from a remote: a phone, or a peer on the radio.**
+     The count is the desktop's, in one place (`shared/update.ts`): commits the
+     checkout has that the running app does not, plus upstream's when the
+     checkout can fast-forward (no uncommitted changes, no local commits); when
+     it cannot, the phone says so ("update it by hand"). One update runner in
+     the main process serves all three: one update at a time (a second start
+     joins it), its state and last 200 log lines kept, the log sent to this
+     window and to the peers following this instance, and the restart a moment
+     after the build, so the answers get out first.
+     - The window's "New version" button, while a peer is shown, is the peer's:
+       its count, and its update (app:updateStart there, then app:updateStatus
+       every 2 s), with the peer's log in this window; the window stays on the
+       peer through its restart (following tolerates the gap, up to 20 min) and
+       checks its version again when it is back. A peer may start and follow an
+       update, never call the window's own blocking one.
+     - The phone page shows "⬆ New version (n)" with the commits and "Update &
+       restart" (a paired device, the custom header, a confirmation), follows
+       the update, waits for the app to come back, then reloads. It asks GitHub
+       when it opens and every 10 minutes, at most once a minute between pages.
+     - Who may: whoever may already drive the agents (a paired device, a peer on
+       the station). An update only fast-forwards the checkout's own upstream;
+       it runs that code, as the desktop button does.
+     Checked for real with two instances: A updated B over the radio (B's log in
+     A, B restarted, A stayed on B), and a client paired like a phone updated A
+     (refused without the header; back in 4 s, still paired).
+252. **The pager: an instance on the radio says when it waits for you.** Asked
+     for by Andreas, so a phone (the family app's module) can notify him when an
+     instance on his station has a question. Configure → System → Radio station
+     → Pager address (empty: off; https, or http to this machine only). While
+     the radio is on with a name, the instance POSTs `{ v: 1, token, instance:
+     { id, label, url }, waiting: [{ chat, feature, title, ask }] }` to it: on
+     start, about 2 s after the waiting set changes (an unchanged list is not
+     sent again), and every 10 min as a heartbeat (core/pager.ts). The token is
+     `base64url(scrypt(normalized name, "superconductor pager v1", N=2^15,
+     r=8, p=1, 32 bytes))`, so every instance on a station sends the same one
+     and the receiver can register the station without ever seeing the name
+     (it keeps only the token's sha256, derived from the name in its own
+     client). Andreas chose this over a random key pasted into each instance,
+     knowing that a leaked token lets someone guess a short name offline (at
+     scrypt's cost): DECISIONS 246's "never sent" still holds for the name, not
+     for this one-way token. The salt differs from the handshake's, so the token
+     says nothing about the SPAKE2 scalars. What is sent: the instance's label,
+     its remote page address, and per waiting chat its feature, title and
+     question text (at most 50, 500 characters each); nothing can be answered
+     through the pager: answering stays on the phone page (Tailscale, a paired
+     device). The page opens a chat straight from `#chat=<id>` (the
+     notification's link). The instance id is random, kept in the data folder.
+     Linux: plain fetch and node:crypto, nothing native.
+253. **Several instances on one wishlist: claims on the issue, takeover, and tags.**
+     Superconductors on different machines working the same repos' wishes
+     could start the same wish (list → label is not atomic), nothing said
+     which machine had one, a machine switched off left its wishes in
+     flight for ever, and a wish whose `sc:needs-human` the user removed
+     looked new to every other instance. Now, like everything else about a
+     wish, who works it is on its issue (shared/claims.ts), with no
+     dependency on the radio or Tailscale:
+     - **Claim**: before it starts a wish, an instance comments a claim (a
+       line for people and a hidden `<!-- superconductor:claim {by, at,
+       beat, over?} -->`) and labels it `sc:by:<name>`. The marker is the
+       truth, the label follows it. The first claim holds the wish; a later
+       one only if it takes it over from the holder then (`over`). After
+       claiming it reads the comments again: another instance's earlier
+       claim wins, and the loser deletes its own and makes no feature. Claim
+       comments are not shown to agents (`Wishes.view`).
+     - **Alive**: the holder edits `beat` every 5 minutes (edits notify no
+       one), and checks every tick that its claim still holds before any
+       step. One that lost it (taken over, or its claim deleted by hand)
+       stops its chats and pauses its feature, which is kept
+       (`WishRun.handedOff`); nothing is pushed or merged from it after.
+     - **Takeover**: a holder quiet for longer than *Take over after*
+       (Configure → System → This instance; default 120 min, so a laptop
+       asleep for a while keeps its wishes) may be taken over by an instance
+       that can do the wish, never while it waits for a person
+       (`sc:needs-human`). By hand: Take over in the Wishlist, whoever holds
+       it, outside the orchestra's limits. The taker starts in a feature of
+       its own from triage, told to look for the old holder's branch or PR
+       and build on it or replace it (Andreas chose this over continuing the
+       old branch: the taker never verified that work). Let go (Wishlist, 🔁)
+       hands a wish back: claim and stage labels removed, new again for the
+       others; this instance does not take it again by itself.
+     - **Tags**: `sc:on:<tag>` labels on a wish (Add a wish: Needs), and a
+       repo's own default (`RepoEntry.wishes.on`, Orchestras → Unsupervised:
+       e.g. an iOS app needs `mac`). An instance takes a wish, by itself or by
+       hand, only if it has every tag. Its tags: its OS (`mac`, `windows`,
+       `linux`) always, plus those set under This instance; its name
+       defaults to the host's, cleaned as labels carry it.
+     - Runs from before this claim their wish on the first tick (or stop, if
+       another instance holds it). Wishes in flight from older versions
+       (a stage label, no claim) are never taken by themselves; by hand only.
+     - **Triage can name tags**: TriageVerdict takes `needs` (it is told this
+       machine's tags, and to name them only when the work truly cannot be
+       built and tested elsewhere, e.g. a Mac for an iOS app). They go on the
+       issue as `sc:on:*`; an instance that lacks one backs off: a comment
+       says why, with triage's plan (or its questions) for whoever takes it,
+       its claim and `sc:by:*` go, and the wish is new again (or
+       `sc:needs-human` with the questions: once answered, an instance with
+       the tags takes it). It keeps its feature, paused, and never takes the
+       wish again by itself.
+     - Fixed with it: a run that had been handed off while it waited for the
+       user was resumed by its old instance when the label was removed.
+     - **The phone page** has the same: Needs on + Wish (tags cleaned as
+       labels carry them, at most 10), and a Wishlist (from the home page)
+       with who holds each wish, how long a holder has been quiet, what it
+       needs, and Take / Take over / Let go (`/api/wishes/list`, `/take`,
+       `/release`; the custom header, as every change).
+     Clocks: `beat` is the holder's clock, compared with the reader's; skew
+     of minutes against a 2-hour threshold does not matter.
+254. **Several instances alert one phone: no app change.** Wish #16 asked for a
+     "multi-connection" iOS app so the Mac alerts as well as the Windows
+     instance. Read against the receiver (`sc-pager`, migration
+     `app_sc_pager`) and the family app's 📡 module, nothing is missing: the
+     token comes from the station name, so every instance on a station sends
+     the same one; `app_sc_instances` is unique on `(channel_id, instance_id)`
+     and the function diffs `waiting` per instance, so a Mac report neither
+     overwrites the Windows row nor hides its questions; each new `(chat, ask)`
+     pushes `<instance label>: <feature>` with `thread-id sc-<instance id>`; the
+     app lists every instance of every channel and opens
+     `<that instance's url>#chat=<id>`. What decides whether the Mac alerts is
+     set-up: the same station name (a different one answers 401, which
+     Configure shows as "does not know this station"; then register it as a
+     second channel on the web, where set-up is, because CryptoKit has no
+     scrypt), radio on, a pager address, and the phone paired once with the
+     Mac's own phone page (pairing is per origin). An instance without
+     `remote.url` is listed but its questions cannot be opened. Not added: a
+     `sc-pager` test that two instances give independent `newWaiting` results;
+     `newWaiting` is a pure diff, the independence is the key in the receiver,
+     so the test would not show it. Checked by reading only; the phone steps
+     are the user's.
+255. **A wish that waits for you is answered from the phone.** Asked for by
+     Andreas. A wish paused at `needs-human` keeps triage's questions on its run
+     (`WishRun.questions`, cleared when it carries on); the remote page lists
+     such wishes under Needs you, under their feature, and atop their chats.
+     Opening one shows each question with its own answer field (what else it
+     needs, when it did not come from triage), what was written on the issue
+     since it asked, and **Fully answered** (on by default). Sending posts one
+     comment on the issue (each answered question quoted, its answer under it;
+     blank ones left out); fully answered also removes `sc:needs-human` and
+     carries on from triage at once (`Supervisor.answer`; at the next tick if
+     one is under way, and once switched on if Unsupervised is off), as if the
+     label had been removed on GitHub. Not fully answered: the comment only,
+     and it keeps waiting. The API needs `fullyAnswered: true` said outright
+     (anything else is "not fully"), so a malformed call never resumes a wish.
+     The comment is posted with the machine's own `gh` login, like every
+     other comment Superconductor makes. Only wishes this instance holds
+     (253) are listed and answered: one handed to another instance is
+     answered there, or on GitHub. The phone's Wishlist has Answer on them.
+
+256. **The phone has the desktop's Show filter.** Asked for by Andreas (wish
+     #19: "let me filter agent responses same as in proper app"). The remote
+     page's chat view has the same **Show:** button as the desktop with Progress
+     notes, Thinking, Tool calls, Answers only and Everything, and the same
+     meaning: your messages, each finished turn's answer and anything that needs
+     you always show; a finished turn's other steps collapse into one
+     "··· 4 tool calls, 2 notes and 1 thought hidden" line, which opens that
+     turn when tapped; a running turn hides them without a line. The filter runs
+     on the server with the shared `visibleItems` (`GET /api/chats/:id` takes
+     `notes`, `thinking`, `tools` as `0`/`1` and `open` as comma-separated turn
+     keys, all capped; a missing parameter shows that kind, so no parameters
+     gives everything), so it comes before the page keeps the last 80 items and
+     hidden steps do not push answers out. The choice is one setting for all
+     chats, kept per phone in `localStorage` (`superconductor-chat-show`) and
+     not shared with the desktop's; the default is everything. Opened turns are
+     only remembered until the page is reloaded.
+
+257. **Autopilot: a feature's PRs taken to merge as if it were a wish.** Beside
+     the header's Create PRs, ✈ Autopilot (only when every repo in the feature
+     allows it: `RepoEntry.autopilot`, else its orchestra's
+     `LineSettings.autopilot`; `shared/autopilot.ts`) sends the same request
+     to the feature's chat and sets `Feature.autopilot`. From then on the
+     revision runner (every 90 s) also runs `core/autopilot.ts`, which only
+     decides; `index.ts` carries it out:
+     - Revisions run whatever the repos say (as for wishes), and also hand
+       over **others'** unanswered review threads, each thread once
+       (`RevisionState.reviewed`), counted as their own rounds (`reviews`).
+     - A PR conflicting with or behind its base: its repo's chat merges the
+       base in, resolves, builds, tests, pushes; at most 3 tries. A draft is
+       marked ready (`gh pr ready`). Changes requested in a review's own text:
+       handed over once per set of reviewers, then it waits for them.
+     - **Merged together** once every PR is cleared and no chat in the
+       feature is working, like the Merge PRs button: PRs in several repos
+       often depend on each other. Cleared: open, no conflicts, CI run and
+       passed (no checks: 2 minutes for CI to start, then it counts as a repo
+       without CI, as the manual button does), Copilot done, no unanswered
+       thread, no changes requested, GitHub CLEAN/HAS_HOOKS. Always looked at
+       afresh (not the 60 s PR cache) just before merging.
+     - It **hands control back** (autopilot off, logged, notified) only when
+       it cannot go on: a chat asks a question or permission, revisions or
+       conflict tries run out, a PR was closed, the PRs never came after
+       asking twice, a merge failed. Waiting on people (a reviewer, a
+       required approval) is waiting, not stopping.
+     - Shown as a blinking ✈️ by the feature in the sidebar and a bar in its
+       header with what it waits for and **Manual control** (off at once).
+     Not done: the phone page does not show autopilot; and it cannot be
+     turned on again once the PRs exist (it hangs off Create PRs).
+
+258. **The update installs whenever node_modules is behind package.json and
+     the lock file**, not when they changed between the running commit and
+     HEAD: after a pull by hand the app ran from a commit that already had a
+     new dependency (`@noble/curves`), so every later update skipped
+     `npm install` and the build failed until it was run by hand. A
+     successful install leaves a hash of both files in
+     `node_modules/.installed-from`; a missing or different hash means
+     install. A failed build removes it, so the next click reinstalls before
+     building. No `npm ci` or wiping node_modules: on Windows the running app
+     holds Electron's and node-pty's files, so only `npm install` (which
+     replaces just what changed) can run from inside it; when it still hits
+     a file in use (EBUSY/EPERM) the error says to quit and run it by hand.
+
+259. **A wish can be made from the New feature dialog: 🧞 wish is picked like a
+     size**, but it is not a `FeatureSize` (nothing is created as a feature):
+     the dialog turns into a genie whose thought bubble is the text box
+     (`GenieWish.tsx`). The first line is the wish's title, the rest its
+     details (`splitWish`). Only repos whose orchestra works its wishlist
+     unsupervised are offered (no "Show all repos"): a wish made here should
+     get done by itself. It is added as Add a wish adds one (`createWish`),
+     without needs or agents of its own; those stay in Add a wish. What is
+     written carries over between a wish and a feature; an empty wish is not
+     kept as a draft, so the dialog opens on a feature again.
+
+260. **Add a wish picks the OS by logo, exclusively.** The "Runs on" row (Apple,
+     Windows; `OsLogos.tsx`) writes the `mac` / `windows` tags into the same
+     `needs` as the chips (so `sc:on:mac` / `sc:on:windows` labels, no backend
+     change), and those two are no longer chips. It is single-select
+     (`toggleOs`): a wish needs every tag it carries, so both would suit no
+     machine. Clicking the picked logo clears it (any instance). linux and
+     custom tags stay chips and are not touched by the logos. Inline SVG: no
+     assets, no native modules, nothing OS-specific.
+
+261. **MCP sign-in from the chat, through Claude Code's own OAuth.** A chat
+     whose session reports MCP servers as `needs-auth` (system/init, and
+     `mcpServerStatus()` while servers are still `pending`) shows a strip
+     above the composer with a **Sign in** per server (`McpSignInStrip`).
+     It calls the Query's `mcpAuthenticate(server)` (the SDK's
+     `mcp_authenticate` control request; present at runtime, not yet in its
+     typings, so `QueryLike` declares it optional and a missing one says to
+     use /mcp). Claude Code returns the auth URL and listens for the callback
+     on localhost itself, keeping the tokens: Superconductor only opens the
+     page, then asks `mcpServerStatus()` until the server is signed in
+     (claude.ai connectors give no callback: those are reconnected while it
+     waits). Other running chats waiting on the same server reconnect it.
+     ✕ hides a server for good (per window, localStorage). Claude only;
+     Copilot has no such seam. Nothing OS-specific (the browser opens through
+     Electron's `shell.openExternal`).
+
+262. **Standalone chats are features of kind "chat".** A chat not (yet)
+     connected to a feature is a `Feature` with `kind: "chat"`: named after a
+     song (`freeName`), its folder under the new **Chats folder** setting
+     (`chatsRoot`; absent: the features folder), no repos, no Jira (even where
+     Jira is required), and none of Superconductor's agent tools; its agent
+     gets a short prompt of its own (`standaloneInstructions`). Reusing the
+     feature record keeps one chat engine, one attention bell, one archive and
+     delete path (`retire`), and the remote page. The left pane has two tabs,
+     Features and Chats; chats are left out of the Features tree, the Board and
+     next/previous feature. Promoting drops `kind` and sets a size **in place**:
+     the folder stays where it is, because an agent's session is bound to its
+     working folder (Claude Code finds sessions by cwd), so the conversation
+     carries on as the new feature's central chat; an idle session is ended so
+     the next message resumes it with the feature's prompt and tools. Nothing
+     OS-specific.
+
+263. **Ether: remote access through a Cloudflare relay, one setting for the
+     medium.** Remote access's `bind` gains a third medium beside Tailscale
+     (still the default, unchanged) and the local network: `"ether"`, a
+     Worker with one Durable Object per channel at
+     `remote.etherUrl` (https, or http on this machine for `wrangler dev`;
+     no default since 331: each user deploys their own). The relay lives in
+     `ether/`. The instance keeps one outbound WebSocket to
+     it (`core/ether.ts`, Node's global WebSocket), so it works where only
+     outbound HTTPS is allowed (beside GlobalProtect). Callers use
+     `<relay>/c/<channel>/…`. One setting covers both the phone page and the
+     radio, because the radio rides on the remote server (`/api/radio/*`).
+     Tailnet discovery stays on where Tailscale runs, and ether peers are
+     typed in as their https address (`radio.peers` takes `{ url }`).
+     The protocol uses standard primitives, arranged our own way:
+     - *Self-certifying channels.* An Ed25519 key in the data folder
+       (`ether-key.json`, sealed like the other secrets) gives the channel
+       `base64url(SHA-256("superconductor ether v1\0" ‖ pub))[:26]`. To
+       attach, the instance signs the relay's 32-byte challenge
+       (`"ether-attach v1" ‖ channel ‖ nonce ‖ ts`, ±60 s). The relay stores
+       nothing: only the key holder can serve a channel, and a newer valid
+       attach replaces the old socket. A key that another keychain sealed
+       cannot be read, so a new key (and a new address) is made.
+     - *Nothing to enumerate.* Root, malformed paths, unknown and offline
+       channels all get the same bare 404. A channel (~156 bits) is the
+       capability to reach an instance.
+     - *Limits in the relay*: per caller IP and channel, 120 requests a minute
+       and 10 open at once. Bodies are capped at 64 MiB (`RADIO_CALL_MAX`),
+       headers pass an allowlist both ways and `cf-*` is dropped. The caller's
+       `CF-Connecting-IP` travels in the frame.
+     - *Only our own relay client gets in.* On ether the server listens on
+       127.0.0.1 (any free port) and refuses every request that lacks the
+       client's per-process random `x-ether-secret`. The caller is then
+       `x-ether-client`, so the radio's `FailureLimiter`, and a new
+       per-caller limiter on wrong pairing codes (next to the code's own 5
+       tries in all), count real callers and not "the relay".
+     - *What the relay sees.* Radio traffic is SPAKE2 + AES-GCM end to end
+       (ciphertext only). The phone page is TLS to Cloudflare's edge and
+       plain inside the Worker, as for any site behind Cloudflare: accepted.
+       The Worker logs nothing that passes and has invocation logs off (URLs
+       hold channels). The cookie gets `Secure; Path=/c/<channel>/` on top
+       of the pairing code, HttpOnly/SameSite=Strict, the custom header and
+       the CSP.
+     Responses stream (the page's SSE works through the relay); a response
+     head must come within 30 s. The page's own requests are relative
+     (`api/…`), so it works under a path prefix as well as at `/`. The test
+     vector is shared with `ether/test/protocol.test.ts`.
+     Nothing OS-specific: Node's crypto, http and WebSocket, and a
+     dev-only `ws` package for the fake relay in `test/ether.test.ts`.
+
+264. **The central chat is the conductor, repos are musicians; a feature in
+     the left pane opens on its conductor.** In the window the feature's
+     central chat was the concertmaster: it is now the **conductor** (the
+     user stops being "the conductor" in the README), and the repos playing
+     in a feature or an orchestra are **musicians** where the window speaks
+     of them as members (New feature's picker, an orchestra's members, the
+     plan, profiles' "Musicians (the repos' chats)", the feature header's
+     tooltips). Where a repo is a git repo (Configure → Repositories, the
+     wishlist's GitHub repos, branches and PR tables) it stays "repo".
+     Clicking a feature in the left pane opens its central chat
+     (`openMainChat`, the `mainChat:<id>` command) instead of whatever repo
+     or tab was last open in it. New feature asks for the orchestra and
+     musicians before the description.
+
+265. **Jira concerts: a saved filter plus the values a new issue needs to match
+     it.** Wish #45. An orchestra's Jira setup (`JiraConfig.concerts`, so a
+     line with its own Jira has its own) lists named concerts: a filter id
+     and JQL kept for reference and the "open ↗" link, and the project,
+     labels and field values (`fields`, by field id as Jira takes them on
+     create, e.g. the Team field `customfield_11801`) written on a new issue.
+     A feature picks one (`Feature.jiraConcert`, in its header, New feature
+     and the "No Jira task" dialog); `Jira.createTask` and every subtask path
+     then use the concert's project and add its labels and fields, which also
+     count as given for the required-field filling. Subtasks get the labels,
+     but a field only when the sub-task type's create metadata lists it (Team
+     is often not on the sub-task screen, and Jira refuses the whole create
+     with HTTP 400 then). We do not parse the JQL to derive the values: JQL
+     says what matches (`in`, `!=`, functions, team names vs ids), not what
+     to write, and turning one into the other guesses wrong in exactly the
+     cases that matter; the user states the values once instead.
+
+266. **Planning: a screen of the user's open Jira tasks, with a tester field
+     per Jira setup and a 5-minute check for new assignments.** Wish #51.
+     Planning is a top-level screen like Board and Timeline (its icon sits
+     beside theirs; clicking it again, or a feature, goes back to work), so
+     no second layout is needed. It lists open issues assigned to the user
+     and those naming the user as tester, per Jira setup (the general one and
+     each orchestra's own) and per concert: `filter = <id>` when the concert
+     has a filter id, else its JQL in brackets (ORDER BY dropped), each
+     `AND … AND statusCategory != Done`; what is in no concert is "Other".
+     Here the concert's filter and JQL are *used*, as queries (#45 kept them
+     for reference, since they cannot say what to write; they can say what to
+     read). Jira has no built-in tester, so the tester is a site's custom user
+     field, named per setup (`JiraConfig.testerField`: a name, or an id
+     `customfield_N` queried as `cf[N]`). `core/planning.ts` has a
+     `PlanningWatch` that every 5 minutes (and whenever Planning loads) runs
+     one assigned-to-me search per setup, keeps the keys seen per setup and
+     site in the state (`planningSeen`), and announces keys not seen before
+     (`planning:new`): the window raises an OS notification (Electron/web
+     `Notification`, the same on every OS) and counts them on the icon until
+     Planning is opened. The first look at a setup only takes note, so a
+     restart or a new setup announces nothing; a setup that cannot be read is
+     left as it was seen. A failing setup is a line in the screen's errors,
+     never a failure of the whole screen.
+267. **Planning shows an issue once, filters by status and folds its
+     headings.** Wish #56. The general Jira's search has no project limit, so
+     on a site an orchestra's Jira shares it also found that orchestra's
+     issues and listed them again under General → Other. `loadPlanning` now
+     leaves an issue both found (the same url: site and key, so the same key
+     on another site stays) to the orchestra (`dedupeAcrossSetups`); a
+     general group that emptied goes. `assignedBy`, which the new-issue watch
+     reads, keeps each setup's own, so notifications are as before. The
+     screen gets a status filter (a chip per status, with its count of
+     distinct issues) and headings that fold on click, each counting the
+     distinct issues the filter leaves (`src/shared/planning.ts`). Both are a
+     view preference of this window, so they live in `localStorage`
+     (`planning.hiddenStatuses`, `planning.collapsed`), not in the state.
+
+267. **Planning: "Make music" on an assigned issue.** Wish #59. Each row
+     under "Assigned to me" has a Make music button that opens the dialog on
+     that issue (`Prefill` in `shared/prefill.ts`, `prefillDraft`): the
+     description "KEY Summary", the Jira task, and the issue's orchestra and
+     concert where they exist in the config. The prefill wins over the saved
+     draft for this opening only: the draft is neither read nor overwritten
+     until the user changes something in the dialog. The Jira description is
+     not fetched (`JiraIssue` has none).
+
+268. **Planning: issues can be marked as current.** Wish #58. A star on each
+     Planning row marks an issue as current; the marked ones are also listed
+     together under "Current" at the top, once each (an issue both assigned
+     and tested, or in several concerts, is one). The marks are the issues'
+     URLs (unique per Jira site, so two setups with the same key do not
+     collide) in `planningCurrent` in the local state: per machine, not
+     synced, and `Store.load` carries them over (a field it forgets is lost
+     on restart). Any number can be current. A mark goes when it is removed,
+     or when a load that read everything (no errors, a tester field in every
+     setup) no longer finds the issue among the open ones; a Jira that failed
+     may only be hiding it, so then marks stay. Rows under "Current" carry the
+     same Make music button as the assigned ones (`PlanningCurrent` has the
+     issue's `line` and `concert` for the prefill); the tester list has none.
+
+269. **Wishes get their own left-pane tab.** Wish #69. When any orchestra
+     works its wishlist unsupervised (a repo on an orchestra with
+     `unsupervised.enabled`, its own `wishes.off` not set: `anyAutoHandled`
+     in `shared/panes.ts`, the rule `wishRepoChoices` uses), the left pane
+     has a third tab, Wishes, next to Music and Chats. It holds the Wishlist
+     link, its tally and the add-wish "+", and the live features made from
+     wishes (`f.wish`), newest first; those leave Music (`paneOf`). Opening a
+     wish feature from anywhere switches to Wishes. With nothing worked
+     unsupervised the tab is not there and the pane is as before (wish
+     features and the Wishlist under Music); a remembered Wishes tab then
+     shows Music.
+
+270. **A wish's conflicts count failed tries, and a BEHIND PR is brought up
+     to date.** Wish #73, amending #245. `WishRun.conflicts` was a lifetime
+     counter, so a busy repo (parallel wishes merging) stopped a wish after
+     its third conflict even when every resolution had worked. It now counts
+     consecutive failed resolutions: it goes back to 0 once the PR is seen
+     open and mergeable after a push, so later conflicts from newly merged
+     work get 3 fresh tries. A PR that is BEHIND its base (the repo requires
+     up-to-date branches) is handled like a conflict (the implementer merges
+     the base in, builds, tests, commits; verified again; pushed) instead of
+     waiting for the hours cap; `needsBaseMerge` and `nextConflictCount` in
+     `core/supervisor.ts` hold the rules. The implementer is told resolving
+     is its job, to ask only when the right resolution depends on a product
+     decision it cannot infer, and to `git merge --abort` and say why if it
+     cannot finish. The user is involved after 3 consecutive failures (the
+     issue comment names the base branch and what to do) or when the
+     implementer asks.
+
+271. **Standalone chats get only Chat, Artifacts and Attachments tabs.** Wish
+     #63. A standalone chat has no repos and no feature files (brief, plan,
+     to-dos, log), so Plan, To do, Run, Musicians and Activity would always be
+     empty there; it gets the two tabs that work on its folder alone.
+     Artifacts is the feature's own view of `artifacts/`; Attachments lists
+     `.context/attachments/<upload>/` (`listAttachments`, newest upload first,
+     its time read from the folder's name, since a copied file can keep an
+     older mtime) and opens a file the way a message's 📎 chips do. The chat
+     stays mounted while another tab is open, as in a feature, so a draft and
+     the scroll position survive. Features keep their tabs as they were.
+
+272. **A wish paused by a chat says which chat asks, and what, in full.**
+     Wish #74. When one of a wish's chats (triage, the implementer, the
+     verifier) stops on a permission request or a question, the supervisor
+     pauses the wish with the request described by `describeAsk`
+     (`shared/asks.ts`): for Bash the command in a code block (and its
+     description), for file tools the file, else the input as short JSON,
+     the reason when given; input cut at about 500 characters. The chat is
+     named by role and title (`The implementer (chat "web · Main") asks to
+     run Bash:`). That text is the `ASKED_NEEDS_YOU` comment on the issue
+     (with how to carry on: in the chat, or on the issue) and the run's
+     `note`; the notification and the pager keep the one-line form
+     (`may it use Bash?`). The asking chat is kept as `askingChatId` on the
+     run (cleared when it carries on), and a chat's questions as the run's
+     `questions`. In Superconductor, 🔁 lists the wishes that need you first,
+     in full, with "Go to the chat" (opens `askingChatId`) and "Carry on"
+     (answers to the questions, or an optional comment): the IPC
+     `supervisor:answer`, the same `Supervisor.answer` as the remote page,
+     removes `sc:needs-human` and resumes from triage. The paused wish's row
+     in Wishes and the asking chat's tab are marked ⏸.
+
+273. **A Spotify playlist of the live songs, through the user's own Spotify
+     app.** Wish #79. One private playlist, "Superconductor — Now Playing",
+     holds a track for each live (not archived) feature's and standalone
+     chat's song (`playlistSongs` in `shared/spotify.ts`: oldest first, each
+     song once, non-songs left out), and is synced by `core/spotify.ts` at
+     startup and about 5 s after the set of songs changes; when the tracks
+     are those sent last, nothing is called. Sign-in is the Authorization
+     Code flow with PKCE, with the Client ID of a Spotify app the user makes
+     (no client secret, so nothing secret ships with the app, and Spotify's
+     development-mode limits apply per user, not to one shared app). Spotify
+     sends the browser back to a fixed loopback address,
+     `http://127.0.0.1:43017/spotify/callback` (Spotify refuses `localhost`;
+     a fixed port means one URI to register, shown in Configure), served by a
+     Node `http` server for at most 5 minutes; the `state` is checked. The
+     refresh token is sealed in the config like the Jira token
+     (`LocalConfig.spotify`, saved only by the `spotify:*` channels, never
+     by the form) and never reaches the window (`configView` gives
+     `spotify.connected`). Each song is searched once (`spotifyQuery`,
+     `limit=1`, no `market`: `market=from_token` asks for the account's
+     country, which the playlist scopes do not allow, and Spotify answered
+     every search with 403 "Insufficient client scope"; the user's token
+     searches their country's catalog anyway) and the result, a track or none, is kept
+     in the state (`State.spotify.tracks`). The playlist is made with
+     `POST /me/playlists` and replaced with `PUT /playlists/{id}/items` (100
+     at a time, then `POST` adds), the endpoints after Spotify's February
+     2026 changes; a 404 or 403 on it makes a new one. The `spotify:*`
+     channels stay on this machine (`localChannel`). Node's http and crypto
+     only, so the same on macOS, Windows and Linux. `docs/spotify.md` has
+     the dashboard steps.
+
+## Answered (2026-11-05)
+
+- Private GitHub repo `andreakn/caboose`: yes.
+- Branch prefix: `caboose`.
+- Names: railway stations from all the Nordic countries.
+- Linux: tested later. Flag any choice that affects Linux compatibility.
+
+270. **Telling reviewers on Slack.** After **Request review** succeeds in the
+     reviewer dialog (`ReviewerWizard`, `SlackNotify.tsx`), and the feature's
+     orchestra has a Slack token, a second step offers to tell each reviewer:
+     a DM (once their GitHub login is linked to a Slack person), a recent or
+     typed channel, or nothing. The choice is made every time; a linked person
+     defaults to their DM. Messages go out as the user, through a Slack app
+     the user makes per workspace with only the user scopes `chat:write`,
+     `im:write` and `users:read` (`docs/slack.md` has the manifest). Slack is
+     per orchestra only (`LineSettings.slack`: `domain` and the sealed
+     `token`, kept like the Jira token and never sent to the window); a
+     feature in no orchestra has no Slack. The links (`slackPeople`, per
+     orchestra, by lowercased GitHub login) and recent channels
+     (`slackChannels`) live in the local state, not the config, so a Configure
+     Save never overwrites a link made meanwhile. People are found by name
+     from `users.list`, read once per 10 minutes per orchestra in the main
+     process; a channel is posted to by name or id (no `channels:read`
+     needed). A bot token was not chosen because it must be invited to every
+     channel and does not speak as the user. Plain HTTPS to slack.com, so
+     nothing OS-specific.
+
+271. **Per-feature autopilot steps.** Clicking a feature's ✈️ (autopilot) or 🧞
+     (a wish worked unsupervised) opens a checkbox menu of six steps: Create PR,
+     Handle merge conflicts, Handle CI, Handle PR feedback, Merge PR, Archive
+     (`Feature.autoSteps`, absent = on, so existing features keep today's
+     behaviour). The setting lives on the feature, not in `AutopilotState`, so
+     it outlives autopilot being switched off and on, applies to wishes too,
+     and Archive still counts after autopilot lands. A step that is off is left
+     to the user, and autopilot or the wish **waits** on it (its `waitingFor`
+     says so) instead of handing control back. It is read afresh on every tick,
+     so turning a step back on picks up where it waits.
+
+272. **Coda: lessons kept per repo, on this machine only.** Each repo's
+     lessons (`<Coda folder>/<repo>/lessons.json`, Configure → Coda folder,
+     default `~/superconductor/coda`) and every review comment seen on its PRs
+     (`feedback.jsonl`, once per thread URL, people told apart from bots) are
+     plain files outside the repos (`core/coda.ts`): colleagues never see them
+     until the user chooses to share. They are keyed by the repo's configured
+     name and shared by every feature in it. Changes are synchronous
+     read-modify-write with an atomic rename, in the main process only, so two
+     features in one repo never lose each other's lessons (two Superconductor
+     processes on one Coda folder could). The lessons in force reach both
+     agents through `superconductorInstructions` (people's and the user's
+     first, at most 4000 characters per repo), read when a session starts; the
+     tools (ListLessons, RecordLesson, UpdateLesson, RetireLesson,
+     GetRepoFeedback) see changes at once. Each repo has a Lessons tab with
+     the list and a lessons chat (`Chat.lessons`: per feature and repo, only
+     the lesson tools, kept out of `chats.latest` and the repo's Chat tab).
+
+273. **Coda runs in a standalone chat** (superseded by 278: the chat is hidden and only proposes). Once every repo of a feature is done
+     with and a merged PR has not been learnt from (`codaDue`; the "Coda" auto
+     step, on unless the ✈️/🧞 menu turns it off; again after a later
+     movement's merge), Superconductor gathers what the feature went through
+     (brief, plan and log, the user's messages, the chats, and each repo's PRs
+     with reviews, threads and their replies via `gh api graphql`) into the
+     folder of a new standalone chat "Coda: <song>" (`Feature.codaFor`), which
+     gets only the lesson tools and SetChatTitle. Being its own chat, with its
+     input copied out, it does not hold up archiving; a feature archived by
+     hand runs its Coda first. The Coda button runs it now, also on archived
+     features (Repertoire), to learn from past work. Both agents can run it.
+     Its rule: people over Copilot (Copilot's points only when repeated and
+     acted on), feedback that came back across features is the strongest
+     signal, few short repo-specific lessons, update rather than duplicate.
+
+274. **Showing what a lesson is worth.** Two numbers per lesson, so the user
+     can tell (and show colleagues) whether lessons help before proposing them
+     for the repos: *told in*, the features whose work chats were told it
+     (`Lesson.toldIn`, noted by Superconductor itself when a session starts;
+     lessons chats and Coda chats do not count), and *came back since*, review
+     comments making the same point after it was made (`Lesson.since`).
+     Matching "the same point" takes judgement, so the Coda run records it
+     (`UpdateLesson`'s `recurred`) instead of a keyword match. A lesson told
+     in features whose feedback has not come back is *holding*; one whose
+     point came back needs a sharper rule. The Lessons tab shows both per
+     lesson and in sum, and **Copy report** copies them as a markdown table.
+
+275. **A wish paused by a chat's request carries on where it was once that chat
+     is answered.** Before, answering the permission request or question in
+     the chat left the wish in needs-human until the user also pressed Carry
+     on in 🔁 (which re-triaged from scratch) or removed `sc:needs-human`;
+     un-pausing the feature only changed its status. Now the run keeps the
+     stage it paused in (`WishRun.pausedFrom`); answering the chat (window or
+     remote page) marks it (`answeredInChat`) and, once that chat waits for
+     nothing more, it goes back to that stage, not to triage. Only an answer
+     from the user counts: a chat that was stopped (its requests denied by
+     Superconductor) keeps the wish paused. Carry on and un-pausing the
+     feature do the same when the chat was answered; otherwise they carry on
+     from triage as before.
+
+276. **Agents add repos themselves; standalone chats too.** A standalone chat
+     used to get only `SetChatTitle` and was told to suggest promoting itself
+     once the talk turned into code, so its agent fell back on clones in
+     /tmp and patches instead of a worktree. Now both a standalone chat and a
+     feature's central chat get `AddRepo` (adds a listed repo at once, like
+     the user's "Add repo": worktree, branch, Jira subtask, a line in the log)
+     and `ProposeRepos` (a card the user answers) for when the agent is not
+     sure which repo. A standalone chat's instructions list its worktrees and
+     forbid changing a main checkout or working around it. Coda chats and
+     repo chats do not add repos.
+
+277. **Back and forward in the window, per feature.** A feature's views (its
+     tabs, a repo's tabs, the file shown in Changes) keep a back/forward
+     history in the window (`viewHistory.ts`), capped at 50 and reset per
+     feature. The mouse's side buttons are read as buttons 3 and 4 in the
+     renderer, which Chromium sends on macOS, Windows and Linux alike, so the
+     main process needs no `app-command` handling. Keys: Cmd+[ / Cmd+] on
+     macOS, Alt+←/→ elsewhere, never while typing in an input or terminal.
+     A to-do's details link the changed files they name to Changes
+     (`todoLinks.ts`); files outside the diff stay plain text.
+
+278. **Coda has its own view; runs only propose.** Coda runs showing up as
+     "Coda: <song>" chats cluttered the Chats list, and their lessons went in
+     force without the user seeing them. Now a run is still a standalone chat
+     underneath (`Feature.codaFor`, so both agents and the chat engine work
+     unchanged), but it is never listed: the window and the remote page drop
+     it (`withoutCodaRuns`), its folder is under the Coda folder
+     (`<coda>/runs/<song>-<time>/`, input and, once done, `run.md`), and as
+     nobody watches it, it answers its own requests (`Chat.coda`, mode
+     "default": reading and Superconductor's tools allowed, everything else
+     refused; questions dismissed). Its `RecordLesson` makes a *proposal*
+     (`Lesson.proposed`), told to nobody; it gets no `RetireLesson`, and may
+     only keep the books (evidence, seen, recurred) of lessons in force: a
+     reword is a proposal with `replaces`. The **Coda** view (a top-level
+     screen like Planning) lists proposals per run with **Learn** (in force;
+     the replaced lesson retired) and **Forget** (kept as `forgotten`, so
+     later runs see and do not propose it again; a lesson in force is
+     retired), runs under way, runs that failed (`runs.json`, until
+     dismissed), and each repo's lessons in force. When the run's turn ends
+     the chat is forgotten; a run that proposed nothing leaves no trace in the
+     view and no notification, only a line in the feature's log. Runs under
+     way when the app quit are resumed at start; the old visible Coda chats
+     are cleared away then. The instructions set a higher bar (at most two per
+     repo, only what cost a revision and would recur; none is the usual
+     outcome).
+
+279. **Autopilot starts at any stage, and its ✈️ menu knows how far the feature
+     is.** ✈ Autopilot was offered only beside Create PRs. Now it is also
+     offered (header, the ✈️ menu by the title, the phone) while the work goes
+     on and once the PRs are open (`shared/autopilot.ts` `autopilotStage`).
+     Started without Create PRs' request, `AutopilotState.prsTurns` stays
+     unset: `core/autopilot.ts` waits until no chat of the feature is running,
+     then asks the feature's chat for the PRs (`askPrs` with `first`; the one
+     re-ask still applies). That request carries no Jira keys (Create PRs'
+     dialog is skipped), as the re-ask never did. The ✈️ / 🧞 menu strikes
+     through and locks the steps the feature is past (`autoStepsPassed`:
+     Create PR once every repo with work has its PR; conflicts, CI, feedback
+     and merge once every PR is merged; Coda once it ran), ticked when
+     autopilot took them. Which it took is recorded on the feature
+     (`Feature.autoTaken`, outliving autopilot): Create PR when it asked for
+     the PRs, conflicts/CI/feedback (those on) once it watched open PRs,
+     merge once it merged, Coda when it ran by itself. A wish's menu ticks a
+     passed step if it was on (the wish takes every step it is let take).
+
+280. **A paused wish is answered from its chat.** A wish's Triage chat and
+     main chat show where the wish stands (`shared/wishchat.ts`,
+     `wishModeOf`): while this instance holds it at `needs-human`, a banner
+     says it waits (its note, its questions, Open issue) and the composer's
+     button is **Answer wish**, beside **Fully answered** (ticked, as on the
+     remote page) and **Send to chat only**. Answer wish goes through its own
+     IPC, `chat:sendUser` (`core/wishreply.ts`), never `chat:send`: fix-CI,
+     to-do, comment and supervisor sends use that one and must never reach an
+     issue. It posts first (`Supervisor.answer(key, [text], fully, "chat")`:
+     one comment, every question quoted as a numbered list and the one
+     free-form answer under them, `chatAnswerComment`; the log says "from the
+     chat") and only then adds the text to the chat with "(posted on the
+     issue)"; a failed post adds nothing and keeps the text in the composer
+     with the error, so nobody thinks an unposted answer was posted. An
+     Answer wish the wish no longer waits for (answered in the other chat,
+     label removed on GitHub, handed off) is an error, never quietly a chat
+     message. Slash commands are never answers. Attached files: the issue
+     gets their names ("attached in the chat: a.png"), the chat the files.
+     The bridge is on for every wish chat (a stuck wish is the worse
+     failure); the escape hatch is the visible button, not a `//` prefix.
+     Being worked: one quiet line; held by another instance: answer there or
+     on GitHub. "Send my last reply to the issue" in the banner recovers a
+     reply given in the chat before this existed (the user's last message
+     in its Triage chat, else its main chat, Superconductor's own prompts
+     skipped; edited in a dialog, posted Fully answered). The triage and
+     implementer prompts say that replies there go on the issue.
+     A pause one of the wish's own chats asked for (a question or permission
+     request, `askingChatId`, decision 275) is not bridged: the banner says
+     which chat asks, the answer is given in that chat, and it carries on
+     where it was. A reply typed there (the composer's plain send) now also
+     tells the supervisor (`Supervisor.chatAnswered`), as the question and
+     permission buttons already did. `Supervisor.answer` takes its `from`
+     label as on main; `FROM_CHAT` ("the chat") selects `chatAnswerComment`.
+281. **🥊 Fight: autopilot up to a human reviewer, never merging, in every
+     repo.** A variant of autopilot with another goal (`AutopilotState.goal`
+     "review"; absent is "merge", so persisted state still loads). It stops
+     when the PRs are ready for a person: no conflicts, CI green (or none),
+     Copilot has reviewed the latest head and none of its comments is left
+     unanswered. Then its drafts are marked ready (`gh pr ready`), it turns
+     itself off (`reviewReady`) and says "ready for human review". Others'
+     comments, changes requested by people and a `BLOCKED` merge are the
+     human reviewer's part: it does not wait on them, and revisions do not
+     hand over others' comments (`reviews: false`). It asks Copilot for a
+     review once per head it has not reviewed (`copilotAsked`); a failed
+     request hands control back. Because it never merges, it ignores
+     `autopilotAllowed`: 🥊 is offered beside a PR's 🤖 when Copilot has
+     something to say (`fightOffered`), and Create PRs ▾ offers "Create
+     draft PRs and fight". The scope is the whole feature, as for autopilot;
+     ✈ Autopilot started on a fighting feature replaces the fight.
+282. **The repertoire filters by several repos.** Its repo filter (#221)
+     takes any number of repos, chosen from "add repo…" or by clicking a
+     repo on a result row, and shown as chips that each remove one. The
+     Features list keeps only features that included all of them, which is
+     what a filter by repos is for: finding the work that spanned them. The
+     Dropped repos tab matches any of them, since a dropped repo is one repo
+     and all-of could never match two. The chosen repos are kept while the
+     app runs and Clear empties them.
+283. **The phone's home has the desktop's three tabs.** The remote page
+     shows Music | Chats | Wishes under its header, Wishes only when
+     `anyAutoHandled` says some orchestra works its wishlist unsupervised;
+     a remembered Wishes tab falls back to Music while it is hidden. The
+     rule that sorts features is not repeated in the page: `overview()`
+     sends each feature's `pane` (`paneOf`, via `remotePane`) with `kind`,
+     `wish` and `wishesTab`, and the folder tree holds Music's features
+     only. Chats lists standalone chats newest first with **+ New chat**
+     (`POST /api/chats/new`, `RemoteDeps.newChat`, the same
+     `createStandalone` as `standalone:create`); Wishes lists wish
+     features, a paused one opening its answer form, above the Wishlist
+     link and **+ Wish** (moved out of the header, which keeps ‹ / title /
+     Stop). No new channel: `remoteDenied` and `REMOTE_API_VERSION` are
+     unchanged. Rows, chips, buttons and fields are at least 44px; the
+     Wishlist groups repos in collapsible sections with full-width Take /
+     Let go; Add-a-wish puts Agents and Needs under one "Options". Not
+     done: push notifications, promoting a chat from the phone,
+     drag-reordering, a native app.
+284. **A stalled check is neither pending nor failing.** A check run
+     queued for over 30 minutes with no runner (`STALLED_MS`: a runner
+     label nobody serves, as Vam's Sonar Scan) or cancelled (superseded,
+     given up on) is `checks.stalled` in `prdetails.ts`: autopilot, fight,
+     the supervisor and the revisions neither wait for it nor ask a chat
+     to fix it. Only once another check passed: with nothing passed,
+     nothing proves the PR builds, so it is still pending. Running checks
+     are waited for however long they take. Not "required checks only":
+     many repos (Vam, opc-iac-cloud-apps) mark no check required, and
+     their builds must still be waited for; a required stalled check still
+     blocks through GitHub's BLOCKED merge state. `github.ts` maps
+     CANCELLED to skipped for the same reason. The PR details list the
+     stalled checks (⏸).
+285. **One "New version" button: restart, or restart when idle.** The
+     sidebar hint no longer offers "now" and "when idle" side by side. With
+     no agent working it is one **restart** button (confirm, then
+     `api.update()`); while one is, one **restart when idle** button
+     (`api.updateWhenIdle(true)`). The count is main's `chats.working()`
+     (running or queued), the same one the idle wait goes by, read through
+     the new `app:agentsWorking` channel on mount, on focus and on every
+     chat activity change, so it stays right after a reload.
+     `updateHintMode` (`src/shared/update.ts`) picks the mode. While it
+     waits the hint keeps its label with the working count and **cancel**;
+     restarting now from there was dropped (cancel, then restart). The
+     peer's hint is unchanged.
+286. **A personal Todo list, apart from the per-feature "To do".** A new
+     global view (the checklist icon beside Planning and Coda ⌖, with an
+     open-count badge): nestable folders holding flat items, in
+     `src/shared/todolist.ts` (pure helpers; `normalize` drops malformed
+     nodes and repeated ids). Kept on this machine only, as
+     `<data folder>/todolist.json`, written aside and renamed over
+     (`core/todolist.ts`, in the style of Coda); the window sends the whole
+     list (`todolist:save`, as `sidebar:save` does), a corrupt file is an
+     empty list. It is not the feature's To do tab (`todos.ts`, `todo.md`,
+     the AddTodo tool), which holds steps an agent wants done by hand; both
+     stay as they were. An item can become a chat (`todolist:toChat`: a new
+     standalone chat started with its text), a wish (`AddWish` opens with
+     `initialTitle`) or music (`Prefill.key` is now optional: a text-only
+     prefill is just the description). The item is checked off and keeps a
+     pointer to what it became only once the wish or feature exists.
+     Moving is a "Move to…" select (a folder never goes into itself);
+     drag and drop, due dates, search and syncing are not done.
+287. **"⏳ Restarts when idle · N agents working" names the N.** The label
+     is a button: it opens a list above the hint, one row per working chat,
+     grouped Music / Wishes / Chats / Coda ⌖, with the song, the title and
+     which chat (central, a repo's, a repo's lessons; queued ones say so).
+     The list comes from main (`app:agentsWorkingList`:
+     `chats.workingIds()` described by `describeWorking` in
+     `src/shared/working.ts`), not the sidebar's counts: N is main's count,
+     which includes Coda runs and lessons chats the window never lists, so
+     the rows always add up to N. A row opens its chat (a lessons chat: its
+     feature; a Coda run: nothing, as Coda runs are not shown). Escape, a
+     second click or a click outside closes it. The same list is the
+     tooltip of "restart when idle". Not on the remote allowlist: a peer's
+     hint counts no agents.
+288. **Todo check-ins, and a log of what was worked on per day.** An item
+     keeps `checkIns` (sorted local YYYY-MM-DD days) in `todolist.json`;
+     **Check in** toggles today (`toggleCheckIn`), folders have none, and
+     old files load unchanged. The Todo view's **Log** tab shows, per day
+     in a picked day or span, the items checked in, items whose music
+     (`becameRef`) was worked on that day ("via", so connected work shows
+     without a check-in), and "music without a todo". Worked on means a
+     `user` event on that local day in one of its chats, read on demand
+     from the chats' `.jsonl` (`core/worklog.ts`, `worklog:get`): live
+     ones from the data folder, archived ones from the archive folders;
+     files last written before the span are not read. Coda runs and
+     lessons chats do not count, nor history a continued feature carried
+     over (before its `continued` event). The orchestra filter narrows
+     only the music list; standalone chats have no orchestra, so it hides
+     them. No index or cache: reading every chat file is fast enough for
+     one person's history, and nothing new is written while chatting.
+289. **Work Superconductor hands a chat may be pushed once nothing is unsure.**
+     PR instructions imported from Conductor ("Do not push or merge unless I
+     ask") reach every chat's system prompt, and a revision chat answered
+     Copilot, committed and held the push: 🥊 Fight then waited forever on a
+     comment answered only locally. Every feature chat (and a standalone
+     chat with repos) is now told (`HAND_OVER_TEXT`, `core/mcp.ts`) that a
+     hand-over (`/copilot-review`, Copilot's or reviewers' comments, failing
+     CI, "Autopilot:" conflicts and requested changes) is the user asking it
+     to push to that PR's branch, over such instructions, once it is sure of
+     every change and the build and tests pass; unsure, it pushes nothing and
+     asks with its question tool, which hands control back. Never merging
+     stays. As a safety net, autopilot and fight hand control back when every
+     chat is done and a repo has commits not pushed to its upstream
+     (`unpushed`), instead of waiting on a PR that cannot move.
+290. **Done Todo items hide themselves the next day; no toggle, no count.**
+     An item keeps `doneOn` (the local day it became done; `toggleDone` and
+     `markBecame` take the day, unchecking clears it, `normalize` keeps it
+     only on done items with a real day). The list shows `visibleTodos`:
+     a done item stays, struck through, on its day and is hidden from the
+     next one; legacy done items without a day count as earlier and are
+     hidden; folders stay even when emptied. The "Hide done" checkbox
+     (`hideDone`, ignored when old files still carry it) and the open
+     count (sidebar badge, header label) are gone. The Log tab still
+     lists a done item on its `doneOn` day (`todoLog`, once even when it
+     was also checked in that day), so a hidden item stays reachable.
+291. **Colour schemes sit next to Light / Dark, per machine, surfaces and
+     accent only.** Settings → Look offers six schemes (`COLOR_SCHEMES`,
+     `shared/types.ts`): Ember (the original warm paper and superconductor
+     red, the default and the stylesheet's own `:root` palette), Ocean,
+     Forest, Amber, Rose and Slate. A scheme is a palette, not a mode: each
+     has a light and a dark variant, so it works with Light, Dark and
+     Follow the system. The choice is kept in localStorage like the theme
+     (`prefs.ts` `applyColorScheme`, `<html data-scheme>`, applied before
+     the first render), so every machine keeps its own. A scheme sets only
+     `--bg --sidebar --card --text --muted --border --accent --accent-soft`;
+     the semantic colours (`--wish`, `--danger`, `--ok`, `--warn`, `--info`,
+     `--merged`, `--brown`, `--gold`) are the same in every scheme, and no
+     scheme is purple, which stays the 🧞 wish accent. The dark selectors
+     carry one attribute more than the light one so that they win in system
+     dark mode too. Open terminals recolour when the scheme or mode changes.
+     New schemes keep text on surfaces and white on accent buttons at 4.5:1
+     or more (`test/colorschemes.test.ts`); Ember stays as it was.
+292. **A repo's branch names always carry its Jira key, and a PR moves with
+     them unless a person reviews it** (#128). The feature's Jira tab (after
+     Musicians, hidden when Jira is off for its orchestra; `JiraTab.tsx`)
+     sets, changes, creates and unlinks the feature's task and each repo's
+     key; repos may share one. A repo's key is its own subtask, else the
+     task. Changing it (`rekeyRepo`, `core/features.ts`): an unpushed branch
+     is renamed; a pushed one without a PR is renamed, pushed under
+     `<prefix>/<KEY>-<song>` with an upstream, and its old remote branch
+     (the upstream's name, so decision 197 holds) is deleted; an open or
+     draft PR is moved, after a confirm that names it, by opening the same PR
+     (title, body, base, draft, labels, assignees; `GitHub.prForMove`,
+     `createPr`) on the new branch and closing the old one with "Moved to #N
+     (Jira key changed to KEY)". A PR a human reviews (a requested person or
+     team, or a review by someone `isMachine` does not call Copilot or a bot)
+     is never touched, and neither is a merged or closed one: the key change
+     is refused for that repo, jira.txt keeps its key, and the tab says why
+     (`JiraAlignment.refused`). `skipped` now means taken-over branches only.
+     Changing the task (A-1 → B-1) asks per repo (`planTaskChange`,
+     `applyTaskChange`): one of B-1's subtasks (preselected when its summary
+     starts with `<repo>:` or names the repo), a new one, B-1 itself, or, for
+     a key linked by hand that is no subtask of A-1, keeping it
+     (preselected). Agents' LinkJira follows the same rules but never moves a
+     PR: it tells the agent to ask the user to do it in the Jira tab.
+
+293. **Standalone chats have the terminal drawer too.** A chat gets the same
+     drawer as a feature (tabs, +, close, resize, ⌘J, New Terminal), with its
+     shells in the chat's folder: a chat has no repos, so "+" opens one there
+     directly instead of a one-item menu; its shells are named "chat",
+     "chat 2"… rather than "feature". Its open state is kept per chat in
+     localStorage like a feature's (`useTerminalDrawer` in `Terminals.tsx`,
+     shared by both views). The main process already had the rest:
+     `term:openShell` without a repo opens in the folder, and
+     archiving or deleting a chat goes through `retireFeature`, whose stop
+     closes its terminals.
+294. **An answer posted from a wish's chat is noted there, never sent to its
+     agent** (#135; amends 280). Answer wish posts on the issue and then
+     records the text in the chat with "(posted on the issue)" through
+     `Chats.note`: a `user` event like any other (shown, kept, seen by
+     `lastReply`), but it never starts, queues for or delivers to the agent.
+     The resumed triage reads the answer from the issue's comments; sending
+     it to the chat as well made the agent read it twice, answer twice and
+     sometimes give two verdicts. Partial answers (Fully answered unticked)
+     are noted the same way, with no turn. Send to chat only, slash
+     commands, non-wish chats and replies to a chat's own question still go
+     to the agent. As the agent no longer gets the chat message carrying the
+     attachment paths, the issue names attached files by their
+     `.context/attachments/…` path (`wishAnswerText`), which the wish's
+     chats can open from the feature folder; other files by their name.
+295. **A repo can start from a tag, with its PRs into a branch the user
+     picks, merged back into the default branch later** (#138). The
+     start-from picker lists the repo's tags (newest first by
+     `creatordate`, filtered by the search words, at most 15; fetched with
+     `--tags` inside the picker's 60 s throttle). A tag asks where its PRs
+     go: the default branch (one PR, straight back), a new
+     `hotfix/<tag>` (the suggestion) or any branch typed. The work branch is
+     a new one, named as usual, cut from the tag's commit with `--no-track`;
+     `baseRef` is `origin/<target>`, so PR, Changes, Commits and branch
+     status all work against the target. A target missing on origin is
+     pushed there at the tag's commit (`fromTag.created`); one already there
+     is used as it is, never pushed over. Bad tags and branch names fail
+     before anything is made. With a target other than the default branch
+     the overview says whether the work is in the default branch
+     (`mergedBack`: the merged PR's merge commit in `origin/<default>`, so
+     later commits on a shared support branch do not hold a feature;
+     before the merge, the target itself), the repo's row offers "Merge
+     <target> into <default>…" (the repo's agent opens that PR, or a
+     `merge/<target>-into-<default>` branch on conflicts; the target is
+     never deleted or force-pushed), and the feature does not archive
+     itself until it is in. Into the default branch itself, the "behind
+     the base" catch-up offers are hidden (the branch is behind on
+     purpose), and a next movement starts at the tag again. Tagging is not
+     part of it, and the support branch is never deleted by Superconductor.
+296. **A scratchpad beside the terminals, in plain files: feature notes in
+     the feature folder, repo notes shared by every feature with the repo**
+     (#140). The terminal drawer is split: terminals on the left, a
+     Scratchpad on the right with its own tabs (`Scratchpad.tsx`; "+" offers
+     the feature or each repo, a chat gets a folder note straight away, ×
+     deletes the note after asking if it has text). Feature notes are
+     `<feature folder>/scratchpad/<name>.md` (`notes.md`, `notes-2.md` …), so
+     they never show as changes, go to the archive with the feature, and
+     agents can read them. A repo's note is `<userData>/scratchpad/<repo>.md`,
+     one per repo rather than per feature, so the same text opens in every
+     feature that has the repo. Notes save on their own 500 ms after typing
+     stops, and on blur and tab switch; a note is read afresh each time it is
+     shown. Ids are `feature:<file>` / `repo:<repo>` and a name with a path
+     separator or `..` is refused (`core/scratchpad.ts`), and a repo note can
+     only be reached from a feature that has the repo. The pane's width and
+     whether it shows are one setting for every feature, the active tab is
+     per feature (localStorage, like the drawer's height). No markdown
+     preview.
+297. **A one-repo feature's task is its repo's Jira issue at PR time**
+     (narrows 90). Create PR / Open PRs no longer ask for a subtask when the
+     feature has a task and only one repo: its branch already carries the
+     task's key, so a subtask only duplicated the task
+     (`reposNeedingSubtasks`, `renderer/src/subtaskNeed.ts`). Repos added to
+     a feature that has a task still get subtasks as before, and with a
+     second repo the prompt comes back for any repo without one. The prompt's
+     skip button, which keeps the task's key for those PRs, says "Use
+     <TASK> only" instead of "Open without Jira".
+298. **Changes jumps from change to change; code is syntax-highlighted with
+     highlight.js** (#143). Diff and Changed get ↑ / ↓ buttons and a
+     "2 / 5" counter beside the mode buttons, shown only when there is a
+     change. In Diff a change is a run of added/removed lines (a removal
+     followed by additions is one change, `changeBlocks`); in Changed the
+     stops are where each marked run starts and where lines were removed
+     (`markStops`); `nextStop` holds at the ends rather than wrapping. A diff
+     opens at its first change, Changed at the top. Keys: N / J next, P / K
+     previous, and Alt+↓ / Alt+↑, ignored while typing (`typingIn`) and with
+     Cmd/Ctrl/Shift, so they leave the back/forward keys (Cmd+[ ], Alt+← →)
+     alone. Highlighting uses `highlight.js` (its `lib/common` languages):
+     pure JS, no native module, the same on macOS, Windows and Linux. The
+     whole text is highlighted at once and cut per line, reopening the spans
+     open at each break (`highlightLines` in `renderer/src/highlight.ts`), so
+     block comments carry across lines and the gutter and change marks stay
+     aligned; in the diff the old side (context + removed) and new side
+     (context + added) are highlighted separately. Unknown types and files
+     over 200 KB or 5000 lines stay plain. Token colours are `.hljs-*` rules
+     built from the scheme's own variables, not a highlight.js theme. To
+     make room for the buttons, the copy buttons are "Copy old" / "Copy new",
+     the file's folder gives way (…) before its name, which always shows,
+     and the header's buttons wrap below a name too long for one row.
+
+299. **Archive and delete hide the item at once, run in the background, and
+     bring it back if they fail** (#145). Retiring a feature or standalone
+     chat closes its PRs, deletes branches (a network call to GitHub) and
+     moves or removes folders, and the window waited for all of it with a
+     "Archiving…" banner or a disabled dialog. Now `retireInBackground` in
+     `App.tsx` adds the id to a `hiding` set (filtered out of `live`, so every
+     list, count and the attention badge drop it), closes the `RetireDialog`
+     straight after the confirm (its `onRetire` replaces `onDone`), and runs
+     `api.retireFeature` without `act()`/`busy`. If a chat or feature was open,
+     the usual fallback selects the newest other live item. `retireReport`
+     (`renderer/src/hiding.ts`) maps the outcome: success refreshes the state,
+     then clears the flag and shows the same notice or warnings as before;
+     `!ok` or a rejected call clears the flag at once (the item reappears) and
+     shows "Could not archive/delete X: why". `retire()` in the main process
+     is unchanged, including closing PRs before touching anything else, which
+     is what makes a failed retire safe to undo by showing the row again.
+
+300. **The feature/repo tabs stack in rows instead of scrolling** (#149). The
+     row of scope tabs (Feature, one per repo, "+") used to scroll sideways
+     when it did not fit. Now `StackedTabs` (`renderer/src/StackedTabs.tsx`)
+     measures each tab and the box (`ResizeObserver`, plus a layout effect
+     after every render, so PR chips, badges and dots count) and asks
+     `stackRows` (`shared/tabrows.ts`, pure and tested) for rows: filled
+     greedily left to right, then the row holding the active tab moved last,
+     next to the panel, like Windows 3.11. Tab order inside a row and the
+     order of the other rows never change; "+" is just the last tab in
+     natural order. Only the bottom row's active tab merges into the panel
+     (`.scope-tabs-row:not(:last-child)` tabs keep a bottom border). With
+     everything on one line nothing differs from before. The inner
+     Chat/Files/Changes tabs are unchanged.
+
+301. **The repo tabs can be filtered by how far the change has shipped** (#151).
+     With many repos in a feature, the tab row hid which ones were still
+     stuck on the old status. A select next to the tabs (shown with 2+ repos)
+     offers All (default), Not merged, Not in test, Not in prod, with a
+     shown/total count. `filterRepos` (`shared/repofilter.ts`, pure and
+     tested) decides: Not merged keeps repos whose PR is not MERGED (no PR
+     counts as not merged); Not in test / Not in prod look at the repo's
+     stages of that `stageKind` and keep it while `deployProgress` says it
+     has not reached one. **A repo with no stage of that kind is hidden**: it
+     cannot be waiting for an environment it does not have. The feature tab,
+     the "+" tab and the open repo tab always stay, so a filter never leaves
+     you on an invisible scope. The choice is kept per feature in
+     localStorage (`superconductor-repo-filter-<id>`); nothing else is stored.
+
+302. **Create PRs ignores repos with nothing to put in a PR** (#155). A
+     context-only repo with no changes and no PR kept the feature header's
+     Create PRs (and its ✈ Autopilot start, and the phone's) hidden, since
+     `allCanCreatePr` / `prsToCreate` (`shared/github.ts`) wanted every repo
+     to have work. Both now drop *idle* repos first: local state known, no
+     uncommitted files or commits ahead of base, and no live or merged PR.
+     The PRs then cover only the repos with changes. A repo whose overview
+     has not loaded yet still holds the button back, and with no changes
+     anywhere it stays hidden.
+
+303. **The Music tree is grouped by status first, folders second** (#157).
+     Its top level is one section per feature status (Planning, Active,
+     Review, Done, Paused, in `FEATURE_STATUSES` order); Active always
+     shows, the others only when they hold a feature. There is still **one**
+     folder tree (the saved `sidebar` is unchanged, so no migration): each
+     section is a projection of it (`byStatus`, `shared/sidebar.ts`) with
+     only that status's features, so a feature keeps its folder path
+     whatever its status, and changing status in the chip moves it to the
+     same path under the other section with nothing extra saved. Folders
+     without a feature of that status are hidden in the section, except
+     folders with no features at all, which every section shows so a new
+     folder is visible where you made it. Folder operations act on the
+     shared tree (renaming a folder renames it in every section; open/closed
+     is shared too). A section's own open/closed state is kept in
+     `collapsed` as `status:<status>`. Dropping a feature inside another
+     section (on a row, a folder or the header) also gives it that status.
+     Next/previous feature walks section by section. The phone page and the
+     Chats/Wishes tabs keep their own grouping.
+
+304. **A "waiting for deploy" status, with a note** (#159). `FeatureStatus`
+     gains `"waiting"` (between review and done; the label is "waiting for
+     deploy", the persisted value stays short), so the Music tree gets its
+     own section for it (`FEATURE_STATUSES` drives `sectionsShown` and
+     `byStatus`). `Feature.waitingFor` is an optional single-line note on
+     what is waited for (say a dependency that must deploy first), typed in
+     a field beside the status chip and saved on blur or Enter via
+     `setFeatureDetails({ waitingFor })`. `Features.setDetails` trims it,
+     drops the key when empty, and **drops it whenever the status is not
+     `waiting`** so a stale note never lingers; setting it on a feature that
+     is not (becoming) waiting is refused. No migration: absent means no
+     note. The agents' MCP tools do not set it; it is the user's.
+
+305. **A repo's Jira subtask is made with its PR, not when it joins**
+     (supersedes 90; narrows 72's "Required" and 297). Subtasks were made the
+     moment a repo joined a feature with a task (and on linking a task, and
+     for every repo of a new movement), so a repo dropped before shipping
+     left an empty subtask behind: "its-no-secret" started with four repos
+     under SHOP-8006, shipped from one, and left SHOP-8788/8790/8791 as noise.
+     Now a joining repo's branch carries the task's key (or a subtask it
+     brings along), and `Features.subtasksForPrs` makes the subtasks of the
+     repos whose PRs are about to open, renaming their branches by the
+     rules of `rekeyRepo` (unpushed: renamed; pushed without a PR: pushed
+     again). It runs on every path that asks for PRs: Create PR / Open PRs
+     (`jiraBeforePrs`, which no longer asks when the feature has a task:
+     the subtask is simply made), autopilot's PR request and the phone's
+     Create PRs / autopilot (`subtasksBeforePrs` in `index.ts`, logged). A
+     subtask that cannot be made does not hold a PR back: it goes out with
+     the task's key, and the log or an alert says why. Who gets one
+     (`prsGetSubtasks`, `shared/subtaskNeed.ts`): with a task and Jira on,
+     a feature of more than one repo, or a movement that chose new subtasks
+     (`CurrentPlatform.ownSubtasks`, so a one-repo symphony still gets one
+     per movement); a sketch only when Jira is required. Linking a task
+     (`setTask`) puts its key in the branches and makes a subtask now only
+     for a repo whose PR is open already; changing the task preselects
+     "task" for a repo that had no subtask of its own. A new movement's
+     subtasks are named after its goal (`subtaskSummary`). An agent that
+     opens a PR on its own, unasked, still gets the task's key; the Jira
+     tab's "Create the subtask" moves it as before. Existing empty subtasks
+     are not cleaned up.
+306. **Linking an epic as a feature's task offers a story under it
+     instead.** A feature's repos get their subtasks under its task (305), so
+     a task that is an epic put subtasks straight under the epic, which is
+     odd ("its-no-secret" was linked to the epic SHOP-8006). `Jira.issue`
+     now says `epic` (the type's `hierarchyLevel` ≥ 1, else its name is
+     Epic or Initiative: `isEpicType`). Every place the window links a typed
+     key as the task (New Feature, also from a key leading the description;
+     the header's Jira chip; the Jira tab's Link/Change; Create PR's "No
+     Jira task" dialog) goes through `taskKeyFor` (`jiraCheck.ts`): for an
+     epic it warns and offers to create a story under it (summary: the
+     feature's title, or the description's first line), link the epic
+     anyway, or cancel. The story is made by `Jira.createStory`: Story,
+     else Task (`pickStoryType`), in the epic's project with the epic as
+     its `parent`, the concert's labels and fields, and required fields
+     copied from the epic like a subtask's. When Jira cannot be asked, the
+     key is linked as typed. Agents cannot set the feature's task
+     (LinkJira links repos only), so they need no check.
+307. **The sidebar follows each repo in its last movement only, and shows
+     only the stages someone has reached** (#162). Repos carry over from
+     movement to movement, so one repo used to be counted in every
+     movement it touched. `lastMovementReleases` (`shared/movements.ts`)
+     drops a repo from an earlier movement's row once a later movement has
+     it: a later earlier movement that merged it (superseded ones do not
+     count), or the current movement with a PR that is not closed. A row
+     left with no repo is not shown, and the current movement's bars count
+     only repos with such a PR. `reachedStages` (`shared/stages.ts`) keeps
+     a stage once one of its repos is there or tagged for it (a deploy
+     started), keeping its index so its colour does not shift; nothing
+     reached shows no bars (and no bare movement numeral). The sidebar
+     only: release news, the Timeline and the movement chips still count
+     every repo of a movement.
+308. **Liner notes: a static site of summaries per archived feature, and
+     the status follows the work** (#164). A note is written after
+     `retire()` archives a feature or wish (by hand or by itself), when
+     a movement ends (`platform:next`, named `<song>-movement-<roman>`),
+     and for every archive by **Rebuild all**; failures are logged and
+     never hold up archiving. Content is built from what the feature
+     holds, with no model call (summarising by an agent is a follow-up):
+     the wish's body, else brief.md's first section, else the first
+     prompt; per PR its title, link and opening paragraphs through `gh`
+     (offline: the title), with the images in its description fetched
+     through `gh api …/contents` (private repos work) and the feature's
+     `artifacts/` images; then the metrics (`featureMetrics`,
+     `shared/linernotes.ts`). A rebuild reuses each note's `note.json`,
+     so GitHub is asked once. The site lives under
+     `localConfig.linerNotesRoot` (default: `liner-notes/` beside the
+     general archive root, so a throwaway config stays in tmp):
+     `<yyyy>/<mm>/<date>_<song>/` pages, `repos/<repo>/`, an index by
+     date with trend charts (inline SVG small multiples, a weekly median;
+     no JS), and `notes.json` with every note's metrics. Links are
+     relative, so it works from `file://`, in the window (a frame on the
+     privileged `linernotes:` protocol, confined to the root) and on the
+     phone (`/notes/*` behind pairing, the same confinement, site file
+     types only, a CSP with no scripts). Phases come from the status: a
+     new feature and a new movement start in **planning**, and
+     `autoStatus` moves them forward only (changes → active, an open PR →
+     review, every PR merged or closed with one merged → done), never
+     touching paused or waiting; a wish's status follows its stage both
+     ways (`stageChanged` from the supervisor). Every change, the user's
+     or automatic, goes into `Feature.statusLog`, which travels into
+     feature.json. A feature without a log (live when it shipped, or a
+     promoted chat) gets its status since it was made as the log's first
+     entry before its first change (`statusLogOf`), so its earlier time
+     counts in its own phase; a log that still starts after a note's
+     window marks the note estimated. Results now carry each turn's cost, tokens and models:
+     Claude's `total_cost_usd`/`modelUsage` are cumulative per session
+     (a resumed one starts from what its transcript saved), so the
+     adapter records differences (`usageDelta`, the baseline after a
+     resume being what the chat recorded); Copilot's `assistant.usage`
+     gives tokens per model (its "cost" is a billing multiplier, so no
+     money). User events say `by`: "you" from the composer, the remote
+     page, Make music's description, a Todo item made a chat, notes to
+     the feature and the user's own diff comments; everything else is a
+     cue, including the window's buttons that send a built message
+     (`chat:send`: Fix CI, a to-do done), which the plan had counted as
+     the user's. Older transcripts are told apart by `isCue` (their
+     openings) and their numbers are marked estimated, with no phases.
+     Looking time: the window reports the feature it shows while visible
+     and focused; `core/watching.ts` keeps spans until five minutes idle
+     (`powerMonitor.getSystemIdleTime`), in `<data>/watch/<id>.jsonl`
+     (not the store, whose every change is broadcast), archived as
+     `watch.jsonl`. The Todo "worklog" is unchanged.
+
+309. **Adding a wish doesn't block; failures reopen the dialog** (#168).
+     The Add-a-wish dialog waited on `gh issue create` ("Adding…", inputs
+     disabled), then showed "Added #N … Add another / Done". Now `AddWish`
+     hands its form to `onSubmit` and closes at once, and
+     `submitWishInBackground` in `App.tsx` (modelled on `retireInBackground`,
+     #299) runs `api.createWish`. `afterWish` (`shared/wishsubmit.ts`) maps the
+     outcome: success shows a 10-second notice ("Added wish #N to repo"),
+     reloads the Wishlist (`wishesAdded`) and checks off the Todo item the
+     wish came from with the issue URL; `!ok` or a rejected call opens the
+     dialog again with the whole form (repo, orchestra, title, details,
+     needs, agents: `initial`) and the error (`initialError`), the Todo item
+     restored. A failure that comes back while the dialog is open for another
+     wish waits in a queue until that one closes (`wishFailed`/`wishClosed`).
+     The genie wish in Make music (`GenieWish.tsx`) keeps its "granted"
+     payoff, and the remote page's wish form is unchanged.
+
+310. **Halls: separate rooms for the work, one set of settings** (#170).
+     A hall is a root folder holding `features/`, `archive/`, `coda/`,
+     `liner-notes/` and its own app state (`.hall/state.json`, `.hall/logs/`,
+     `.hall/watch/`, and the chats' transcripts in `.hall/chats/`). The default
+     hall is today's setup, unchanged: the settings' `featuresRoot`/`archiveRoot`/
+     `codaRoot`/`linerNotesRoot` and `<userData>/state.json`, so nothing is
+     migrated and `halls.json` is optional. `<userData>/halls.json` lists the
+     other halls (`core/halls.ts`; id, name, root) and which one is active; a
+     missing or corrupt file means the default hall alone. Adding a hall takes an
+     absolute root (`~` expands) that is not the root of, inside or around
+     another hall or the default hall's folders; renaming and re-pointing change
+     the entry only (never move files) and the active hall cannot be re-pointed;
+     removing forgets the entry only, and refuses the default and the active
+     hall. **Switching relaunches the app** (as the update flow does):
+     `store`, `coda`, `features` and `watching` are module-level singletons in
+     `index.ts`, so a restart is the safe way to swap them; the window warns
+     when agents are working. `applyHall` (`core/config.ts`) lays the hall's
+     folders over the loaded config after every `loadLocalConfig` (`reloadConfig`
+     in `index.ts`); for another hall it also drops the lines' own features and
+     archive folders. **Machine-wide, shared by every hall:** the
+     `superconductor.local.json` settings (repos, Jira, lines, agents, shell
+     paths, instance, radio, remote, Spotify, and the Configure folder settings,
+     which belong to the default hall), the Todo list and the window bounds;
+     per-hall repos and Jira are a follow-up. **Laws of the land** are lessons
+     that apply to every hall: `<userData>/laws/`, a `Coda` with the fixed key
+     `"laws"`, told after a chat's own repo lessons (`lawsText`). `makeLaw` copies
+     a lesson in force there and retires the hall copy ("made a law");
+     `unmakeLaw` retires the law. `RecordLesson`/`ListLessons` stay per repo (no
+     `law` flag). The `halls:*` channels are local to the window (never sent to
+     a peer, denied from one).
+
+311. **Test and agent launches start in the background** (#171). Starting
+     Superconductor for a UI check stole focus from whatever the user was
+     doing. `startsInBackground` (`core/background.ts`) is true for
+     `SUPERCONDUCTOR_BACKGROUND=1|true` or `--background`, and by default
+     whenever `SUPERCONDUCTOR_DATA` is set (a throwaway state folder means a
+     test run); `SUPERCONDUCTOR_BACKGROUND=0` forces the old behaviour.
+     `createWindow` then makes the window with `show: false` and calls
+     `showInactive()` on `ready-to-show`. On macOS that alone left the
+     frontmost app (`lsappinfo front`) unchanged, so no
+     `app.setActivationPolicy` dance was needed. `second-instance` and
+     `window:focus` still raise the window; a plain `npm start` comes to the
+     front. Windows/Linux use the same `showInactive()`; Linux focus
+     behaviour depends on the window manager and is untested.
+
+312. **Every hall runs at once; switching only changes what the window shows** (#177)
+     (supersedes 310's "switching relaunches the app"). Andreas keeps private and
+     business work in separate halls and wants both working side by side.
+     `HallStores` (`core/hallstores.ts`) opens every hall's `Store` and presents
+     them as one `State`: features, chats, comments and visits of all halls;
+     the shown hall's sidebar; the machine-wide rest (wish runs, release news,
+     planning, reviewers, Slack, Spotify) from the Home hall's state. An update
+     is split back by the hall each feature is in (`hallOf`), and only halls
+     whose part changed are written; a new feature goes to `Feature.hall`
+     (stamped by `Features.create`/`createChat` when it starts, so a switch
+     mid-create cannot move it), else to the shown hall. So the rest of
+     `index.ts` keeps one `store`, and everything that runs in the background
+     (supervisor, revisions, release watch, auto-archive, Coda, ports) sees every
+     hall. Per-hall folders are resolved per feature, not per run:
+     `configOf(hall)` (`applyHall` over the settings), chats' transcripts
+     (`Chats` takes a per-chat folder), setup logs (`Features.useHalls`), looking
+     time (`Watching` per-feature folder), Coda (`codaOf(hall)`), archive and
+     liner notes on retire. `freePort` now sees every hall's features, so two
+     halls never share a `DEVTOOLS_PORT` block. The window sees only the shown
+     hall (`state:get`/`state:changed` send `store.of(active)`; its chat events,
+     auto-archive and release news are told only for that hall); the phone
+     page shows the shown hall too, the pager's "waiting" list every hall.
+     `halls:switch` writes `active` (the next start opens there), swaps
+     `localConfig` and reloads the window: nothing stops. `halls:changed`
+     carries each hall's chats working/waiting (`hallsBusy`, from the live
+     chats only) for the dropdown's dot. Unsupervised wishes always land in the
+     Home hall (settings are machine-wide, so their work has one home).
+     Removing or re-pointing a hall is refused while its chats work or its
+     programs/terminals run; its idle sessions are ended first. Settings stay
+     machine-wide (no per-hall repos, Jira, GitHub or agent logins: not needed yet).
+313. **Branch names pass the repo's own naming check; the repo's PR rules win.**
+     A PR's head branch cannot be renamed, so a branch its CI rejects costs a
+     closed PR and a new one (a storefront repo: `feature/SHOP-…` failed its
+     `type/TICKET-…` check twice). `core/naming.ts` reads the regexes a
+     workflow tests `github.head_ref` and the PR title against
+     (`pattern='…'` then `[[ "$VAR" =~ $pattern ]]`, the variable mapped
+     through the step's `env`) from the main checkout's `.github/workflows`.
+     `branchName` keeps `<prefix>/<KEY>-<song>` when it passes, else takes the
+     first of the prefix, `feat`, `feature`, `fix`, `chore` (and, without a
+     key, `NOJIRA`/`NO-JIRA`) that does; nothing passes, the usual name. No
+     setting: the rule lives in the repo, so it follows the repo's changes.
+     Agents are told each repo's rules in their instructions, the Create PR
+     messages ask them to check names before the first push (and to ask for
+     the issue when the repo wants one), and the user's PR instructions now
+     yield to the repo's own (naming checks, template, PR skill,
+     AGENTS.md/CLAUDE.md) where they differ.
+314. **Autopilot works with strict review loops: drafts first, threads
+     resolved, sign-offs not pushed over.** A storefront repo has Copilot
+     review every push, blocks merging until every thread is resolved, and
+     sets a tester's per-commit verification back on each push. So:
+     autopilot asks for draft PRs (as 🥊 Fight did) and marks a draft ready
+     once it is up to date and its CI passes, which gives reviewers and Copilot
+     one look at a PR that builds instead of one per try. A pending sign-off
+     (`SIGN_OFF` in shared/github.ts: tester/manual verification, QA approval)
+     does not hold a draft back, since the tester comes after review, but
+     merging waits for it. Copilot's threads that are answered or outdated are
+     resolved by Superconductor (`resolveThreads`; resolving Copilot is
+     bookkeeping), and people's threads are left to the agent, which resolves one
+     only with a reply when its change does what was asked. A PR with a passed
+     sign-off on its head gets no revisions. When it needs a push (conflict,
+     failing CI, comments), autopilot hands control back instead. Hand-overs ask
+     for one push per round.
+315. **The phone page is Offstage: its own hall, and the Todo list** (#178).
+     The remote page (237) calls itself *Offstage* (its `<title>`, header and
+     home-screen name, `apple-mobile-web-app-title`), with the host under it;
+     the desktop app, `instanceLabel` (radio, pager, peers) and the pairing
+     hint that points at the desktop keep "Superconductor". The phone picks
+     the concert hall it follows on its own (a picker in the header when there
+     are two or more, kept in the device's `localStorage`):
+     `GET /api/overview?hall=<id>` lists that hall (`store.of(id)`,
+     `configOf(id)`), an unknown or missing id the hall the desktop shows, and
+     the answer carries `halls` and the `hall` shown. Since every hall runs
+     (312), this only filters; the desktop's shown hall never changes, and
+     the `halls:*` channels stay local. Chat and feature routes accept any
+     hall's. The personal Todo list (not a feature's `todo.md`) is a fourth
+     tab: `GET /api/todos` is the list as `visibleTodos` shows it today, and
+     `POST /api/todos` adds, renames, checks and deletes items with the pure
+     helpers of `shared/todolist.ts` (titles trimmed, at most 500
+     characters; an id that is not there is 404). Paired devices only, and
+     changes need the custom header, like every other change. A phone's
+     change is saved by `TodoListStore` and the window is told
+     (`todolist:changed`: the Todo view loads it again, as it otherwise only
+     loads once); a desktop save tells open pages through the stream. Folders
+     open and close on the phone only; moving, folders and check-ins stay on
+     the desktop.
+316. **A chat's agent promotes it when the user asks.** A standalone chat's
+     agent could add repos (276) but not promote the chat, so "promote this
+     to a feature" in the chat got a "click the button" answer. Now a
+     standalone chat gets `PromoteChat` (size, optional title): the same
+     path as the window's "Promote to feature…" (`promoteChat` in
+     index.ts: `features.promote`, a log line, the chat's sessions ended),
+     with the log saying the agent did it as asked. Its description and the
+     standalone instructions allow it only when the user asks. A title the
+     user chose by hand stays; the agent's goes through `setTitle`, so it is
+     not marked as the user's. The agent calls it mid-turn, so ending an
+     idle session is not enough: `Chats.restartAfterTurn` ends a busy
+     session when its turn is over and sends the messages queued for it to
+     the fresh one; the window's own promote uses it too, so a busy chat
+     also picks up the feature's instructions and tools. The window follows
+     the chat on screen from the Chats tab to the features once it is
+     promoted, whoever did it.
+317. **Music and chats move between halls** (#181). Right-click on a Music,
+     Chats or Wishes row offers *Move to «hall»* for every other hall (nothing
+     with one hall), after a confirm. `Features.moveToHall` renames the
+     feature's folder (worktrees, docs, artifacts, `.context/`) into the target
+     hall's features folder (a chat's into its chats folder, a line's own
+     folder in the Home hall), copying and deleting when the halls are on
+     different volumes (`movePath`, on `EXDEV`), then runs `git worktree
+     repair <new path>` in each repo's main checkout (`repairWorktree`; `git
+     worktree move` cannot cross volumes), moves the setup logs, patches
+     `folder` and `repos[].path`, and `HallStores.move` writes the record with
+     its chats, comments and visits into the new hall's state file and out of
+     the old one (`Feature.hall` follows). `halls:moveFeature` refuses while
+     any of its chats works or has messages queued, or a program or terminal
+     of it is open (as `hallIdle` does); `moveToHall` refuses an archived
+     feature, the hall it is in, a repo whose setup runs and an existing
+     target folder. Nothing is touched on a refusal, and a failed worktree
+     repair moves the folder back. Agent sessions are bound to the folder they
+     ran in, so the chats' idle sessions end before the move and their ids are
+     forgotten after it (`Chats.forgetSessions`): the next message starts a
+     fresh session, while the transcript (moved to the new hall's `chats/`)
+     and the looking time (`.hall/watch/`) stay. The sidebar needs no edit:
+     `normalize` drops the id from the old hall's layout and adds it at the top
+     level of the new one. Archived features (the repertoire) do not move.
+     Like the other `halls:*` channels, this one is local to the window.
+
+318. **New features start on the default profile; the Agents screen shows
+     what runs on what.** Make music used to open on the last profile picked
+     and a wish's feature got none, so its chats copied the model and effort
+     of the newest chat with that agent in any feature: one feature on
+     "critical" quietly put the next ones (and every wish) on Opus at max.
+     Now Make music opens on the default profile every time
+     (`defaultProfileName`: the setting's, else the first; "Same setup as
+     last" still picks the last one on purpose), the supervisor's wish
+     features get it too, and a chat in a feature without a profile starts
+     as that feature's own last chat, else the agent's default, never as
+     another feature's. The Agents icon (with the working count, amber while
+     any chat runs on xhigh or max) opens a list of every working chat in
+     every hall: where, which chat, agent, model, effort and profile, with
+     the model and effort changeable in place (`chat:configure`, as under the
+     message box). Main builds the rows (`app:agentsOverview`,
+     `shared/agentsview.ts`), from the same working list the idle update
+     waits on.
+
+319. **The left pane leads with what a feature is about; the song is its
+     name only.** A row's heading is the Jira task, else the title, which the
+     conductor now sets from the user's first few messages (2-6 words, capped
+     at 48 characters, `BLURB_MAX`) instead of only when the feature had no
+     repos; the title made from the start of the first message is a
+     placeholder until then. The song shows in the row only when there is no
+     title (quiet, italic), else on hover; the second line is the repos (a
+     chat's: its date). Right-click → Update blurb reads every prompt the user
+     gave in the feature's chats and asks for a fresh title in one call: a
+     one-shot `ask` on each agent adapter (Claude: Haiku with no tools,
+     settings or saved session; Copilot: a tool-less session, deleted after),
+     on the conductor's agent, under the user's own login as always
+     (`core/blurb.ts`, `feature:updateBlurb`). Asked by the user, it replaces
+     a title they typed and hands the title back to the agents
+     (`setDetails(…, "refresh")`).
+320. **Agent starts never raise the user's window** (extends 311). Starts with a
+     throwaway `SUPERCONDUCTOR_DATA` already opened in the background, but an
+     agent running `npm start`/`npm run dev` without one hit the user's own
+     instance through the single-instance lock, and `second-instance` restored,
+     showed and focused its window: the "hostile takeover". `startsInBackground`
+     now also says yes when `SUPERCONDUCTOR=1` (set for every Claude and Copilot
+     chat) or `CLAUDECODE` (Claude Code's shell) is in the environment, and the
+     second start passes `{ background }` as `requestSingleInstanceLock`'s
+     `additionalData`; the running instance (`raisesForSecondStart`) leaves its
+     window alone for a background one. `SUPERCONDUCTOR_BACKGROUND=0` still
+     forces the front. Same on every OS (Electron's `additionalData` is
+     cross-platform).
+321. **Repo chats start on a blank feature, and catch up on the central chat**
+     (extends 93). The kickoff named `brief.md`, `plan.md` and
+     `briefs/<repo>.md` whether or not they existed, and the break-out dialog
+     pre-filled "as described in briefs/<repo>.md": on a feature started with
+     nothing written, the repo agent went looking for a brief that was not
+     there. The kickoff now names only the files with content, says plainly when
+     there are none, and an empty task tells the agent to ask the user. The
+     dialog pre-fills the brief task only when the brief exists, and can start
+     empty. Repo chats get `GetCentralChat` (repo chats only): the central chat's
+     conversation without tool calls, newest last, cut to its last 40,000
+     characters, so a repo chat whose task is out of step with the feature (no
+     brief, a plan that changed mid-way) reads what the user said there.
+322. **A failure in the red banner fades away after five minutes** (#183).
+     #190 gave the banner a × but nothing removed a failure that nobody
+     closed: "Superconductor on White-Tower refuses for now after failed
+     tries." (`lostWhy`, via `remote:lost`) stayed until the next action or
+     failure. Now the failure is a `{ text, n }` (`setError` keeps its
+     callers) and `expireFailure` (`failureBanner.ts`, no React, tested with
+     fake timers) keeps it at full strength for five minutes, then the
+     `.fading` class fades it for a second (the transition on `.banner.error`
+     must equal `FAILURE_FADE_MS`) and it is removed. The clock lives in
+     `App`, so it runs on every screen. A new failure replaces the shown one
+     and starts the five minutes again, even with the same text; `n` is the
+     banner's key, so it never appears half-faded. The × still removes it at
+     once, also mid-fade, and a new action still clears it. Unchanged: the
+     busy banner, the success notice (it hides itself after 10 s), the
+     "Viewing a peer" banner and `lostWhy`'s text.
+323. **Tuning: each orchestra's open security alerts, and tuning a repo up.**
+     Dependabot raises alerts on many repos but the fixes lagged, so the
+     sidebar's tuning fork opens **Tuning** (an orchestra tunes before every
+     concert: routine upkeep). It shows an orchestra's repos (a picker like the
+     Wishlist's) with their open Dependabot alerts per package and manifest,
+     worst first, with the patched versions and Dependabot's own open PRs;
+     repos in tune, repos whose alerts cannot be read (alerts off, no rights)
+     and repos not on GitHub are listed apart. Dependabot alerts only: code
+     scanning and secret scanning need GitHub Advanced Security, which most
+     repos here do not have (IDP answers 403/404). `core/tuning.ts` reads them
+     with `gh api --paginate …/dependabot/alerts --jq` (one object per line,
+     `ALERT_JQ`) and `gh pr list --author app/dependabot`, six repos at a time,
+     and keeps each repo's answer for 30 minutes (Refresh and Tune up read
+     afresh); a repo asked again while being read waits for the same answer.
+     The sidebar counts the critical and high alerts. **Tune up** (a repo's
+     alerts, or the packages ticked; **Tune up all** for every out-of-tune repo,
+     after a confirm) makes a sketch with the repo whose central chat is told
+     the alerts and how to fix them (`tuneUpPrompt`: smallest patched update,
+     overrides for transitive ones, lockfiles by the repo's own package manager,
+     build and tests, what is left out said in the PR, Dependabot's PRs left to
+     Dependabot), then ✈ autopilot from where it stands (the PR is asked for
+     once the chat is done, and merged once CI and the comments are clear).
+     Where the orchestra or repo does not allow autopilot it 🥊 fights instead,
+     to ready for review and never merged. The feature keeps `tuneUp: { repo,
+     alerts }`, so alerts a live feature tunes show as being tuned (with a link
+     to it) and are not tuned twice. No new native modules; gh only, so the
+     same on every OS.
+324. **Local files are kept in step with the main checkout, both ways.** A
+     repo's gitignored local files (.env, *.local.*) were copied into a feature
+     once; a change in the main checkout never reached the features, and a
+     change made in a feature never got back. Each copy now records its content
+     hash at the last sync (`FeatureRepo.localBase`). `core/localsync.ts` looks
+     every two minutes (and when the window gets focus, at most every 30 s):
+     each main checkout is scanned once per look however many features share
+     it, and each live feature's copies are hashed against it. Changed in the
+     main checkout: **Take update**; changed in the feature: **Send to main
+     checkout**, after which every other feature on that checkout is offered
+     it at once; changed on both sides (or no baseline, for features made
+     before this): either way, after a confirm; new in the main checkout:
+     **Copy in**. **Compare…** opens the two copies side by side (main
+     checkout left, feature right; `shared/linediff.ts`: an LCS line diff,
+     removed runs paired with the added lines after them, the changed part of
+     a paired line marked, unchanged runs folded to three lines of context),
+     with the same actions and ← → through the files out of step. **Leave as is** remembers the pair
+     of hashes and asks again once either side changes. The offer is a banner
+     under the feature's header (`LocalFiles.tsx`); what is out of step is kept
+     on the repo (`localDrift`, `localKept`) so it shows after a restart.
+     Deletions on either side are not offered, nor are files made only in the
+     feature (finding them would mean walking every worktree each look). The
+     scan for local files is now asynchronous (`fs/promises` readdir) so a
+     big checkout never holds up the main process. Node `fs` and `crypto` only:
+     the same on every OS.
+325. **Offstage starts features, with the repos picked.** The phone page's
+     Music tab has **+ New feature**: a repo picker (a filter box and chips),
+     an optional description and a size (sketch / piece / symphony, kept on
+     the device). `GET /api/features/repos` lists the settings' repos with
+     their orchestra; `POST /api/features/new` takes `{ repos, text?, size?,
+     hall? }` and runs the window's own `createFeature` (worktrees made at
+     once, the central chat started on the text), in the hall the phone
+     follows. Repos are checked against the settings' list, so the phone
+     cannot name a path; once a repo on an orchestra is picked the page greys
+     out other orchestras' repos (the server refuses a mix anyway, as the
+     desktop does), and the desktop's refusal (e.g. Jira required) is shown as
+     is. Not on the phone yet: Jira task, branch/PR take-over, agent profile,
+     orchestra. The new feature's page opens in place of the form, so back
+     goes home. Paired devices only; the change needs the custom header.
+326. **Note to self… from a sidebar row, into the scratchpad** (#203,
+     extends 296). Right-clicking a feature or chat row offers **Note to
+     self…** (`useRowMenu`, `NoteToSelf.tsx`): a dialog with a scope —
+     Concert hall, Feature (the default) or Repo (only with repos; a picker
+     with more than one) — and the text (⌘/Ctrl+Enter saves). It appends
+     `### YYYY-MM-DD HH:MM` and the text to that scope's note, after a blank
+     line when the note has text, making it if need be (`appendNote`):
+     the feature's `scratchpad/note-to-self.md`, the repo's one shared note
+     (no second kind of repo note), or the hall's new note
+     `<hall state dir>/scratchpad/hall/note-to-self.md` (the data folder for
+     Home, `<root>/.hall` for the others; id `hall:note-to-self.md`, the only
+     name that kind allows; a folder of its own because Home's repo notes are
+     `<data>/scratchpad/<repo>.md`, and a repo may be called note-to-self). The hall's note is a tab `⌂ note-to-self` in the
+     scratchpad of every feature in that hall once it exists, resolved by the
+     feature's own hall, never the shown one; it is only made through Note to
+     self ("+" does not offer it), and × deletes it like any note. Before it
+     appends, the dialog asks an open scratchpad to save what is typed
+     (`superconductor-scratch-flush`), and after it tells it to read its notes
+     again (`superconductor-scratch-changed`), so neither the typing nor the
+     new entry is lost.
+327. **A feature's agent starts a new feature** (#205). When the work turned
+     up a separate piece of work, the agent could only write a description
+     for the user to paste into "New feature". Now a feature's central and
+     repo chats get `StartFeature` (description, optional repos, size —
+     default piece —, title, agent — default the calling chat's): the same
+     path as the window's "New feature" (`createFeature` in index.ts, its
+     central chat started on the description, sent as Superconductor's), in
+     the calling feature's hall (`store.hallOf`). Before its chat starts the
+     new feature is linked back to the calling one (`features.setLink`, so
+     the first instructions already name the link and LinkedFeatureChats
+     reads the earlier work) and its log says who started it; the calling
+     feature's log names the new one. Empty text and repos that are not
+     configured are refused before anything is made. Like `PromoteChat`, its
+     description and the central chat's instructions allow it only when the
+     user asks or agrees: it starts a real agent session. Standalone chats
+     do not get it (they promote themselves instead).
+328. **A repo's components: found, suggested, chosen; deployed by GitHub
+     deployments** (`core/components.ts`, `shared/components.ts`,
+     `Running.tsx`). A component is a tag prefix (`cri` of `cri_v1.138`),
+     gathered from release tags, GitHub deployments (one GraphQL call per
+     repo, 200 newest, cached 5 min), release workflows' `on.push.tags`
+     filters and running.sh monikers, plus an optional
+     `.devtools/components.json` (`{ "cri": ["CRI/**"], "*": ["shared/**"] }`,
+     or `{ "paths": […], "tags": { "test": "x_TEST_v" } }` for a component
+     deployed by per-environment tags). Prefixes whose newest tag or
+     deployment is over 180 days old (legacy `301-1_PROD_v`) are hidden unless
+     tracked or "show all"; one that a workflow, the mapping or running.sh
+     still names never is. The suggestion maps the feature's changed files
+     (the merge commit over its first parent once merged; before, the branch
+     since its merge-base) onto the workflows' `on.push.paths` and their top
+     folder (`CRI/src/**` → also `CRI/**`), else the mapping; a path in
+     several components, under `*` or in a `shared/`/`common/`/`lib(s)/`/
+     `packages/` folder is flagged "may affect", never ticked. What counts:
+     the agent's or user's choice (`Feature.components` + `componentsBy`),
+     else the suggestion, else all; SetComponents with [] is a choice of all,
+     and Re-suggest forgets the choice. Each change is logged ("tracking cri
+     (was: all)"). Deployed: per component and environment the newest
+     deployment whose ref is `<component>_v…` with status SUCCESS/ACTIVE/
+     INACTIVE; a newer WAITING/FAILED one shows as "next". running.sh still
+     wins where it reports that component (or the whole repo) in that
+     environment, since it says what actually runs. A tracked component with
+     nothing known there is "unknown" (falls back to tags), not "not
+     deployed". Before the merge, versions compare with the branch head and
+     a deployment of the branch itself shows; both are marked pre-merge and
+     never count towards a stage. Empty tag stages that deployments or
+     running.sh report are no longer shown as chips beside the ▶ chips.
+329. **Every start of 🥊 Fight or ✈ Autopilot gives the revisions back.**
+     The per-repo rounds (`Feature.revision`: Copilot, CI, others' comments)
+     used to count over the feature's whole life, so a second 🥊 after the
+     rounds ran out stopped again at once ("the revisions ran out").
+     `startAutopilot` now resets them (`core/revise.ts` `freshRevisions`):
+     each start allows `revisions` rounds from that point on. Markers of
+     work already handed over (`ciHead`, `copilotReview`, `reviewed`,
+     `askAgainFrom`) stay, so nothing is handed over twice; a marker set
+     only because the rounds had run out is dropped, so that failing CI or
+     Copilot review is handed over right after the restart.
+
+330. **A background start's window stays hidden on macOS** (supersedes part of
+     311). `showInactive()` left the frontmost app alone but ordered the test
+     window in front of every app's windows (`orderFrontRegardless`), centred
+     on the main screen: every wish that checked a Superconductor change put a
+     window on top of Andreas's work. `hidesBackgroundWindow` (`core/background.ts`)
+     now keeps it hidden on macOS: a never-shown window still renders (page
+     `visible`, animation frames run) and both `Page.captureScreenshot` (`scripts/drive.ts`)
+     and `capturePage()` (`SUPERCONDUCTOR_SCREENSHOT`) work, checked against the
+     window list (`CGWindowListCopyWindowInfo`) before and after. Moving it
+     off-screen instead does not work: macOS pulls it onto a neighbouring screen.
+     Clicking its Dock icon (`activate`) shows it. Windows and Linux keep
+     `showInactive()`: hidden-window screenshots are untested there.
+
+331. **Public: AGPL-3.0, ether in the repo, no default relay.** The repo is
+     published under the AGPL-3.0 (`LICENSE`; ether too). The relay moved
+     here from a private repo to `ether/` (its own package; CI builds and
+     tests it in a job of its own) so anyone can deploy their own
+     (`ether/README.md`: `npx wrangler deploy`, a workers.dev address or a
+     custom domain in `wrangler.jsonc`). There is no shared relay any more, so
+     `remote.etherUrl` has no default: Ether without one refuses to start
+     with a message pointing at `ether/README.md`, and `RemoteStatus.etherUrl`
+     is only there when one is set. Examples in tests and docs use made-up
+     names (Northwind, SHOP-…, ether.example.com) instead of real customers'.
+     The public repo starts from one squashed commit of this tree: the
+     private history and its PRs stay private.
+332. **A rewritten package-lock.json never blocks an update.** `npm install`
+     with another npm version than the one that wrote the lock file rewrites
+     it, and the updater refused to pull into a checkout with changes ("update
+     it by hand"): a colleague who cloned and ran `npm install` could never
+     update. The lock file is now the updater's own (`core/updater.ts`): a
+     change to it alone is not "local changes", and it is put back as
+     committed before the pull and after the updater's own `npm install`, so
+     the stamp in node_modules matches the committed file. Other changes still
+     block. The README's first install is `npm ci`, which never writes the lock
+     file. The updater itself keeps `npm install`: `npm ci` deletes
+     node_modules first, which the running app holds (EBUSY on Windows).

@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { Comments } from "../src/main/core/comments.ts";
+import { noAlignment } from "../src/main/core/features.ts";
+import { HAND_OVER_TEXT, superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
+import type { Coordinator } from "../src/main/core/coordination.ts";
+import { Store } from "../src/main/core/store.ts";
+import { commentsMessage } from "../src/shared/diff.ts";
+import type { Feature } from "../src/shared/types.ts";
+
+const repo = mkdtempSync(join(tmpdir(), "superconductor-mcp-"));
+after(() => rmSync(repo, { recursive: true, force: true }));
+const sh = (...a: string[]) => execFileSync("git", a, { cwd: repo, stdio: "pipe" });
+sh("init", "-q", "-b", "main");
+sh("-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "base");
+writeFileSync(join(repo, "a.txt"), "hello\n");
+
+const feature: Feature = {
+  id: "w1", name: "finse", folder: repo, createdAt: "", archived: false, port: 41000,
+  repos: [{ name: "app", source: repo, path: repo, branch: "main", baseRef: "main", setup: "none" }],
+};
+const store = new Store(join(repo, ".data", "state.json"));
+const comments = new Comments(store);
+const h = superconductorHandlers(() => feature, comments);
+
+test("GetWorkspaceDiff lists and shows the workspace's changes", async () => {
+  assert.match(await h.getWorkspaceDiff({ stat: true }), /app \(main vs main\):\n\s+untracked\s+\+1 -0\s+a\.txt/);
+  assert.match(await h.getWorkspaceDiff({}), /\+hello/);
+  assert.match(await h.getWorkspaceDiff({ path: "nope.txt" }), /No changes to nope\.txt/);
+  assert.match(await h.getWorkspaceDiff({ repo: "web" }), /No repo "web"/);
+});
+
+test("Claude's comments land in the store; Claude reads only the user's", () => {
+  h.diffComment({ comments: [{ file: "a.txt", line: 1, body: "Greeting could be friendlier" }] });
+  assert.equal(comments.list("w1")[0].author, "claude");
+  assert.equal(h.getDiffComments({}), "The user has left no comments.");
+  comments.add({ featureId: "w1", repo: "app", file: "a.txt", line: 1, side: "new", lineText: "hello", body: "Say hi", author: "user" });
+  assert.match(h.getDiffComments({}), /"body": "Say hi"/);
+  assert.equal(comments.unsent("w1").length, 1);
+});
+
+test("unsent comments become one message for Claude", () => {
+  const msg = commentsMessage(comments.unsent("w1"));
+  assert.match(msg, /a review comment/);
+  assert.match(msg, /\*\*app\/a\.txt:1\*\*\n```\nhello\n```\nSay hi/);
+  comments.markSent(comments.unsent("w1").map((c) => c.id));
+  assert.equal(comments.unsent("w1").length, 0);
+});
+
+test("SetComponents: the repo chat's repo (or the only one) by default; an empty list means all", () => {
+  const calls: [string, string, string[] | null][] = [];
+  const withSet = superconductorHandlers(() => feature, comments, undefined, { setComponents: (f, r, c) => (calls.push([f, r, c]), { ok: true, value: undefined }) });
+  assert.match(withSet.setComponents({ components: ["orders", " ", "orders"] }), /app: this feature touches orders\./);
+  assert.match(withSet.setComponents({ components: [] }), /all its components count again/);
+  assert.match(withSet.setComponents({ repo: "nope", components: ["x"] }), /No repo "nope"/);
+  assert.deepEqual(calls, [["w1", "app", ["orders"]], ["w1", "app", null]]);
+  assert.match(h.setComponents({ components: ["x"] }), /cannot be set from here/);
+});
+
+test("LinkJira: links the repo chat's repo (or the only one); a bad key or repo is said, not linked", async () => {
+  const calls: [string, string, string | null][] = [];
+  const withLink = superconductorHandlers(() => feature, comments, undefined, {
+    linkJira: async (f, r, k) => (calls.push([f, r, k]), /^[A-Z]+-\d+$/.test(k ?? "") ? { ok: true, value: { ...noAlignment(), renamed: [{ repo: r, from: "b", to: `b/${k}` }] } } : { ok: false, error: `"${k}" is not a Jira key.` }),
+  });
+  assert.match(await withLink.linkJira({ key: "SHOP-8303" }), /app is now linked to SHOP-8303.*renamed to b\/SHOP-8303/);
+  assert.match(await withLink.linkJira({ key: "soon" }), /is not a Jira key/);
+  assert.match(await withLink.linkJira({ key: "SHOP-1", repo: "nope" }), /No repo "nope"/);
+  assert.deepEqual(calls, [
+    ["w1", "app", "SHOP-8303"],
+    ["w1", "app", "soon"],
+  ]);
+  assert.match(await h.linkJira({ key: "SHOP-1" }), /cannot be set from here/);
+});
+
+test("linked features: the agents are told where they are and how to read their chats", async () => {
+  const { linkedText } = await import("../src/main/core/mcp.ts");
+  assert.equal(linkedText([], "LinkedFeatureChats"), "");
+  const text = linkedText(
+    [
+      { name: "autumn-leaves", title: "Gift receipts v1", folder: "/f/autumn-leaves", archived: false },
+      { name: "blue-moon", folder: "/archive/2026-11-01_blue-moon", archived: true },
+    ],
+    "LinkedFeatureChats",
+  );
+  assert.match(text, /autumn-leaves \(Gift receipts v1\), still live: \/f\/autumn-leaves\. Read its brief\.md, plan\.md, log\.md, briefs\/ and artifacts\/; LinkedFeatureChats gives its chats\./);
+  assert.match(text, /blue-moon, archived: \/archive\/2026-11-01_blue-moon\. .*and its chats in chats\/\*\.md/);
+  const withLinks = superconductorHandlers(() => feature, comments, undefined, { linkedChats: (_f, name) => (name === "autumn-leaves" ? "## Chat\nhello" : `${name} is not linked`) });
+  assert.equal(withLinks.linkedFeatureChats({ feature: "autumn-leaves" }), "## Chat\nhello");
+  assert.match(withLinks.linkedFeatureChats({ feature: "x" }), /not linked/);
+  assert.match(h.linkedFeatureChats({ feature: "x" }), /cannot be read from here/);
+});
+
+test("a standalone chat's agent is told the user sees artifacts/ in the chat's Artifacts tab", () => {
+  const chat: Feature = { id: "c1", name: "dancing-queen", kind: "chat", folder: join(repo, "chat"), createdAt: "", archived: false, port: 41100, repos: [] };
+  const text = superconductorInstructions(chat, "claude");
+  assert.match(text, /standalone chat/);
+  assert.ok(text.includes(`${join(repo, "chat", "artifacts")}/`), "the folder, through path.join");
+  assert.match(text, /the chat's Artifacts tab/);
+  assert.doesNotMatch(text, /feature's Artifacts tab/);
+});
+
+const standalone: Feature = { id: "c1", kind: "chat", name: "blue-moon", folder: repo, createdAt: "", archived: false, port: 41100, repos: [] };
+const central = { id: "x", featureId: "w1", agent: "claude" } as never;
+const repoChat = { id: "y", featureId: "w1", agent: "claude", repo: "app" } as never;
+
+test("a standalone chat gets its title and adding repos; a feature's chats never get SetChatTitle and keep their tools", () => {
+  assert.deepEqual(toolNamesFor(standalone, central), ["ProposeRepos", "AddRepo", "SetChatTitle", "PromoteChat"]);
+  const c = toolNamesFor(feature, central);
+  const r = toolNamesFor(feature, repoChat);
+  for (const names of [c, r]) assert.ok(!names.includes("SetChatTitle") && !names.includes("PromoteChat"));
+  assert.ok(!toolNamesFor({ ...standalone, codaFor: { name: "finse", folder: repo, archived: false, repos: [] } }, central).includes("PromoteChat"), "a Coda run is no chat to promote");
+  assert.ok(!r.includes("AddRepo"), "a repo chat does not add repos");
+  for (const t of ["SetFeatureTitle", "ProposeRepos", "AddRepo", "StartRepoChat", "GetWorkspaceDiff", "ReportStatus"]) assert.ok(c.includes(t), t);
+  for (const t of ["AddTodo", "CompleteTodo", "RemoveTodo"]) assert.ok(c.includes(t) && r.includes(t), t);
+  assert.match(superconductorInstructions(feature, "claude", central), /tick it with mcp__superconductor__CompleteTodo or drop it with mcp__superconductor__RemoveTodo/);
+  assert.match(superconductorInstructions(feature, "copilot", repoChat), /tick it with superconductor_complete_todo or drop it with superconductor_remove_todo/);
+  assert.ok(!r.includes("SetFeatureTitle") && r.includes("GetWorkspaceDiff") && r.includes("ReportStatus"));
+  assert.ok(r.includes("GetCentralChat") && !c.includes("GetCentralChat"), "only a repo chat reads the central chat");
+  assert.match(superconductorInstructions(feature, "claude", repoChat), /catch up with mcp__superconductor__GetCentralChat before going on/);
+  assert.match(superconductorInstructions(feature, "copilot", repoChat), /superconductor_get_central_chat/);
+});
+
+test("a standalone chat that turns into code adds the repo and works in its worktree, never the main checkout", () => {
+  const s = superconductorInstructions(standalone, "claude", undefined, [{ name: "app", path: "/src/app" }]);
+  assert.match(s, /add that repo to this chat first: with mcp__superconductor__AddRepo when you are sure which one it is, else suggest it with mcp__superconductor__ProposeRepos/);
+  assert.match(s, /never work around this with a clone elsewhere or a patch/);
+  assert.doesNotMatch(s, /suggest promoting the chat to a feature instead/);
+  assert.doesNotMatch(s, /Repos added to this chat/, "none yet");
+  assert.match(superconductorInstructions(standalone, "copilot"), /superconductor_add_repo/);
+  const withRepo: Feature = { ...standalone, repos: [{ name: "app", source: "/src/app", path: join(repo, "app"), branch: "feature/blue-moon", baseRef: "origin/main", setup: "none" }] };
+  assert.ok(superconductorInstructions(withRepo, "claude").includes(`Repos added to this chat, each a git worktree in its folder on its own branch (make code changes, builds and commits here):\n- app: ${join(repo, "app")} (branch feature/blue-moon)`));
+});
+
+test("the instructions: a standalone chat keeps its title current; a central chat its feature's", () => {
+  const s = superconductorInstructions(standalone, "claude");
+  assert.match(s, /mcp__superconductor__SetChatTitle/);
+  assert.match(s, /again whenever the conversation's subject clearly shifts, not every turn/);
+  assert.match(superconductorInstructions(standalone, "copilot"), /superconductor_set_chat_title/);
+  const c = superconductorInstructions(feature, "claude", central);
+  assert.match(c, /Over the user's first few messages, work out what the feature is actually about and give it a very short title \(2-6 words\) with mcp__superconductor__SetFeatureTitle/);
+  assert.match(c, /give it a new one when its focus clearly changes/);
+  assert.doesNotMatch(superconductorInstructions({ ...feature, title: "Mine", titleByUser: true }, "claude", central), /SetFeatureTitle: it is the feature's heading/, "the user's own title is left alone");
+});
+
+test("SetFeatureTitle: trimmed and capped at the blurb's length", () => {
+  let f: Feature = { ...feature };
+  const coord = { setTitle: (_id: string, title: string) => ((f = { ...f, title }), { ok: true, value: undefined }) } as unknown as Coordinator;
+  const t = superconductorHandlers(() => f, comments, undefined, { coord });
+  assert.equal(t.setFeatureTitle({ title: "  Sidebar   rows lead with the blurb " }), "Title set: Sidebar rows lead with the blurb");
+  const long = t.setFeatureTitle({ title: "x".repeat(80) });
+  assert.equal(f.title!.length, 48);
+  assert.ok(f.title!.endsWith("…") && long.includes(f.title!));
+  assert.equal(t.setFeatureTitle({ title: "   " }), "Give a title: a few words.");
+});
+
+test("SetChatTitle: trimmed, capped, never empty, and never over the user's own title", () => {
+  let chat: Feature = { ...standalone };
+  const calls: [string, string][] = [];
+  const coord = { setTitle: (id: string, title: string) => (calls.push([id, title]), (chat = { ...chat, title }), { ok: true, value: undefined }) } as unknown as Coordinator;
+  const t = superconductorHandlers(() => chat, comments, undefined, { coord });
+  assert.equal(t.setChatTitle({ title: "  Postgres   index tuning " }), "Title set: Postgres index tuning");
+  assert.match(t.setChatTitle({ title: "   " }), /Give a title/);
+  const long = t.setChatTitle({ title: "A very long title that goes on and on well past forty characters" });
+  assert.ok(chat.title!.length <= 40 && chat.title!.endsWith("…"), long);
+  chat = { ...chat, title: "My notes", titleByUser: true };
+  assert.match(t.setChatTitle({ title: "Other" }), /user chose the title "My notes"/);
+  assert.match(t.setFeatureTitle({ title: "Other" }), /user chose the title/);
+  assert.equal(chat.title, "My notes");
+  assert.equal(calls.length, 2);
+  assert.match(h.setChatTitle({ title: "x" }), /not available/);
+});
+
+test("the instructions: a standalone chat is promoted with PromoteChat only when the user asks", () => {
+  const s = superconductorInstructions(standalone, "claude");
+  assert.match(s, /When they ask you to promote it, do it with mcp__superconductor__PromoteChat \(the size they named, else piece\); never promote it on your own/);
+  assert.match(superconductorInstructions(standalone, "copilot"), /superconductor_promote_chat/);
+});
+
+test("PromoteChat: promotes the standalone chat with the size asked for, sets the agent's title but never over the user's", () => {
+  let chat: Feature = { ...standalone, title: "Old" };
+  const promoted: [string, string | undefined][] = [];
+  const titles: string[] = [];
+  const coord = { setTitle: (_id: string, title: string) => (titles.push(title), (chat = { ...chat, title }), { ok: true, value: undefined }) } as unknown as Coordinator;
+  const promoteChat = (id: string, size?: "sketch" | "piece" | "symphony") => {
+    promoted.push([id, size]);
+    const { kind: _k, ...rest } = chat;
+    chat = { ...rest, ...(size && size !== "piece" ? { size } : {}) };
+    return { ok: true as const, value: chat };
+  };
+  const t = superconductorHandlers(() => chat, comments, undefined, { coord, promoteChat });
+  const answer = t.promoteChat({ size: "symphony", title: "  Trace   propagation " });
+  assert.deepEqual(promoted, [["c1", "symphony"]]);
+  assert.deepEqual(titles, ["Trace propagation"]);
+  assert.match(answer, /blue-moon \(Trace propagation\) is a feature now, a symphony/);
+  assert.match(answer, /the next message resumes this conversation as the feature's central chat/);
+  assert.match(t.promoteChat({}), /not a standalone chat/, "a feature already");
+  assert.equal(promoted.length, 1);
+
+  chat = { ...standalone, title: "Mine", titleByUser: true };
+  t.promoteChat({ title: "Other" });
+  assert.equal(titles.length, 1, "the user's own title stays");
+  assert.deepEqual(promoted[1], ["c1", undefined]);
+  assert.match(h.promoteChat({}), /cannot be done from here/);
+});
+
+test("StartFeature: starts a separate feature with the description, checks the input, offered to a feature's chats only", async () => {
+  const started: [string, unknown][] = [];
+  const made: Feature = { id: "w2", name: "harvest-moon", title: "Retry flaky uploads", folder: "/f/harvest-moon", createdAt: "", archived: false, port: 41200, repos: [{ ...feature.repos[0], name: "app" }] };
+  const startFeature = async (from: string, input: unknown) => (started.push([from, input]), { ok: true as const, value: made });
+  const t = superconductorHandlers(() => feature, comments, undefined, { chat: () => central, startFeature, configuredRepos: () => ["app", "web"] });
+
+  assert.match(await t.startFeature({ text: "   " }), /Give the new feature a description.*Nothing was started/);
+  const bad = await t.startFeature({ text: "Fix it", repos: ["app", "nope"] });
+  assert.match(bad, /No configured repo "nope"\. The repos a feature can have: app, web\. Nothing was started/);
+  assert.equal(started.length, 0, "bad input starts nothing");
+
+  const answer = await t.startFeature({ text: "  Retry flaky uploads\nThey fail on slow networks. ", repos: ["app"], title: "  Retry   uploads " });
+  assert.deepEqual(started, [["w1", { text: "Retry flaky uploads\nThey fail on slow networks.", repos: ["app"], size: "piece", title: "Retry uploads", agent: "claude" }]]);
+  assert.match(answer, /Started the feature harvest-moon \(Retry flaky uploads\), a piece, in \/f\/harvest-moon with app\./);
+  assert.match(answer, /central chat has started on your description/);
+  await t.startFeature({ text: "Other", size: "sketch", agent: "copilot" });
+  assert.deepEqual(started[1][1], { text: "Other", size: "sketch", agent: "copilot" });
+
+  const failing = superconductorHandlers(() => feature, comments, undefined, { startFeature: async () => ({ ok: false as const, error: "Jira is required: link a task or create one." }) });
+  assert.match(await failing.startFeature({ text: "x" }), /Jira is required.*Nothing was started/);
+  assert.match(await h.startFeature({ text: "x" }), /cannot be done from here/);
+
+  assert.ok(toolNamesFor(feature, central).includes("StartFeature") && toolNamesFor(feature, repoChat).includes("StartFeature"));
+  assert.ok(!toolNamesFor(standalone, central).includes("StartFeature"), "not in a standalone chat");
+  const s = superconductorInstructions(feature, "claude", central, [{ name: "web", path: "/src/web" }]);
+  assert.match(s, /offer to start it as its own feature with mcp__superconductor__StartFeature.*instead of writing a description for the user to pass on; start it only when the user asks for it or agrees/);
+  assert.match(superconductorInstructions(feature, "copilot", central), /superconductor_start_feature/);
+});
+
+test("hand-overs may be pushed once nothing is unsure, over PR instructions that say not to push unless asked", () => {
+  const strict = "Do not push or merge unless I ask.";
+  for (const chat of [central, repoChat]) {
+    const text = superconductorInstructions(feature, "claude", chat, [], [], strict);
+    assert.ok(text.includes(strict) && text.includes(HAND_OVER_TEXT));
+  }
+  assert.match(HAND_OVER_TEXT, /once nothing is unsure.*push/);
+  assert.match(HAND_OVER_TEXT, /If anything is unsure, push nothing: ask/);
+  assert.ok(!superconductorInstructions(standalone, "claude").includes(HAND_OVER_TEXT), "a chat without repos has nothing to push");
+  const withRepo: Feature = { ...standalone, repos: [{ name: "app", source: "/src/app", path: join(repo, "app"), branch: "b", baseRef: "origin/main", setup: "none", copied: [] }] };
+  assert.ok(superconductorInstructions(withRepo, "claude").includes(HAND_OVER_TEXT));
+});

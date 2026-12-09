@@ -1,0 +1,136 @@
+// A repo's components: the services it releases separately from one codebase,
+// each by its own tag prefix (cri_v1.138, 301-1_v1.161). Which ones a feature
+// changes is suggested from its changed files (the release workflows' path
+// filters, or the repo's .devtools/components.json), and the user or the agent
+// can choose; only the tracked ones count towards "deployed".
+import type { ComponentChooser, RepoComponent, RepoComponents, SharedChange } from "./types.ts";
+
+/** A component's tags and deployments older than this are hidden (legacy prefixes such as 301-1_PROD_v). */
+export const STALE_DAYS = 180;
+
+/** "cri_v1.138" → "cri", "301-1_PROD_v1.148" → "301-1_PROD"; undefined for a tag that is not `<prefix>_v<number>`. */
+export function componentOfTag(tag: string): string | undefined {
+  return /^(.+)_v\d+(?:[._-]\d+)*(?:[+-].*)?$/.exec(tag)?.[1];
+}
+
+/** A workflow's tag filter → the component it releases: 'cri_**' → cri, '301-1_v**' → 301-1, 'v*' → undefined. */
+export function componentOfTagFilter(filter: string): string | undefined {
+  const literal = filter.trim().replace(/^['"]|['"]$/g, "").split(/[*?[]/)[0];
+  const name = literal.replace(/[_-]v?$/i, "");
+  return name && !name.includes("/") && !/^v?\d*$/i.test(name) ? name : undefined;
+}
+
+/** A path glob (`**` any folders, `*` within one, `?` one character) as a regex over "/"-separated paths. */
+export function pathGlob(glob: string): RegExp {
+  let g = glob.trim().replace(/^\.?\//, "");
+  if (g.endsWith("/")) g += "**";
+  let re = "";
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === "*" && g[i + 1] === "*") {
+      const slash = g[i + 2] === "/";
+      re += slash ? "(?:.*/)?" : ".*";
+      i += slash ? 2 : 1;
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  // A folder named without a wildcard covers what is in it.
+  return new RegExp(`^${re}${/[*?]/.test(g) ? "" : "(?:/.*)?"}$`);
+}
+
+/** A path filter and the top folder it lies in (CRI/src/** → also CRI/**): the component's area. */
+export function areaOf(globs: string[]): string[] {
+  const out = new Set<string>();
+  for (const g of globs) {
+    if (!g.trim() || g.trim().startsWith("!")) continue;
+    out.add(g.trim());
+    const top = g.trim().replace(/^\.?\//, "").split("/")[0];
+    if (top && !/[*?[]/.test(top) && g.includes("/")) out.add(`${top}/**`);
+  }
+  return [...out];
+}
+
+/** Folders that hold code several components share, when nothing says otherwise. */
+const SHARED_FOLDERS = /^(shared|common|libs?|packages)$/i;
+
+/**
+ * Which components the changed paths belong to. A path in exactly one
+ * component's area suggests it; a path in several, under a `*` (shared) entry
+ * or in a shared-looking top folder is flagged as "may affect" and ticks
+ * nothing; the rest are unmatched.
+ */
+export function suggestComponents(changed: string[], areas: Record<string, string[]>, shared: string[], names: string[]): { suggested: string[]; shared: SharedChange[]; unmatched: number } {
+  const res = Object.entries(areas).map(([c, globs]) => [c, globs.map(pathGlob)] as const);
+  const sharedRes = shared.map(pathGlob);
+  const suggested = new Set<string>();
+  const flagged: SharedChange[] = [];
+  let unmatched = 0;
+  for (const path of changed) {
+    const hits = res.filter(([, rs]) => rs.some((r) => r.test(path))).map(([c]) => c);
+    if (hits.length === 1) suggested.add(hits[0]);
+    else if (hits.length > 1) flagged.push({ path, mayAffect: hits.sort() });
+    else if (sharedRes.some((r) => r.test(path)) || (path.includes("/") && SHARED_FOLDERS.test(path.split("/")[0]))) flagged.push({ path, mayAffect: [...names].sort() });
+    else unmatched++;
+  }
+  return { suggested: [...suggested].sort(), shared: flagged, unmatched };
+}
+
+/** The changed paths flagged as shared, grouped by what they may affect: "shared/a, shared/b: may affect 301-1, 301-4". */
+export function sharedSummary(shared: SharedChange[]): { paths: string[]; mayAffect: string[] }[] {
+  const groups = new Map<string, { paths: string[]; mayAffect: string[] }>();
+  for (const s of shared) {
+    const key = s.mayAffect.join(",");
+    const g = groups.get(key) ?? { paths: [], mayAffect: s.mayAffect };
+    g.paths.push(s.path);
+    groups.set(key, g);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Which components count: the agent's or user's choice, else the suggestion,
+ * else all (an empty list). A choice of none (SetComponents with an empty
+ * list) is a choice of all, and the suggestion no longer applies.
+ */
+export function trackedComponents(chosen: string[] | undefined, by: ComponentChooser | undefined, suggested: string[]): Pick<RepoComponents, "tracked" | "by"> {
+  if (chosen?.length) return { tracked: chosen, by: by ?? "chosen" };
+  if (by) return { tracked: [], by };
+  if (suggested.length) return { tracked: suggested, by: "suggested" };
+  return { tracked: [], by: "all" };
+}
+
+/** Whether a component is stale: its newest tag or deployment is older than STALE_DAYS (none known: not stale). */
+export function isStale(lastAt: string | undefined, now = Date.now()): boolean {
+  if (!lastAt) return false;
+  const t = Date.parse(lastAt);
+  return Number.isFinite(t) && now - t > STALE_DAYS * 86_400_000;
+}
+
+/** The components to offer: the fresh ones, those tracked or suggested whatever their age, and the stale ones too with `all`. */
+export function shownComponents(info: Pick<RepoComponents, "all" | "tracked" | "suggested">, all = false): RepoComponent[] {
+  return info.all.filter((c) => all || !c.stale || info.tracked.includes(c.name) || info.suggested.includes(c.name));
+}
+
+/** Whether a tag belongs to one of these components (a cri_ or cri- prefix, or the component itself). */
+export const tagOfComponents = (tag: string, components: string[]) => components.some((c) => tag === c || tag.startsWith(`${c}_`) || tag.startsWith(`${c}-`));
+
+/** Who chose, in words: "set by the user", "suggested from the changed files"… */
+export function chooserText(by: RepoComponents["by"]): string {
+  return { agent: "set by the agent", user: "set by the user", chosen: "chosen", suggested: "suggested from the changed files", all: "none chosen" }[by];
+}
+
+/**
+ * A repo's components for an agent's status overview: which count and who
+ * chose, the suggestion and shared changes ("" for a repo with one component
+ * or none known). Without what the overview found, the stored choice alone.
+ */
+export function componentsText(info: RepoComponents | undefined, chosen?: string[], by?: ComponentChooser): string {
+  if (!info) return chosen?.length ? `components: ${chosen.join(", ")} (${chooserText(by ?? "chosen")})` : by ? `components: all (${chooserText(by)})` : "";
+  const fresh = info.all.filter((c) => !c.stale).map((c) => c.name);
+  if (info.all.length <= 1) return "";
+  const parts = [`components: ${info.tracked.length ? info.tracked.join(", ") : "all"} count (${chooserText(info.by)}) of ${fresh.join(", ")}`];
+  if (info.by !== "suggested" && info.suggested.length) parts.push(`suggested: ${info.suggested.join(", ")}`);
+  for (const g of sharedSummary(info.shared)) parts.push(`shared change${g.paths.length > 1 ? "s" : ""} ${g.paths.slice(0, 3).join(", ")}${g.paths.length > 3 ? "…" : ""} may affect ${g.mayAffect.join(", ")}`);
+  return parts.join("; ");
+}
