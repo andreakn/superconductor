@@ -1326,9 +1326,12 @@ function FeatureRow(props: { f: Feature; activity?: Activity; run?: RunSummary; 
   const menu = useRowMenu(f);
   const setup = f.repos.some((r) => r.setup === "failed") ? "failed" : f.repos.some((r) => r.setup === "running") ? "running" : "ok";
   // Most urgent first: an agent waiting for you, working; every branch merged; finished unseen; else the setup state.
+  const blessing = f.autopilot?.blessing;
   const [cls, title] = a?.waiting
     ? ["act-waiting", "Needs you"]
-    : a?.running
+    : blessing
+      ? ["act-waiting", `Needs you: ${blessing === 1 ? "a comment" : `${blessing} comments`} by others to bless (autopilot waits for it)`]
+      : a?.running
       ? ["act-running", "Working"]
       : allMerged(ov)
         ? ["merged", "Every branch is merged: ready to archive"]
@@ -2114,6 +2117,7 @@ function FeatureView(props: {
         >
           Feature
           <AttentionDot chats={featureChats} />
+          <BlessDot f={f} />
         </button>
         {visibleRepos.map((r) => {
           const n = diff.byRepo[r.name]?.files.length ?? 0;
@@ -2291,6 +2295,7 @@ function FeatureView(props: {
               <button className={tab === "chat" ? "active" : ""} onClick={() => setTab("chat")}>
                 Chat
                 <AttentionDot chats={featureChats} />
+                <BlessDot f={f} />
               </button>
               <button className={tab === "plan" ? "active" : ""} onClick={() => setTab("plan")}>
                 Plan
@@ -2722,6 +2727,13 @@ function AttentionDot({ chats }: { chats: Chat[] }) {
   if (!title) return null;
   const needs = states.some((s) => s.state === "needs");
   return <span className={`wants-dot${needs ? " needs" : ""}`} title={title} />;
+}
+
+/** A feature on autopilot waiting for the user to bless comments of others (core/autopilot.ts): a red dot, as for a chat that asks. */
+function BlessDot({ f }: { f: Feature }) {
+  const n = f.autopilot?.blessing;
+  if (!n) return null;
+  return <span className="wants-dot needs" title={`Waiting for you to bless ${n === 1 ? "a comment" : `${n} comments`} by others on the PRs: no agent reads them before (the ✋ beside the PR)`} />;
 }
 
 /** A chat's name in a tooltip: its title, or where it lives while it has none yet. */

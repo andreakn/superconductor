@@ -2,7 +2,7 @@ import { copilotPending } from "../src/shared/types.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pickMergeMethod } from "../src/shared/github.ts";
-import { buildQuery, githubSlug, PrDetailsCache, shape, STALLED_MS } from "../src/main/core/prdetails.ts";
+import { applyBlessings, buildQuery, githubSlug, PrDetailsCache, shape, STALLED_MS, textHash, trustOfText } from "../src/main/core/prdetails.ts";
 
 test("slugs from GitHub remotes", () => {
   assert.equal(githubSlug("git@github.com:acme/shop-api.git"), "acme/shop-api");
@@ -17,7 +17,7 @@ test("one query for every repo; PRs shaped with threads, checks and reviews; cac
     reviewDecision: "CHANGES_REQUESTED", mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", additions: 10, deletions: 2, changedFiles: 3,
     headRefName: "superconductor/ABC-2-finse", headRefOid: "head1", baseRefName: "main", updatedAt: "2026-11-06T10:00:00Z", author: { login: "me" },
     reviewThreads: { nodes: [
-      { isResolved: false, isOutdated: false, path: "src/a.ts", line: 4, comments: { totalCount: 3, nodes: [{ author: { login: "copilot" }, body: "Null check?", url: "u1" }] } },
+      { isResolved: false, isOutdated: false, path: "src/a.ts", line: 4, comments: { totalCount: 3, nodes: [{ author: { __typename: "Bot", login: "copilot-pull-request-reviewer" }, body: "Null check?", url: "u1" }] } },
       { isResolved: true, path: "src/b.ts", line: 1, comments: { totalCount: 1, nodes: [] } },
     ] },
     latestReviews: { nodes: [
@@ -47,7 +47,7 @@ test("one query for every repo; PRs shaped with threads, checks and reviews; cac
   assert.equal(r.prs.api, null);
   const p = r.prs.web!;
   assert.equal(p.state, "OPEN");
-  assert.deepEqual(p.threads, [{ path: "src/a.ts", line: 4, outdated: false, author: "copilot", body: "Null check?", url: "u1", replies: 2 }]);
+  assert.deepEqual(p.threads, [{ path: "src/a.ts", line: 4, outdated: false, author: "copilot-pull-request-reviewer", body: "Null check?", url: "u1", replies: 2, bot: true, trust: "copilot", hash: textHash("Null check?") }]);
   assert.deepEqual([p.approvals, p.changesRequested, p.requested], [["ann"], ["bob"], ["cid", "copilot-pull-request-reviewer", "Shop Developers"]], "a team by its name");
   assert.deepEqual(p.copilot, { verdict: "approve", summary: "Approval recommended", at: "2026-11-10T09:29:14Z", current: true }, "Copilot's green light, on the latest commit");
   assert.equal(copilotPending(p), true, "Copilot (a bot) has been asked and not reviewed yet");
@@ -178,4 +178,55 @@ test("a passed per-commit sign-off (a tester's verification) is told apart; thre
   const waiting = shape("web", { number: 1, state: "OPEN", headRefOid: "h", commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [nodes[0], { ...nodes[1], state: "PENDING" }] } } } }] } });
   assert.deepEqual(waiting.checks.awaitingSignOff, ["tester-verification/SHOP-8859"]);
   assert.equal(waiting.checks.state, "pending");
+});
+
+const raw = (reviewThreads: unknown[], extra: Record<string, unknown> = {}) => ({ number: 1, state: "OPEN", headRefOid: "h", url: "pr", reviewThreads: { nodes: reviewThreads }, ...extra });
+const gthread = (login: string, type: string, body: string, url: string, editor?: string) => ({ isResolved: false, path: "a.ts", line: 1, comments: { totalCount: 1, nodes: [{ author: { login, __typename: type }, editor: editor ? { login: editor } : null, body, url }] } });
+
+test("whose text it is: Copilot's (a bot of its name), the trusted login's, or someone else's; an edit by a third party makes it someone else's", () => {
+  const A = (login: string, __typename = "User") => ({ login, __typename });
+  assert.equal(trustOfText("me", A("copilot-pull-request-reviewer", "Bot"), null).trust, "copilot");
+  assert.equal(trustOfText("me", A("Copilot", "Bot"), null).trust, "copilot");
+  assert.equal(trustOfText("me", A("copilot-pull-request-reviewer", "User"), null).trust, "other", "a person who took the name");
+  assert.equal(trustOfText("me", A("copilot-fan"), null).trust, "other");
+  assert.equal(trustOfText("me", A("copilot-fan", "Bot"), null).trust, "other", "another bot");
+  assert.equal(trustOfText("Me", A("me"), null).trust, "me", "logins are case-insensitive");
+  assert.equal(trustOfText("me", A("me"), { login: "me" }).trust, "me");
+  assert.deepEqual(trustOfText("me", A("me"), { login: "mallory" }), { trust: "other", bot: false, editedBy: "mallory" }, "edited by someone else");
+  assert.equal(trustOfText("me", A("copilot-pull-request-reviewer", "Bot"), { login: "mallory" }).trust, "other");
+  assert.equal(trustOfText("me", A("copilot-pull-request-reviewer", "Bot"), { login: "me" }).trust, "copilot", "the trusted login may edit");
+  assert.equal(trustOfText(undefined, A("me"), null).trust, "other", "gh cannot say who you are: nobody but Copilot is trusted");
+  assert.equal(trustOfText(undefined, A("copilot-pull-request-reviewer", "Bot"), null).trust, "copilot");
+});
+
+test("threads, review bodies and comments of others are marked, hashed in full, and offered with the words the user blesses", () => {
+  const long = "x".repeat(5000);
+  const p = shape(
+    "web",
+    raw([gthread("me", "User", "Mine", "t1"), gthread("alice", "User", long, "t2"), gthread("me", "User", "Edited by mallory", "t3", "mallory")], {
+      latestReviews: { nodes: [{ state: "CHANGES_REQUESTED", url: "rv1", author: { login: "bob", __typename: "User" }, body: "Rework it", submittedAt: "t" }, { state: "APPROVED", url: "rv2", author: { login: "me", __typename: "User" }, body: "ok" }] },
+      comments: { nodes: [{ author: { login: "carol", __typename: "User" }, body: "Looks odd", url: "cm1", createdAt: "t" }, { author: { login: "me", __typename: "User" }, body: "my note", url: "cm2" }, { author: { login: "carol", __typename: "User" }, body: "  ", url: "cm3" }] },
+    }),
+    undefined,
+    Date.now(),
+    "me",
+  );
+  assert.deepEqual(p.threads.map((t) => [t.url, t.trust, t.editedBy]), [["t1", "me", undefined], ["t2", "other", undefined], ["t3", "other", "mallory"]]);
+  assert.equal(p.threads[1].body.length, 4000, "everything the user is asked to bless is shown, up to 4000 characters");
+  assert.equal(p.threads[1].hash, textHash(long), "the hash covers the whole text");
+  assert.deepEqual(p.notes?.map((n) => [n.kind, n.url, n.author, n.state, n.trust]), [["review", "rv1", "bob", "CHANGES_REQUESTED", "other"], ["comment", "cm1", "carol", undefined, "other"]], "only others' non-empty text");
+  assert.equal(p.me, "me");
+});
+
+test("blessings apply to the PR as it reads now: blessed or dismissed per comment and hash; an edit needs a new blessing", async () => {
+  const seen = new Map<string, "blessed" | "dismissed">([[`t2#${textHash("Rename")}`, "blessed"], [`t4#${textHash("old words")}`, "dismissed"]]);
+  const lookup = (url: string, hash: string) => seen.get(`${url}#${hash}`);
+  const body = JSON.stringify({ data: { r0: { pullRequests: { nodes: [raw([gthread("alice", "User", "Rename", "t2"), gthread("bob", "User", "new words", "t4"), gthread("eve", "User", "Hi", "t5")])] } } } });
+  const cache = new PrDetailsCache(async (_f, args) => (args[0] === "api" ? body : ""), { trusted: async () => "me", blessing: lookup });
+  const p = (await cache.get([{ repo: "web", slug: "o/web", branch: "b" }])).prs.web!;
+  assert.deepEqual(p.threads.map((t) => [t.url, t.trust]), [["t2", "blessed"], ["t4", "other"], ["t5", "other"]], "t4 was edited since it was dismissed: its hash differs");
+  assert.equal(applyBlessings(p, () => undefined).threads[0].trust, "blessed", "applying is on top of what is there: a blessed thread stays so");
+  // The cache keeps the PR as GitHub said it: a blessing given later takes effect on the next get, without asking GitHub again.
+  seen.set(`t5#${textHash("Hi")}`, "blessed");
+  assert.equal((await cache.get([{ repo: "web", slug: "o/web", branch: "b" }])).prs.web!.threads[2].trust, "blessed");
 });

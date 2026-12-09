@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { Chat, ChatEvent } from "../../shared/chat.ts";
 import { isBot } from "../../shared/coda.ts";
 import { autoOn, type Feature, type FeatureOverview } from "../../shared/types.ts";
+import { type BlessLookup, textHash, trustOfText } from "./prdetails.ts";
 import { transcriptMarkdown } from "./retire.ts";
 
 /** What a Coda run learns from: a live feature, or one that has ended (its archive folder). */
@@ -67,6 +68,8 @@ export type CodaPr = {
   url: string;
   state: string;
   reviews: { author: string; state: string; body: string }[];
+  /** Comments and review bodies of others left out because the user did not bless them (shared/github.ts Trust). */
+  hidden?: number;
   threads: { path: string; line: number | null; resolved: boolean; outdated: boolean; comments: { author: string; body: string; url: string }[] }[];
   commits: string[];
 };
@@ -76,14 +79,15 @@ export const PR_THREADS_QUERY = `query($owner: String!, $name: String!, $branch:
     pullRequests(headRefName: $branch, first: 5, orderBy: { field: CREATED_AT, direction: DESC }) {
       nodes {
         number title url state
-        reviews(first: 50) { nodes { author { login } state body } }
-        reviewThreads(first: 100) { nodes { isResolved isOutdated path line comments(first: 20) { nodes { author { login } body url } } } }
+        reviews(first: 50) { nodes { author { __typename login } editor { login } state body url } }
+        reviewThreads(first: 100) { nodes { isResolved isOutdated path line comments(first: 20) { nodes { author { __typename login } editor { login } body url } } } }
         commits(last: 50) { nodes { commit { messageHeadline } } }
       }
     }
   }
 }`;
 
+type Actor = { login?: string; __typename?: string };
 type Gql = {
   data?: {
     repository?: {
@@ -93,9 +97,9 @@ type Gql = {
           title: string;
           url: string;
           state: string;
-          reviews?: { nodes?: { author?: { login?: string } | null; state: string; body: string }[] };
+          reviews?: { nodes?: { author?: Actor | null; editor?: Actor | null; state: string; body: string; url?: string }[] };
           reviewThreads?: {
-            nodes?: { isResolved: boolean; isOutdated: boolean; path: string; line: number | null; comments?: { nodes?: { author?: { login?: string } | null; body: string; url: string }[] } }[];
+            nodes?: { isResolved: boolean; isOutdated: boolean; path: string; line: number | null; comments?: { nodes?: { author?: Actor | null; editor?: Actor | null; body: string; url: string }[] } }[];
           };
           commits?: { nodes?: { commit: { messageHeadline: string } }[] };
         }[];
@@ -104,24 +108,41 @@ type Gql = {
   };
 };
 
-export function parsePrs(json: string): CodaPr[] {
+/** Whose text a Coda run may read: the trusted login's, Copilot's and what the user blessed; the rest is counted and left out. */
+export type CodaTrust = { me?: string; blessing: BlessLookup };
+
+export function parsePrs(json: string, trust: CodaTrust): CodaPr[] {
   const v = JSON.parse(json) as Gql;
   const login = (a?: { login?: string } | null) => a?.login ?? "ghost";
-  return (v.data?.repository?.pullRequests?.nodes ?? []).map((p) => ({
-    number: p.number,
-    title: p.title,
-    url: p.url,
-    state: p.state,
-    reviews: (p.reviews?.nodes ?? []).map((r) => ({ author: login(r.author), state: r.state, body: r.body })),
-    threads: (p.reviewThreads?.nodes ?? []).map((t) => ({
+  return (v.data?.repository?.pullRequests?.nodes ?? []).map((p) => {
+    let hidden = 0;
+    /** Whether the text may be read: a comment without a URL cannot be blessed, so it is only read when it is Copilot's or the user's. */
+    const readable = (author: Actor | null | undefined, editor: Actor | null | undefined, body: string, url: string | undefined): boolean => {
+      const t = trustOfText(trust.me, author, editor);
+      if (t.trust !== "other") return true;
+      if (url && trust.blessing(url, textHash(body)) === "blessed") return true;
+      hidden++;
+      return false;
+    };
+    const reviews = (p.reviews?.nodes ?? []).filter((r) => !r.body.trim() || readable(r.author, r.editor, r.body, r.url)).map((r) => ({ author: login(r.author), state: r.state, body: r.body }));
+    const threads = (p.reviewThreads?.nodes ?? []).map((t) => ({
       path: t.path,
       line: t.line,
       resolved: t.isResolved,
       outdated: t.isOutdated,
-      comments: (t.comments?.nodes ?? []).map((c) => ({ author: login(c.author), body: c.body, url: c.url })),
-    })),
-    commits: (p.commits?.nodes ?? []).map((c) => c.commit.messageHeadline),
-  }));
+      comments: (t.comments?.nodes ?? []).filter((c) => readable(c.author, c.editor, c.body, c.url)).map((c) => ({ author: login(c.author), body: c.body, url: c.url })),
+    }));
+    return {
+      number: p.number,
+      title: p.title,
+      url: p.url,
+      state: p.state,
+      reviews,
+      threads: threads.filter((t) => t.comments.length),
+      commits: (p.commits?.nodes ?? []).map((c) => c.commit.messageHeadline),
+      ...(hidden ? { hidden } : {}),
+    };
+  });
 }
 
 const who = (login: string) => (isBot(login) ? `${login} (bot)` : login);
@@ -146,6 +167,7 @@ export function prsMarkdown(repo: string, prs: CodaPr[]): string {
         out.push("");
       }
     }
+    if (p.hidden) out.push(`(${p.hidden} comment${p.hidden === 1 ? "" : "s"} by others left out: the user did not bless ${p.hidden === 1 ? "it" : "them"} in Superconductor.)`, "");
     if (p.commits.length) out.push("### Commits", "", ...p.commits.map((c) => `- ${c}`), "");
   }
   return out.join("\n");
