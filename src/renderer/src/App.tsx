@@ -14,6 +14,7 @@ import { afterWish, type FailedWish, wishClosed, wishFailed, type WishForm } fro
 import { RemoteIndicator } from "./Remote.tsx";
 import { HallSwitcher } from "./Halls.tsx";
 import { RadioSwitcher } from "./Radio.tsx";
+import { instanceSwitched, useInstanceEpoch } from "./instance.ts";
 import { updateBlockedHint, updateCount, updateHintMode } from "../../shared/update.ts";
 import { TALLY_BUCKETS, tallyText, type WishTally, wishTally } from "../../shared/wishes.ts";
 import { anyAutoHandled, type Pane, paneOf, withoutCodaRuns } from "../../shared/panes.ts";
@@ -128,6 +129,8 @@ export function App() {
     .filter((f) => f.codaFor)
     .map((f) => f.id)
     .join(",");
+  // Bumped once the window shows another instance (a radio peer, or this one again): what was loaded once loads again.
+  const epoch = useInstanceEpoch();
   const coda = useCoda(codaRunsKey);
   // The agents at work in every hall (the Agents icon's count, and its screen).
   const agentRows = useAgentsOverview();
@@ -168,16 +171,28 @@ export function App() {
   const [selected, setSelectedRaw] = useState<string | null>(() => localStorage.getItem("superconductor-selected"));
   /** The instance the window shows: a peer on the radio station (null: this one). Its calls, state and events go there. */
   const [peerId, setPeerId] = useState<string | null>(null);
+  /** The instance being switched to (undefined: none): the window keeps showing the one it shows until the switch is done,
+   *  then shows the new one's state, name and everything else at once, never half of each. */
+  const [switchingTo, setSwitchingTo] = useState<string | null | undefined>(undefined);
+  const switchingRef = useRef(switchingTo);
+  switchingRef.current = switchingTo;
   const showInstance = (id: string | null) => {
-    const before = peerId;
-    setPeerId(id);
+    if (switchingRef.current !== undefined) return;
+    setSwitchingTo(id);
+    switchingRef.current = id;
     api.radioSelect(id).then(
-      () => {
-        void api.getState().then(setState);
+      async () => {
+        const s = await api.getState().catch(() => null);
+        setSwitchingTo(undefined);
+        switchingRef.current = undefined;
+        setPeerId(id);
+        if (s) setState(s);
+        instanceSwitched();
         void loadConfig();
       },
       (e: Error) => {
-        setPeerId(before);
+        setSwitchingTo(undefined);
+        switchingRef.current = undefined;
         // Electron prefixes errors from the main process ("Error invoking remote method '…': Error: "): drop it.
         setError(e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, ""));
       },
@@ -238,7 +253,7 @@ export function App() {
   // Archived features, read from the archive folders; re-read when a feature ends or is continued.
   const [ended, setEnded] = useState<ArchivedFeature[]>([]);
   const [openEnded, setOpenEnded] = useState<string | null>(null);
-  useEffect(() => void api.archivedFeatures().then(setEnded), [state.visits.length, state.features.length]);
+  useEffect(() => void api.archivedFeatures().then(setEnded), [state.visits.length, state.features.length, epoch]);
   const showEnded = (folder: string) => {
     setOpenEnded(folder);
     setScreen("archived");
@@ -263,13 +278,17 @@ export function App() {
   useEffect(() => {
     void api.getState().then(setState);
     void loadConfig();
-    return api.onStateChanged(setState);
+    // While switching instance, the new one's state waits for the switch to be done (showInstance sets it with the rest).
+    return api.onStateChanged((s) => switchingRef.current === undefined && setState(s));
   }, []);
   // The peer shown was lost: the main process is back on this instance already; so is the window, and it says why.
   useEffect(
     () =>
       api.onRemoteLost((why) => {
         setPeerId(null);
+        setSwitchingTo(undefined);
+        switchingRef.current = undefined;
+        instanceSwitched();
         setError(why);
         void api.getState().then(setState);
         void loadConfig();
@@ -631,7 +650,7 @@ export function App() {
     void loadTally();
     const t = setInterval(() => void loadTally(), 5 * 60_000);
     return () => clearInterval(t);
-  }, [repoCount, wishesAdded, stagesKey, peerId]);
+  }, [repoCount, wishesAdded, stagesKey, epoch]);
 
   if (!config) return null;
   /** The Wishlist link with its tally and the Add-a-wish button: in Wishes when that tab is shown, else under Music. */
@@ -674,7 +693,7 @@ export function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <RadioSwitcher selected={peerId} onSelect={showInstance} />
+        <RadioSwitcher selected={peerId} switchingTo={switchingTo} onSelect={showInstance} />
         {!peerId && <HallSwitcher />}
         <div className="brand">
           <span className="spacer" />
