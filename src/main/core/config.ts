@@ -10,9 +10,40 @@ import { mainLineFile } from "./mainline.ts";
 import { slackDomain } from "../../shared/slack.ts";
 import type { AzureTenant, ConfigInput, ConfigView, JiraConcert, JiraConfig, JiraInput, JiraView, LineSettings, LineView, LocalConfig, LocalLlm, LocalLlmInput, RepoConfig, RepoEntry, Secret, SlackConfig, SlackInput, SpotifyConfig, SpotifyView } from "../../shared/types.ts";
 
-/** Encrypts secrets for the config file (Electron's safeStorage in the app). */
-export type SecretCodec = { canEncrypt: boolean; encrypt(s: string): string; decrypt(s: string): string };
+/**
+ * Encrypts secrets for the config file (the OS keychain in the app: core/keychain.ts). `prepare` makes
+ * encrypt() ready for these secrets (the keychain's API is async); absent, encrypt() is always ready.
+ */
+export type SecretCodec = { canEncrypt: boolean; encrypt(s: string): string; decrypt(s: string): string; prepare?(plain: string[]): Promise<void> };
 export const plainCodec: SecretCodec = { canEncrypt: false, encrypt: (s) => s, decrypt: (s) => s };
+
+/** A sealed secret not read from the keychain yet (just after start): it may well be readable, so not "unreadable". */
+export class SecretPending extends Error {
+  constructor() {
+    super("The keychain is still being read: try again in a moment.");
+  }
+}
+/** Rethrows a SecretPending as it is; any other error becomes `unreadable`. */
+const unreadableUnlessPending = (e: unknown, unreadable: string): never => {
+  throw e instanceof SecretPending ? e : new Error(unreadable);
+};
+
+/** Every sealed secret's ciphertext in a config (or any JSON): each { enc }, and an early build's bare radio station. */
+export function sealedSecrets(c: unknown): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown) => {
+    if (!v || typeof v !== "object") return;
+    if (Array.isArray(v)) return v.forEach(walk);
+    for (const [k, x] of Object.entries(v)) {
+      if (k === "enc" && typeof x === "string") out.push(x);
+      else walk(x);
+    }
+  };
+  walk(c);
+  const station = (c as LocalConfig | undefined)?.radio?.station as unknown;
+  if (typeof station === "string") out.push(station);
+  return out;
+}
 
 const FILE = "superconductor.local.json";
 
@@ -216,8 +247,8 @@ export function spotifyRefreshToken(s: SpotifyConfig | undefined, codec: SecretC
   if (!s?.refreshToken) return undefined;
   try {
     return unseal(s.refreshToken, codec);
-  } catch {
-    throw new Error("The saved Spotify login cannot be read here: click Connect again in Configure → Music & Jira → Spotify.");
+  } catch (e) {
+    return unreadableUnlessPending(e, "The saved Spotify login cannot be read here: click Connect again in Configure → Music & Jira → Spotify.");
   }
 }
 
@@ -258,8 +289,8 @@ export function localLlmKey(l: LocalLlm, codec: SecretCodec): string | undefined
   if (!("enc" in t)) return t.plain;
   try {
     return codec.decrypt(t.enc);
-  } catch {
-    throw new Error(`The saved API key of ${l.name} cannot be read here: paste it again in Configure → Agents.`);
+  } catch (e) {
+    return unreadableUnlessPending(e, `The saved API key of ${l.name} cannot be read here: paste it again in Configure → Agents.`);
   }
 }
 
@@ -285,8 +316,8 @@ export function slackToken(slack: SlackConfig | undefined, codec: SecretCodec): 
   if (!slack?.token) return undefined;
   try {
     return unseal(slack.token, codec);
-  } catch {
-    throw new Error("The saved Slack token cannot be read here: paste it again in Configure → Orchestras → Slack.");
+  } catch (e) {
+    return unreadableUnlessPending(e, "The saved Slack token cannot be read here: paste it again in Configure → Orchestras → Slack.");
   }
 }
 
@@ -401,8 +432,8 @@ export function jiraToken(jira: JiraConfig, codec: SecretCodec): string | undefi
   if (!("enc" in t)) return t.plain;
   try {
     return codec.decrypt(t.enc);
-  } catch {
-    throw new Error(TOKEN_UNREADABLE);
+  } catch (e) {
+    return unreadableUnlessPending(e, TOKEN_UNREADABLE);
   }
 }
 
@@ -424,14 +455,14 @@ export function setJiraSecret(stored: LocalConfig, line: string | null, token: s
   return { ...stored, lines: { ...stored.lines, [line]: { ...l, jira: put(l.jira) } } };
 }
 
-/** Whether a saved token can be read (false: sealed with another app's key, so it must be pasted again). */
+/** Whether a saved token can be read (false: sealed with another app's key, so it must be pasted again; not read yet counts as readable). */
 function tokenReadable(j: JiraConfig, codec: SecretCodec | undefined): boolean {
   if (!codec || !j.token || !("enc" in j.token) || !codec.canEncrypt) return true;
   try {
     jiraToken(j, codec);
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    return e instanceof SecretPending;
   }
 }
 
