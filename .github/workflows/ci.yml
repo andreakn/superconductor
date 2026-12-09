@@ -1,4 +1,5 @@
-# Typecheck, tests and a build on the three systems Superconductor runs on, at every push.
+# Typecheck, tests and a build. Every push and pull request runs on Linux only; macOS and
+# Windows are slow and costly, so they run only when started by hand (Actions → CI → Run workflow).
 name: CI
 on:
   push:
@@ -10,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-latest", "windows-latest", "ubuntu-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
