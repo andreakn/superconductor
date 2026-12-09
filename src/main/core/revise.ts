@@ -7,7 +7,7 @@
 // - Others' review comments nobody has answered (only for features on autopilot, core/autopilot.ts):
 //   the repo's chat answers them like Copilot's, each thread handed over once. Only the user's own comments
 //   and those the user blessed are handed over (shared/github.ts Trust): anyone else's wait for the user's
-//   blessing and never reach an agent before it (docs/DECISIONS.md 333). So do the blessed review bodies and
+//   blessing and never reach an agent before it (docs/DECISIONS.md 334). So do the blessed review bodies and
 //   comments on the PR, which are handed over like threads. The /copilot-review skill is not used: it picks
 //   "Copilot's" comments by a login containing "copilot" and reads every comment on the PR itself.
 // Never while the repo's chat works or waits for the user, never twice for the same review or

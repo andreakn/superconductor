@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StackedTabs } from "./StackedTabs.tsx";
 import { ArchiveIcon, CodaIcon, HandIcon, PlaneIcon, PullRequestIcon } from "./Icons.tsx";
+import { AutopilotWaiting, autopilotWaitingTitle } from "./AutopilotWaiting.tsx";
 import { WishlistView } from "./Wishlist.tsx";
 import { PlanningScreen } from "./Planning.tsx";
 import { CodaScreen, useCoda } from "./Coda.tsx";
@@ -1386,6 +1387,7 @@ function FeatureRow(props: { f: Feature; activity?: Activity; run?: RunSummary; 
             }
           />
         )}
+        {f.autopilot && <AutopilotWaiting a={f.autopilot} compact />}
         {sizeOf(f) !== "piece" &&
           (f.wish && sizeGlyph(f) === "🧞" ? (
             <AutoStepsMenu
@@ -2003,13 +2005,13 @@ function FeatureView(props: {
                   className={`autopilot-bar${fighting ? " fight-bar" : ""}`}
                   title={
                     fighting
-                      ? `${f.autopilot.waitingFor ? `Waiting for ${f.autopilot.waitingFor}\n\n` : ""}Fighting Copilot and CI since ${new Date(f.autopilot.since).toLocaleString()}: conflicts, failing CI and Copilot's comments are handled until a human can review; the PRs are then marked ready, never merged. Click 🥊 by the title to choose which steps it takes by itself`
-                      : `${f.autopilot.waitingFor ? `Waiting for ${f.autopilot.waitingFor}\n\n` : ""}On autopilot since ${new Date(f.autopilot.since).toLocaleString()}: its PRs are opened, kept up to date, revised and merged by themselves. Click ✈️ by the title to choose which steps it takes by itself`
+                      ? `${f.autopilot.waitingFor ? `${autopilotWaitingTitle(f.autopilot)}\n\n` : ""}Fighting Copilot and CI since ${new Date(f.autopilot.since).toLocaleString()}: conflicts, failing CI and Copilot's comments are handled until a human can review; the PRs are then marked ready, never merged. Click 🥊 by the title to choose which steps it takes by itself`
+                      : `${f.autopilot.waitingFor ? `${autopilotWaitingTitle(f.autopilot)}\n\n` : ""}On autopilot since ${new Date(f.autopilot.since).toLocaleString()}: its PRs are opened, kept up to date, revised and merged by themselves. Click ✈️ by the title to choose which steps it takes by itself`
                   }
                 >
                   <span className="autopilot-what" aria-label={fighting ? "Fight" : "Autopilot"}>
                     {fighting ? "🥊" : <PlaneIcon />}
-                    {f.autopilot.waitingFor ? "…" : ""}
+                    {f.autopilot.waitingKind ? <AutopilotWaiting a={f.autopilot} /> : f.autopilot.waitingFor ? "…" : ""}
                   </span>
                   <button onClick={() => void api.stopAutopilot(f.id)} aria-label="Manual control" title={`Manual control: turn ${fighting ? "the fight" : "autopilot"} off, the feature is yours again`}>
                     <HandIcon />

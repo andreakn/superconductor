@@ -42,7 +42,7 @@
 // Both hand control back when every chat is done and one left commits it did not push: waiting on the PR
 // would wait forever. Chats may push what they were handed once nothing is unsure (core/mcp.ts handOverText).
 import { blessedChangeReviews, blessWaitText, blockingBless, type MergeMethod, onlySignOffsPending, type PrDetails, settledCopilotThreads, signedOff } from "../../shared/github.ts";
-import { autoOn, type AutopilotState, type AutoStep, type AutoSteps, copilotPending, copilotWanted, type RevisionState } from "../../shared/types.ts";
+import { autoOn, type AutopilotState, type AutopilotWait, type AutoStep, type AutoSteps, copilotPending, copilotWanted, type RevisionState } from "../../shared/types.ts";
 import { handedKey, unansweredCopilot, unansweredOthers } from "./revise.ts";
 
 export type ChatNow = { running: boolean; waiting: boolean; turns: number; question?: string };
@@ -115,7 +115,15 @@ export function autopilotStep(a: AutopilotState, input: AutopilotInput): Autopil
   const fight = a.goal === "review";
   const stop = (why: string): AutopilotDecision => ({ state: st, actions: [], stop: why });
   let took: AutoStep[] | undefined;
-  const wait = (why: string, actions: AutopilotAction[] = []): AutopilotDecision => ({ state: { ...st, waitingFor: why }, actions, ...(took ? { took } : {}) });
+  let prs: PrDetails[] = []; // the open PRs, once they all are
+  // What it waits for, in words and by kind; since when (the same words: still waiting); CI's progress when CI runs.
+  const waiting = (why: string, kind: AutopilotWait): AutopilotState => {
+    const { ci: _ci, ...rest } = st;
+    const ci = kind === "ci" ? ciProgress(prs) : undefined;
+    const since = why === a.waitingFor && a.waitingSince ? a.waitingSince : new Date(input.now).toISOString();
+    return { ...rest, waitingFor: why, waitingKind: kind, waitingSince: since, ...(ci ? { ci } : {}) };
+  };
+  const wait = (why: string, kind: AutopilotWait, actions: AutopilotAction[] = []): AutopilotDecision => ({ state: waiting(why, kind), actions, ...(took ? { took } : {}) });
   const on = (step: Parameters<typeof autoOn>[1]) => autoOn({ autoSteps: input.steps }, step);
 
   // Something only the user can answer.
@@ -137,28 +145,29 @@ export function autopilotStep(a: AutopilotState, input: AutopilotInput): Autopil
   if (!pending.length) {
     const merged = input.repos.filter((r) => r.pr?.state === "MERGED").map((r) => r.name);
     if (merged.length) return { state: st, actions: [], landed: merged };
-    if (!asked && working) return wait(`"${working.title}" to finish the work`);
+    if (!asked && working) return wait(`"${working.title}" to finish the work`, "chat");
     return stop("No repo has work to open a PR for.");
   }
   const unknown = pending.find((r) => r.pr === undefined);
-  if (unknown) return wait(`GitHub to say where ${unknown.name}'s PR stands`);
+  if (unknown) return wait(`GitHub to say where ${unknown.name}'s PR stands`, "github");
 
   // PRs not opened yet: the chat asked is on it; once it is done without them, asked once more.
   const missing = pending.filter((r) => !isOpen(r.pr)).map((r) => r.name);
   if (missing.length) {
-    if (!on("createPr")) return wait(`you to open the PRs for ${missing.join(", ")} (auto-create is off)`);
+    if (!on("createPr")) return wait(`you to open the PRs for ${missing.join(", ")} (auto-create is off)`, "you");
     if (!asked) {
-      if (working) return wait(`"${working.title}" to finish before the PRs for ${missing.join(", ")} are opened`);
-      return wait(`the PRs for ${missing.join(", ")} to be opened`, [{ kind: "askPrs", repos: missing, first: true, draft: true }]);
+      if (working) return wait(`"${working.title}" to finish before the PRs for ${missing.join(", ")} are opened`, "chat");
+      return wait(`the PRs for ${missing.join(", ")} to be opened`, "chat", [{ kind: "askPrs", repos: missing, first: true, draft: true }]);
     }
     const c = input.central;
-    if (c && (c.running || c.turns <= (st.prsTurns ?? -1))) return wait(`the PRs for ${missing.join(", ")} to be opened`);
+    if (c && (c.running || c.turns <= (st.prsTurns ?? -1))) return wait(`the PRs for ${missing.join(", ")} to be opened`, "chat");
     if (st.askedAgain) return stop(`Asked twice for PRs for ${missing.join(", ")}, and none came.`);
     st.askedAgain = true;
-    return wait(`the PRs for ${missing.join(", ")} to be opened`, [{ kind: "askPrs", repos: missing, draft: true }]);
+    return wait(`the PRs for ${missing.join(", ")} to be opened`, "chat", [{ kind: "askPrs", repos: missing, draft: true }]);
   }
 
   const open = pending.map((r) => ({ ...r, pr: r.pr as PrDetails }));
+  prs = open.map((r) => r.pr);
   // Comments of others wait for the user's blessing (fight leaves others' comments to the human reviewer).
   const toBless = fight ? 0 : open.reduce((n, r) => n + blockingBless(r.pr).length, 0);
   if (toBless) st.blessing = toBless;
@@ -208,11 +217,12 @@ export function autopilotStep(a: AutopilotState, input: AutopilotInput): Autopil
   if (actions.length) {
     const asked = actions.flatMap((x) => (x.kind === "copilot" ? [`${x.repo} #${x.pr}`] : []));
     const chores = actions.every((x) => x.kind === "resolveThreads" || x.kind === "ready" || x.kind === "copilot");
-    return wait(asked.length === actions.length ? `Copilot to review ${asked.join(", ")}` : chores ? "GitHub to show the PRs after resolving threads and marking drafts ready" : "its chats to finish what they were asked", actions);
+    if (asked.length === actions.length) return wait(`Copilot to review ${asked.join(", ")}`, "copilot", actions);
+    return chores ? wait("GitHub to show the PRs after resolving threads and marking drafts ready", "github", actions) : wait("its chats to finish what they were asked", "fix", actions);
   }
 
   // Merge only once every PR is cleared, and nobody is still working on any.
-  if (working) return wait(`"${working.title}" to finish`);
+  if (working) return wait(`"${working.title}" to finish`, "chat");
   // Every chat is done, and one left commits it did not push: the PR never gets them, so nothing would move.
   const held = open.find((r) => (r.unpushed ?? 0) > 0);
   if (held) {
@@ -221,14 +231,14 @@ export function autopilotStep(a: AutopilotState, input: AutopilotInput): Autopil
   }
   for (const r of open) {
     const why = notReady(r.name, r.pr, Date.parse(st.seen![r.name]!), input.now, { conflicts: on("conflicts"), ci: on("ci"), feedback: on("feedback") }, fight);
-    if (why) return wait(why);
+    if (why) return wait(why.why, why.kind);
   }
   if (fight) {
     const ready: AutopilotAction[] = open.filter((r) => r.pr.state === "DRAFT").map((r) => ({ kind: "ready", repo: r.name, pr: r.pr.number }));
-    return { state: { ...st, waitingFor: "marking the PRs ready for review" }, took, actions: ready, reviewReady: open.map((r) => `${r.name} #${r.pr.number}`) };
+    return { state: waiting("marking the PRs ready for review", "github"), took, actions: ready, reviewReady: open.map((r) => `${r.name} #${r.pr.number}`) };
   }
-  if (!on("merge")) return wait(`you to merge ${open.map((r) => `${r.name} #${r.pr.number}`).join(", ")} (auto-merge is off)`);
-  return { state: { ...st, waitingFor: "merging" }, took, actions: [{ kind: "merge", prs: open.map((r) => ({ repo: r.name, pr: r.pr.number, ...(r.pr.mergeMethods ? { methods: r.pr.mergeMethods } : {}) })) }] };
+  if (!on("merge")) return wait(`you to merge ${open.map((r) => `${r.name} #${r.pr.number}`).join(", ")} (auto-merge is off)`, "you");
+  return { state: waiting("merging", "merge"), took, actions: [{ kind: "merge", prs: open.map((r) => ({ repo: r.name, pr: r.pr.number, ...(r.pr.mergeMethods ? { methods: r.pr.mergeMethods } : {}) })) }] };
 }
 
 /** Whether a draft is ready to be marked ready: up to date, GitHub knows it merges, and its CI passed (or it has none). */
@@ -251,23 +261,44 @@ function needsPush(pr: PrDetails): string | undefined {
  * yet; others' comments, changes requested and a blocked merge are left to that reviewer, and Copilot must have
  * reviewed its head.
  */
-function notReady(repo: string, pr: PrDetails, seenAt: number, now: number, on: { conflicts: boolean; ci: boolean; feedback: boolean }, review = false): string | undefined {
+function notReady(repo: string, pr: PrDetails, seenAt: number, now: number, on: { conflicts: boolean; ci: boolean; feedback: boolean }, review = false): { why: string; kind: AutopilotWait } | undefined {
   const it = `${repo} #${pr.number}`;
   const byYou = (done: boolean) => (done ? "" : " (by you)");
-  if (conflicting(pr) || behind(pr)) return `${it} to be brought up to date with ${pr.base}${byYou(on.conflicts)}`;
-  if (pr.mergeable === "UNKNOWN") return `GitHub to work out whether ${it} merges`;
-  if (pr.checks.state === "pending") return onlySignOffsPending(pr) ? `${pr.checks.awaitingSignOff!.join(", ")} on ${it} (a person signs off each commit)` : `CI on ${it}`;
-  if (pr.checks.state === "failing") return `CI on ${it} to be fixed${byYou(on.ci)}`;
-  if (pr.checks.total === 0 && now - seenAt < NO_CI_MS) return `CI on ${it} to start`;
-  if (copilotPending(pr) || (review && copilotWanted(pr))) return `Copilot to review ${it}`;
-  if (review) return unansweredCopilot(pr).length ? `Copilot's comments on ${it} to be answered${byYou(on.feedback)}` : undefined;
+  // A step it takes itself is a chat's to fix; one turned off is the user's.
+  const fix = (why: string, done: boolean) => ({ why: why + byYou(done), kind: done ? ("fix" as const) : ("you" as const) });
+  if (conflicting(pr) || behind(pr)) return fix(`${it} to be brought up to date with ${pr.base}`, on.conflicts);
+  if (pr.mergeable === "UNKNOWN") return { why: `GitHub to work out whether ${it} merges`, kind: "github" };
+  if (pr.checks.state === "pending")
+    return onlySignOffsPending(pr) ? { why: `${pr.checks.awaitingSignOff!.join(", ")} on ${it} (a person signs off each commit)`, kind: "people" } : { why: `CI on ${it}`, kind: "ci" };
+  if (pr.checks.state === "failing") return fix(`CI on ${it} to be fixed`, on.ci);
+  if (pr.checks.total === 0 && now - seenAt < NO_CI_MS) return { why: `CI on ${it} to start`, kind: "ci" };
+  if (copilotPending(pr) || (review && copilotWanted(pr))) return { why: `Copilot to review ${it}`, kind: "copilot" };
+  if (review) return unansweredCopilot(pr).length ? fix(`Copilot's comments on ${it} to be answered`, on.feedback) : undefined;
   // Comments of others no agent may read before the user says so: not the user's to leave, whatever the feedback step.
   const unblessed = blockingBless(pr);
-  if (unblessed.length) return `${blessWaitText(unblessed)} on ${it}`;
-  if (unansweredCopilot(pr).length || unansweredOthers(pr).length) return `the review comments on ${it} to be answered${byYou(on.feedback)}`;
-  if (pr.changesRequested.length) return `${pr.changesRequested.join(", ")} to review ${it} again${on.feedback ? "" : " (the changes by you)"}`;
-  if (pr.mergeState !== "CLEAN" && pr.mergeState !== "HAS_HOOKS") return `GitHub: ${it} is ${pr.mergeState.toLowerCase()}${pr.mergeState === "BLOCKED" ? " (a required review or check)" : ""}`;
+  if (unblessed.length) return { why: `${blessWaitText(unblessed)} on ${it}`, kind: "you" };
+  if (unansweredCopilot(pr).length || unansweredOthers(pr).length) return fix(`the review comments on ${it} to be answered`, on.feedback);
+  if (pr.changesRequested.length) return { why: `${pr.changesRequested.join(", ")} to review ${it} again${on.feedback ? "" : " (the changes by you)"}`, kind: "people" };
+  if (pr.mergeState !== "CLEAN" && pr.mergeState !== "HAS_HOOKS")
+    return { why: `GitHub: ${it} is ${pr.mergeState.toLowerCase()}${pr.mergeState === "BLOCKED" ? " (a required review or check)" : ""}`, kind: pr.mergeState === "BLOCKED" ? "people" : "github" };
   return undefined;
+}
+
+/**
+ * How far CI has come over the open PRs whose checks are still running: checks done (passed or failed) of all.
+ * People's sign-offs (awaitingSignOff) are not CI and are left out. Undefined when no PR's CI runs.
+ */
+export function ciProgress(prs: PrDetails[]): { done: number; total: number } | undefined {
+  let done = 0;
+  let total = 0;
+  for (const pr of prs) {
+    if (pr.checks.state !== "pending") continue;
+    const people = pr.checks.awaitingSignOff?.length ?? 0;
+    const all = pr.checks.total - people;
+    total += all;
+    done += all - (pr.checks.pending - people);
+  }
+  return total > 0 ? { done: Math.max(0, done), total } : undefined;
 }
 
 /** The message that asks a repo's chat to bring its PR up to date with its base. */

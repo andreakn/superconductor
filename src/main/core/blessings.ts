@@ -1,4 +1,4 @@
-// The user's decisions about text others wrote on GitHub (docs/DECISIONS.md 333): Bless passes a comment on to
+// The user's decisions about text others wrote on GitHub (docs/DECISIONS.md 334): Bless passes a comment on to
 // the agents (as the user's own and Copilot's comments are), Dismiss never does. A decision is for the text as the
 // user saw it: it is remembered per comment (its URL) with the hash of its whole text, so a comment edited after
 // being blessed is someone else's again until it is blessed anew. Kept on this machine, in the app's data folder.

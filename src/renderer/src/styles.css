@@ -1916,7 +1916,16 @@ button.attachment-chip:hover { border-color: var(--accent); }
 /* .menu button resets backgrounds; the start button stays a primary one. */
 .menu.auto-steps button.autopilot-start { margin-top: 6px; text-align: center; background: var(--accent); border: 1px solid var(--accent); color: #fff; }
 .menu.auto-steps button.autopilot-start:hover { filter: brightness(1.1); background: var(--accent); }
-.autopilot-what { white-space: nowrap; font-size: 0.9em; cursor: help; }
+.autopilot-what { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 0.9em; cursor: help; }
+/* What autopilot waits for (AutopilotWaiting.tsx): it pulses while something is under way, the control tower
+   blinks faster with its CI checks done/all, and a step left to the user is a steady bell. */
+.autopilot-wait { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; color: var(--muted, #888); animation: autopilot-blink 2s ease-in-out infinite; cursor: help; }
+.autopilot-wait.wait-ci { color: var(--accent); animation-duration: 1s; }
+.autopilot-wait.wait-fix, .autopilot-wait.wait-merge { color: var(--ok); }
+.autopilot-wait.wait-you { color: var(--warn); animation: none; }
+.autopilot-wait.compact { margin-left: 4px; }
+.autopilot-wait.compact .btn-icon { width: 14px; height: 14px; }
+.autopilot-ci { font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1; }
 .autopilot-setting { display: inline-flex; align-items: center; gap: 4px; }
 /* 🥊 Fight: autopilot up to a human reviewer. A blinking glove in the sidebar and by the title; its bar in the header. */
 .fight-mini { animation: autopilot-blink 1.2s ease-in-out infinite; margin-left: 4px; font-size: 0.9em; }

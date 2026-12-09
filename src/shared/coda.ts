@@ -78,7 +78,7 @@ export type Feedback = {
   /** The feature it was seen in (its song name). */
   feature: string;
   /**
-   * Set on what is kept from the blessing change on (docs/DECISIONS.md 333): only the user's own, Copilot's and blessed
+   * Set on what is kept from the blessing change on (docs/DECISIONS.md 334): only the user's own, Copilot's and blessed
    * threads are kept. Entries without it were kept before the repo went public and are trusted as they are.
    */
   vetted?: boolean;

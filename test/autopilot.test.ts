@@ -1,7 +1,7 @@
 // Autopilot: a feature's PRs opened, kept up to date, revised and merged by themselves; control handed back only when stuck.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AutopilotInput, autopilotStep, changesMessage, MAX_CONFLICTS, needsFreshLook } from "../src/main/core/autopilot.ts";
+import { type AutopilotInput, autopilotStep, changesMessage, ciProgress, MAX_CONFLICTS, needsFreshLook } from "../src/main/core/autopilot.ts";
 import { autopilotAllowed, autopilotStage, autoStepsPassed, fightOffered } from "../src/shared/autopilot.ts";
 import type { PrDetails, PrNote, PrThread } from "../src/shared/github.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState } from "../src/shared/types.ts";
@@ -399,6 +399,53 @@ test("asking for PRs, asking again and giving up are looked at afresh: a PR open
   assert.ok(!fresh.actions.some((a) => a.kind === "askPrs"));
   // Waiting on CI, or marking a draft ready, goes on with cached PRs.
   assert.ok(!needsFreshLook(fresh));
+});
+
+test("what it waits for comes with a kind, so the window can show an icon for it", () => {
+  const two = (over: Partial<PrDetails>) => input({ repos: [{ name: "web", base: "main", work: true, pr: pr(over) }, { name: "api", base: "main", work: true, pr: pr({ number: 3 }) }] });
+  const cases: [Partial<PrDetails>, string][] = [
+    [{ checks: { state: "pending", total: 4, passed: 1, failed: [], pending: 3 } }, "ci"],
+    [{ checks: { state: "none", total: 0, passed: 0, failed: [], pending: 0 } }, "ci"],
+    [{ checks: { state: "failing", total: 1, passed: 0, failed: [{ name: "build" }], pending: 0 } }, "fix"],
+    [{ requested: ["Copilot"] }, "copilot"],
+    [{ threads: [thread({ trust: "blessed" })] }, "fix"],
+    [{ threads: [thread({ trust: "other" })] }, "you"],
+    [{ changesRequested: ["bob"] }, "people"],
+    [{ mergeState: "BLOCKED" }, "people"],
+    [{ mergeable: "UNKNOWN" }, "github"],
+  ];
+  for (const [over, kind] of cases) {
+    // A fresh PR (CI has 2 minutes to start); changes requested already handed over (now the reviewer's turn).
+    const fresh = over.checks?.total === 0 ? state({ seen: { web: new Date(NOW).toISOString(), api: long } }) : state({ changes: { web: "bob" } });
+    assert.equal(autopilotStep(fresh, two(over)).state.waitingKind, kind, JSON.stringify(over));
+  }
+  assert.equal(autopilotStep(state(), input({ steps: { ci: false }, repos: [{ name: "web", base: "main", work: true, pr: pr({ checks: { state: "failing", total: 1, passed: 0, failed: [{ name: "build" }], pending: 0 } }) }] })).state.waitingKind, "you");
+  assert.equal(autopilotStep(state(), input({ chats: [{ ...idle, running: true, title: "web" }] })).state.waitingKind, "chat");
+  assert.equal(autopilotStep(state(), input()).state.waitingKind, "merge");
+});
+
+test("waiting for CI counts the checks done over every PR whose CI runs, people's sign-offs aside", () => {
+  const running = pr({ checks: { state: "pending", total: 5, passed: 2, failed: [], pending: 3, awaitingSignOff: ["tester-verification"] } });
+  const other = pr({ number: 3, checks: { state: "failing", total: 3, passed: 2, failed: [{ name: "lint" }], pending: 0 } });
+  const done = pr({ number: 4 });
+  assert.deepEqual(ciProgress([running, other, done]), { done: 2, total: 4 });
+  assert.equal(ciProgress([done]), undefined);
+  const d = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: running }, { name: "api", base: "main", work: true, pr: done }] }));
+  assert.equal(d.state.waitingKind, "ci");
+  assert.deepEqual(d.state.ci, { done: 2, total: 4 });
+  // Once CI is through, the counter goes.
+  const after = autopilotStep(d.state, input());
+  assert.equal(after.state.ci, undefined);
+});
+
+test("it says since when it waits for the same thing", () => {
+  const ci = input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ checks: { state: "pending", total: 2, passed: 0, failed: [], pending: 2 } }) }] });
+  const first = autopilotStep(state(), ci);
+  assert.equal(first.state.waitingSince, new Date(NOW).toISOString());
+  const later = autopilotStep(first.state, { ...ci, now: NOW + 5 * 60_000 });
+  assert.equal(later.state.waitingSince, first.state.waitingSince);
+  const other = autopilotStep(later.state, { ...input({ chats: [{ ...idle, running: true, title: "web" }] }), now: NOW + 6 * 60_000 });
+  assert.equal(other.state.waitingSince, new Date(NOW + 6 * 60_000).toISOString());
 });
 
 test("comments of others wait for the user's blessing: autopilot waits and says so, hands nothing over, and goes on once blessed or dismissed", () => {

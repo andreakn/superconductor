@@ -95,7 +95,7 @@ export function allCanMerge(repos: FeatureRepoPr[]): string[] | null {
 }
 
 /**
- * Whose text it is, as far as agents are concerned (the decision is in docs/DECISIONS.md, 333):
+ * Whose text it is, as far as agents are concerned (the decision is in docs/DECISIONS.md, 334):
  * - `copilot`: Copilot's own review comments (a bot account named so, never another bot);
  * - `me`: the login gh is logged in as on this machine (Superconductor and its agents post as it too);
  * - `blessed`: someone else's text the user blessed, as it reads now (its content hash);

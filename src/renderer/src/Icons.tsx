@@ -47,3 +47,71 @@ export const HandIcon = () => (
     <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.4L3.4 16a2 2 0 0 1 3.2-2.4L8 15" />
   </Icon>
 );
+
+/** Autopilot waits for CI: an airport control tower, its wide glass cab on a shaft. */
+export const TowerIcon = () => (
+  <Icon>
+    <path d="M12 2v3" />
+    <path d="M7 8l1.5-3h7L17 8" />
+    <path d="M3 8h18l-2.5 5h-13z" />
+    <path d="M9.5 8.5 9 12.5M14.5 8.5l.5 4" />
+    <path d="M9.5 13 9 21M14.5 13l.5 8M6 21h12" />
+  </Icon>
+);
+
+/** Autopilot waits for a chat at its work: a speech bubble with dots. */
+export const ChatWorkIcon = () => (
+  <Icon>
+    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    <path d="M8 10h.01M12 10h.01M16 10h.01" />
+  </Icon>
+);
+
+/** Autopilot waits for a chat fixing what it was handed (failing CI, comments, conflicts). */
+export const WrenchIcon = () => (
+  <Icon>
+    <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+  </Icon>
+);
+
+/** Autopilot waits for Copilot's review: a bot. */
+export const BotIcon = () => (
+  <Icon>
+    <path d="M12 8V4H8" />
+    <rect x="4" y="8" width="16" height="12" rx="2" />
+    <path d="M2 14h2M20 14h2M15 13v2M9 13v2" />
+  </Icon>
+);
+
+/** Autopilot waits for people: a reviewer, a required approval, a sign-off. */
+export const PersonIcon = () => (
+  <Icon>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21a8 8 0 0 1 16 0" />
+  </Icon>
+);
+
+/** Autopilot waits for GitHub to work something out. */
+export const HourglassIcon = () => (
+  <Icon>
+    <path d="M5 22h14M5 2h14" />
+    <path d="M17 22v-4.2a2 2 0 0 0-.6-1.4L12 12l-4.4 4.4a2 2 0 0 0-.6 1.4V22M7 2v4.2a2 2 0 0 0 .6 1.4L12 12l4.4-4.4a2 2 0 0 0 .6-1.4V2" />
+  </Icon>
+);
+
+/** Autopilot waits for the user (a step left to them). */
+export const BellIcon = () => (
+  <Icon>
+    <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+    <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+  </Icon>
+);
+
+/** Autopilot is merging. */
+export const MergeIcon = () => (
+  <Icon>
+    <circle cx="18" cy="18" r="3" />
+    <circle cx="6" cy="6" r="3" />
+    <path d="M6 21V9a9 9 0 0 0 9 9" />
+  </Icon>
+);
