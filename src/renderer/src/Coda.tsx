@@ -2,6 +2,7 @@
 // chats); the lessons they propose wait here until the user learns or forgets each one. A run that
 // proposes nothing never shows. Below, each repo's lessons in force, to read and forget.
 import { useEffect, useState } from "react";
+import { useInstanceEpoch } from "./instance.ts";
 import { type CodaOverview, type CodaRun, type Lesson, LESSON_SOURCES, lessonVerdict } from "../../shared/coda.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { LawsOfTheLand } from "./Laws.tsx";
@@ -11,6 +12,7 @@ const api = window.superconductor;
 /** The Coda view's data, read again whenever lessons or runs change. `pending`: proposals waiting (the sidebar icon's count). */
 export function useCoda(runsKey: string) {
   const [view, setView] = useState<CodaOverview | null>(null);
+  const epoch = useInstanceEpoch();
   useEffect(() => {
     let alive = true;
     const load = () => void api.codaOverview().then((v) => alive && setView(v));
@@ -20,8 +22,8 @@ export function useCoda(runsKey: string) {
       alive = false;
       off();
     };
-    // runsKey: the runs under way (from the state), so a run starting or ending reloads the view.
-  }, [runsKey]);
+    // runsKey: the runs under way (from the state), so a run starting or ending reloads the view; epoch: another instance shown.
+  }, [runsKey, epoch]);
   return view;
 }
 
