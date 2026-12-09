@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { StackedTabs } from "./StackedTabs.tsx";
 import { ArchiveIcon, CodaIcon, HandIcon, PlaneIcon, PullRequestIcon } from "./Icons.tsx";
 import { WishlistView } from "./Wishlist.tsx";
@@ -115,13 +116,15 @@ import { lastMovementReleases, movementName, roman } from "../../shared/movement
 import { defaultRepoChat, repoChatTabs } from "../../shared/repochat.ts";
 
 const api = window.superconductor;
+/** No features, no chats: before the first state, and while the window switches to another instance. */
+const NO_STATE: State = { features: [], chats: [], comments: [], visits: [], sidebar: EMPTY_SIDEBAR };
 
 type Screen = "feature" | "configure" | "board" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "todolist" | "agents";
 
 export function App() {
   const terminals = useTerminals();
   const runSummary = useRunSummary(terminals);
-  const [rawState, setState] = useState<State>({ features: [], chats: [], comments: [], visits: [], sidebar: EMPTY_SIDEBAR });
+  const [rawState, setState] = useState<State>(NO_STATE);
   // Coda runs work in the background: their hosts and chats are never listed (the Coda view shows the runs).
   const state = useMemo(() => withoutCodaRuns(rawState), [rawState]);
   const codaRunsKey = rawState.features
@@ -170,7 +173,12 @@ export function App() {
   const [peerId, setPeerId] = useState<string | null>(null);
   const showInstance = (id: string | null) => {
     const before = peerId;
-    setPeerId(id);
+    // The features shown are the instance's being left: gone (their views unmounted, their polls stopped) before
+    // the switch, else they would ask the other instance about features it does not have ("Unknown feature.").
+    flushSync(() => {
+      setPeerId(id);
+      setState(NO_STATE);
+    });
     api.radioSelect(id).then(
       () => {
         void api.getState().then(setState);
@@ -178,6 +186,7 @@ export function App() {
       },
       (e: Error) => {
         setPeerId(before);
+        void api.getState().then(setState);
         // Electron prefixes errors from the main process ("Error invoking remote method '…': Error: "): drop it.
         setError(e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, ""));
       },
