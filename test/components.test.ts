@@ -11,7 +11,8 @@ import { deployProgress } from "../src/shared/stages.ts";
 import type { RepoComponents } from "../src/shared/types.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-components-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+// On Windows git can still hold the folder for a moment after the last command (EPERM): retry, as the other git-driven tests do.
+after(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 test("a tag's component is its prefix before _v<number>; legacy _PROD_/_TEST_ prefixes are components of their own", () => {
   assert.equal(componentOfTag("cri_v1.138"), "cri");
