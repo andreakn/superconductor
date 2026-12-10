@@ -3,6 +3,7 @@
 // and a verdict (approve when nothing of note was found, else comment), which reach GitHub as the user's review,
 // posted by itself or after the user looked (per repo). Main process: core/auditions.ts; view: Auditions.tsx.
 import { parsePatch } from "./diff.ts";
+import { muteFor, muteInForce } from "./tuning.ts";
 import type { RepoEntry } from "./types.ts";
 
 /** One open PR whose review is requested of the user, or of a team they are in. */
@@ -108,11 +109,30 @@ export type AuditionRun = {
 /** A review posted (kept for the view: the last ones, and to not count a PR again at the same commit). */
 export type PostedAudition = { slug: string; number: number; title: string; url: string; headSha: string; verdict: AuditionVerdict; comments: number; postedAt: string; by: "you" | "itself" };
 
-/** What the sidebar's count says: PRs waiting for an audition (not drafts, not posted at their head) and reviews to post. */
-export function auditionCount(list: AuditionList | null, runs: AuditionRun[], posted: PostedAudition[]): number {
-  const live = new Set(runs.map((r) => `${r.slug}#${r.number}`));
-  const done = new Set(posted.map((p) => `${p.slug}#${p.number}@${p.headSha}`));
-  const waiting = (list?.requests ?? []).filter((r) => !r.draft && !live.has(`${r.slug}#${r.number}`) && !done.has(`${r.slug}#${r.number}@${r.headSha}`)).length;
+/** A review request put off: until a moment (ISO), or indefinitely (no `until`). Kept in dataDir/auditions-postponed.json. */
+export type AuditionPostpone = { slug: string; number: number; title?: string; until?: string };
+
+/** How many days a review request can be postponed for (or indefinitely). */
+export const POSTPONE_DAYS = [1, 2, 3, 5];
+
+/** The postpone for `days` days from `now`, or indefinitely (null): a Tuning mute by another name. */
+export const postponeFor = (days: number | null, now: number): Pick<AuditionPostpone, "until"> => muteFor(days, now);
+
+/** The postpones still in force at `now` (those run out are dropped: their PRs are back). */
+export const postponedNow = (list: AuditionPostpone[], now: number): AuditionPostpone[] => list.filter((p) => muteInForce(p, now));
+
+/** "owner/name#42": a PR's key among requests, runs and postpones. */
+export const auditionKey = (r: { slug: string; number: number }) => `${r.slug}#${r.number}`;
+
+/**
+ * What the sidebar's count says: PRs waiting for an audition (not drafts, not posted at their head, not postponed)
+ * and reviews to post.
+ */
+export function auditionCount(list: AuditionList | null, runs: AuditionRun[], posted: PostedAudition[], postponed: AuditionPostpone[] = [], now: number = Date.now()): number {
+  const live = new Set(runs.map(auditionKey));
+  const done = new Set(posted.map((p) => `${auditionKey(p)}@${p.headSha}`));
+  const later = new Set(postponedNow(postponed, now).map(auditionKey));
+  const waiting = (list?.requests ?? []).filter((r) => !r.draft && !live.has(auditionKey(r)) && !later.has(auditionKey(r)) && !done.has(`${auditionKey(r)}@${r.headSha}`)).length;
   return waiting + runs.filter((r) => r.stage === "ready" || r.stage === "failed").length;
 }
 

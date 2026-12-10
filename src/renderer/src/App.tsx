@@ -640,7 +640,7 @@ export function App() {
   const tuningUrgent = urgentCount(useTuning(repoCount > 0));
   // Auditions' count: PRs requested of you or your teams waiting for a review, and reviews ready to post.
   const auditions = useAuditions(repoCount > 0);
-  const auditionsWaiting = auditionCount(auditions.view?.list ?? null, auditions.view?.runs ?? [], auditions.view?.posted ?? []);
+  const auditionsWaiting = auditionCount(auditions.view?.list ?? null, auditions.view?.runs ?? [], auditions.view?.posted ?? [], auditions.view?.postponed ?? []);
   const stagesKey = (state.wishRuns ?? []).map((r) => `${r.repo}#${r.number}:${r.stage}`).join(",");
   const tallySeq = useRef(0);
   const tallyFrom = (v: { wishes: Wish[]; repos: string[] }) => setTally(v.repos.length ? wishTally(v.wishes) : null);

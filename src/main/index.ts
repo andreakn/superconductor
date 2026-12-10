@@ -1522,7 +1522,18 @@ handle("auditions:overview", (_e, force?: boolean) =>
     const before = auditions.last();
     const list = await auditions.list(await auditionRepoOf(), cwd, Boolean(force));
     if (list !== before && !force) auditionsChanged();
-    return { list, runs: auditionHosts().map(auditionRun), posted: auditions.posted() };
+    return { list, runs: auditionHosts().map(auditionRun), posted: auditions.posted(), postponed: auditions.postponed() };
+  }),
+);
+// Postponing a review request (owner/name#number): for `days` days, indefinitely (null), or bringing it back ("off").
+handle("auditions:postpone", (_e, slug: string, number: number, days: number | null | "off") =>
+  attempt(() => {
+    if (days !== null && days !== "off" && !(typeof days === "number" && days > 0)) throw new Error("Postpone for a number of days, indefinitely, or bring it back.");
+    if (typeof slug !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(slug)) throw new Error("Not a GitHub repo (owner/name).");
+    if (!Number.isInteger(number) || number <= 0) throw new Error("Not a PR number.");
+    const title = auditions.last()?.requests.find((r) => r.slug.toLowerCase() === slug.toLowerCase() && r.number === number)?.title;
+    auditions.postpone(slug, number, days, title);
+    auditionsChanged();
   }),
 );
 /** Starts an audition of a PR: its run folder and checkout, its instructions, then its hidden chat on the first message. */

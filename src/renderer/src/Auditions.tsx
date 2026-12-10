@@ -3,7 +3,7 @@
 // waits here to be read, trimmed and posted (or is posted by itself where the repo says so). Its chat sits beside the
 // draft, to steer it: drop a comment, look again, be stricter.
 import { useEffect, useRef, useState } from "react";
-import { auditionCount, type AuditionRequest, type AuditionRun, type PostedAudition } from "../../shared/auditions.ts";
+import { auditionCount, auditionKey, type AuditionPostpone, type AuditionRequest, type AuditionRun, type PostedAudition, POSTPONE_DAYS, postponedNow } from "../../shared/auditions.ts";
 import type { Chat } from "../../shared/chat.ts";
 import { agoText } from "../../shared/slack.ts";
 import type { AuditionsOverview, Feature } from "../../shared/types.ts";
@@ -45,7 +45,40 @@ export function useAuditions(enabled: boolean): { view: AuditionsOverview | null
   return { view, error, loading, reload };
 }
 
-const key = (r: { slug: string; number: number }) => `${r.slug}#${r.number}`;
+const key = auditionKey;
+
+/** "until Fri 12 Dec, 14:00" or "indefinitely". */
+export function postponeLabel(p: Pick<AuditionPostpone, "until">): string {
+  if (!p.until) return "indefinitely";
+  const d = new Date(p.until);
+  return `until ${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}, ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/** Puts a review request off: a choice of how long. */
+function PostponeControl({ r, onError }: { r: AuditionRequest; onError: (e: string) => void }) {
+  return (
+    <select
+      className="small audition-postpone"
+      value=""
+      title="Not now? Postpone it: it leaves this list and the sidebar's count until then (see Postponed)"
+      onChange={(e) => {
+        const v = e.target.value;
+        if (!v) return;
+        void api.postponeAudition(r.slug, r.number, v === "indefinitely" ? null : Number(v)).then((res) => {
+          if (!res.ok) onError(res.error);
+        });
+      }}
+    >
+      <option value="">Postpone…</option>
+      {POSTPONE_DAYS.map((d) => (
+        <option key={d} value={d}>
+          {d} day{d === 1 ? "" : "s"}
+        </option>
+      ))}
+      <option value="indefinitely">Indefinitely</option>
+    </select>
+  );
+}
 
 export function AuditionsScreen(props: {
   view: AuditionsOverview | null;
@@ -60,6 +93,7 @@ export function AuditionsScreen(props: {
   const [open, setOpen] = useState<string | null>(null);
   const [starting, setStarting] = useState<Set<string>>(new Set());
   const [news, setNews] = useState<string | null>(null);
+  const [showPostponed, setShowPostponed] = useState(false);
   const now = Date.now();
 
   const runs = view?.runs ?? [];
@@ -76,7 +110,11 @@ export function AuditionsScreen(props: {
 
   const live = new Map(runs.map((r) => [key(r), r]));
   const postedAt = new Map((view?.posted ?? []).map((p) => [`${key(p)}@${p.headSha}`, p]));
-  const requests = view?.list.requests ?? [];
+  const allRequests = view?.list.requests ?? [];
+  // Postponed requests leave the lists until their time runs out (the overview is read again every 5 minutes).
+  const postponed = new Map(postponedNow(view?.postponed ?? [], now).map((p) => [key(p), p]));
+  const later = allRequests.filter((r) => postponed.has(key(r)) && !live.has(key(r)));
+  const requests = allRequests.filter((r) => !later.includes(r));
   const mine = requests.filter((r) => r.direct);
   const teams = requests.filter((r) => !r.direct);
   const byTeam = new Map<string, AuditionRequest[]>();
@@ -86,7 +124,7 @@ export function AuditionsScreen(props: {
   }
   const ready = runs.filter((r) => r.stage !== "auditioning");
   const going = runs.filter((r) => r.stage === "auditioning");
-  const count = auditionCount(view?.list ?? null, runs, view?.posted ?? []);
+  const count = auditionCount(view?.list ?? null, runs, view?.posted ?? [], view?.postponed ?? [], now);
 
   const start = async (r: AuditionRequest) => {
     setStarting((s) => new Set(s).add(key(r)));
@@ -120,13 +158,59 @@ export function AuditionsScreen(props: {
             {stageLabel(run)}
           </button>
         ) : (
-          <button className="primary small" disabled={starting.has(key(r))} onClick={() => void start(r)} title="An agent reviews it in the background, read-only: line comments and a verdict, for you to post">
-            {starting.has(key(r)) ? "Starting…" : "Review"}
-          </button>
+          <>
+            <PostponeControl r={r} onError={setNews} />
+            <button className="primary small" disabled={starting.has(key(r))} onClick={() => void start(r)} title="An agent reviews it in the background, read-only: line comments and a verdict, for you to post">
+              {starting.has(key(r)) ? "Starting…" : "Review"}
+            </button>
+          </>
         )}
       </div>
     );
   };
+
+  const bringBack = async (r: AuditionRequest) => {
+    const res = await api.postponeAudition(r.slug, r.number, "off");
+    if (!res.ok) setNews(res.error);
+  };
+
+  if (showPostponed)
+    return (
+      <div className="settings auditions-view">
+        <header className="ws-header">
+          <h1>Postponed auditions</h1>
+          <span className="muted">{later.length ? `${later.length} put off` : "Nothing postponed"}</span>
+          <span className="spacer" />
+          <button onClick={() => setShowPostponed(false)}>Back to auditions</button>
+        </header>
+        <p className="muted small">Review requests you put off. Each comes back to Auditions by itself when its time runs out; Bring back returns it now.</p>
+        {news && (
+          <p className="tuning-news small">
+            {news}{" "}
+            <button className="link small" onClick={() => setNews(null)}>
+              Dismiss
+            </button>
+          </p>
+        )}
+        <section>
+          {later.map((r) => (
+            <div key={key(r)} className="audition-row is-postponed">
+              <span className="audition-repo">{repoLabel(r.repo)}</span>
+              <button className="link audition-title" onClick={() => void api.openUrl(r.url)} title={`Open #${r.number} on GitHub`}>
+                #{r.number} {r.title}
+              </button>
+              <span className="muted small">{r.author}</span>
+              <span className="spacer" />
+              <span className="chip audition-postponed-chip">{postponeLabel(postponed.get(key(r))!)}</span>
+              <button className="small" onClick={() => void bringBack(r)} title="Back to the Auditions list and the sidebar's count now">
+                Bring back
+              </button>
+            </div>
+          ))}
+          {!later.length && <p className="muted small">Nothing is postponed.</p>}
+        </section>
+      </div>
+    );
 
   return (
     <div className="settings auditions-view">
@@ -134,6 +218,11 @@ export function AuditionsScreen(props: {
         <h1>Auditions</h1>
         <span className="muted">{view ? (count ? `${count} waiting for you` : "Nothing waiting for you") : props.loading ? "Listening…" : ""}</span>
         <span className="spacer" />
+        {later.length > 0 && (
+          <button onClick={() => setShowPostponed(true)} title="The review requests you put off, and when each comes back">
+            Postponed ({later.length})
+          </button>
+        )}
         <button onClick={() => void props.reload(true)} disabled={props.loading} title="Read the review requests from GitHub again (they are kept for 5 minutes)">
           {props.loading ? "Listening…" : "Refresh"}
         </button>
