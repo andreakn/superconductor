@@ -3601,3 +3601,27 @@ unless one below says otherwise.
        which the setting says plainly.
      - Started on click only, for now. Linux: nothing platform-specific (`git`
        and `gh` with `execFile` and argument arrays).
+340. **Offstage shows status icons and next actions on its home list.** The
+     phone's Music list showed only a feature's name, ✈, cost and ✋: to see
+     where it stood, or to merge it, you had to open it.
+     - **Icons from what is already known.** Each heading carries the
+       feature's status (💡 planning, 🔨 active, 👀 review, ⏳ waiting, ✅ done,
+       ⏸ paused), a dot when a chat works or needs you, and one chip per repo
+       PR (✎ draft, ○ open, ✓ merged, ✕ closed; CI ✓ / ✗ / …), each with a
+       tooltip and a folded legend. The PRs come from the feature's last
+       overview (`lastPrs` in `index.ts`, kept as `lastComponents` is), so the
+       overview never asks GitHub; a feature not looked at since the start
+       shows no chips until it is.
+     - **One next action per feature, lazily.** Under its heading, home offers
+       the single next step the feature page would (Merge PRs, then Create PR,
+       then ✈ Autopilot, then Archive once all is merged), with the same
+       confirm prompts (Archive asks with what it closes and loses). Its state
+       is fetched only when the heading scrolls into view (IntersectionObserver)
+       and at most every 15 s, which is what opening those features would do.
+     - **🥊 Fight and Ask Copilot on the feature page**, through new
+       `/api/features/:id/fight` and `/copilot` routes (paired, custom header),
+       offered when the desktop offers them (`fightOffered`, `copilotWanted`)
+       and run by the desktop's own paths (`startAutopilot(…, { fight: true })`,
+       `askCopilot`, shared with the `github:copilotReview` handler).
+     - The dot keeps the page's own colours (needs you: accent with a halo;
+       working: amber), so a heading and its chat rows agree.

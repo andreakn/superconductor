@@ -809,7 +809,7 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                   applyPsychedelic(e.target.checked);
                 }}
               />
-              Psychedelic rainbow skin (animated, purely for fun)
+              Psychedelic rainbow skin (animated, loud, entirely optional)
             </label>
             <label className="check">
               <input

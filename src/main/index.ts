@@ -15,7 +15,7 @@ import { bumpNudge, channelLabel, DEFAULT_NUDGE, loginKey, matchPeople, pruneNud
 import { hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsInBackground } from "./core/background.ts";
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
-import { copilotPending, type CopilotRequestOutcome } from "../shared/types.ts";
+import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
 import type { AppId, ArchivedFeature, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
@@ -23,15 +23,15 @@ import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
 import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
 import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
-import { autopilotAllowed, autopilotStage } from "../shared/autopilot.ts";
+import { autopilotAllowed, autopilotStage, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
-import { normalize as normalizeSidebar } from "../shared/sidebar.ts";
+import { normalize as normalizeSidebar, statusOf } from "../shared/sidebar.ts";
 import { agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProfileName, emptyView, localIdOf, type ModelChoice, profileModel } from "../shared/chat.ts";
 import { type Ask, describeAsk, openAsk } from "../shared/asks.ts";
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
-import { addresses as remoteAddresses, type RemoteFeatureActions, remotePane, RemoteServer, type RemoteWaitingWish } from "./core/remote.ts";
+import { addresses as remoteAddresses, type RemoteFeatureActions, remotePane, type RemotePrSummary, RemoteServer, type RemoteWaitingWish } from "./core/remote.ts";
 import { parsePeerAddress, RadioPeers } from "./core/radio-peers.ts";
 import { type EtherIdentity, etherKeyFile, etherUrl, loadIdentity, parseEtherAddress, parseRelayUrl } from "./core/ether.ts";
 import { stationScalars } from "./core/radio.ts";
@@ -1009,32 +1009,32 @@ handle("github:approval", (_e, featureId: string, repo: string, tags: string[]) 
     return url;
   }),
 );
-handle("github:copilotReview", (_e, featureId: string, repo?: string) =>
-  attempt(async (): Promise<CopilotRequestOutcome> => {
-    const f = featureOrThrow(featureId);
-    const ov = await overviewOf(featureId, true);
-    const out: CopilotRequestOutcome = { requested: [], skipped: [], failed: [] };
-    await Promise.all(
-      f.repos
-        .filter((r) => !repo || r.name === repo)
-        .map(async (r) => {
-          const pr = ov.repos.find((x) => x.name === r.name)?.pr;
-          if (!pr) return void out.skipped.push({ repo: r.name, why: "no PR" });
-          if (pr.state !== "OPEN" && pr.state !== "DRAFT") return void out.skipped.push({ repo: r.name, why: `PR #${pr.number} is ${pr.state.toLowerCase()}` });
-          if (copilotPending(pr)) return void out.skipped.push({ repo: r.name, why: "a Copilot review is already pending" });
-          if (pr.copilot?.current) return void out.skipped.push({ repo: r.name, why: `Copilot already reviewed the latest commit (${pr.copilot.summary})` });
-          try {
-            await github.requestCopilotReview(r.path, pr.number);
-            out.requested.push(r.name);
-          } catch (e) {
-            out.failed.push({ repo: r.name, error: (e as Error).message });
-          }
-        }),
-    );
-    prDetails.forget();
-    return out;
-  }),
-);
+/** Asks Copilot to review the feature's open PRs (one repo's, or all): the desktop's Copilot icon, and the phone's. */
+async function askCopilot(featureId: string, repo?: string): Promise<CopilotRequestOutcome> {
+  const f = featureOrThrow(featureId);
+  const ov = await overviewOf(featureId, true);
+  const out: CopilotRequestOutcome = { requested: [], skipped: [], failed: [] };
+  await Promise.all(
+    f.repos
+      .filter((r) => !repo || r.name === repo)
+      .map(async (r) => {
+        const pr = ov.repos.find((x) => x.name === r.name)?.pr;
+        if (!pr) return void out.skipped.push({ repo: r.name, why: "no PR" });
+        if (pr.state !== "OPEN" && pr.state !== "DRAFT") return void out.skipped.push({ repo: r.name, why: `PR #${pr.number} is ${pr.state.toLowerCase()}` });
+        if (copilotPending(pr)) return void out.skipped.push({ repo: r.name, why: "a Copilot review is already pending" });
+        if (pr.copilot?.current) return void out.skipped.push({ repo: r.name, why: `Copilot already reviewed the latest commit (${pr.copilot.summary})` });
+        try {
+          await github.requestCopilotReview(r.path, pr.number);
+          out.requested.push(r.name);
+        } catch (e) {
+          out.failed.push({ repo: r.name, error: (e as Error).message });
+        }
+      }),
+  );
+  prDetails.forget();
+  return out;
+}
+handle("github:copilotReview", (_e, featureId: string, repo?: string) => attempt(() => askCopilot(featureId, repo)));
 // People reviewing a PR: whom to ask (this repo's recent ones, GitHub's suggestions), search, ask.
 const repoSlug = async (featureId: string, repo: string) => {
   const r = liveRepo(featureId, repo).r;
@@ -1522,7 +1522,18 @@ handle("auditions:overview", (_e, force?: boolean) =>
     const before = auditions.last();
     const list = await auditions.list(await auditionRepoOf(), cwd, Boolean(force));
     if (list !== before && !force) auditionsChanged();
-    return { list, runs: auditionHosts().map(auditionRun), posted: auditions.posted() };
+    return { list, runs: auditionHosts().map(auditionRun), posted: auditions.posted(), postponed: auditions.postponed() };
+  }),
+);
+// Postponing a review request (owner/name#number): for `days` days, indefinitely (null), or bringing it back ("off").
+handle("auditions:postpone", (_e, slug: string, number: number, days: number | null | "off") =>
+  attempt(() => {
+    if (days !== null && days !== "off" && !(typeof days === "number" && days > 0)) throw new Error("Postpone for a number of days, indefinitely, or bring it back.");
+    if (typeof slug !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(slug)) throw new Error("Not a GitHub repo (owner/name).");
+    if (!Number.isInteger(number) || number <= 0) throw new Error("Not a PR number.");
+    const title = auditions.last()?.requests.find((r) => r.slug.toLowerCase() === slug.toLowerCase() && r.number === number)?.title;
+    auditions.postpone(slug, number, days, title);
+    auditionsChanged();
   }),
 );
 /** Starts an audition of a PR: its run folder and checkout, its instructions, then its hidden chat on the first message. */
@@ -2360,6 +2371,8 @@ const componentsOf = new Components((args, cwd) => run("gh", args, cwd));
 /** Per feature and repo, the components the last overview counted (the choice, else the suggestion; [] = all) and who chose. */
 const lastComponents = new Map<string, RepoComponents>();
 const trackedNow = (featureId: string, repo: string) => lastComponents.get(`${featureId}\0${repo}`)?.tracked;
+/** Per feature, its PRs as the last overview saw them: the phone's home list shows them without asking GitHub. */
+const lastPrs = new Map<string, RemotePrSummary[]>();
 /** A repo's release stages: its own, else its line's, else everyone's. */
 const stagesFor = (repo: string) => {
   const r = localConfig.repos.find((x) => x.name === repo);
@@ -2369,6 +2382,7 @@ const overviewOf = (featureId: string, fresh = false) =>
   featureOverviewOnly(featureId, fresh).then((ov) => {
     keepFeedback(featureId, ov);
     for (const r of ov.repos) if (r.componentInfo) lastComponents.set(`${featureId}\0${r.name}`, r.componentInfo);
+    lastPrs.set(featureId, ov.repos.flatMap((r) => (r.pr ? [{ repo: r.name, state: r.pr.state, checks: r.pr.checks.state }] : [])));
     // The sidebar knows the feature by its Jira task: keep its key and summary current.
     features.noteTask(featureId, ov.task ? { key: ov.task.key, ...("summary" in ov.task ? { summary: ov.task.summary } : {}) } : null);
     // Its status follows its work: changes → active, a PR open → review, merged → done (never back; wishes follow their stage).
@@ -3375,7 +3389,14 @@ const phoneFeatures: RemoteFeatureActions = {
         ? { autopilot: { since: f.autopilot.since, ...(f.autopilot.waitingFor ? { waitingFor: f.autopilot.waitingFor + (f.autopilot.ci ? ` (${f.autopilot.ci.done}/${f.autopilot.ci.total} checks done)` : "") } : {}) } }
         : {}),
       canAutopilot: autopilotAllowed(f.repos, localConfig.repos, localConfig.lines, f.line),
-      prs: ov.repos.flatMap((r) => (r.pr ? [{ repo: r.name, number: r.pr.number, state: r.pr.state, url: r.pr.url, checks: r.pr.checks.state }] : [])),
+      prs: ov.repos.flatMap((r) => {
+        const pr = r.pr;
+        if (!pr) return [];
+        const open = pr.state === "OPEN" || pr.state === "DRAFT";
+        const copilot = !open ? undefined : copilotPending(pr) ? ("pending" as const) : copilotWanted(pr) ? ("wanted" as const) : undefined;
+        return [{ repo: r.name, number: pr.number, state: pr.state, url: pr.url, checks: pr.checks.state, ...(copilot ? { copilot } : {}) }];
+      }),
+      ...(ov.repos.some((r) => r.pr && fightOffered(r.pr, f)) ? { fight: true } : {}),
       create: f.autopilot ? null : prsToCreate(repos),
       takeOff: f.autopilot || prsToCreate(repos) ? null : autopilotStage(repos, featureWorking(f.id)),
       merge: merge && merge.map((n) => {
@@ -3446,6 +3467,24 @@ const phoneFeatures: RemoteFeatureActions = {
         losing: p.repos.filter((r) => r.uncommitted || r.unpushed).map((r) => ({ repo: r.repo, uncommitted: r.uncommitted, unpushed: r.unpushed })),
       };
     }),
+  fight: (id) =>
+    attempt(async () => {
+      const f = liveFeature(id);
+      if (f.autopilot) throw new Error(f.autopilot.goal === "review" ? "A fight is already on." : "Autopilot is on: it already takes the PRs on.");
+      const ov = await overviewOf(id);
+      if (!ov.repos.some((r) => r.pr && fightOffered(r.pr, f))) throw new Error("Nothing to fight: no open PR has Copilot's comments to answer.");
+      const r = startAutopilot(id, undefined, { fight: true });
+      if (!r.ok) throw new Error(r.error);
+    }),
+  copilot: (id, repo) =>
+    attempt(async () => {
+      const f = liveFeature(id);
+      if (!f.repos.some((r) => r.name === repo)) throw new Error(`${repo} is not in this feature.`);
+      const { requested, skipped, failed } = await askCopilot(id, repo);
+      if (failed.length) throw new Error(failed.map((x) => `${x.repo}: ${x.error}`).join("\n"));
+      if (!requested.length) throw new Error(`Not asked: ${skipped.map((x) => x.why).join(", ") || "no PR"}.`);
+      return `Copilot was asked to review ${repo}'s PR.`;
+    }),
   retire: (id, mode) =>
     attempt(async () => {
       const f = liveFeature(id);
@@ -3482,6 +3521,8 @@ const remote = new RemoteServer({
         ...(f.autopilot ? { autopilot: true } : {}),
         ...(f.autopilot?.blessing ? { blessing: f.autopilot.blessing } : {}),
         ...costOf(f.id, shown.chats),
+        status: statusOf(f),
+        ...(lastPrs.has(f.id) ? { prs: lastPrs.get(f.id) } : {}),
         // Its tab as the window lists it: the page does not repeat the rule.
         ...remotePane(f, wishesTab),
       })),
