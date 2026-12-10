@@ -3625,3 +3625,14 @@ unless one below says otherwise.
        `askCopilot`, shared with the `github:copilotReview` handler).
      - The dot keeps the page's own colours (needs you: accent with a halo;
        working: amber), so a heading and its chat rows agree.
+
+341. **Offstage archives and deletes standalone chats.** The Chats tab listed
+     chats but could not get rid of one; the desktop's × on a Chats-tab row
+     can. Each row now has a ✕ (and an open standalone chat an "Archive or
+     delete…" button) that opens the desktop's dialog: Archive moves the
+     folder and transcript to the archive (the Repertoire), Delete throws them
+     away (after a confirm). It calls the existing
+     `POST /api/features/:id/retire`, so it runs the desktop's own
+     `retireFeature`; a chat has no repos, so nothing is closed. No new route.
+     Repo chats inside a feature (the desktop's Close, `chat:remove`) are left
+     out.
