@@ -1,11 +1,11 @@
 // The next release tag, the way the user's tagdeploy script cuts it, and tagging origin's base.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { nextTag, strategyOf, tagNextRelease, tagPlan, tagPrefixes } from "../src/main/core/tagging.ts";
+import { nextTag, readIgnoreFile, strategyOf, tagNextRelease, tagPlan, tagPrefixes } from "../src/main/core/tagging.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-tag-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -22,6 +22,17 @@ test("the next version: the minor bumped, zero padding kept, a patch dropped, ig
   assert.equal(strategyOf({ name: "bff", path: "/b" }, {}, "tag"), "tag", "the line's default");
   assert.equal(strategyOf({ name: "bff", path: "/b", releaseStrategy: "merge" }, {}, "tag"), "merge", "a repo's own setting beats its line's");
   assert.equal(strategyOf(undefined, { releaseStrategy: "merge" }, "tag"), "merge", "so does the repo's .devtools/config.json");
+});
+
+test("an ignore file lists tags one per line; comments and blanks skipped; relative to the repo; a missing file is an error", () => {
+  writeFileSync(join(tmp, "tag-ignore.conf"), "# stray tags\r\ncis_v11.152.1\n\n  cis_v11.152.2  \n#cla_v49.3\n");
+  const listed = ["cis_v11.152.1", "cis_v11.152.2"];
+  assert.deepEqual(readIgnoreFile(join(tmp, "tag-ignore.conf"), "/elsewhere"), listed, "absolute");
+  assert.deepEqual(readIgnoreFile("tag-ignore.conf", tmp), listed, "relative to the repo");
+  assert.throws(() => readIgnoreFile("nope.conf", tmp), /Cannot read the file of ignored tags/);
+  const tags = ["cis_v1.329", "cis_v1.330", ...listed];
+  assert.equal(nextTag(tags, "cis")?.next, "cis_v11.153", "without the list the stray tag wins");
+  assert.equal(nextTag(tags, "cis", listed)?.next, "cis_v1.331", "with it the real latest does");
 });
 
 test("tagging: origin's base tip gets the next tag, only that tag is pushed, whatever the checkout is on", async () => {

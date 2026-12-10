@@ -947,7 +947,9 @@ See `docs/CROSS_CONDUCTOR_PLAN.md` for the plan and Andreas's answers.
      - **"tag"**: someone cuts the next version. Caboose does it like the
        user's tagdeploy script: fetch, the highest `<prefix>_v<major>.<minor>`
        of a prefix (numerically; a patch part dropped, zero padding kept,
-       `ignoreTags` never counted nor produced), the minor + 1, tagged on
+       `ignoreTags` and the tags listed in the file `ignoreTagsFile` names,
+       one per line with `#` comments, read on every use, never counted nor
+       produced), the minor + 1, tagged on
        the tip of origin's base branch (so the checkout need not be on it),
        and only that tag pushed. A merged repo with no release yet offers
        "Tag release…" as its main action (and the ⋯ menu always): one row
