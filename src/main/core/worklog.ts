@@ -28,7 +28,7 @@ const merge = (...lists: string[][]) => [...new Set(lists.flat())].sort();
 export function workedMusic(live: { features: Feature[]; chats: Chat[] }, chatFile: (chatId: string) => string, archived: ArchivedFeature[], from: string, to: string): WorkedMusic[] {
   const out = new Map<string, WorkedMusic>();
   for (const f of live.features) {
-    if (f.codaFor) continue;
+    if (f.codaFor || f.auditionFor) continue;
     const days = merge(...live.chats.filter((c) => c.featureId === f.id && !c.lessons && !c.coda).map((c) => fileDays(chatFile(c.id), from, to)));
     if (days.length)
       out.set(f.id, { id: f.id, name: f.name, ...(f.title ? { title: f.title } : {}), ...(f.line ? { line: f.line } : {}), ...(f.kind ? { kind: f.kind } : {}), archived: f.archived, days });

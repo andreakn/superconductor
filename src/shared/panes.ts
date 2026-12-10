@@ -18,9 +18,12 @@ export function paneOf(f: Pick<Feature, "kind" | "wish">, wishesTab: boolean): P
   return wishesTab && f.wish ? "wishes" : "features";
 }
 
-/** The state without Coda runs (`Feature.codaFor`) and their chats: they work in the background and are never listed. */
-export function withoutCodaRuns<S extends { features: { id: string; codaFor?: unknown }[]; chats: { featureId: string }[] }>(s: S): S {
-  if (!s.features.some((f) => f.codaFor)) return s;
-  const hidden = new Set(s.features.filter((f) => f.codaFor).map((f) => f.id));
+/**
+ * The state without Coda runs (`Feature.codaFor`), auditions (`Feature.auditionFor`) and their chats: they work in the
+ * background and are never listed (the Coda and Auditions views show them).
+ */
+export function withoutCodaRuns<S extends { features: { id: string; codaFor?: unknown; auditionFor?: unknown }[]; chats: { featureId: string }[] }>(s: S): S {
+  if (!s.features.some((f) => f.codaFor || f.auditionFor)) return s;
+  const hidden = new Set(s.features.filter((f) => f.codaFor || f.auditionFor).map((f) => f.id));
   return { ...s, features: s.features.filter((f) => !hidden.has(f.id)), chats: s.chats.filter((c) => !hidden.has(c.featureId)) };
 }

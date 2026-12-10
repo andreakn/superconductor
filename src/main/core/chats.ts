@@ -76,7 +76,7 @@ export class Chats {
    * another feature's chats (one feature on "critical" must not make the next
    * one, or a wish, run on Opus at max). The permission mode comes from the setting.
    */
-  create(featureId: string, agent?: Agent, repo?: string, opts: { lessons?: boolean; coda?: boolean } = {}): Result<Chat> {
+  create(featureId: string, agent?: Agent, repo?: string, opts: { lessons?: boolean; coda?: boolean; audition?: boolean } = {}): Result<Chat> {
     const feature = this.store.get().features.find((f) => f.id === featureId);
     if (!feature) return { ok: false, error: "Unknown feature." };
     if (repo && !feature.repos.some((r) => r.name === repo)) return { ok: false, error: `No repo "${repo}" in this feature.` };
@@ -92,12 +92,13 @@ export class Chats {
       ...(repo ? { repo } : {}),
       ...(opts.lessons && repo ? { lessons: true as const } : {}),
       ...(opts.coda ? { coda: true as const } : {}),
-      title: opts.lessons && repo ? `${repo} lessons` : opts.coda ? "Coda" : repo ? repo : "New chat",
+      ...(opts.audition ? { audition: true as const } : {}),
+      title: opts.lessons && repo ? `${repo} lessons` : opts.coda ? "Coda" : opts.audition ? "Audition" : repo ? repo : "New chat",
       model: picked?.model ?? last?.model ?? DEFAULTS.model,
       effort: picked?.effort ?? (picked ? DEFAULTS.effort : (last?.effort ?? DEFAULTS.effort)),
       // The permission mode always starts from the setting (model and effort follow the profile, or the feature's last chat).
-      // A Coda run asks for everything and answers itself (see codaAnswer): it only reads.
-      mode: opts.coda ? "default" : this.defaults().mode,
+      // A Coda run or an audition asks for everything and answers itself (see codaAnswer): it only reads.
+      mode: opts.coda || opts.audition ? "default" : this.defaults().mode,
       createdAt: new Date().toISOString(),
     };
     this.store.update((s) => ({ ...s, chats: [...s.chats, chat] }));
@@ -377,7 +378,13 @@ export class Chats {
   }
 
   async configure(chatId: string, patch: { model?: Model; effort?: Effort; mode?: Mode }): Promise<void> {
-    if (!this.chat(chatId)) return;
+    const c = this.chat(chatId);
+    if (!c) return;
+    // A read-only run (an audition, a Coda run) keeps asking: in bypass mode nothing would stop it writing.
+    if ((c.audition || c.coda) && patch.mode) {
+      const { mode: _kept, ...rest } = patch;
+      patch = rest;
+    }
     this.patch(chatId, patch);
     await this.live
       .get(chatId)
@@ -524,7 +531,8 @@ export class Chats {
       },
       askPermission: (tool, input, signal, reason) => {
         if (!current()) return Promise.resolve("deny");
-        if (this.chat(chatId)?.coda) return Promise.resolve(codaAnswer(tool));
+        const c = this.chat(chatId);
+        if (c?.coda || c?.audition) return Promise.resolve(codaAnswer(tool));
         const id = randomUUID();
         return new Promise((resolve) => {
           live.permissions.set(id, resolve);
@@ -547,7 +555,7 @@ export class Chats {
         if (JSON.stringify(servers) !== JSON.stringify(live.mcpAuth)) this.setMcpAuth(chatId, live, servers);
       },
       askQuestions: (questions, signal) => {
-        if (!current() || this.chat(chatId)?.coda) return Promise.resolve(null);
+        if (!current() || this.chat(chatId)?.coda || this.chat(chatId)?.audition) return Promise.resolve(null);
         const id = randomUUID();
         return new Promise((resolve) => {
           live.questions.set(id, resolve);
@@ -653,8 +661,8 @@ function titleFrom(text: string): string {
   return line.length > 40 ? `${line.slice(0, 39)}…` : line;
 }
 
-/** Tools that only read: what a Coda run may use without anyone there to ask. */
+/** Tools that only read: what a Coda run or an audition may use without anyone there to ask. */
 const READING = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead", "TodoWrite", "ToolSearch"]);
-/** A Coda run's own answer to a permission request: reading and Superconductor's tools, nothing else. */
+/** A Coda run's (or an audition's) own answer to a permission request: reading and Superconductor's tools, nothing else. */
 export const codaAnswer = (tool: string): PermissionAnswer =>
   READING.has(tool) || tool.startsWith("mcp__superconductor__") || tool.startsWith("superconductor_") ? "allow" : "deny";
