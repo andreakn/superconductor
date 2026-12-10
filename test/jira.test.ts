@@ -323,3 +323,22 @@ test("a concert keeps its board id and sprint switch only when they make sense",
   assert.deepEqual([b.boardId, b.addToSprint], [undefined, undefined]);
   assert.equal(c.boardId, undefined);
 });
+
+test("a new task is assigned to the user, unless the concert names an assignee or Jira refuses", async () => {
+  const routes = {
+    "GET /rest/api/3/issue/createmeta/ABC/issuetypes": () => [200, { issueTypes: [{ id: "1", name: "Task" }] }] as [number, unknown],
+    "POST /rest/api/3/issue": () => [201, { key: "ABC-10" }] as [number, unknown],
+    "GET /rest/api/3/myself": () => [200, { accountId: "me-1" }] as [number, unknown],
+    "PUT /rest/api/3/issue/ABC-10/assignee": () => [200, ""] as [number, unknown],
+  };
+  const f = fakeFetch(routes);
+  assert.equal(await new Jira(auth, f.fn).createTask("ABC", "Do it"), "ABC-10");
+  assert.deepEqual(f.calls.find((c) => c.method === "PUT")!.body, { accountId: "me-1" });
+
+  const named = fakeFetch(routes);
+  await new Jira(auth, named.fn).createTask("ABC", "Do it", { fields: { assignee: { accountId: "other" } } });
+  assert.equal(named.calls.some((c) => c.method === "PUT"), false);
+
+  const refused = fakeFetch({ ...routes, "PUT /rest/api/3/issue/ABC-10/assignee": () => [403, { errorMessages: ["no"] }] });
+  assert.equal(await new Jira(auth, refused.fn).createTask("ABC", "Do it"), "ABC-10");
+});

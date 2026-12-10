@@ -164,6 +164,7 @@ export class Jira {
     Object.assign(fields, withoutCore(extra.fields));
     Object.assign(fields, await this.requiredExtras(project, type, fields));
     const r = await this.call<{ key: string }>("POST", "/rest/api/3/issue", { fields });
+    await this.assignToMe(r.key, fields);
     return r.key;
   }
 
@@ -200,6 +201,7 @@ export class Jira {
     for (const [k, v] of Object.entries(withoutCore(extra.fields))) if (!meta.length || known.has(k)) fields[k] = v;
     Object.assign(fields, await this.requiredExtras(project, type, fields, epic, meta));
     const r = await this.call<{ key: string }>("POST", "/rest/api/3/issue", { fields });
+    await this.assignToMe(r.key, fields);
     return r.key;
   }
 
@@ -218,6 +220,19 @@ export class Jira {
     Object.assign(fields, await this.requiredExtras(project, type, fields, parent, meta));
     const r = await this.call<{ key: string }>("POST", "/rest/api/3/issue", { fields });
     return r.key;
+  }
+
+  /**
+   * Assigns a new task to the user, unless a concert's fields name an assignee. Best effort: Jira refusing
+   * (no permission to assign, say) leaves the task unassigned and never fails its creation.
+   */
+  private async assignToMe(key: string, given: Record<string, unknown>): Promise<void> {
+    if ("assignee" in given) return;
+    try {
+      await this.call("PUT", `/rest/api/3/issue/${encodeURIComponent(key)}/assignee`, { accountId: await this.accountId() });
+    } catch {
+      // stays unassigned
+    }
   }
 
   /** The fields a new issue of this type can have (empty when Jira does not say). */
