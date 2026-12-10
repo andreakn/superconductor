@@ -24,6 +24,8 @@ export interface AgentHost {
   turnEnd(r: { ok: boolean; durationMs: number; turns: number; error?: string } & TurnUsage): void;
   /** What the chat's turns recorded so far since it last started over: a resumed Claude session's running totals start from there. */
   usageSoFar?(): TurnUsage;
+  /** The most the session may spend, in dollars, when it starts (a wish's budget that is left); none: no cap. */
+  budgetUsd?(): number | undefined;
   /** The session died; it is started again on the next message. */
   ended(error?: string): void;
   /** Shows an approval card; resolves when the user answers (deny if the session ends). */

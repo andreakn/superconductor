@@ -53,6 +53,13 @@ export class Chats {
   private live = new Map<string, Live>();
 
   private defaults: () => ChatDefaults;
+  /** Each chat's usage so far (read from its transcript once, then kept up to date as its turns end). */
+  private usage = new Map<string, TurnUsage>();
+  /**
+   * The most a feature's chats may still spend, in dollars, when one starts (a wish with a budget: what is left of
+   * it); the agent stops its session there. None: no cap. Set by the app (index.ts), which knows the wishes.
+   */
+  budgetFor?: (featureId: string) => number | undefined;
 
   constructor(
     store: StateStore,
@@ -389,6 +396,7 @@ export class Chats {
   remove(chatId: string): void {
     this.stop(chatId);
     this.store.update((s) => ({ ...s, chats: s.chats.filter((c) => c.id !== chatId) }));
+    this.usage.delete(chatId);
     rmSync(this.file(chatId), { force: true });
   }
 
@@ -412,7 +420,10 @@ export class Chats {
     const ids = this.store.get().chats.filter((c) => c.featureId === featureId).map((c) => c.id);
     for (const id of ids) this.stop(id);
     this.store.update((s) => ({ ...s, chats: s.chats.filter((c) => c.featureId !== featureId) }));
-    for (const id of ids) rmSync(this.file(id), { force: true });
+    for (const id of ids) {
+      this.usage.delete(id);
+      rmSync(this.file(id), { force: true });
+    }
   }
 
   stopAll(): void {
@@ -473,6 +484,7 @@ export class Chats {
     const current = () => this.live.get(chatId) === live;
     return {
       usageSoFar: () => this.usageSoFar(chatId),
+      budgetUsd: () => this.budgetFor?.(this.chat(chatId)?.featureId ?? ""),
       sessionId: (id) => {
         if (current() && this.chat(chatId)?.sessionId !== id) this.patch(chatId, { sessionId: id });
       },
@@ -614,6 +626,13 @@ export class Chats {
     this.emit(chatId, { t: "status", running: live.running, queued: live.queue.map((q) => q.text) });
   }
 
+  /** What a chat's turns used since its conversation last started over (kept, not read from disk each time). */
+  usageOf(chatId: string): TurnUsage {
+    let u = this.usage.get(chatId);
+    if (!u) this.usage.set(chatId, (u = this.usageSoFar(chatId)));
+    return u;
+  }
+
   /** The usage the chat's turns recorded since its conversation last started over (a continued chat's new session starts at nothing). */
   usageSoFar(chatId: string): TurnUsage {
     let sum: TurnUsage = {};
@@ -629,6 +648,10 @@ export class Chats {
     const stamped = { ...e, at: (e as { at?: string }).at ?? new Date().toISOString() } as LastingEvent;
     mkdirSync(this.dirOf(chatId), { recursive: true });
     appendFileSync(this.file(chatId), `${JSON.stringify(stamped)}\n`);
+    if (this.usage.has(chatId)) {
+      if (e.t === "continued") this.usage.set(chatId, {});
+      else if (e.t === "result") this.usage.set(chatId, addUsage(this.usage.get(chatId)!, { ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.tokens ? { tokens: e.tokens } : {}), ...(e.models ? { models: e.models } : {}) }));
+    }
     this.emit(chatId, stamped);
   }
 

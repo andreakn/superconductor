@@ -22,7 +22,7 @@ import { localIdOf,
   MODES,
   type Question, splitAttachments } from "../../shared/chat.ts";
 import { type Feature, isChat, type WishRun } from "../../shared/types.ts";
-import { heldElsewhere, isSlashCommand, lastReply, type WishMode, wishModeOf } from "../../shared/wishchat.ts";
+import { heldElsewhere, isSlashCommand, lastReply, WISH_CHAT_TITLE, type WishMode, wishModeOf } from "../../shared/wishchat.ts";
 import { activityOf, setVisibleChat, useActivityVersion } from "./activity.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { dispatch, useCommand } from "./commands.ts";
@@ -415,7 +415,6 @@ function useWishMode(ws: Feature): WishMode {
   return wishModeOf(ws, runs);
 }
 
-const WISH_CHAT_TITLE = /^(Triage|Verify \d+)$/;
 
 /**
  * A wish feature's chats say where its wish stands (decision 280). While it waits for the user, what is

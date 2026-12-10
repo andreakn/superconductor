@@ -72,6 +72,7 @@ const api: SuperconductorApi = {
   createWish: invoke("wishes:create"),
   wishRepos: invoke("wishes:repos"),
   wishRuns: invoke("supervisor:runs"),
+  featureUsage: invoke("features:usage"),
   wishMe: invoke("wishes:me"),
   takeOverWish: invoke("supervisor:takeOver"),
   releaseWish: invoke("supervisor:release"),

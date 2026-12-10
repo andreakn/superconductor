@@ -46,7 +46,7 @@ export type RemoteOverview = {
    * `kind` and `wish` are the feature's own; `pane` is the left pane's tab it is listed in (shared/panes.ts
    * `paneOf`, decided here so the page does not repeat the rule).
    */
-  features: { id: string; name: string; title?: string; task?: string; autopilot?: boolean; /** Comments of others autopilot waits for the user to bless (the feature wants you). */ blessing?: number; kind?: "chat"; wish?: boolean; pane: Pane }[];
+  features: { id: string; name: string; title?: string; task?: string; autopilot?: boolean; /** Comments of others autopilot waits for the user to bless (the feature wants you). */ blessing?: number; /** What its chats used so far (Claude's cost, else tokens). */ cost?: string; kind?: "chat"; wish?: boolean; pane: Pane }[];
   /** The desktop sidebar's folders and order (fitted to the live features): the page groups by it. */
   tree: Sidebar;
   chats: { id: string; featureId: string; title: string; repo?: string; agent: string; running: boolean; waiting: boolean; lastAt?: string }[];
@@ -62,7 +62,7 @@ export type RemoteOverview = {
 export function remotePane(f: Pick<Feature, "kind" | "wish">, wishesTab: boolean): Pick<RemoteOverview["features"][number], "kind" | "wish" | "pane"> {
   return { ...(isChat(f) ? { kind: "chat" as const } : {}), ...(f.wish ? { wish: true } : {}), pane: paneOf(f, wishesTab) };
 }
-export type RemoteWaitingWish = { key: string; repo: string; number: number; title: string; url: string; featureId?: string; note?: string; questions?: string[] };
+export type RemoteWaitingWish = { key: string; repo: string; number: number; title: string; url: string; featureId?: string; note?: string; questions?: string[]; /** Waits for you to merge its PR: why (the verifier's risk is above what this orchestra merges by itself). */ holds?: string; /** The verifier's risk and rubric in one line, and what its chats used. */ risk?: string; cost?: string };
 /** A feature's PRs and what its header offers now, decided as on the desktop (shared/github.ts). */
 export type RemoteFeature = {
   id: string;
