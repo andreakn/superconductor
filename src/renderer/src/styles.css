@@ -2775,3 +2775,11 @@ html:root[data-scheme="win311"] {
 .bless-item { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .bless-body { margin: 0; padding: 8px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12.5px; border-radius: 6px; background: var(--bg); }
 .bless-item .row { display: flex; gap: 8px; }
+.wish-facts { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.wish-rubric summary { cursor: pointer; font-weight: 600; }
+.wish-rubric.risk-low summary { color: var(--ok); }
+.wish-rubric.risk-medium summary { color: var(--warn); }
+.wish-rubric.risk-high summary { color: var(--danger); }
+.wish-rubric ul { margin: 4px 0 0; padding-left: 18px; list-style: none; }
+.wish-rubric > div { margin-top: 2px; }
+.feature-cost { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; }

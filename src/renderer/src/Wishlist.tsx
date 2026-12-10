@@ -3,7 +3,8 @@
 // instances on one wishlist: who holds each (its claim), what it needs (sc:on:*), Take over and Let go.
 import { useEffect, useState } from "react";
 import { type InstanceIdentity, isStale, missingTags, needsOf } from "../../shared/claims.ts";
-import type { RepoEntry, Wish, WishStage } from "../../shared/types.ts";
+import type { RepoEntry, Wish, WishRun, WishStage } from "../../shared/types.ts";
+import { WishFacts } from "./WishFacts.tsx";
 import { linesOf } from "../../shared/lines.ts";
 import { agentNameNow } from "./agents.ts";
 import { repoLabel } from "./labels.ts";
@@ -46,6 +47,7 @@ export function WishlistView({
   onAdd,
   reload,
   featureOf,
+  runOf,
   onLoaded,
 }: {
   repos: RepoEntry[];
@@ -54,6 +56,8 @@ export function WishlistView({
   onAdd: () => void;
   reload: number;
   featureOf: (w: Wish) => string | undefined;
+  /** The run working a wish here, for what the verifier said of it and what it cost. */
+  runOf?: (w: Wish) => WishRun | undefined;
   /** Every open wish, after a load of all orchestras (the sidebar's tally); a filtered view is not reported. */
   onLoaded?: (all: { wishes: Wish[]; repos: string[] }) => void;
 }) {
@@ -141,6 +145,7 @@ export function WishlistView({
             const lacks = me ? missingTags(needs, me.tags) : [];
             const mine = Boolean(me && w.claim?.by === me.name);
             const quiet = Boolean(me && w.claim && !mine && isStale(w.claim, now, me.staleAfterMs));
+            const run = runOf?.(w);
             return (
               <div key={w.number} className={`wish-row${w.trusted ? "" : " wish-foreign"}`}>
                 <span className={`wish-stage stage-${w.stage}`}>{STAGE_TEXT[w.stage]}</span>
@@ -156,6 +161,7 @@ export function WishlistView({
                   </span>
                 )}
                 {w.agents && <span className="muted small" title="The agents this wish names of its own">{pickText(w)}</span>}
+                {run && <WishFacts run={run} />}
                 {needs.length > 0 && (
                   <span className={`small ${lacks.length ? "del" : "muted"}`} title={lacks.length ? `This instance lacks ${lacks.join(", ")}: it does not take this wish` : "Only an instance with these tags takes it"}>
                     needs {needs.join(", ")}

@@ -194,6 +194,8 @@ export class ClaudeProvider implements AgentProvider {
         // Effort and adaptive thinking are Claude's; a local model gets neither.
         ...(this.local ? {} : { effort: chat.effort, thinking: { type: "adaptive" as const, display: "summarized" as const } }),
         permissionMode: chat.mode,
+        // A wish's budget that is left stops the session there (the SDK counts spend since this query() began).
+        ...budgetOption(host.budgetUsd?.()),
         allowDangerouslySkipPermissions: true, // lets the user switch to bypass mid-session
         includePartialMessages: true,
         canUseTool: canUseTool(host),
@@ -239,6 +241,9 @@ export class ClaudeProvider implements AgentProvider {
     };
   }
 }
+
+/** The SDK's maxBudgetUsd for a budget that is left (never nothing at all: a spent budget stops the session at once). */
+export const budgetOption = (left: number | undefined): { maxBudgetUsd?: number } => (left === undefined ? {} : { maxBudgetUsd: Math.max(0.01, Math.round(left * 100) / 100) });
 
 /** Reads the session's messages until the process ends; resolves with an error message if it failed. */
 async function consume(q: QueryLike, host: AgentHost, usageBefore?: TurnUsage, subagents?: SubagentTracker): Promise<string | undefined> {
@@ -296,7 +301,7 @@ async function consume(q: QueryLike, host: AgentHost, usageBefore?: TurnUsage, s
         case "result": {
           draft = undefined;
           const ok = m.subtype === "success" && !m.is_error;
-          const error = ok ? undefined : m.subtype === "success" ? m.result : m.errors?.join("\n") || m.subtype;
+          const error = ok ? undefined : m.subtype === "error_max_budget_usd" ? "Stopped: the wish's budget ran out." : m.subtype === "success" ? m.result : m.errors?.join("\n") || m.subtype;
           // A crash or startup error may carry zeroed totals: they count as nothing, and the totals stand.
           const now = resultTotals(m);
           const zeroed = !now.costUsd && !now.models;
