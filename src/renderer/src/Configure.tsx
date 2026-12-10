@@ -23,6 +23,7 @@ import { useApps } from "./Menu.tsx";
 import { applyColorScheme, applyTheme, getColorScheme, getTheme, notificationsOn, setNotifications } from "./prefs.ts";
 import { FIRST_YEAR, LAST_YEAR, SONGS, SPREAD_YEARS } from "../../shared/songs.ts";
 import { linesOf } from "../../shared/lines.ts";
+import { DEFAULT_REVIEW_INSTRUCTIONS, postingOf } from "../../shared/auditions.ts";
 import { LinesTab } from "./Lines.tsx";
 import { forgetLocalModels, ProfilesEditor } from "./Profiles.tsx";
 import { LocalLlmsEditor } from "./LocalLlms.tsx";
@@ -322,6 +323,22 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                 Orchestras →
               </button>
             </p>
+          </section>
+
+          <section>
+            <h2>Auditions</h2>
+            <p className="muted">
+              What an agent looks for when it reviews a PR requested of you or your teams (the Auditions view). Empty: the built-in default below. A repo can
+              have its own, instead of this or on top of it (Repositories → auditions), and a repo's committed <code>.devtools/review.md</code> (as on the PR's
+              base branch) counts as its own unless you set one here.
+            </p>
+            <textarea
+              className="wide"
+              rows={Math.min(14, Math.max(4, (form.reviewInstructions || DEFAULT_REVIEW_INSTRUCTIONS).split("\n").length + 1))}
+              value={form.reviewInstructions ?? ""}
+              placeholder={DEFAULT_REVIEW_INSTRUCTIONS}
+              onChange={(e) => setForm({ ...form, reviewInstructions: e.target.value || undefined })}
+            />
           </section>
         </>
       )}
@@ -853,6 +870,42 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
 }
 
 /** A configured repo, with its local-file rules and a live preview of what they copy. */
+/** A repo's audition settings: whether its reviews post by themselves, and its own review instructions. */
+function RepoAuditionsEditor({ repo, onChange }: { repo: RepoEntry; onChange: (r: RepoEntry) => void }) {
+  const a = repo.auditions ?? {};
+  const set = (patch: Partial<NonNullable<RepoEntry["auditions"]>>) => {
+    const next = { ...a, ...patch };
+    const clean = {
+      ...(next.post === "auto" ? { post: "auto" as const } : {}),
+      ...(next.instructions?.trim() ? { instructions: next.instructions } : {}),
+      ...(next.keepDefault ? { keepDefault: true } : {}),
+    };
+    onChange({ ...repo, auditions: Object.keys(clean).length ? clean : undefined });
+  };
+  return (
+    <div className="repo-auditions">
+      <label className="check">
+        <input type="radio" name={`audition-post-${repo.name}`} checked={postingOf(repo) === "draft"} onChange={() => set({ post: "draft" })} />
+        Draft first: the review waits in Auditions for you to read and post
+      </label>
+      <label className="check">
+        <input type="radio" name={`audition-post-${repo.name}`} checked={postingOf(repo) === "auto"} onChange={() => set({ post: "auto" })} />
+        Post by itself: comments, or an approval in your name, go to GitHub as soon as the agent is done
+      </label>
+      <textarea
+        rows={Math.min(12, Math.max(3, (a.instructions ?? "").split("\n").length + 1))}
+        value={a.instructions ?? ""}
+        placeholder="This repo's own review instructions (empty: its .devtools/review.md if it has one, else the default from Pull requests → Auditions)"
+        onChange={(e) => set({ instructions: e.target.value })}
+      />
+      <label className="check muted small">
+        <input type="checkbox" checked={Boolean(a.keepDefault)} onChange={(e) => set({ keepDefault: e.target.checked })} />
+        On top of the default (else instead of it)
+      </label>
+    </div>
+  );
+}
+
 function RepoItem(props: {
   repo: RepoEntry;
   defaults: string[];
@@ -868,6 +921,7 @@ function RepoItem(props: {
   const [open, setOpen] = useState(false);
   const [scriptsOpen, setScriptsOpen] = useState(false);
   const [releasesOpen, setReleasesOpen] = useState(false);
+  const [auditionsOpen, setAuditionsOpen] = useState(false);
   const own = repo.releaseStages;
   const runCount = repo.scripts?.run?.length ?? 0;
   const patterns = repo.localFiles ?? defaults;
@@ -943,11 +997,16 @@ function RepoItem(props: {
             <option value="off">never</option>
           </select>
         </label>
+        <button className="link" onClick={() => setAuditionsOpen(!auditionsOpen)} title="Auditions: agent reviews of this repo's PRs requested of you or your teams">
+          {auditionsOpen ? "▾" : "▸"} auditions: {postingOf(repo) === "auto" ? "post by themselves" : "draft first"}
+          {repo.auditions?.instructions?.trim() ? (repo.auditions.keepDefault ? " · own instructions + default" : " · own instructions") : ""}
+        </button>
         <span className="spacer" />
         <button className="link" onClick={props.onRemove}>
           Remove
         </button>
       </div>
+      {auditionsOpen && <RepoAuditionsEditor repo={repo} onChange={props.onChange} />}
       {open && (
         <div className="local-files">
           <div>
