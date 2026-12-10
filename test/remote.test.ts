@@ -352,7 +352,7 @@ test("a paired phone starts 🥊 Fight and asks Copilot to review a PR; unpaired
 });
 
 test("the page shows status, work and PR icons on home with a legend, a next action per feature loaded lazily, and Fight and Copilot on the feature page", () => {
-  for (const icon of ["💡", "🔨", "👀", "⏳", "✅", "⏸", "◌", "○", "✕"]) assert.ok(REMOTE_PAGE.includes(`"${icon}"`), icon);
+  for (const icon of ["💡", "🔨", "👀", "⏳", "✅", "⏸", "✎", "○", "✕"]) assert.ok(REMOTE_PAGE.includes(`"${icon}"`), icon);
   assert.ok(REMOTE_PAGE.includes('"What the icons mean"'), "a legend explains them");
   const heading = /function featureHeading\(f, label\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
   assert.match(heading, /title = "Status: "/, "the status icon has a tooltip");
@@ -363,7 +363,7 @@ test("the page shows status, work and PR icons on home with a legend, a next act
   const order = ["mergeButton", "createButton", "autopilotButton", "archiveNow"].map((x) => next.indexOf(x));
   assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), "Merge, then Create PR, then ✈ Autopilot, then Archive");
   assert.match(REMOTE_PAGE, /IntersectionObserver/, "home looks at a feature's state only once it scrolls into view");
-  assert.match(REMOTE_PAGE, /featureHeading\(f\), homeNext\(f\)/, "home shows the next action under each heading");
+  assert.match(REMOTE_PAGE, /into\.append\(h, homeNext\(f, h\)\)/, "home shows the next action under each heading");
   assert.ok(REMOTE_PAGE.includes('"🥊 Fight"') && REMOTE_PAGE.includes('"fight"'), "Fight on the feature page");
   assert.ok(REMOTE_PAGE.includes('"🤖 Ask Copilot"') && REMOTE_PAGE.includes('"copilot", { repo: p.repo }'), "Ask Copilot per PR");
 });

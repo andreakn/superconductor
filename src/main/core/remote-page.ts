@@ -65,7 +65,8 @@ input[type=checkbox] { min-height:0; }
 .feat .nm { min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .feat .go { margin-left:auto; }
 .feat .pchips { flex-basis:100%; display:flex; flex-wrap:wrap; gap:4px 6px; padding-left:2px; }
-.pchip { font-size:12px; font-weight:400; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:1px 7px; background:var(--card); white-space:nowrap; }
+.pchip { display:inline-block; font-size:12px; font-weight:400; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:1px 7px; background:var(--card); white-space:nowrap; }
+.pchip .ok, .pchip .bad, .pchip .wip { margin-left:3px; }
 .pchip .ok { color:var(--ok); } .pchip .bad { color:var(--danger); } .pchip .wip { color:var(--warn); }
 .next { display:flex; flex-wrap:wrap; gap:8px; margin:-2px 0 8px; }
 .next:empty { display:none; }
@@ -331,7 +332,8 @@ function walk(parent, into) {
     } else {
       const f = overview.features.find((x) => "f:" + x.id === k);
       if (!f) continue;
-      into.append(featureHeading(f), homeNext(f));
+      const h = featureHeading(f);
+      into.append(h, homeNext(f, h));
       waitingWishes().filter((w) => w.featureId === f.id).forEach((w) => into.append(wishRow(w, true)));
       const cs = overview.chats.filter((c) => c.featureId === f.id);
       if (cs.length) cs.forEach((c) => into.append(chatRow(c, true)));
@@ -344,7 +346,7 @@ function walk(parent, into) {
 // drawn from what the server already knows, never asking GitHub (the home list's next actions do that, lazily).
 const n_ = (k, one, many) => (k === 1 ? one : k + " " + many);
 const STATUS_ICON = { planning: ["💡", "planning"], active: ["🔨", "active"], review: ["👀", "in review"], waiting: ["⏳", "waiting"], done: ["✅", "done"], paused: ["⏸", "paused"] };
-const PR_ICON = { DRAFT: ["◌", "draft"], OPEN: ["○", "open"], MERGED: ["✓", "merged"], CLOSED: ["✕", "closed"] };
+const PR_ICON = { DRAFT: ["✎", "draft"], OPEN: ["○", "open"], MERGED: ["✓", "merged"], CLOSED: ["✕", "closed"] };
 const CI_ICON = { passing: ["✓", "ok", "CI passing"], failing: ["✗", "bad", "CI failing"], pending: ["…", "wip", "CI running"] };
 // A PR's state and CI as icons (CI only while it is open), with the words for its tooltip.
 function prIcons(p, into) {
@@ -390,10 +392,10 @@ function legend() {
   return d;
 }
 // On home, under a feature's heading: its one next step (Merge, Create PR, ✈ Autopilot, Archive), with the feature
-// page's confirm prompts. Its state is asked for only once the heading scrolls into view (as opening it would),
-// and at most every 15 s.
+// page's confirm prompts. Its state is asked for only once the heading (watch) scrolls into view (as opening it
+// would), and at most every 15 s.
 let homeSeen = null;
-function homeNext(f) {
+function homeNext(f, watch) {
   const box = el("div", "next");
   const draw = (s) => { const b = nextAction(f, s); box.replaceChildren(...(b ? [b] : [])); };
   const c = featureCache[f.id];
@@ -403,8 +405,8 @@ function homeNext(f) {
   const load = () => loadFeature(f.id).then((s) => { if (box.isConnected) draw(s); }, () => {});
   if (typeof IntersectionObserver === "undefined") { load(); return box; }
   if (!homeSeen) homeSeen = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { homeSeen.unobserve(e.target); e.target._load(); } });
-  box._load = load;
-  setTimeout(() => { if (box.isConnected) homeSeen.observe(box); }, 0);
+  watch._load = load;
+  setTimeout(() => { if (watch.isConnected) homeSeen.observe(watch); }, 0);
   return box;
 }
 function nextAction(f, s) {
@@ -675,6 +677,8 @@ function wishBar(m) {
 }
 function showHome() {
   wishing = false; answering = null;
+  // The headings drawn before are gone: stop watching them (homeNext watches the new ones).
+  if (homeSeen) homeSeen.disconnect();
   $("title").textContent = "Offstage";
   $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
   drawTabs(); drawHalls();
