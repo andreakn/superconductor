@@ -3625,3 +3625,35 @@ unless one below says otherwise.
        `askCopilot`, shared with the `github:copilotReview` handler).
      - The dot keeps the page's own colours (needs you: accent with a halo;
        working: amber), so a heading and its chat rows agree.
+341. **Offstage shows and acts on auditions.** The phone had no way to see or
+     answer the review requests and audition drafts that the desktop's
+     Auditions view (339) shows.
+     - **A fifth tab, Auditions**, after Todo. Its count is the desktop
+       sidebar's microphone count (`auditionCount`, worked out on the server).
+       It lists the runs under way or ready (Open), the requests of you and
+       your teams (Review, and a Postpone picker: 1, 2, 3 or 5 days, or
+       Indefinitely), Postponed (folded, Bring back) and Recently posted, with
+       a Refresh that reads GitHub now. A run's page has the verdict
+       (Approve / Comment), the general comment (saved on blur), line comments
+       with Drop, Post and Discard (each with a confirm), and Open chat.
+     - **The desktop's own paths.** The IPC handlers' bodies became functions
+       (`auditionsOverview`, `postponeAudition`, `editAudition`,
+       `discardAudition`, beside `startAudition` and `postAudition`), and the
+       new `auditions` group of `RemoteDeps` calls them. Routes (paired devices,
+       changes with the custom header): `GET /api/auditions[?force=1]`,
+       `POST /api/auditions/start {repo, number}`,
+       `/api/auditions/postpone {slug, number, days}`, and
+       `/api/auditions/:id/edit {verdict?, body?, drop?}`, `/:id/post`,
+       `/:id/discard`. They check input as the IPC handlers do, and also cap
+       the body (65,536 characters, GitHub's own cap). `auditionsChanged()`
+       also tells open pages through the stream (`{auditions: true}`), so an
+       open tab reloads when a run changes stage.
+     - **Audition chats open, nothing more.** `/api/chats/:id` also serves a
+       live audition's chat (GET, send, stop), which the overview leaves out
+       because its host is hidden. Its permission and question routes still
+       answer 404: the audition's own rules (`AUDITION_DISALLOWED`,
+       `auditionReadRefusal`) keep answering, so the phone cannot widen what
+       an audition may read or do.
+     - Approve stays pickable with line comments, as in the desktop view (the
+       agent's tool is what refuses that). Nothing Linux-specific: plain HTTP
+       routes and page code.

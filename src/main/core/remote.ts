@@ -17,9 +17,10 @@ import { networkInterfaces } from "node:os";
 import { CLIENT_HEADER, EtherClient, type EtherIdentity, type EtherStatus, SECRET_HEADER } from "./ether.ts";
 import { join } from "node:path";
 import { type ChatShow, type ChatView, EFFORTS, visibleItems } from "../../shared/chat.ts";
-import { type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents } from "../../shared/types.ts";
+import { type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type AuditionsOverview, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents } from "../../shared/types.ts";
 import { cleanName, type InstanceIdentity } from "../../shared/claims.ts";
 import type { BlessItem } from "../../shared/github.ts";
+import { type AuditionDraft, auditionCount, type AuditionRun, type AuditionVerdict, type PostedAudition } from "../../shared/auditions.ts";
 import { type Pane, paneOf } from "../../shared/panes.ts";
 import { updateBlocked, updateCount } from "../../shared/update.ts";
 import { addNode, findNode, localDay, removeNode, renameNode, toggleDone, type TodoList, visibleTodos } from "../../shared/todolist.ts";
@@ -158,8 +159,23 @@ export type RemoteDeps = {
   update?: { info(fetch: boolean): Promise<UpdateInfo>; start(): UpdateRun | undefined; status(): UpdateRun | null };
   /** A live feature's PR buttons and autopilot, as its header on the desktop has them. */
   features?: RemoteFeatureActions;
+  /**
+   * The Auditions view (core/auditions.ts), as the desktop's: its overview (force: read GitHub now), and its
+   * actions, each the desktop's own function (they throw with what went wrong). `chat`: whether a chat is a live
+   * audition's (hidden from the overview, opened from its run).
+   */
+  auditions?: RemoteAuditions;
   /** The personal Todo list (core/todolist.ts): read, and changed (saved, and the window told). */
   todos?: { get(): TodoList; update(fn: (l: TodoList) => TodoList): TodoList };
+};
+export type RemoteAuditions = {
+  overview(force: boolean): Promise<AuditionsOverview>;
+  start(repo: string, number: number): Promise<AuditionRun>;
+  edit(id: string, patch: { verdict?: AuditionVerdict; body?: string; drop?: string[] }): AuditionDraft | Promise<AuditionDraft>;
+  post(id: string): Promise<PostedAudition>;
+  discard(id: string): Promise<void>;
+  postpone(slug: string, number: number, days: number | null | "off"): void | Promise<void>;
+  chat(chatId: string): boolean;
 };
 export type RemoteAgentChoice = { value: string; label: string; models: { value: string; label: string }[] };
 
@@ -199,6 +215,10 @@ export const PAGE_NAME = "Offstage";
 /** The host in "Superconductor on <host>": the page's subtitle. */
 export const hostOf = (label: string): string => label.replace(/^Superconductor on\s+/, "");
 export const WISH_BODY_MAX = 20_000;
+/** An audition's general comment from the page, at most this long (GitHub's own cap on a review's body). */
+export const AUDITION_BODY_MAX = 65_536;
+/** At most this many line comments dropped at once. */
+const AUDITION_DROP_MAX = 200;
 /** At most this many answers to a waiting wish, each at most WISH_BODY_MAX characters. */
 export const WISH_ANSWERS_MAX = 50;
 /** The chat view's `open` parameter: the turns the phone has opened, comma-separated (capped in total and per key). */
@@ -301,7 +321,7 @@ export class RemoteServer {
   }
 
   /** Something changed (a chat event, the state): open pages fetch again. */
-  notify(what: { chatId?: string }): void {
+  notify(what: { chatId?: string; auditions?: true }): void {
     const line = `data: ${JSON.stringify(what)}\n\n`;
     for (const s of this.streams) s.write(line);
   }
@@ -687,6 +707,7 @@ export class RemoteServer {
       const r = await this.d.newFeature({ repos, ...(text ? { text } : {}), ...(size ? { size } : {}), ...(hall ? { hall } : {}) });
       return r.ok ? this.json(res, 200, { featureId: r.value.featureId }) : this.json(res, 400, { error: r.error });
     }
+    if (path === "/api/auditions" || path.startsWith("/api/auditions/")) return this.auditionRoute(req, res, path, url);
     const fm = /^\/api\/features\/([\w-]+)(?:\/(autopilot|prs|merge|retire|bless|fight|copilot))?$/.exec(path);
     if (fm) return this.featureRoute(req, res, fm[1], fm[2]);
     if (path === "/api/chats/new") {
@@ -699,7 +720,11 @@ export class RemoteServer {
     const m = /^\/api\/chats\/([\w-]+)(?:\/(send|permission|question|stop))?$/.exec(path);
     if (!m) return this.json(res, 404, { error: "Not found." });
     const chatId = m[1];
-    if (!this.inAnyHall((o) => o.chats.some((c) => c.id === chatId))) return this.json(res, 404, { error: "No such chat." });
+    // An audition's chat (hidden from the overview) opens from its run to be read and steered; its permissions and
+    // questions stay its own (core/auditions.ts answers them), so those routes do not reach it.
+    const listed = this.inAnyHall((o) => o.chats.some((c) => c.id === chatId));
+    const audition = !listed && Boolean(this.d.auditions?.chat(chatId));
+    if (!listed && (!audition || m[2] === "permission" || m[2] === "question")) return this.json(res, 404, { error: "No such chat." });
     if (req.method === "GET" && !m[2]) {
       const view = this.d.view(chatId);
       if (!view) return this.json(res, 200, view);
@@ -736,6 +761,61 @@ export class RemoteServer {
         return this.json(res, 200, { ok: true });
     }
     return this.json(res, 404, { error: "Not found." });
+  }
+
+  /**
+   * The Auditions view: GET /api/auditions[?force=1] (with the desktop sidebar's count); POST start {repo, number},
+   * postpone {slug, number, days} (days > 0, null: indefinitely, "off": bring back), and :id/edit {verdict?, body?,
+   * drop?}, :id/post, :id/discard. Checked here as the IPC handlers check them, then run by the desktop's own code.
+   */
+  private async auditionRoute(req: IncomingMessage, res: ServerResponse, path: string, url: URL): Promise<void> {
+    const a = this.d.auditions;
+    if (!a) return this.json(res, 404, { error: "Not found." });
+    const run = async (fn: () => unknown): Promise<void> => {
+      try {
+        const value = await fn();
+        return this.json(res, 200, { ok: true, ...(value && typeof value === "object" ? { value } : {}) });
+      } catch (e) {
+        return this.json(res, 400, { error: (e as Error).message });
+      }
+    };
+    if (path === "/api/auditions") {
+      if (req.method !== "GET") return this.json(res, 405, { error: "Method not allowed." });
+      try {
+        const o = await a.overview(url.searchParams.get("force") === "1");
+        return this.json(res, 200, { ...o, count: auditionCount(o.list, o.runs, o.posted, o.postponed) });
+      } catch (e) {
+        return this.json(res, 502, { error: (e as Error).message });
+      }
+    }
+    if (req.method !== "POST") return this.json(res, 405, { error: "Method not allowed." });
+    const pr = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n > 0;
+    if (path === "/api/auditions/start") {
+      const b = await this.body(req);
+      if (typeof b.repo !== "string" || !b.repo || b.repo.length > 200 || !pr(b.number)) return this.json(res, 400, { error: "Which PR? Give its repo and number." });
+      return run(() => a.start(b.repo as string, b.number as number));
+    }
+    if (path === "/api/auditions/postpone") {
+      const b = await this.body(req);
+      const days = b.days;
+      if (days !== null && days !== "off" && !(typeof days === "number" && Number.isFinite(days) && days > 0 && days <= 3650)) return this.json(res, 400, { error: "Postpone for a number of days, indefinitely, or bring it back." });
+      if (typeof b.slug !== "string" || b.slug.length > 200 || !/^[\w.-]+\/[\w.-]+$/.test(b.slug)) return this.json(res, 400, { error: "Not a GitHub repo (owner/name)." });
+      if (!pr(b.number)) return this.json(res, 400, { error: "Not a PR number." });
+      return run(() => a.postpone(b.slug as string, b.number as number, days as number | null | "off"));
+    }
+    const m = /^\/api\/auditions\/([\w-]{1,100})\/(edit|post|discard)$/.exec(path);
+    if (!m) return this.json(res, 404, { error: "Not found." });
+    const id = m[1];
+    if (m[2] === "post") return run(() => a.post(id));
+    if (m[2] === "discard") return run(() => a.discard(id));
+    // A general comment of AUDITION_BODY_MAX characters can take 4 bytes each.
+    const b = await this.body(req, 4 * AUDITION_BODY_MAX + 10_000);
+    if (b.verdict !== undefined && b.verdict !== "approve" && b.verdict !== "comment") return this.json(res, 400, { error: "The verdict is approve or comment." });
+    if (b.body !== undefined && typeof b.body !== "string") return this.json(res, 400, { error: "The general comment is text." });
+    if (typeof b.body === "string" && b.body.length > AUDITION_BODY_MAX) return this.json(res, 400, { error: `The general comment is too long (at most ${AUDITION_BODY_MAX} characters).` });
+    if (b.drop !== undefined && (!Array.isArray(b.drop) || b.drop.length > AUDITION_DROP_MAX || b.drop.some((d) => typeof d !== "string" || d.length > 100))) return this.json(res, 400, { error: "Drop is a list of comment ids." });
+    const patch = { ...(b.verdict ? { verdict: b.verdict as AuditionVerdict } : {}), ...(typeof b.body === "string" ? { body: b.body } : {}), ...(Array.isArray(b.drop) ? { drop: b.drop as string[] } : {}) };
+    return run(() => a.edit(id, patch));
   }
 
   /** Whether some hall's overview has it (the shown hall's first): the page may follow any hall. */
