@@ -2865,7 +2865,17 @@ html:root[data-scheme="win311"] {
 [data-skin="psychedelic"] .msg-text,
 [data-skin="psychedelic"] .chat-hello,
 [data-skin="psychedelic"] .changes-empty,
-[data-skin="psychedelic"] .card,
+[data-skin="psychedelic"] .tile,
+[data-skin="psychedelic"] .plan-section,
+[data-skin="psychedelic"] .board-row,
+[data-skin="psychedelic"] .repo-row,
+[data-skin="psychedelic"] .status-chip,
+[data-skin="psychedelic"] .waiting-for,
+[data-skin="psychedelic"] .comment,
+[data-skin="psychedelic"] .menu,
+[data-skin="psychedelic"] .popover,
+[data-skin="psychedelic"] .permission.open,
+[data-skin="psychedelic"] .question.open,
 [data-skin="psychedelic"] .file-head { background: var(--psy-plate); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border-radius: var(--radius); }
 [data-skin="psychedelic"] .diff { background: color-mix(in srgb, var(--card) 82%, transparent); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 [data-skin="psychedelic"] .diff .hunk td { background: color-mix(in srgb, var(--card) 70%, transparent); }
@@ -2876,6 +2886,7 @@ html:root[data-scheme="win311"] {
 [data-skin="psychedelic"] .term-bar button,
 [data-skin="psychedelic"] .term-tab,
 [data-skin="psychedelic"] .term-toggle { text-shadow: 0 1px 2px #000, 0 0 3px #000; color: #fff; }
+[data-skin="psychedelic"] .ws-view .muted, [data-skin="psychedelic"] .dialog .muted, [data-skin="psychedelic"] .ws-view small { color: var(--text); text-shadow: 0 0 4px rgba(255, 255, 255, 0.8); }
 /* Rows: a dark plate on the active one; wish-theme rows get their own moving purple-pink wash so they stay apart. */
 [data-skin="psychedelic"] .ws-row:hover { background: rgba(0, 0, 0, 0.35); }
 [data-skin="psychedelic"] .ws-row.active { background: rgba(0, 0, 0, 0.55); outline: 2px solid #fff; }
