@@ -24,6 +24,9 @@ export function relevantVersions(running: Running | undefined, components?: stri
   return components?.length ? all.filter((v) => !v.component || components.includes(v.component)) : all;
 }
 
+/** True when running.sh could not tell everything (it failed, or timed out): what it, or the deployments, report is then last-known data, not confirmed. */
+export const isUncertain = (running: Running | undefined): boolean => Boolean(running?.error);
+
 type ProgressRepo = { name: string; stages?: string[]; release?: { stage: string; tags: string[] }[]; running?: Running; components?: string[] };
 
 /**
@@ -41,13 +44,15 @@ export function deployProgress(repos: ProgressRepo[]) {
   const counted = (r: ProgressRepo) => relevantVersions(r.running, r.components).filter((v) => !v.preMerge);
   for (const r of repos) for (const v of counted(r)) if (!names.includes(v.env)) names.push(v.env);
   return names.map((stage) => {
-    const states = repos.flatMap((r) => {
+    const states = repos.flatMap((r): { name: string; tagged: boolean; running?: boolean; uncertain?: boolean; done: boolean }[] => {
       const live = counted(r).filter((v) => v.env === stage);
       if (!r.stages?.includes(stage) && !live.length) return [];
       const tagged = Boolean(r.release?.some((x) => x.stage === stage && x.tags.length > 0));
       let running = live.length ? live.every((v) => v.contains === true) : undefined;
       // A tracked component nothing is known of in this environment: unknown, not deployed (nor "not deployed").
       if (running === true && r.components?.length && !live.some((v) => v.component === "") && r.components.some((c) => !live.some((v) => v.component === c))) running = undefined;
+      // A failed running.sh confirms nothing: the stage is neither "running" nor done (a tag alone does not say it runs).
+      if (live.length && isUncertain(r.running)) return [{ name: r.name, tagged, uncertain: true, done: false }];
       return [{ name: r.name, tagged, ...(running !== undefined ? { running } : {}), done: running ?? tagged }];
     });
     return {
@@ -100,7 +105,7 @@ export function repoDeploy(repo: ProgressRepo): { reached?: string; lines: strin
     const r = p.repos[0];
     if (r?.done) reached = p.stage;
     const tags = repo.release?.find((x) => x.stage === p.stage)?.tags ?? [];
-    const state = r?.done ? "✓" : r?.tagged && r.running === false ? "– tagged, not running yet" : "–";
+    const state = r?.uncertain ? "? could not confirm what runs here" : r?.done ? "✓" : r?.tagged && r.running === false ? "– tagged, not running yet" : "–";
     return `${stageEmoji(p.stage)} ${p.stage} ${state}${tags.length ? ` (${tags.join(", ")})` : ""}`;
   });
   return { ...(reached ? { reached } : {}), lines };
