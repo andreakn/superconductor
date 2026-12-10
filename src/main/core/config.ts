@@ -72,6 +72,7 @@ export type ResolvedLocalConfig = {
   shellPath?: string;
   terminalFont?: string;
   prInstructions?: string;
+  reviewInstructions?: string;
   monikersFile?: string;
   releaseStages?: LocalConfig["releaseStages"];
   openWith?: LocalConfig["openWith"];
@@ -151,6 +152,7 @@ export function loadLocalConfig(superconductorDir: string): ResolvedLocalConfig 
     shellPath: c.shellPath,
     terminalFont: c.terminalFont,
     prInstructions: c.prInstructions,
+    reviewInstructions: c.reviewInstructions,
     monikersFile: c.monikersFile ? expandHome(c.monikersFile) : undefined,
     releaseStages: c.releaseStages,
     defaultAgent: c.defaultAgent ?? "claude",

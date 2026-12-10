@@ -135,6 +135,8 @@ export type Chat = {
   lessons?: true;
   /** A Coda run's chat: nobody watches it, so it answers its own requests (reads and lesson tools yes, the rest no). */
   coda?: true;
+  /** An audition's chat: it reviews a PR read-only, so it answers its own requests (reads and its review tools yes, the rest no). */
+  audition?: true;
   title: string;
   /** The agent's session id, set once the first turn starts; used to resume. */
   sessionId?: string;
