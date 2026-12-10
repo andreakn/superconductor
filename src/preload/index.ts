@@ -187,6 +187,7 @@ const api: SuperconductorApi = {
   setRepoModel: invoke("feature:setRepoModel"),
   setRevisions: invoke("feature:setRevisions"),
   startAutopilot: invoke("feature:startAutopilot"),
+  blessComment: invoke("feature:bless"),
   stopAutopilot: invoke("feature:stopAutopilot"),
   setAutoSteps: invoke("feature:setAutoSteps"),
   onAutopilotNews: (listener) => {

@@ -1841,6 +1841,7 @@ button.attachment-chip:hover { border-color: var(--accent); }
 .wish-repo h3 { margin: 16px 0 6px; font-size: 14px; }
 .wish-row { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--border); }
 .wish-title { text-align: left; }
+.wish-row.wish-foreign .wish-title, .wish-row.wish-foreign .wish-stage { opacity: 0.55; }
 .wish-stage { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border); white-space: nowrap; color: var(--muted); }
 .wish-stage.stage-needs-human { color: var(--danger); border-color: var(--danger); }
 .wish-stage.stage-implementing, .wish-stage.stage-verifying, .wish-stage.stage-triaging { color: var(--warn); border-color: var(--warn); }
@@ -1915,7 +1916,16 @@ button.attachment-chip:hover { border-color: var(--accent); }
 /* .menu button resets backgrounds; the start button stays a primary one. */
 .menu.auto-steps button.autopilot-start { margin-top: 6px; text-align: center; background: var(--accent); border: 1px solid var(--accent); color: #fff; }
 .menu.auto-steps button.autopilot-start:hover { filter: brightness(1.1); background: var(--accent); }
-.autopilot-what { white-space: nowrap; font-size: 0.9em; cursor: help; }
+.autopilot-what { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 0.9em; cursor: help; }
+/* What autopilot waits for (AutopilotWaiting.tsx): it pulses while something is under way, the control tower
+   blinks faster with its CI checks done/all, and a step left to the user is a steady bell. */
+.autopilot-wait { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; color: var(--muted, #888); animation: autopilot-blink 2s ease-in-out infinite; cursor: help; }
+.autopilot-wait.wait-ci { color: var(--accent); animation-duration: 1s; }
+.autopilot-wait.wait-fix, .autopilot-wait.wait-merge { color: var(--ok); }
+.autopilot-wait.wait-you { color: var(--warn); animation: none; }
+.autopilot-wait.compact { margin-left: 4px; }
+.autopilot-wait.compact .btn-icon { width: 14px; height: 14px; }
+.autopilot-ci { font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1; }
 .autopilot-setting { display: inline-flex; align-items: center; gap: 4px; }
 /* 🥊 Fight: autopilot up to a human reviewer. A blinking glove in the sidebar and by the title; its bar in the header. */
 .fight-mini { animation: autopilot-blink 1.2s ease-in-out infinite; margin-left: 4px; font-size: 0.9em; }
@@ -2754,3 +2764,11 @@ html:root[data-scheme="win311"] {
 [data-scheme="win311"] .error-boundary { background: #c0c0c0; color: #000; border: 2px solid #000; box-shadow: var(--raised), 3px 3px 0 #000; }
 [data-scheme="win311"] .error-boundary pre { background: #fff; color: #000; border: 1px solid #000; box-shadow: var(--sunken); }
 [data-scheme="win311"] .error-boundary summary, [data-scheme="win311"] .error-boundary-hint { color: #000; }
+
+/* Comments of others waiting for the user's blessing (Bless.tsx) */
+.bless-chip { font-weight: 600; color: var(--danger); }
+.bless-popover { left: 0; right: auto; width: min(560px, 80vw); display: grid; gap: 8px; }
+.bless-list { display: grid; gap: 10px; }
+.bless-item { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.bless-body { margin: 0; padding: 8px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12.5px; border-radius: 6px; background: var(--bg); }
+.bless-item .row { display: flex; gap: 8px; }

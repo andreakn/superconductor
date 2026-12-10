@@ -11,7 +11,7 @@ import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
 import { type Claim, holderOf, type InstanceIdentity } from "../src/shared/claims.ts";
 
-const wish = (number: number, repo = "web", stage: WishStage = "new", createdAt = `2026-11-0${number}T00:00:00Z`) => ({ repo, number, title: `Wish ${number}`, body: "Do it", url: `u${number}`, labels: [], createdAt, author: "me", stage });
+const wish = (number: number, repo = "web", stage: WishStage = "new", createdAt = `2026-11-0${number}T00:00:00Z`) => ({ repo, number, title: `Wish ${number}`, body: "Do it", url: `u${number}`, labels: [], createdAt, author: "me", stage, trusted: true });
 
 test("new wishes start oldest first, within the orchestra's and each repo's limits", () => {
   const o = { line: "chn", settings: { enabled: true, parallel: 2 }, repos: [{ name: "web", path: "/w", parallel: 1 }, { name: "api", path: "/a" }] };
@@ -62,7 +62,7 @@ const clock = { now: Date.parse("2026-11-14T10:00:00Z") };
 function world(
   settings: UnsupervisedSettings = { enabled: true, maxRounds: 2 },
   agents: { repo?: WishAgents; wish?: WishAgents } = {},
-  as: { me?: Partial<InstanceIdentity>; issue?: FakeIssue; repoNeeds?: string[]; shared?: boolean; list?: () => Wish[] } = {},
+  as: { me?: Partial<InstanceIdentity>; issue?: FakeIssue; repoNeeds?: string[]; shared?: boolean; list?: () => Wish[]; untrustedIssue?: boolean } = {},
 ) {
   if (!as.shared) clock.now = Date.parse("2026-11-14T10:00:00Z");
   const issue = as.issue ?? fakeIssue();
@@ -117,7 +117,7 @@ function world(
       setHolder: async (_p, _n, by) => void (issue.labels = [...issue.labels.filter((l) => !l.startsWith("sc:by:")), ...(by ? [`sc:by:${by}`] : [])]),
       addNeeds: async (_p, _n, tags) => void (issue.labels = [...new Set([...issue.labels, ...tags.map((t) => `sc:on:${t}`)])]),
       open: async () => true,
-      view: async () => ({ title: "Wish 1", body: "Do it", comments: comments.map((body) => ({ author: "sc", body })), ...(agents.wish ? { agents: agents.wish } : {}) }),
+      view: async () => ({ title: "Wish 1", body: "Do it", comments: comments.map((body) => ({ author: "sc", body })), trusted: !as.untrustedIssue, ...(as.untrustedIssue ? { untrustedWhy: "edited by mallory" } : {}), ...(agents.wish ? { agents: agents.wish } : {}) }),
     },
     createFeature: async (input) => {
       feature = { id: "f1", name: "song", folder: "/tmp/f", createdAt: "", archived: false, port: 1, repos: [{ name: "web", source: "/w", path: "/tmp/f/web", branch: "b", baseRef: "origin/main", setup: "none" }], wish: input.wish } as Feature;
@@ -1015,4 +1015,35 @@ test("🧞 menu, CI or feedback off: merge waits say they are yours", () => {
   const failing = pr({ checks: { state: "failing", total: 1, passed: 0, failed: [{ name: "b" }], pending: 0 } as PrDetails["checks"] });
   assert.match(String((mergeReadiness(failing, t, t + 60_000, undefined, { ci: false }) as { wait?: string }).wait), /yours/);
   assert.match(String((mergeReadiness(failing, t, t + 60_000) as { wait?: string }).wait), /revisions fix CI/);
+});
+
+// Only the trusted login's own wishes (core/wishes.ts, core/trust.ts): text by anyone else never reaches an agent.
+const stranger = (n = 1): Wish => ({ ...wish(n), author: "mallory", trusted: false, untrustedWhy: "written by mallory" });
+
+test("a wish that is not trusted (another author's, or edited by someone else) is never picked, started or taken over", async () => {
+  const o = { line: "chn", settings: { enabled: true }, repos: [{ name: "web", path: "/w" }] };
+  const me: InstanceIdentity = { name: "pc", tags: [], staleAfterMs: 1 };
+  assert.equal(mayTake(stranger(), me, Date.now()), false);
+  assert.deepEqual(pickWishes(o, [stranger(1), wish(2)], [], me).map((w) => w.number), [2]);
+  const w = world(undefined, undefined, { list: () => [stranger()] });
+  await w.s.tick();
+  assert.deepEqual(w.runs(), [], "nothing started");
+  assert.deepEqual(w.sent, []);
+  assert.equal(w.issue.claims.length, 0, "no claim either");
+  const r = await w.s.takeOver("web", 1);
+  assert.equal(r.ok, false);
+  assert.match(String((r as { error?: string }).error), /not yours to work.*written by mallory/);
+  assert.deepEqual(w.runs(), []);
+  assert.equal(w.issue.claims.length, 0);
+});
+
+test("a wish whose issue someone else edited meanwhile is paused for the user, and nothing of it goes to a chat", async () => {
+  const w = world(undefined, undefined, { untrustedIssue: true });
+  await w.s.tick();
+  const run = w.runs()[0];
+  assert.equal(run.stage, "needs-human");
+  assert.match(String(run.note), /not trusted any more \(edited by mallory\)/);
+  assert.deepEqual(w.sent, [], "triage was not asked: the issue text stayed with the user");
+  assert.match(w.comments.at(-1)!, /edited by mallory/);
+  assert.equal(w.paused.length, 1);
 });

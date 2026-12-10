@@ -6,6 +6,7 @@ import { EFFORTS } from "../../shared/chat.ts";
 import { CLAIM_LABEL_PREFIX, type Claim, claimBody, cleanName, commentIdOf, holderOf, NEEDS_LABEL_PREFIX, parseClaim } from "../../shared/claims.ts";
 import { type AgentPick, type LineSettings, type RepoEntry, type Wish, WISH_AGENT_ROLES, WISH_STAGE_LABELS, type WishAgents, type WishStage } from "../../shared/types.ts";
 import { run as runCommand } from "./run.ts";
+import { isMine, sameLogin, TrustedLogin } from "./trust.ts";
 
 export type Runner = (file: string, args: string[], cwd: string) => Promise<string>;
 
@@ -71,13 +72,42 @@ export function parseWishAgents(body: string): { agents?: WishAgents; body: stri
   return { ...(agents ? { agents } : {}), body: body.slice(0, m.index) };
 }
 
-type RawComment = { url?: string; body?: string };
-type RawIssue = { number: number; title: string; body: string; url: string; createdAt: string; author?: { login?: string }; labels?: { name: string }[]; comments?: RawComment[] };
+type RawActor = { login?: string } | null;
+type RawComment = { url?: string; body?: string; createdAt?: string; author?: RawActor; editor?: RawActor };
+type RawIssue = {
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  createdAt: string;
+  author?: RawActor;
+  editor?: RawActor;
+  labels?: { nodes?: { name: string }[] };
+  comments?: { nodes?: RawComment[] };
+};
 
-/** The claims an issue's comments make (comments/ids from gh's JSON). */
-export function claimsIn(comments: RawComment[] | undefined): Claim[] {
+// What GitHub is asked for an issue. `gh issue list/view --json` cannot say who last edited a text, which
+// decides whether it is still its author's (core/trust.ts), so the wishes are read with GraphQL.
+const ISSUE_FIELDS = `number title body url createdAt author { login } editor { login } labels(first: 50) { nodes { name } } comments(last: 100) { nodes { url body createdAt author { login } editor { login } } }`;
+const LIST_QUERY = `query($owner: String!, $name: String!, $label: String!) { repository(owner: $owner, name: $name) { issues(first: 100, states: OPEN, labels: [$label], orderBy: { field: CREATED_AT, direction: ASC }) { nodes { ${ISSUE_FIELDS} } } } }`;
+const ONE_QUERY = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { ${ISSUE_FIELDS} } } }`;
+
+/** Why a text is not trusted (undefined: it is). Unknown trusted login: nothing is (fail closed). */
+export function untrustedWhy(me: string | undefined, author: string | undefined, editor?: string | null): string | undefined {
+  if (!me) return "cannot tell who you are on GitHub (gh api user failed)";
+  if (!sameLogin(me, author)) return `written by ${author || "someone else"}`;
+  if (!isMine(me, author, editor)) return `edited by ${editor}`;
+  return undefined;
+}
+
+/**
+ * The claims an issue's comments make (comments/ids from GitHub's JSON). Only the trusted login's own, unedited
+ * comments claim anything: a stranger's claim comment must not hold a wish (`me` unknown: no claim counts).
+ */
+export function claimsIn(comments: RawComment[] | undefined, me?: string): Claim[] {
   const out: Claim[] = [];
   for (const c of comments ?? []) {
+    if (untrustedWhy(me, c.author?.login, c.editor?.login)) continue;
     const id = commentIdOf(c.url ?? "");
     const claim = id ? parseClaim(id, c.body ?? "") : undefined;
     if (claim) out.push(claim);
@@ -85,35 +115,85 @@ export function claimsIn(comments: RawComment[] | undefined): Claim[] {
   return out;
 }
 
+export type WishView = {
+  title: string;
+  body: string;
+  agents?: WishAgents;
+  /** Only the trusted login's own, unedited comments: the rest never reaches an agent. */
+  comments: { author: string; body: string; at: string }[];
+  /** How many comments were left out for that. */
+  hiddenComments: number;
+  /** Whether the title and description are the trusted login's own and unedited by others; if not, `body` is empty and nothing of it may reach an agent. */
+  trusted: boolean;
+  untrustedWhy?: string;
+};
+
 export class Wishes {
   private run: Runner;
+  private me: () => Promise<string | undefined>;
   private ensured = new Set<string>();
 
-  constructor(run: Runner = (f, a, cwd) => runCommand(f, a, cwd)) {
+  /** `me`: the trusted login (default: `gh api user`, cached). */
+  constructor(run: Runner = (f, a, cwd) => runCommand(f, a, cwd), me?: () => Promise<string | undefined>) {
     this.run = run;
+    const own = new TrustedLogin((f, a) => run(f, a, process.cwd()));
+    this.me = me ?? (() => own.login());
   }
 
-  /** A repo's open wishes, oldest first. */
+  private async graphql(cwd: string, query: string, vars: string[]): Promise<{ repository?: { issues?: { nodes?: RawIssue[] }; issue?: RawIssue | null } | null }> {
+    const out = await this.run("gh", ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", ...vars, "-f", `query=${query}`], cwd);
+    const body = JSON.parse(out) as { data?: { repository?: { issues?: { nodes?: RawIssue[] }; issue?: RawIssue | null } | null }; errors?: { message?: string }[] };
+    if (!body.data?.repository) throw new Error(body.errors?.[0]?.message ?? "GitHub did not answer for this repository.");
+    return body.data;
+  }
+
+  /**
+   * A repo's open wishes, oldest first. Anybody's wish is listed, but only the trusted login's own (and not
+   * edited by anyone else) is `trusted`: the others are shown and never worked on.
+   */
   async list(repo: string, cwd: string, label: string): Promise<Wish[]> {
-    const out = await this.run("gh", ["issue", "list", "--label", label, "--state", "open", "--limit", "100", "--json", "number,title,body,url,createdAt,author,labels,comments"], cwd);
-    return (JSON.parse(out) as RawIssue[])
+    const [data, me] = await Promise.all([this.graphql(cwd, LIST_QUERY, ["-f", `label=${label}`]), this.me()]);
+    return (data.repository?.issues?.nodes ?? [])
       .map((i) => {
-        const labels = (i.labels ?? []).map((l) => l.name);
+        const labels = (i.labels?.nodes ?? []).map((l) => l.name);
         const { agents, body } = parseWishAgents(i.body ?? "");
-        const claim = holderOf(claimsIn(i.comments));
-        return { repo, number: i.number, title: i.title, body, url: i.url, labels, createdAt: i.createdAt, author: i.author?.login ?? "", stage: stageOf(labels), ...(agents ? { agents } : {}), ...(claim ? { claim } : {}) };
+        const claim = holderOf(claimsIn(i.comments?.nodes, me));
+        const why = untrustedWhy(me, i.author?.login, i.editor?.login);
+        return {
+          repo,
+          number: i.number,
+          title: i.title,
+          body,
+          url: i.url,
+          labels,
+          createdAt: i.createdAt,
+          author: i.author?.login ?? "",
+          stage: stageOf(labels),
+          trusted: !why,
+          ...(why ? { untrustedWhy: why } : {}),
+          ...(agents && !why ? { agents } : {}),
+          ...(claim ? { claim } : {}),
+        };
       })
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
-  /** A wish as it is now: its title, description and comments (oldest first: answers to questions, too), and the agents it names. */
-  async view(cwd: string, n: number): Promise<{ title: string; body: string; agents?: WishAgents; comments: { author: string; body: string; at: string }[] }> {
-    const out = await this.run("gh", ["issue", "view", String(n), "--json", "title,body,comments"], cwd);
-    const i = JSON.parse(out) as { title: string; body?: string; comments?: { author?: { login?: string }; body: string; createdAt: string }[] };
+  /**
+   * A wish as it is now: its title, description and comments (oldest first: answers to questions, too), and the
+   * agents it names. Only what the trusted login wrote (and nobody else edited) is returned as text: this is what
+   * agents read. A description someone else wrote or edited comes back empty, with `trusted: false`.
+   */
+  async view(cwd: string, n: number): Promise<WishView> {
+    const [data, me] = await Promise.all([this.graphql(cwd, ONE_QUERY, ["-F", `number=${n}`]), this.me()]);
+    const i = data.repository?.issue;
+    if (!i) throw new Error(`#${n} is not an issue here.`);
+    const why = untrustedWhy(me, i.author?.login, i.editor?.login);
+    const all = (i.comments?.nodes ?? []).filter((x) => !parseClaim(1, x.body ?? "")); // Claims are for instances, not for the agents reading the wish.
+    const mine = all.filter((x) => !untrustedWhy(me, x.author?.login, x.editor?.login));
+    const comments = mine.map((x) => ({ author: x.author?.login ?? "", body: x.body ?? "", at: x.createdAt ?? "" }));
+    if (why) return { title: "", body: "", comments, hiddenComments: all.length - mine.length, trusted: false, untrustedWhy: why };
     const { agents, body } = parseWishAgents(i.body ?? "");
-    // Claims are for instances, not for the agents reading the wish.
-    const comments = (i.comments ?? []).filter((x) => !parseClaim(1, x.body ?? ""));
-    return { title: i.title, body, ...(agents ? { agents } : {}), comments: comments.map((x) => ({ author: x.author?.login ?? "", body: x.body, at: x.createdAt })) };
+    return { title: i.title, body, ...(agents ? { agents } : {}), comments, hiddenComments: all.length - mine.length, trusted: true };
   }
 
   /** Makes sure the repo has a label (created once per run of the app). */
@@ -169,8 +249,8 @@ export class Wishes {
 
   /** The claims on an issue now, in the order they were made. */
   async claims(cwd: string, n: number): Promise<Claim[]> {
-    const out = await this.run("gh", ["issue", "view", String(n), "--json", "comments"], cwd);
-    return claimsIn((JSON.parse(out) as { comments?: RawComment[] }).comments).sort((a, b) => a.id - b.id);
+    const [data, me] = await Promise.all([this.graphql(cwd, ONE_QUERY, ["-F", `number=${n}`]), this.me()]);
+    return claimsIn(data.repository?.issue?.comments?.nodes, me).sort((a, b) => a.id - b.id);
   }
 
   /** Claims a wish (a comment with the claim's marker). The comment's id. */

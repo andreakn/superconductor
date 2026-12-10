@@ -53,7 +53,8 @@ export type SpotifyDeps = {
   fetch: typeof fetch;
   account(): SpotifyAccount;
   /** Saves a change to the account (the caller seals the token): null removes, absent keeps. */
-  saveAccount(patch: { refreshToken?: string | null; playlistId?: string | null }): void;
+  /** A new refresh token is sealed with the keychain first, so its save may take a moment (awaited). */
+  saveAccount(patch: { refreshToken?: string | null; playlistId?: string | null }): void | Promise<void>;
   cache(): SpotifyCache;
   saveCache(c: SpotifyCache): void;
   now?: () => number;
@@ -117,7 +118,7 @@ export class Spotify {
     }
     this.access = { token: json.access_token, expiresAt: this.now() + (json.expires_in ?? 3600) * 1000 };
     // Spotify may rotate the refresh token: keep the new one (absent: the old one stays good).
-    if (json.refresh_token) this.d.saveAccount({ refreshToken: json.refresh_token });
+    if (json.refresh_token) await this.d.saveAccount({ refreshToken: json.refresh_token });
   }
 
   /** Trades the code from the redirect for tokens, and saves the refresh token. */

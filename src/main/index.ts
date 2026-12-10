@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { Agent, Chat, ChatEvent, Effort, LastingEvent, Mode, Model } from "../shared/chat.ts";
-import { allCanMerge, baseBranch, checksSummary, createPrsMessage, fixCiMessage, pickMergeMethod, prsToCreate, pushRecentReviewer } from "../shared/github.ts";
+import { allCanMerge, awaitingBless, baseBranch, checksSummary, createPrsMessage, fixCiMessage, pickMergeMethod, prsToCreate, pushRecentReviewer, threadTrust } from "../shared/github.ts";
 import { commentsMessage } from "../shared/diff.ts";
 import { describeWorking } from "../shared/working.ts";
 import { describeAgents } from "../shared/agentsview.ts";
@@ -19,7 +19,7 @@ import { copilotPending, type CopilotRequestOutcome } from "../shared/types.ts";
 import type { AppId, ArchivedFeature, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
-import { copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
+import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
 import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, needsFreshLook, resolveMessage } from "./core/autopilot.ts";
 import { autopilotAllowed, autopilotStage } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
@@ -31,11 +31,12 @@ import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.t
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
 import { addresses as remoteAddresses, type RemoteFeatureActions, remotePane, RemoteServer, type RemoteWaitingWish } from "./core/remote.ts";
 import { parsePeerAddress, RadioPeers } from "./core/radio-peers.ts";
-import { type EtherIdentity, etherUrl, loadIdentity, parseEtherAddress, parseRelayUrl } from "./core/ether.ts";
+import { type EtherIdentity, etherKeyFile, etherUrl, loadIdentity, parseEtherAddress, parseRelayUrl } from "./core/ether.ts";
 import { stationScalars } from "./core/radio.ts";
 import { Pager, pagerInstanceId, parsePagerUrl } from "./core/pager.ts";
 import { normalizeStation } from "../shared/radio.ts";
 import { remoteDenied, runsHere } from "../shared/remote-api.ts";
+import { TrustedLogin } from "./core/trust.ts";
 import { cleanWishAgents, Wishes, wishRepoChoices } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
@@ -81,10 +82,12 @@ import {
   readLocalConfig,
   saveLocalConfig,
   seal,
+  sealedSecrets,
   type SecretCodec,
   unseal,
   DEFAULT_BRANCH_PREFIX,
 } from "./core/config.ts";
+import { KeychainCodec } from "./core/keychain.ts";
 import { appIconPath, availableApps, openIn, openVsCodeAt, realMachine } from "./core/apps.ts";
 import { conductorImport, conductorRules } from "./core/conductor.ts";
 import { commitFiles, commitPatch, listCommits } from "./core/commits.ts";
@@ -104,6 +107,7 @@ import { DEFAULT_LOCAL_FILES, scanLocalFiles } from "./core/localfiles.ts";
 import { LocalSync } from "./core/localsync.ts";
 import { type LinkedContext, type StartFeatureInput, superconductorCopilotTools, superconductorInstructions, superconductorMcp } from "./core/mcp.ts";
 import { featureOverview } from "./core/overview.ts";
+import { Blessings } from "./core/blessings.ts";
 import { PrDetailsCache, slugOf } from "./core/prdetails.ts";
 import { HallStores } from "./core/hallstores.ts";
 import { ReleaseWatch, visitReleases } from "./core/releasewatch.ts";
@@ -186,14 +190,27 @@ const reloadConfig = () => {
   return (localConfig = configOf(store.active));
 };
 
-/** Secrets in the config are encrypted with the OS keychain (safeStorage); ready after app start. */
-const codec: SecretCodec = {
-  get canEncrypt() {
-    return app.isReady() && safeStorage.isEncryptionAvailable();
-  },
-  encrypt: (s) => safeStorage.encryptString(s).toString("base64"),
-  decrypt: (s) => safeStorage.decryptString(Buffer.from(s, "base64")),
-};
+/** Secrets in the config are encrypted with the OS keychain (safeStorage's async API, core/keychain.ts); read after app start. */
+const keychain = new KeychainCodec({
+  available: () => safeStorage.isAsyncEncryptionAvailable(),
+  encrypt: async (s) => (await safeStorage.encryptStringAsync(s)).toString("base64"),
+  decrypt: async (s) => (await safeStorage.decryptStringAsync(Buffer.from(s, "base64"))).result,
+});
+const codec: SecretCodec = keychain;
+/** Every sealed secret saved on this machine: the config's and the ether key's. */
+function savedSecrets(): string[] {
+  const of = (read: () => unknown) => {
+    try {
+      return sealedSecrets(read());
+    } catch {
+      return []; // not valid JSON: said where the file is read
+    }
+  };
+  const ether = etherKeyFile(dataDir);
+  return [...of(() => readLocalConfig(configDir)), ...of(() => (existsSync(ether) ? JSON.parse(readFileSync(ether, "utf8")) : undefined))];
+}
+/** Resolves once the keychain is open and the saved secrets are read. */
+const keychainReady = app.whenReady().then(() => keychain.start(savedSecrets()));
 /** A Jira client for a line (its own Jira, or the general one) when that is on and has site, email and token. */
 function jira(line?: string): Jira | null {
   const j = forLine(localConfig, line).jira;
@@ -571,7 +588,7 @@ handle("config:get", () => ({
   canEncrypt: codec.canEncrypt,
 }));
 handle("config:save", (_e, input: ConfigInput) =>
-  attempt(() => {
+  attempt(async () => {
     const stored = readLocalConfig(configDir);
     // On/off is the switch's (saved when flipped); a Save from an older form must not undo it.
     const withSwitch: ConfigInput = { ...input, ...(input.remote || stored.remote ? { remote: { ...input.remote, enabled: stored.remote?.enabled } } : {}) };
@@ -585,7 +602,7 @@ handle("config:save", (_e, input: ConfigInput) =>
       );
     // The radio is saved only by its own controls (radio:*): a Save from the form, however old, keeps it as stored.
     // So is Spotify (spotify:*).
-    const { radio: _formRadio, ...fromForm } = applyConfigInput(stored, withSwitch, codec);
+    const { radio: _formRadio, ...fromForm } = await keychain.sealing((c) => applyConfigInput(stored, withSwitch, c));
     saveLocalConfig(configDir, { ...fromForm, ...(stored.radio ? { radio: stored.radio } : {}), ...(stored.spotify ? { spotify: stored.spotify } : {}) });
     const remoteBefore = JSON.stringify(localConfig.remote ?? {});
     reloadConfig();
@@ -613,7 +630,8 @@ handle("localLlm:test", (_e, input: { id?: string; baseUrl: string; apiKey?: str
 );
 // One saved secret replaced or removed (Configure → System), e.g. a token sealed by Caboose's key.
 handle("config:setJiraToken", (_e, line: string | null, token: string | null) =>
-  attempt(() => {
+  attempt(async () => {
+    if (token?.trim()) await keychain.prepare([token.trim()]);
     saveLocalConfig(configDir, setJiraSecret(readLocalConfig(configDir), line, token, codec));
     reloadConfig();
     features.setConfig(localConfig);
@@ -642,10 +660,14 @@ const spotify = new Spotify({
   cache: () => store.get().spotify ?? { tracks: {} },
   saveCache: (c) => store.update((s) => ({ ...s, spotify: c })),
 });
-function saveSpotify(patch: Parameters<typeof setSpotify>[1]): void {
-  saveLocalConfig(configDir, setSpotify(readLocalConfig(configDir), patch, codec));
-  reloadConfig();
-  features.setConfig(localConfig);
+function saveSpotify(patch: Parameters<typeof setSpotify>[1]): void | Promise<void> {
+  const save = () => {
+    saveLocalConfig(configDir, setSpotify(readLocalConfig(configDir), patch, codec));
+    reloadConfig();
+    features.setConfig(localConfig);
+  };
+  // A new refresh token is sealed first (the keychain's API is async); anything else is saved at once.
+  return patch.refreshToken ? keychain.prepare([patch.refreshToken]).then(save) : save();
 }
 const spotifyStatus = (): SpotifyStatus => {
   const s = localConfig.spotify;
@@ -1286,7 +1308,9 @@ handle("feature:dropRepo", (_e, featureId: string, repo: string, mode: "archive"
   }),
 );
 // Wishlists: each repo's own GitHub issues with its orchestra's wish label (core/wishes.ts).
-const wishes = new Wishes();
+// Trusted: the login gh is logged in as on this machine, and no one else (core/trust.ts).
+const trustedLogin = new TrustedLogin();
+const wishes = new Wishes(undefined, () => trustedLogin.login());
 const wishLabel = (repo: RepoEntry) => (repo.line ? localConfig.lines[repo.line]?.unsupervised?.label : undefined) || UNSUPERVISED_DEFAULTS.label;
 const onGitHubCache = new Map<string, boolean>();
 async function repoOnGitHub(path: string): Promise<boolean> {
@@ -1431,7 +1455,8 @@ const supervisor = new Supervisor({
     const w = localConfig.repos.find((r) => r.name === repo)?.wishes;
     return w ? { ...(w.triage ? { triage: w.triage } : {}), ...(w.verifier ? { verifier: w.verifier } : {}) } : undefined;
   },
-  listWishes: async (r, label) => ((await repoOnGitHub(r.path)) ? wishes.list(r.name, r.path, label) : []),
+  // Only the trusted login's own wishes ever reach the Supervisor (others' stay in the Wishlist, marked).
+  listWishes: async (r, label) => ((await repoOnGitHub(r.path)) ? (await wishes.list(r.name, r.path, label)).filter((w) => w.trusted) : []),
   issue: {
     comment: (path, n, body) => wishes.comment(path, n, body),
     setStage: async (path, n, stage) => wishes.setStage(path, n, stage, await wishes.labels(path, n)),
@@ -1795,7 +1820,7 @@ async function codaPrs(repo: string, branch: string): Promise<CodaPr[] | string>
   if (!slug) return `${repo}'s origin is not on GitHub.`;
   const [owner, name] = slug.split("/");
   const out = await run("gh", ["api", "graphql", "-f", `query=${PR_THREADS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `branch=${branch}`], entry.path);
-  return parsePrs(out);
+  return parsePrs(out, { me: await trustedLogin.login(), blessing: (u, h) => blessings.stateOf(u, h) });
 }
 const liveCodaSource = (f: Feature): CodaSource => ({
   name: f.name,
@@ -2054,7 +2079,9 @@ handle("scratch:noteToSelf", (_e, featureId: string, scope: "hall" | "feature" |
     return listNotes(f.folder, f.repos.map((r) => r.name), dataDir, hallDirOf(f)).find((n) => n.id === id)!;
   }),
 );
-const prDetails = new PrDetailsCache();
+/** The user's blessings of comments by others (core/blessings.ts): kept here, never in a repo. */
+const blessings = new Blessings(join(dataDir, "blessings.json"));
+const prDetails = new PrDetailsCache(undefined, { trusted: () => trustedLogin.login(), blessing: (url, hash) => blessings.stateOf(url, hash) });
 const runningCache = new RunningCache(() => localConfig.bashPath);
 const componentsOf = new Components((args, cwd) => run("gh", args, cwd));
 /** Per feature and repo, the components the last overview counted (the choice, else the suggestion; [] = all) and who chose. */
@@ -2098,15 +2125,31 @@ function keepFeedback(featureId: string, ov: FeatureOverview): void {
   const f = featureById(featureId);
   if (!f) return;
   for (const r of ov.repos) {
-    if (!r.pr?.threads.length) continue;
+    // Only what an agent may read (the user's, Copilot's, blessed): Coda's feedback is read by the agents of its runs.
+    const readable = r.pr?.threads.filter((t) => threadTrust(t) !== "other" && threadTrust(t) !== "dismissed");
+    if (!r.pr || !readable?.length) continue;
     try {
-      codaOfFeature(f).recordThreads(r.name, f.name, r.pr.number, r.pr.threads);
+      codaOfFeature(f).recordThreads(r.name, f.name, r.pr.number, readable);
     } catch (e) {
       console.error(`coda: could not keep ${r.name}'s review feedback: ${(e as Error).message}`);
     }
   }
 }
 handle("feature:overview", (_e, featureId: string, fresh?: boolean) => overviewOf(featureId, Boolean(fresh)));
+/**
+ * Blesses or dismisses a comment of someone else's on one of the feature's PRs, as it reads now (`hash`: of its whole text,
+ * from what the user was shown). A comment edited since has another hash and is not found: it has to be looked at again.
+ */
+async function blessComment(featureId: string, url: string, hash: string, decision: "bless" | "dismiss"): Promise<void> {
+  if (decision !== "bless" && decision !== "dismiss") throw new Error("Bless or dismiss it.");
+  if (typeof url !== "string" || !/^https:\/\/github\.com\//.test(url) || typeof hash !== "string" || !/^[0-9a-f]{16}$/.test(hash)) throw new Error("That is not a comment on GitHub.");
+  const ov = await overviewOf(featureId, true);
+  const found = ov.repos.some((r) => r.pr && awaitingBless(r.pr).some((b) => b.key === url && b.hash === hash));
+  if (!found) throw new Error("That comment is not waiting for a blessing any more (it was edited, answered or decided): look at it again.");
+  blessings.set(url, hash, decision === "bless" ? "blessed" : "dismissed");
+  prDetails.forget();
+}
+handle("feature:bless", (_e, featureId: string, url: string, hash: string, decision: "bless" | "dismiss") => attempt(() => blessComment(featureId, url, hash, decision)));
 // Features reaching a release stage (also after they have ended) are announced in the window.
 const releaseWatch = new ReleaseWatch({
   store,
@@ -2210,11 +2253,8 @@ async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: st
       }
       let message: string;
       if (s.kind === "ci") message = fixCiMessage([{ repo: s.repo, pr: s.pr, checks: s.checks }]);
-      else if (s.kind === "reviews") message = copilotCommentsMessage(s.pr, s.comments, [...new Set(s.comments.map((c) => c.author))].join(", "));
-      else {
-        const skill = (await chats.commands(made.value.id)).some((c) => c.name === "copilot-review");
-        message = skill ? `/copilot-review ${s.pr}` : copilotCommentsMessage(s.pr, s.comments);
-      }
+      else if (s.kind === "reviews") message = blessedCommentsMessage(s.pr, s.comments, s.notes, ov.repos.find((x) => x.name === s.repo)?.pr?.me);
+      else message = copilotCommentsMessage(s.pr, s.comments);
       const sent = chats.send(made.value.id, message);
       if (!sent.ok) {
         appendLog(f.folder, { from: "superconductor", text: `${s.repo}: could not hand over a revision: ${sent.error}` });
@@ -2222,7 +2262,7 @@ async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: st
       }
       if (s.kind === "ci") text = `${s.repo}: CI fails on PR #${s.pr}; asked its chat to fix it (revision ${round("ci")}).`;
       else {
-        const n = s.comments.length;
+        const n = s.comments.length + (s.kind === "reviews" ? s.notes.length : 0);
         const who = s.kind === "reviews" ? "reviewers" : "Copilot";
         text = `${s.repo}: ${who} left ${n} unanswered comment${n === 1 ? "" : "s"} on PR #${s.pr}; asked its chat to answer them (revision ${round(s.kind === "reviews" ? "reviews" : "copilot")}).`;
       }
@@ -2380,7 +2420,7 @@ function startAutopilot(featureId: string, message?: string, opts?: { fight?: bo
   if (f.revision) features.setRevisionState(f.id, freshRevisions(f.revision));
   const fightOn = "Fight on: the PRs are kept free of conflicts, CI is fixed and Copilot's comments are answered until a human can review them; drafts are then marked ready, never merged. Control comes back to you only if it gets stuck.";
   if (message === undefined) {
-    features.setAutopilot(f.id, { since, ...goal, waitingFor: "a first look at where the feature stands" });
+    features.setAutopilot(f.id, { since, ...goal, waitingFor: "a first look at where the feature stands", waitingKind: "github", waitingSince: since });
     appendLog(f.folder, {
       from: "superconductor",
       text: fight ? fightOn : "Autopilot on, from where the feature stands: PRs opened once the chats are done, then kept up to date, revised and merged by themselves; control comes back to you only if it gets stuck.",
@@ -2393,7 +2433,7 @@ function startAutopilot(featureId: string, message?: string, opts?: { fight?: bo
   const turns = chats.state(c.id).turns;
   const sent = chats.send(c.id, message);
   if (!sent.ok) return sent;
-  features.setAutopilot(f.id, { since, ...goal, prsChat: c.id, prsTurns: turns, waitingFor: "the PRs to be opened" });
+  features.setAutopilot(f.id, { since, ...goal, prsChat: c.id, prsTurns: turns, waitingFor: "the PRs to be opened", waitingKind: "chat", waitingSince: since });
   appendLog(f.folder, { from: "superconductor", text: fight ? fightOn : "Autopilot on: the PRs are opened, kept up to date, revised and merged by themselves; control comes back to you only if it gets stuck." });
   setTimeout(() => void revise(), 60_000);
   return { ok: true, value: c.id };
@@ -3012,7 +3052,10 @@ const phoneFeatures: RemoteFeatureActions = {
     const merge = allCanMerge(repos);
     return {
       id,
-      ...(f.autopilot ? { autopilot: { since: f.autopilot.since, ...(f.autopilot.waitingFor ? { waitingFor: f.autopilot.waitingFor } : {}) } } : {}),
+      // The phone shows it in words: CI's progress joins them.
+      ...(f.autopilot
+        ? { autopilot: { since: f.autopilot.since, ...(f.autopilot.waitingFor ? { waitingFor: f.autopilot.waitingFor + (f.autopilot.ci ? ` (${f.autopilot.ci.done}/${f.autopilot.ci.total} checks done)` : "") } : {}) } }
+        : {}),
       canAutopilot: autopilotAllowed(f.repos, localConfig.repos, localConfig.lines, f.line),
       prs: ov.repos.flatMap((r) => (r.pr ? [{ repo: r.name, number: r.pr.number, state: r.pr.state, url: r.pr.url, checks: r.pr.checks.state }] : [])),
       create: f.autopilot ? null : prsToCreate(repos),
@@ -3022,8 +3065,10 @@ const phoneFeatures: RemoteFeatureActions = {
         return { repo: n, pr: pr.number, method: pickMergeMethod(null, pr.mergeMethods) };
       }),
       merged: ov.repos.length > 0 && ov.repos.every((r) => r.pr?.state === "MERGED"),
+      bless: ov.repos.flatMap((r) => (r.pr ? awaitingBless(r.pr).map((b) => ({ ...b, repo: r.name, pr: r.pr!.number })) : [])),
     };
   },
+  bless: (id, url, hash, decision) => attempt(() => blessComment(id, url, hash, decision)),
   autopilot: (id, on) =>
     attempt(async () => {
       const f = liveFeature(id);
@@ -3117,6 +3162,7 @@ const remote = new RemoteServer({
         ...(f.title ? { title: f.title } : {}),
         ...(f.jiraTask ? { task: f.jiraTask.key } : {}),
         ...(f.autopilot ? { autopilot: true } : {}),
+        ...(f.autopilot?.blessing ? { blessing: f.autopilot.blessing } : {}),
         // Its tab as the window lists it: the page does not repeat the rule.
         ...remotePane(f, wishesTab),
       })),
@@ -3237,13 +3283,26 @@ function publishRemote(ev: unknown): void {
 // Ether (core/ether.ts): this instance's key, made the first time it is needed; the relay is the one set in
 // `remote.etherUrl` (your own deploy of ether/: https, or http on this machine under `wrangler dev`). There is no default.
 let etherIdentityMemo: EtherIdentity | undefined;
-const etherIdentity = (): EtherIdentity => (etherIdentityMemo ??= loadIdentity(dataDir, codec));
+let etherIdentityLoading: Promise<EtherIdentity> | undefined;
+/** The key, read (or made) once the keychain is: a key not read yet must never be taken for an unreadable one. */
+const etherIdentity = (): Promise<EtherIdentity> =>
+  (etherIdentityLoading ??= keychainReady
+    .then(() => loadIdentity(dataDir, codec))
+    .then(
+      (id) => (etherIdentityMemo = id),
+      (e: unknown) => {
+        etherIdentityLoading = undefined;
+        throw e;
+      },
+    ));
 const etherRelay = (): string | null => (localConfig.remote?.etherUrl ? parseRelayUrl(localConfig.remote.etherUrl) : null);
 /** This instance's ether address, while remote access runs on ether (the radio never dials it). */
 const ownEtherUrl = (): string | undefined => (localConfig.remote?.enabled && localConfig.remote.bind === "ether" && remote.url ? remote.url : undefined);
 async function applyRemote(): Promise<void> {
   const r = localConfig.remote;
   remoteError = undefined;
+  // On ether the address is shown even while off (remoteStatus): the key is read (or made) first.
+  if (r?.bind === "ether" && etherRelay()) await etherIdentity().catch(() => undefined);
   if (!r?.enabled) return remote.stop();
   try {
     if (r.bind === "ether") {
@@ -3254,7 +3313,7 @@ async function applyRemote(): Promise<void> {
             ? "The relay address must be https:// (or http:// on this machine)."
             : "Set the relay's address first: deploy your own ether (ether/README.md) and enter its URL.",
         );
-      await remote.start("ether", 0, undefined, { relay, identity: etherIdentity() });
+      await remote.start("ether", 0, undefined, { relay, identity: await etherIdentity() });
     } else await remote.start(r.bind ?? "tailscale", r.port ?? 7744);
   } catch (e) {
     remoteError = (e as Error).message;
@@ -3263,8 +3322,8 @@ async function applyRemote(): Promise<void> {
 void applyRemote();
 const remoteStatus = (): RemoteStatus => {
   const relay = etherRelay();
-  // The ether address is shown once a key exists (or while on ether): looking at the settings makes none.
-  const ether = relay && (etherIdentityMemo || localConfig.remote?.bind === "ether") ? etherUrl(relay, etherIdentity().channel) : undefined;
+  // The ether address is shown once a key is read (applyRemote reads it while on ether): looking at the settings makes none.
+  const ether = relay && etherIdentityMemo ? etherUrl(relay, etherIdentityMemo.channel) : undefined;
   return {
     enabled: Boolean(localConfig.remote?.enabled),
     bind: localConfig.remote?.bind ?? "tailscale",
@@ -3384,10 +3443,11 @@ handle("radio:setPager", (_e, raw: string) => {
 });
 handle("radio:status", () => radioStatus());
 // The name is kept when `station` is null (the on/off switch alone); "" clears it.
-handle("radio:setStation", (_e, enabled: boolean, station: string | null) => {
+handle("radio:setStation", async (_e, enabled: boolean, station: string | null) => {
   const change: NonNullable<LocalConfig["radio"]> = { enabled: enabled || undefined };
   if (station !== null) {
     const name = normalizeStation(String(station ?? ""));
+    if (name) await keychain.prepare([name]);
     change.station = name ? seal(name, codec) : undefined;
   } else {
     change.station = localConfig.radio?.station;
@@ -3473,8 +3533,10 @@ handle("radio:select", async (_e, peer: string | null) => {
   return radioStatus();
 });
 
-app.whenReady().then(() => {
-  warmStation(); // the name is decrypted now that safeStorage is ready
+app.whenReady().then(async () => {
+  // The window waits for the saved secrets to be read (a moment), but not for a keychain that does not answer.
+  await Promise.race([keychainReady, new Promise((r) => setTimeout(r, 3_000))]);
+  void keychainReady.then(warmStation); // the name is decrypted now that the keychain is read
   // The liner notes' files, for the window's Liner notes screen: the root only, its own file types only.
   protocol.handle("linernotes", (req) => {
     const hit = noteFile(linerNotesRoot(), new URL(req.url).pathname);

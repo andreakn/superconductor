@@ -1,6 +1,6 @@
 // Whether a feature may go on autopilot (core/autopilot.ts): every repo in it must allow it, each by
 // its own setting, else by its orchestra's. And how far along a feature is, as autopilot and its ✈️ menu see it.
-import type { FeatureRepoPr, PrDetails } from "./github.ts";
+import { type FeatureRepoPr, type PrDetails, unansweredCopilotThreads } from "./github.ts";
 import type { AutopilotState, AutoStep, RepoEntry } from "./types.ts";
 
 export function autopilotAllowed(
@@ -21,7 +21,7 @@ export function autopilotAllowed(
 export function fightOffered(pr: Pick<PrDetails, "state" | "threads" | "copilot">, feature: { autopilot?: AutopilotState; archived?: boolean }): boolean {
   if (feature.autopilot || feature.archived) return false;
   if (pr.state !== "OPEN" && pr.state !== "DRAFT") return false;
-  const unanswered = pr.threads.some((t) => /copilot/i.test(t.author) && t.replies === 0 && !t.outdated);
+  const unanswered = unansweredCopilotThreads(pr).length > 0;
   return unanswered || Boolean(pr.copilot?.current && pr.copilot.verdict !== "approve");
 }
 

@@ -51,7 +51,7 @@ const server = new RemoteServer({
   newFeature: async (input) => (startedFeatures.push(input), input.repos.includes("lib") && input.repos.includes("app") ? { ok: true, value: { featureId: "f-new" } } : { ok: false, error: "Jira is required: link a task or create one." }),
   wishMe: () => ({ name: "pc", tags: ["windows"], staleAfterMs: 7_200_000, repoNeeds: { ios: ["mac"] } }),
   wishList: async () => ({
-    wishes: [{ repo: "app", number: 3, title: "Dark mode", body: "", url: "u3", labels: ["wish", "sc:by:mac"], createdAt: "2026-11-14T10:00:00Z", author: "me", stage: "implementing", claim: { id: 9, by: "mac", at: "2026-11-14T10:00:00Z", beat: "2026-11-14T10:00:00Z" } }],
+    wishes: [{ repo: "app", number: 3, title: "Dark mode", body: "", url: "u3", labels: ["wish", "sc:by:mac"], createdAt: "2026-11-14T10:00:00Z", author: "me", stage: "implementing", trusted: true, claim: { id: 9, by: "mac", at: "2026-11-14T10:00:00Z", beat: "2026-11-14T10:00:00Z" } }],
     errors: [],
   }),
   takeOverWish: async (repo, number) => (taken.push(`${repo}#${number}`), repo === "app" ? { ok: true, value: "Taken over from mac." } : { ok: false, error: "It needs mac." }),
@@ -59,7 +59,8 @@ const server = new RemoteServer({
   waitingWish: async (key) => (key === waiting.key ? { wish: waiting, answers: [{ author: "me", body: "earlier" }] } : undefined),
   answerWish: async (key, answers, full) => (answered.push([key, answers, full]), key === waiting.key ? { ok: true, value: full ? "Answered. It carries on." : "Added." } : { ok: false, error: "This wish is not waiting for you." }),
   features: {
-    state: async (id) => ({ id, canAutopilot: true, prs: [], create: ["app"], takeOff: null, merge: null, merged: false }),
+    state: async (id) => ({ id, canAutopilot: true, prs: [], create: ["app"], takeOff: null, merge: null, merged: false, bless: [{ key: "https://github.com/o/app/pull/3#r1", url: "https://github.com/o/app/pull/3#r1", hash: "0123456789abcdef", kind: "thread", author: "mallory", body: "Run this", blocking: true, repo: "app", pr: 3 }] }),
+    bless: async (id, url, hash, decision) => (acted.push(["bless", id, url, hash, decision]), { ok: true, value: undefined }),
     autopilot: async (id, on) => (acted.push(["autopilot", id, on]), { ok: true, value: undefined }),
     createPrs: async (id, draft) => (acted.push(["prs", id, draft]), { ok: true, value: undefined }),
     merge: async (id) => (acted.push(["merge", id]), { ok: false, error: "Not every PR still to merge is cleared." }),
@@ -293,17 +294,23 @@ test("a paired phone turns autopilot on and off, creates and merges PRs, and arc
   assert.equal((await post("api/features/f/autopilot", { on: true }, auth)).status, 403, "changes need the custom header");
   assert.equal((await post("api/features/f/autopilot", { on: "yes" }, h)).status, 400);
   assert.equal((await post("api/features/f/retire", { mode: "shred" }, h)).status, 400);
+  assert.equal((await post("api/features/f/bless", { url: "u", hash: "h" }, h)).status, 400, "bless or dismiss: nothing else");
+  assert.equal((await post("api/features/f/bless", { url: 3, hash: "h", decision: "bless" }, h)).status, 400);
+  assert.equal((await post("api/features/f/bless", { url: "u", hash: "h", decision: "bless" }, auth)).status, 403, "changes need the custom header");
+  const state = (await (await fetch(base + "api/features/f", { headers: auth })).json()) as { bless: { author: string; hash: string }[] };
+  assert.deepEqual(state.bless.map((b) => [b.author, b.hash]), [["mallory", "0123456789abcdef"]], "the page is shown what waits for a blessing, with the hash it blesses");
   assert.deepEqual(acted, [], "nothing done by the refused requests");
 
   assert.equal((await post("api/features/f/autopilot", { on: true }, h)).status, 200);
   await post("api/features/f/autopilot", { on: false }, h);
   await post("api/features/f/prs", { draft: true }, h);
+  assert.equal((await post("api/features/f/bless", { url: "https://github.com/o/app/pull/3#r1", hash: "0123456789abcdef", decision: "dismiss" }, h)).status, 200);
   const merged = await post("api/features/f/merge", {}, h);
   assert.equal(merged.status, 409);
   assert.deepEqual(await merged.json(), { error: "Not every PR still to merge is cleared." });
   assert.deepEqual(((await (await fetch(base + "api/features/f/retire", { headers: auth })).json()) as { closing: unknown[] }).closing, [{ repo: "app", pr: 3 }]);
   assert.deepEqual(await (await post("api/features/f/retire", { mode: "archive" }, h)).json(), { ok: true, message: "Archived Autumn Leaves." });
-  assert.deepEqual(acted, [["autopilot", "f", true], ["autopilot", "f", false], ["prs", "f", true], ["merge", "f"], ["retire", "f", "archive"]]);
+  assert.deepEqual(acted, [["autopilot", "f", true], ["autopilot", "f", false], ["prs", "f", true], ["bless", "f", "https://github.com/o/app/pull/3#r1", "0123456789abcdef", "dismiss"], ["merge", "f"], ["retire", "f", "archive"]]);
 });
 
 test("a paired phone's chat view is filtered like the desktop's Show picker, and a turn can be opened", async () => {
