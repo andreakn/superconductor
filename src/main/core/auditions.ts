@@ -7,7 +7,7 @@
 //   <run>/audition.json     the draft: verdict, general comment, line comments
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { type AuditionDraft, type AuditionList, type DiffLines, diffLines, emptyDraft, parseRequests, type PostedAudition, REQUESTS_QUERY, REQUESTS_SEARCH, reviewPayload } from "../../shared/auditions.ts";
+import { type AuditionDraft, type AuditionList, type AuditionPostpone, auditionKey, postponedNow, postponeFor, type DiffLines, diffLines, emptyDraft, parseRequests, type PostedAudition, REQUESTS_QUERY, REQUESTS_SEARCH, reviewPayload } from "../../shared/auditions.ts";
 import { run as runCommand } from "./run.ts";
 
 export type Runner = (file: string, args: string[], cwd: string) => Promise<string>;
@@ -24,11 +24,19 @@ export class Auditions {
   private now: () => number;
   /** Where the posted reviews are remembered (a JSON file). */
   private postedFile: string;
+  /** Where the postponed requests are kept (a JSON file; beside the posted ones unless said). */
+  private postponedFile: string;
   private kept?: AuditionList;
   private reading?: Promise<AuditionList>;
 
-  constructor(postedFile: string, run: Runner = (f, a, cwd) => runCommand(f, a, cwd, undefined, 120_000), now: () => number = Date.now) {
+  constructor(
+    postedFile: string,
+    run: Runner = (f, a, cwd) => runCommand(f, a, cwd, undefined, 120_000),
+    now: () => number = Date.now,
+    postponedFile: string = join(dirname(postedFile), "auditions-postponed.json"),
+  ) {
     this.postedFile = postedFile;
+    this.postponedFile = postponedFile;
     this.run = run;
     this.now = now;
   }
@@ -119,6 +127,26 @@ export class Auditions {
   notePosted(p: PostedAudition): void {
     const list = [p, ...this.posted().filter((x) => !(x.slug === p.slug && x.number === p.number && x.headSha === p.headSha))].slice(0, POSTED_KEPT);
     writeFileSync(this.postedFile, JSON.stringify(list, null, 2));
+  }
+
+  /** The review requests postponed and still in force (those run out are back in the list). */
+  postponed(): AuditionPostpone[] {
+    try {
+      const v = JSON.parse(readFileSync(this.postponedFile, "utf8")) as unknown;
+      const list = Array.isArray(v) ? (v as AuditionPostpone[]).filter((p) => p && typeof p.slug === "string" && typeof p.number === "number") : [];
+      return postponedNow(list, this.now());
+    } catch {
+      return [];
+    }
+  }
+
+  /** Postpones a PR's review request for `days` days, indefinitely (null), or brings it back ("off"). Run-out ones are dropped. */
+  postpone(slug: string, number: number, days: number | null | "off", title?: string): AuditionPostpone[] {
+    const k = auditionKey({ slug, number });
+    const rest = this.postponed().filter((p) => auditionKey(p) !== k);
+    const list = days === "off" ? rest : [...rest, { slug, number, ...(title ? { title } : {}), ...postponeFor(days, this.now()) }];
+    writeFileSync(this.postponedFile, JSON.stringify(list, null, 2));
+    return list;
   }
 }
 

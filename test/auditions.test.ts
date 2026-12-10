@@ -19,6 +19,9 @@ import {
   emptyDraft,
   parseRequests,
   placementError,
+  POSTPONE_DAYS,
+  postponedNow,
+  postponeFor,
   postingOf,
   reviewInstructions,
   reviewPayload,
@@ -183,6 +186,77 @@ test("the count: requests not drafts, not auditioning, not posted at their head;
   assert.equal(auditionCount(list, [run(2, "auditioning")], posted), 2);
   assert.equal(auditionCount(list, [run(2, "ready")], posted), 3);
   assert.equal(auditionCount(null, [run(9, "failed")], []), 1);
+});
+
+test("postponed requests leave the count until their time runs out; indefinite ones stay out", () => {
+  const list = parseRequests(answer([node(1, "acme/api", []), node(2, "acme/api", []), node(3, "acme/api", [])]), repoOf);
+  const now = Date.parse("2026-12-10T10:00:00Z");
+  const postponed = [
+    { slug: "acme/api", number: 1, ...postponeFor(2, now) },
+    { slug: "acme/api", number: 2, ...postponeFor(null, now) },
+  ];
+  assert.equal(auditionCount(list, [], [], [], now), 3);
+  assert.equal(auditionCount(list, [], [], postponed, now), 1);
+  assert.equal(auditionCount(list, [], [], postponed, now + 2 * 86_400_000 - 1), 1, "still postponed just before");
+  assert.equal(auditionCount(list, [], [], postponed, now + 2 * 86_400_000), 2, "#1 is back once its time has passed");
+  assert.equal(auditionCount(list, [], [], postponed, now + 10_000 * 86_400_000), 2, "#2 never comes back by itself");
+  assert.deepEqual(
+    postponedNow(postponed, now + 3 * 86_400_000).map((p) => p.number),
+    [2],
+  );
+});
+
+test("postponing: 1, 2, 3 or 5 days from now, or indefinitely", () => {
+  const now = Date.parse("2026-12-10T10:00:00Z");
+  assert.deepEqual(POSTPONE_DAYS, [1, 2, 3, 5]);
+  assert.deepEqual(
+    POSTPONE_DAYS.map((d) => postponeFor(d, now).until),
+    ["2026-12-11T10:00:00.000Z", "2026-12-12T10:00:00.000Z", "2026-12-13T10:00:00.000Z", "2026-12-15T10:00:00.000Z"],
+  );
+  assert.deepEqual(postponeFor(null, now), {});
+});
+
+test("postpones are kept in a file: postponed, brought back, run-out ones dropped", () => {
+  let now = Date.parse("2026-12-10T10:00:00Z");
+  const file = join(tmp, "postponed.json");
+  const a = new Auditions(join(tmp, "posted-p.json"), async () => "", () => now, file);
+  assert.deepEqual(a.postponed(), [], "none yet");
+  a.postpone("acme/api", 1, 2, "Fix login");
+  a.postpone("acme/api", 2, null);
+  a.postpone("acme/web", 3, 1);
+  // Another instance (a restart) reads the same.
+  const b = new Auditions(join(tmp, "posted-p.json"), async () => "", () => now, file);
+  assert.deepEqual(
+    b.postponed().map((p) => [p.slug, p.number, p.title, p.until]),
+    [
+      ["acme/api", 1, "Fix login", "2026-12-12T10:00:00.000Z"],
+      ["acme/api", 2, undefined, undefined],
+      ["acme/web", 3, undefined, "2026-12-11T10:00:00.000Z"],
+    ],
+  );
+  // Postponing again replaces; bringing back removes.
+  b.postpone("acme/api", 1, 5);
+  b.postpone("acme/api", 2, "off");
+  assert.deepEqual(
+    b.postponed().map((p) => [p.number, p.until]),
+    [
+      [3, "2026-12-11T10:00:00.000Z"],
+      [1, "2026-12-15T10:00:00.000Z"],
+    ],
+  );
+  // A day and a bit later #3 has run out: not listed, and gone from the file at the next write.
+  now += 86_400_000 + 1;
+  assert.deepEqual(
+    b.postponed().map((p) => p.number),
+    [1],
+  );
+  b.postpone("acme/api", 4, null);
+  const kept = (JSON.parse(readFileSync(file, "utf8")) as { number: number }[]).map((p) => p.number);
+  assert.deepEqual(kept, [1, 4]);
+  // Beside the posted reviews by default.
+  const c = new Auditions(join(tmp, "posted-q.json"), async () => "", () => now);
+  c.postpone("acme/api", 9, null);
+  assert.ok(existsSync(join(tmp, "auditions-postponed.json")));
 });
 
 test("the list is read through gh once while fresh, and an error keeps what was known", async () => {

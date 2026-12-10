@@ -1,7 +1,7 @@
 // Shapes shared by the main process, the preload bridge and the renderer.
 import type { CodaOverview, Lesson } from "./coda.ts";
 import type { TuningMute, TuningOverview } from "./tuning.ts";
-import type { AuditionDraft, AuditionList, AuditionPosting, AuditionRun, AuditionVerdict, PostedAudition, RepoAuditions } from "./auditions.ts";
+import type { AuditionDraft, AuditionList, AuditionPostpone, AuditionPosting, AuditionRun, AuditionVerdict, PostedAudition, RepoAuditions } from "./auditions.ts";
 import type { Agent, AgentProfile, BuiltinAgent, Chat, ChatCommand, ChatEvent, Effort, Mode, Model, ModelChoice, ModelOption } from "./chat.ts";
 import type { CommitList, DiffComment, FileChange, WorkspaceChanges } from "./diff.ts";
 import type { GitHubStatus, MergeMethod, MergeOutcome, PrDetails, ReviewerEntity, SyncWay } from "./github.ts";
@@ -1016,8 +1016,8 @@ export type JiraInput = Omit<JiraConfig, "token"> & { token?: string | null; has
 export type LineView = Omit<LineSettings, "jira" | "slack"> & { jira?: JiraView; slack?: SlackView };
 /** `renamedFrom`: the line's name when it was loaded, so its saved token follows a rename. */
 export type LineInput = Omit<LineSettings, "jira" | "slack"> & { jira?: JiraInput; slack?: SlackInput; renamedFrom?: string };
-/** The Auditions view: what is requested of you, the auditions under way or ready, and what was posted lately. */
-export type AuditionsOverview = { list: AuditionList; runs: AuditionRun[]; posted: PostedAudition[] };
+/** The Auditions view: what is requested of you, the auditions under way or ready, what was posted lately, and what is postponed. */
+export type AuditionsOverview = { list: AuditionList; runs: AuditionRun[]; posted: PostedAudition[]; postponed: AuditionPostpone[] };
 
 export type ConfigView = Omit<LocalConfig, "jira" | "lines" | "localLlms" | "spotify"> & { jira?: JiraView; lines?: Record<string, LineView>; localLlms?: LocalLlmView[]; spotify?: SpotifyView };
 export type ConfigInput = Omit<LocalConfig, "jira" | "lines" | "localLlms" | "spotify"> & { jira?: JiraInput; lines?: Record<string, LineInput>; localLlms?: LocalLlmInput[] };
@@ -1812,6 +1812,8 @@ export type SuperconductorApi = {
   postAudition(id: string): Promise<Result<PostedAudition>>;
   /** Ends an audition without posting anything (its checkout and chat go). */
   discardAudition(id: string): Promise<Result<void>>;
+  /** Postpones a PR's review request (`slug` owner/name) for `days` days, indefinitely (null), or brings it back ("off"). */
+  postponeAudition(slug: string, number: number, days: number | null | "off"): Promise<Result<void>>;
   onAuditionsChanged(listener: () => void): () => void;
   /** Learns a proposal: told to every new chat in the repo from now on. */
   learnLesson(repo: string, id: string): Promise<Result<void>>;
