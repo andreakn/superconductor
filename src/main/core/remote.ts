@@ -17,7 +17,7 @@ import { networkInterfaces } from "node:os";
 import { CLIENT_HEADER, EtherClient, type EtherIdentity, type EtherStatus, SECRET_HEADER } from "./ether.ts";
 import { join } from "node:path";
 import { type ChatShow, type ChatView, EFFORTS, visibleItems } from "../../shared/chat.ts";
-import { type Feature, type FeatureSize, FEATURE_SIZES, isChat, type Result, type Sidebar, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents } from "../../shared/types.ts";
+import { type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents } from "../../shared/types.ts";
 import { cleanName, type InstanceIdentity } from "../../shared/claims.ts";
 import type { BlessItem } from "../../shared/github.ts";
 import { type Pane, paneOf } from "../../shared/panes.ts";
@@ -46,7 +46,11 @@ export type RemoteOverview = {
    * `kind` and `wish` are the feature's own; `pane` is the left pane's tab it is listed in (shared/panes.ts
    * `paneOf`, decided here so the page does not repeat the rule).
    */
-  features: { id: string; name: string; title?: string; task?: string; autopilot?: boolean; /** Comments of others autopilot waits for the user to bless (the feature wants you). */ blessing?: number; /** What its chats used so far (Claude's cost, else tokens). */ cost?: string; kind?: "chat"; wish?: boolean; pane: Pane }[];
+  features: { id: string; name: string; title?: string; task?: string; autopilot?: boolean; /** Comments of others autopilot waits for the user to bless (the feature wants you). */ blessing?: number; /** What its chats used so far (Claude's cost, else tokens). */ cost?: string; kind?: "chat"; wish?: boolean; pane: Pane;
+    /** Its status, as the sidebar sorts it (shared/sidebar.ts `statusOf`). */
+    status?: FeatureStatus;
+    /** Its PRs as its last overview saw them (no GitHub look-up for this): absent until one was made. */
+    prs?: RemotePrSummary[] }[];
   /** The desktop sidebar's folders and order (fitted to the live features): the page groups by it. */
   tree: Sidebar;
   chats: { id: string; featureId: string; title: string; repo?: string; agent: string; running: boolean; waiting: boolean; lastAt?: string }[];
@@ -62,6 +66,8 @@ export type RemoteOverview = {
 export function remotePane(f: Pick<Feature, "kind" | "wish">, wishesTab: boolean): Pick<RemoteOverview["features"][number], "kind" | "wish" | "pane"> {
   return { ...(isChat(f) ? { kind: "chat" as const } : {}), ...(f.wish ? { wish: true } : {}), pane: paneOf(f, wishesTab) };
 }
+/** One repo's PR in a line: its state and CI, as a feature's last overview saw them. */
+export type RemotePrSummary = { repo: string; state: "OPEN" | "DRAFT" | "MERGED" | "CLOSED"; checks: "none" | "passing" | "pending" | "failing" };
 export type RemoteWaitingWish = { key: string; repo: string; number: number; title: string; url: string; featureId?: string; note?: string; questions?: string[]; /** Waits for you to merge its PR: why (the verifier's risk is above what this orchestra merges by itself). */ holds?: string; /** The verifier's risk and rubric in one line, and what its chats used. */ risk?: string; cost?: string };
 /** A feature's PRs and what its header offers now, decided as on the desktop (shared/github.ts). */
 export type RemoteFeature = {
@@ -69,7 +75,10 @@ export type RemoteFeature = {
   autopilot?: { since: string; waitingFor?: string };
   /** ✈ Autopilot may be turned on: every repo in it allows it. */
   canAutopilot: boolean;
-  prs: { repo: string; number: number; state: string; url: string; checks: string }[];
+  /** `copilot`: "wanted", Ask Copilot to review is offered (as the desktop's 🤖↻); "pending", it is reviewing. */
+  prs: { repo: string; number: number; state: string; url: string; checks: string; copilot?: "wanted" | "pending" }[];
+  /** 🥊 Fight is offered (as on the desktop: an open PR with Copilot's comments unanswered or its verdict not an approval). */
+  fight?: boolean;
   /** The repos Create PRs (and ✈ Autopilot) covers, or null when it is not offered. */
   create: string[] | null;
   /** Without PRs to create: where ✈ Autopilot would take it on from (shared/autopilot.ts autopilotStage), or null. */
@@ -95,6 +104,10 @@ export type RemoteFeatureActions = {
   retirePlan(id: string): Promise<Result<RemoteRetirePlan>>;
   /** Archives or deletes it: what was done. */
   retire(id: string, mode: "archive" | "delete"): Promise<Result<string>>;
+  /** 🥊 Fight: the PRs to the agent until a human can review them (never merged), as the desktop's. */
+  fight(id: string): Promise<Result<void>>;
+  /** Asks Copilot to review a repo's open PR, as the desktop's Copilot icon does: what was done. */
+  copilot(id: string, repo: string): Promise<Result<string>>;
 };
 export type RemoteDeps = {
   dataDir: string;
@@ -674,7 +687,7 @@ export class RemoteServer {
       const r = await this.d.newFeature({ repos, ...(text ? { text } : {}), ...(size ? { size } : {}), ...(hall ? { hall } : {}) });
       return r.ok ? this.json(res, 200, { featureId: r.value.featureId }) : this.json(res, 400, { error: r.error });
     }
-    const fm = /^\/api\/features\/([\w-]+)(?:\/(autopilot|prs|merge|retire|bless))?$/.exec(path);
+    const fm = /^\/api\/features\/([\w-]+)(?:\/(autopilot|prs|merge|retire|bless|fight|copilot))?$/.exec(path);
     if (fm) return this.featureRoute(req, res, fm[1], fm[2]);
     if (path === "/api/chats/new") {
       if (req.method !== "POST") return this.json(res, 405, { error: "Method not allowed." });
@@ -786,7 +799,7 @@ export class RemoteServer {
 
   /**
    * A live feature's header actions: GET its state (and GET retire: what archiving it would close and lose);
-   * POST autopilot {on}, prs {draft}, merge, bless {url, hash, decision}, retire {mode}.
+   * POST autopilot {on}, prs {draft}, merge, bless {url, hash, decision}, retire {mode}, fight, copilot {repo}.
    */
   private async featureRoute(req: IncomingMessage, res: ServerResponse, id: string, action: string | undefined): Promise<void> {
     const fa = this.d.features;
@@ -811,6 +824,11 @@ export class RemoteServer {
       case "bless":
         if (typeof b.url !== "string" || typeof b.hash !== "string" || (b.decision !== "bless" && b.decision !== "dismiss")) return this.json(res, 400, { error: "Bad request." });
         return reply(await fa.bless(id, b.url, b.hash, b.decision));
+      case "fight":
+        return reply(await fa.fight(id));
+      case "copilot":
+        if (typeof b.repo !== "string" || !b.repo) return this.json(res, 400, { error: "Bad request." });
+        return reply(await fa.copilot(id, b.repo));
       default:
         if (b.mode !== "archive" && b.mode !== "delete") return this.json(res, 400, { error: "Bad request." });
         return reply(await fa.retire(id, b.mode));
