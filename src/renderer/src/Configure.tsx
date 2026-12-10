@@ -1014,6 +1014,16 @@ function RepoItem(props: {
               />
             </label>
           )}
+          {repo.releaseStrategy === "tag" && (
+            <label className="release-strategy">
+              <span className="muted">File of tags to ignore</span>
+              <input
+                defaultValue={repo.ignoreTagsFile ?? ""}
+                placeholder="e.g. ~/home/shellscripts/tag-ignore.conf (one tag per line, # comments)"
+                onBlur={(e) => props.onChange({ ...repo, ignoreTagsFile: e.target.value.trim() || undefined })}
+              />
+            </label>
+          )}
           <div className="muted small">Which tags mark a release, a test deploy, a prod deploy:</div>
           <div className="segmented small">
             <button className={own === undefined ? "active" : ""} onClick={() => props.onChange({ ...repo, releaseStages: undefined })}>

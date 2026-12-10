@@ -5,7 +5,10 @@
 // never counted nor produced. The tag goes on the tip of origin's base branch
 // (what "pull master, tag, push" would tag), so the checkout does not have to
 // be on that branch, and only that one tag is pushed.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ReleaseStrategy, RepoConfig, RepoEntry } from "../../shared/types.ts";
+import { expandHome } from "./config.ts";
 import { git } from "./run.ts";
 
 const VERSION_RE = /^(.+)_v(\d+)\.(\d+)(?:\.(\d+))?$/;
@@ -19,6 +22,26 @@ export function tagPrefixes(tagsNewestFirst: string[]): string[] {
     if (m && !/_(TEST|PROD|STAGING|QA)$/i.test(m[1]) && !out.includes(m[1])) out.push(m[1]);
   }
   return out;
+}
+
+/**
+ * The tags an ignore file lists: one per line, blank lines and `# comments`
+ * skipped. A relative path is the repo's; `~/` is the home folder. Throws when
+ * it cannot be read, because guessing the next version without the list would
+ * suggest the very tag the list is there to rule out.
+ */
+export function readIgnoreFile(file: string, repoPath: string): string[] {
+  const path = resolve(repoPath, expandHome(file));
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    throw new Error(`Cannot read the file of ignored tags (${path}): ${(e as Error).message}`);
+  }
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
 }
 
 /** Compares versions numerically: [major, minor, patch]. */

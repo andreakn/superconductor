@@ -86,6 +86,8 @@ export type RepoEntry = {
   releaseStrategy?: ReleaseStrategy;
   /** Release tags never counted nor produced as "next" (a mistyped version that would outrank the real ones). */
   ignoreTags?: string[];
+  /** A file listing more such tags (one per line, # comments): "~/", absolute, or relative to the repo. Read each time, so a shared list stays in one place. */
+  ignoreTagsFile?: string;
   /** The Azure tenant (of its line's) each of its programs signs in with, by run script id (run_orders.sh). */
   azure?: Record<string, string>;
   path: string;
@@ -620,6 +622,8 @@ export type RepoConfig = {
   releaseStrategy?: ReleaseStrategy;
   /** Release tags never counted nor produced as "next". */
   ignoreTags?: string[];
+  /** A file listing more such tags (one per line, # comments): "~/", absolute, or relative to the repo. */
+  ignoreTagsFile?: string;
 };
 
 /**

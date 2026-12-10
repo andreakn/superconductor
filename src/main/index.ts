@@ -103,7 +103,7 @@ import { GitHub } from "./core/github.ts";
 import { Jira } from "./core/jira.ts";
 import { RunningCache } from "./core/running.ts";
 import { Components, deployedVersions, withDeployments } from "./core/components.ts";
-import { strategyOf, tagNextRelease, tagPlan } from "./core/tagging.ts";
+import { readIgnoreFile, strategyOf, tagNextRelease, tagPlan } from "./core/tagging.ts";
 import { archivedChatEvents, archivedDocs, listArchived } from "./core/archived.ts";
 import { DEFAULT_LOCAL_FILES, scanLocalFiles } from "./core/localfiles.ts";
 import { LocalSync } from "./core/localsync.ts";
@@ -951,7 +951,11 @@ const releaseStrategy = (repo: string, source: string) => {
   const entry = localConfig.repos.find((r) => r.name === repo);
   return strategyOf(entry, repoOwn(source), entry?.line ? localConfig.lines[entry.line]?.releaseStrategy : undefined);
 };
-const ignoredTags = (repo: string, source: string) => [...(localConfig.repos.find((r) => r.name === repo)?.ignoreTags ?? []), ...(repoOwn(source).ignoreTags ?? [])];
+/** Ignored tags: listed in this machine's config or the repo's own, plus those in the files either points to. */
+const ignoredTags = (repo: string, source: string) => {
+  const sources = [localConfig.repos.find((r) => r.name === repo), repoOwn(source)];
+  return sources.flatMap((c) => [...(c?.ignoreTags ?? []), ...(c?.ignoreTagsFile ? readIgnoreFile(c.ignoreTagsFile, source) : [])]);
+};
 handle("release:plan", (_e, featureId: string, repo: string) =>
   attempt(() => {
     const r = liveRepo(featureId, repo).r;
