@@ -1,6 +1,7 @@
 // The radio station: Configure → System (the name, on or off, peers, failed attempts), the top-left switcher
 // (this instance or a peer on the station), and a peer's read-only overview. Names are never shown back.
 import { useEffect, useState } from "react";
+import { useInstanceEpoch } from "./instance.ts";
 import { normalizeStation, stationHint } from "../../shared/radio.ts";
 import type { RadioStatus } from "../../shared/types.ts";
 
@@ -201,19 +202,29 @@ export function RadioStation() {
 const short = (label: string) => label.replace(/^Superconductor on /, "");
 
 /** The top-left switcher: this instance, or a peer on the station (with a status dot each). */
-export function RadioSwitcher({ selected, onSelect }: { selected: string | null; onSelect: (id: string | null) => void }) {
+export function RadioSwitcher({ selected, switchingTo, onSelect }: { selected: string | null; switchingTo?: string | null; onSelect: (id: string | null) => void }) {
   const [status, setStatus] = useState<RadioStatus | null>(null);
   const [open, setOpen] = useState(false);
+  // Loaded again at once when the window shows another instance (`selected`, and `epoch` once the switch is done),
+  // so the button never shows the instance left behind; then every few seconds.
+  const epoch = useInstanceEpoch();
   useEffect(() => {
-    const load = () => void api.radioStatus().then(setStatus);
+    let alive = true;
+    const load = () => void api.radioStatus().then((s) => alive && setStatus(s));
     load();
     const t = setInterval(load, open ? 2000 : 6000);
-    return () => clearInterval(t);
-  }, [open]);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [open, selected, epoch]);
   if (!status) return null;
   const current = status.peers.find((p) => p.id === selected);
   const label = short(current ? (current.label ?? current.name) : status.label);
   const dot = current ? dotClass(current.state) : status.on ? "live" : "off";
+  // The instance being switched to, named while the switch is under way.
+  const target = switchingTo === undefined ? undefined : switchingTo === null ? status.label : (status.peers.find((p) => p.id === switchingTo)?.label ?? status.peers.find((p) => p.id === switchingTo)?.name ?? switchingTo);
+  // Who views this instance (status.connections are this instance's): shown on its button only while it is the one shown.
   const viewers = status.connections.filter((c) => c.viewing);
   const pick = (id: string | null) => {
     onSelect(id);
@@ -222,8 +233,9 @@ export function RadioSwitcher({ selected, onSelect }: { selected: string | null;
   return (
     <span className="radio-switch">
       <button className="radio-switch-button" onClick={() => setOpen(!open)} title="Choose the instance this window shows: this one, or a peer on your radio station">
-        <span className={`radio-dot ${dot}`} /> <span className="radio-switch-name">{label}</span>
-        {viewers.length > 0 && (
+        <span className={`radio-dot ${target === undefined ? dot : "wait"}`} />{" "}
+        <span className="radio-switch-name">{target === undefined ? label : `${label} → ${short(target)}…`}</span>
+        {!current && viewers.length > 0 && (
           <span className="radio-viewers" title={`Viewing this instance now (what they do runs here): ${viewers.map((v) => short(v.label ?? v.peer)).join(", ")}`}>
             👁 {viewers.length}
           </span>
@@ -240,6 +252,7 @@ export function RadioSwitcher({ selected, onSelect }: { selected: string | null;
                 <b>{short(status.label)}</b>
                 <span className="muted small">this instance{status.on ? "" : " · radio off"}</span>
               </span>
+              {viewers.length > 0 && <span className="radio-viewers">👁 {viewers.length}</span>}
             </button>
             {status.peers.map((p) => (
               // Only a live peer can be shown; the others are listed with why not.

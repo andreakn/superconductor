@@ -3732,9 +3732,10 @@ handle("radio:select", async (_e, peer: string | null) => {
     selectPeerEnd();
     return radioStatus();
   }
+  // Checked first: a peer that cannot be shown leaves the window following the one it shows.
+  if (!radioPeers.peers().some((p) => p.id === peer && p.state === "live")) throw new Error("That peer is not on this radio station right now.");
   stopFollowing?.();
   stopFollowing = undefined;
-  if (!radioPeers.peers().some((p) => p.id === peer && p.state === "live")) throw new Error("That peer is not on this radio station right now.");
   remoteTarget = peer;
   win?.webContents.send("remote:mode", true);
   await sendRemoteState(peer);

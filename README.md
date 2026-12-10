@@ -64,6 +64,7 @@ npm start          # build and run
 npm run dev        # with hot reload
 npm test           # core tests against real git repos
 npm run typecheck
+npm run build      # what CI runs after typecheck and tests
 npm run spike      # checks the Agent SDK runs under your Claude login
 ```
 
