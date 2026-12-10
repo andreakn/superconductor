@@ -40,6 +40,7 @@ import { normalizeStation } from "../shared/radio.ts";
 import { remoteDenied, runsHere } from "../shared/remote-api.ts";
 import { TrustedLogin } from "./core/trust.ts";
 import { cleanWishAgents, Wishes, wishRepoChoices } from "./core/wishes.ts";
+import { visibleWishRepos } from "../shared/wishpick.ts";
 import { Tuning } from "./core/tuning.ts";
 import { auditionReadRefusal, Auditions, readDraft, writeDraft } from "./core/auditions.ts";
 import { AUDITION_RESUME, auditionMessage, type AuditionRun, type AuditionVerdict, type PostedAudition, postingOf, reviewInstructions } from "../shared/auditions.ts";
@@ -3561,7 +3562,9 @@ const remote = new RemoteServer({
   answerPermission: (chatId, id, answer) => answerPermission(chatId, id, answer),
   answerQuestion: (chatId, id, answers) => answerQuestion(chatId, id, answers),
   interrupt: (chatId) => chats.interrupt(chatId),
-  wishRepos: async () => (await wishRepos()).map((r) => r.name),
+  // Same rule as the desktop Add-a-wish dialog without "Show all repos": GitHub, not left out, orchestra works wishes unsupervised.
+  wishRepos: async () =>
+    visibleWishRepos(wishRepoChoices(localConfig.repos, localConfig.lines, await Promise.all(localConfig.repos.map((r) => (r.wishes?.off ? false : repoOnGitHub(r.path))))), false),
   wishAgents: async () => {
     const choices = agentChoices((localConfig.localLlms ?? []).map((l) => ({ id: l.id, name: l.name })));
     const models = await Promise.all(choices.map((c) => chats.models(c.value).catch(() => [])));

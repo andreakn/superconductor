@@ -3625,3 +3625,9 @@ unless one below says otherwise.
        `askCopilot`, shared with the `github:copilotReview` handler).
      - The dot keeps the page's own colours (needs you: accent with a halo;
        working: amber), so a heading and its chat rows agree.
+
+- **Offstage's Wish repo list follows the desktop dialog's default.** The remote
+  `wishRepos` dep lists `visibleWishRepos(wishRepoChoices(…), false)`: on GitHub, not
+  `wishes.off`, and in an orchestra that works wishes unsupervised. `POST /api/wishes`
+  checks the same list, so a hidden repo is refused (400). The internal `wishRepos(line)`
+  helper (Wishlist listing) is unchanged.

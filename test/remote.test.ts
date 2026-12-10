@@ -122,7 +122,7 @@ test("a paired device can add a wish to a repo that takes wishes", async () => {
 
   assert.equal((await post({ repo: "app", title: "x" }, auth)).status, 403, "changes need the custom header");
   assert.equal((await post({ repo: "app", title: "  " }, h)).status, 400, "a wish needs a title");
-  assert.equal((await post({ repo: "other", title: "x" }, h)).status, 400, "only repos that take wishes");
+  assert.equal((await post({ repo: "other", title: "x" }, h)).status, 400, "only repos that take wishes (a repo the dep leaves out, as one without unsupervised wishes, is refused)");
   assert.equal((await post({ repo: "app", title: "x".repeat(257) }, h)).status, 400, "the title is capped");
   assert.equal((await post({ repo: "app", title: "x", body: "y".repeat(20_001) }, h)).status, 400, "the details are capped");
   assert.equal((await fetch(base + "api/wishes", { headers: auth })).status, 405);

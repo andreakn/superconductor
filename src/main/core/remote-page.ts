@@ -937,7 +937,7 @@ function showWish() {
   api("wishes/repos").then((j) => {
     repo.replaceChildren();
     for (const r of j.repos) repo.append(el("option", "", r));
-    if (!j.repos.length) { err.textContent = "No repo here takes wishes (on GitHub, with wishes on)."; return; }
+    if (!j.repos.length) { err.textContent = "No repo here takes wishes (on GitHub, with unsupervised wishes on)."; return; }
     const last = localStorage.getItem(WISH_REPO);
     if (last && j.repos.includes(last)) repo.value = last;
     repo.disabled = false; ready(); drawNeeds(); title.focus();
