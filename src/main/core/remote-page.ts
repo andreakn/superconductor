@@ -142,7 +142,7 @@ a { color:var(--accent); }
 .todo-row label input { width:22px; height:22px; margin:0; accent-color:var(--accent); }
 .todo-row .t { flex:1; min-width:0; padding:11px 0; overflow-wrap:anywhere; }
 .todo-row.done .t { text-decoration:line-through; color:var(--muted); }
-.todo-row .del { flex:none; border:none; background:none; color:var(--muted); min-width:44px; }
+.todo-row .del, .row > .del { flex:none; border:none; background:none; color:var(--muted); min-width:44px; }
 .todo-row .edit { flex:1; }
 .todo-in { padding-left:12px; border-left:2px solid var(--border); margin-left:8px; }
 .update .log { white-space:pre-wrap; word-break:break-word; font:12px ui-monospace, Menlo, monospace; }
@@ -291,7 +291,7 @@ function drawHalls() {
   sel.replaceChildren(...hs.map((h) => { const o = el("option", "", h.name); o.value = h.id; return o; }));
   sel.value = overview.hall;
 }
-$("hall").onchange = () => { setHall($("hall").value); featureView = null; chatId = null; refresh(); };
+$("hall").onchange = () => { setHall($("hall").value); featureView = null; chatId = null; closingChat = null; refresh(); };
 
 // A chat: under its feature (in the tree) its title and repo; on its own ("Needs you") its feature too.
 function chatRow(c, inTree) {
@@ -457,7 +457,7 @@ async function archiveNow(f, b) {
   b.disabled = false;
   featureAct(f.id, b, "retire", { mode: "archive" }, lines.join("\\n"));
 }
-function openFeature(id) { chatId = null; featureView = id; retireFor = null; history.pushState({ feature: id }, ""); refresh(); }
+function openFeature(id) { chatId = null; featureView = id; retireFor = null; closingChat = null; history.pushState({ feature: id }, ""); refresh(); }
 
 // The feature header's buttons, as on the desktop: autopilot on and off, Create PRs, Merge PRs, Archive or
 // delete. The server decides which apply (as the desktop does); looked at again every 15 s at most, and at once
@@ -666,8 +666,38 @@ function standaloneRow(f) {
   const t = el("div", "t");
   t.append(el("b", "", featureLabel(f)), el("span", "muted small", (waiting ? "needs you · " : running ? "working · " : "") + (c ? c.agent : "no chat")));
   r.append(t);
-  if (c) r.onclick = () => { chatId = c.id; history.pushState({ chatId }, ""); refresh(); };
+  if (c) r.onclick = () => { chatId = c.id; closingChat = null; history.pushState({ chatId }, ""); refresh(); };
+  if (!(closingChat && closingChat.id === f.id)) {
+    const x = el("button", "del", "✕"); x.setAttribute("aria-label", "Archive or delete " + featureLabel(f));
+    x.onclick = (e) => { e.stopPropagation(); openCloseChat(f.id); };
+    r.append(x);
+  }
   return r;
+}
+// Archive or delete a standalone chat, as the desktop's Chats-tab × does: the feature's own retire, with no repos to close.
+let closingChat = null;
+function openCloseChat(id) { closingChat = { id, busy: "", error: "" }; refresh(); }
+function closeChatButton(f) {
+  const b = el("button", "danger", "Archive or delete…"); b.onclick = () => openCloseChat(f.id);
+  return b;
+}
+function closeChatPanel(f) {
+  const r = closingChat, name = featureLabel(f), box = el("div", "retire");
+  box.append(el("b", "", "Close the chat " + name + "?"), el("div", "muted small", "Archive moves its folder and transcript to the archive (the Repertoire). Delete throws them away."));
+  if (r.error) box.append(el("div", "err small", r.error));
+  const o = el("div", "opts");
+  const go = (mode) => async () => {
+    if (mode === "delete" && !confirm("Delete the chat " + name + " for good? Its folder and transcript are not kept anywhere.")) return;
+    r.busy = mode; r.error = ""; refresh();
+    try { const res = await api("features/" + f.id + "/retire", { mode }); closingChat = null; chatId = null; alert(res.message); } catch (e) { r.busy = ""; r.error = e.message; }
+    refresh();
+  };
+  const cancel = el("button", "", "Cancel"); cancel.onclick = () => { closingChat = null; refresh(); };
+  const del = el("button", "danger", r.busy === "delete" ? "Deleting…" : "Delete"); del.onclick = go("delete");
+  const arc = el("button", "primary", r.busy === "archive" ? "Archiving…" : "Archive"); arc.onclick = go("archive");
+  del.disabled = arc.disabled = cancel.disabled = Boolean(r.busy);
+  o.append(cancel, del, arc); box.append(o);
+  return box;
 }
 // A wish feature: a paused one (a wish waiting for you) is marked and opens its answer form; the rest open the feature's page.
 function wishFeatureRow(f) {
@@ -725,7 +755,7 @@ function showHome() {
     m.append(nb);
     const chats = inPane("chats").reverse();
     if (!chats.length) m.append(el("p", "muted", "No chats yet. A chat is for thinking out loud before there is a feature."));
-    chats.forEach((f) => m.append(standaloneRow(f)));
+    chats.forEach((f) => { m.append(standaloneRow(f)); if (closingChat && closingChat.id === f.id) m.append(closeChatPanel(f)); });
   } else if (shown === "wishes") {
     wishBar(m);
     const wishes = inPane("wishes").reverse();
@@ -768,7 +798,7 @@ function stageLabel(r) {
   const n = r.draft.comments.length;
   return r.draft.verdict === "approve" ? "Approve ready" : n + (n === 1 ? " comment" : " comments") + " ready";
 }
-function openAudition(id) { audView = id; history.pushState({ audition: id }, ""); showAudition(id); }
+function openAudition(id) { audView = id; closingChat = null; history.pushState({ audition: id }, ""); showAudition(id); }
 // An audition's chat is not in the overview (its host is hidden): made from its run, to open and steer it.
 function auditionChatOf(id) {
   const r = auds && auds.runs.find((x) => x.chatId === id);
@@ -1388,6 +1418,7 @@ async function showChat(id) {
   const m = $("main"); const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
   m.replaceChildren();
   if (f) m.append(featureHeading(f), featureBar(f, false));
+  if (f && f.pane === "chats") m.append(closingChat && closingChat.id === f.id ? closeChatPanel(f) : closeChatButton(f));
   waitingWishes().filter((w) => w.featureId === c.featureId).forEach((w) => m.append(wishRow(w, true)));
   m.append(showBar());
   // The server has already filtered, so hidden steps do not take the place of answers in the last 80.
@@ -1439,7 +1470,7 @@ $("back").onclick = () => history.back();
 window.onpopstate = (e) => {
   chatId = (e.state && e.state.chatId) || null;
   if (e.state && PANES.includes(e.state.tab)) { tab = e.state.tab; try { localStorage.setItem(TAB, tab); } catch (x) {} }
-  featureView = (e.state && e.state.feature) || null; retireFor = null;
+  featureView = (e.state && e.state.feature) || null; retireFor = null; closingChat = null;
   audView = (e.state && e.state.audition) || null;
   if (e.state && e.state.wish) return showWish();
   if (e.state && e.state.newFeature) return showNewFeature();

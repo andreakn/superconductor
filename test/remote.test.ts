@@ -736,3 +736,25 @@ test("Offstage: the page has an Auditions tab with Review, Postpone, Post, Disca
   assert.ok(REMOTE_PAGE.includes("if (d.auditions) audsStale = true"), "the stream says when auditions changed");
   assert.ok(REMOTE_PAGE.includes("auds.count"), "the tab counts as the desktop's microphone");
 });
+
+test("Offstage's Chats tab archives or deletes a standalone chat from its row, without opening it", () => {
+  const row = /function standaloneRow\(f\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
+  assert.match(row, /"Archive or delete " \+ featureLabel\(f\)/, "each row has a labelled ✕");
+  assert.match(row, /e\.stopPropagation\(\); openCloseChat\(f\.id\)/, "tapping it never opens the chat");
+  const panel = /function closeChatPanel\(f\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
+  assert.ok(panel.includes('api("features/" + f.id + "/retire", { mode })'), "the desktop's retire, through the feature route");
+  assert.ok(panel.includes('go("archive")') && panel.includes('go("delete")'), "Archive and Delete");
+  assert.match(panel, /mode === "delete" && !confirm\(/, "Delete asks first");
+  assert.match(panel, /r\.error = e\.message/, "errors are shown, not swallowed");
+  assert.match(REMOTE_PAGE, /f\.pane === "chats"\) m\.append\(closingChat && closingChat\.id === f\.id \? closeChatPanel\(f\) : closeChatButton\(f\)\)/, "and from the chat itself");
+});
+
+test("a paired phone deletes a standalone chat through the feature retire route", async () => {
+  const base = await server.start("lan", 0, "127.0.0.1");
+  const { code } = server.newPairingCode();
+  const h = { cookie: `sc_remote=${server.pair(code, "phone")!}`, "x-superconductor": "1", "content-type": "application/json" };
+  acted.length = 0;
+  const res = await fetch(base + "api/features/k/retire", { method: "POST", headers: h, body: JSON.stringify({ mode: "delete" }) });
+  assert.equal(res.status, 200);
+  assert.deepEqual(acted, [["retire", "k", "delete"]]);
+});
