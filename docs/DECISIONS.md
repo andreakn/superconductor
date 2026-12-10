@@ -3458,3 +3458,16 @@ unless one below says otherwise.
      it from ten ideas and six colour schemes. Nothing else changes:
      `scripts/start.mjs` remakes `.superconductor-app` when the icon's hash
      changes, and the window icon on Windows and Linux reads the same PNG.
+336. **Song-named branches carry a tag from the feature's id.** Songs are
+     unique per instance at one moment, not across instances or over time.
+     When another instance's feature (or an earlier one here) had used the
+     same song, its branch name was the same, and Superconductor, which finds
+     a repo's PR by branch name (`gh pr list --head`), took that feature's
+     merged PR for this one and showed a feature that had only just started
+     as merged. A branch without a Jira key is now `<prefix>/<song>-<tag>`,
+     with the first four characters of the feature's id as the tag
+     (`branchTag`, `core/naming.ts`). It is fixed for the feature, so every
+     repo and movement (`-p2`) shares it, and it needs nothing new in the
+     state. A Jira key is unique enough on its own, so `<prefix>/<KEY>-<song>`
+     stays as it was, and so does renaming a branch to its key. Branches made
+     before this keep their names. Linux: nothing platform-specific.

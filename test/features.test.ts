@@ -14,6 +14,7 @@ import { HallStores } from "../src/main/core/hallstores.ts";
 import type { Jira } from "../src/main/core/jira.ts";
 import { Store } from "../src/main/core/store.ts";
 import { featureMetrics } from "../src/shared/linernotes.ts";
+import { branchTag } from "../src/main/core/naming.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-feat-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -79,8 +80,8 @@ test("a feature is a station folder with a worktree per repo on fresh, untracked
   assert.equal(f.folder, join(tmp, "features", f.name));
   assert.ok(existsSync(join(f.folder, ".context")));
   assert.deepEqual(f.repos.map((x) => [x.name, x.path, x.branch]), [
-    ["web", join(f.folder, "web"), `superconductor/${f.name}`],
-    ["api", join(f.folder, "api"), `superconductor/${f.name}`],
+    ["web", join(f.folder, "web"), `superconductor/${f.name}-${branchTag(f.id)}`],
+    ["api", join(f.folder, "api"), `superconductor/${f.name}-${branchTag(f.id)}`],
   ]);
   for (const x of f.repos) {
     assert.equal(sh(x.path, "branch", "--show-current"), x.branch);
@@ -174,7 +175,7 @@ test("linking a task later: its key into each branch (a pushed one pushed again 
   assert.equal(r.value.title, "Checkout v2");
   assert.equal(r.value.status, "planning", "a new feature starts in planning (it moves on by itself)");
   assert.deepEqual(r.value.statusLog?.map((c) => [c.status, c.by]), [["planning", "auto"]]);
-  assert.equal(r.value.repos[0].branch, `superconductor/${r.value.name}`);
+  assert.equal(r.value.repos[0].branch, `superconductor/${r.value.name}-${branchTag(r.value.id)}`);
   // web gets pushed before the task is linked
   const web = r.value.repos[1];
   sh(web.path, "push", "-q", "-u", "origin", web.branch);
@@ -1051,7 +1052,7 @@ test("from a tag: a new branch at the tag's commit, its PRs into the default bra
   const ra = a.f.repos[0];
   assert.equal(sh(ra.path, "rev-parse", "HEAD"), tagCommit);
   assert.equal(ra.baseRef, "origin/main");
-  assert.equal(ra.branch, `superconductor/${a.f.name}`);
+  assert.equal(ra.branch, `superconductor/${a.f.name}-${branchTag(a.f.id)}`);
   assert.throws(() => sh(ra.path, "rev-parse", "--abbrev-ref", "@{upstream}"), "must not track anything");
   assert.deepEqual(ra.fromTag, { tag: "v1.0", commit: tagCommit, target: "main", defaultBase: "origin/main", created: false });
 

@@ -12,6 +12,7 @@ import { platformBlockers, platformBranch, platformText } from "../src/main/core
 import { Store } from "../src/main/core/store.ts";
 import type { PrDetails } from "../src/shared/github.ts";
 import type { Feature, FeatureOverview, RepoOverview } from "../src/shared/types.ts";
+import { branchTag } from "../src/main/core/naming.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-plat-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -117,12 +118,12 @@ test("the next platform: new branches in the same worktrees, leavers removed, jo
   assert.deepEqual(
     g.repos.map((x) => [x.name, x.path, x.branch]),
     [
-      ["web", w.path, `superconductor/${f.name}-p2`],
-      ["shop", join(f.folder, "shop"), `superconductor/${f.name}-p2`],
+      ["web", w.path, `superconductor/${f.name}-${branchTag(f.id)}-p2`],
+      ["shop", join(f.folder, "shop"), `superconductor/${f.name}-${branchTag(f.id)}-p2`],
     ],
     "web keeps its worktree (its chat's folder) on a new branch; shop joins",
   );
-  assert.equal(sh(w.path, "branch", "--show-current"), `superconductor/${f.name}-p2`);
+  assert.equal(sh(w.path, "branch", "--show-current"), `superconductor/${f.name}-${branchTag(f.id)}-p2`);
   assert.ok(existsSync(join(w.path, "contracts.txt")), "the new branch starts from the base, which has platform 1's merge");
   assert.ok(!existsSync(a.path), "api left: its worktree is gone");
   assert.equal(sh(web.clone, "branch", "--list", w.branch), "", "the merged branch is deleted");
