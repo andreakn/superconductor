@@ -16,7 +16,7 @@ import { hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsIn
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
-import type { AppId, ArchivedFeature, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
+import type { AppId, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
@@ -42,7 +42,7 @@ import { TrustedLogin } from "./core/trust.ts";
 import { cleanWishAgents, Wishes, wishRepoChoices } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
 import { auditionReadRefusal, Auditions, readDraft, writeDraft } from "./core/auditions.ts";
-import { AUDITION_RESUME, auditionMessage, type AuditionRun, type AuditionVerdict, type PostedAudition, postingOf, reviewInstructions } from "../shared/auditions.ts";
+import { AUDITION_RESUME, type AuditionDraft, auditionMessage, type AuditionRun, type AuditionVerdict, type PostedAudition, postingOf, reviewInstructions } from "../shared/auditions.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
 import { identity } from "../shared/claims.ts";
 import { agentsFor, FROM_CHAT, isHeld, Supervisor } from "./core/supervisor.ts";
@@ -1474,7 +1474,11 @@ const AUDITION_DISALLOWED = ["Edit", "MultiEdit", "Write", "NotebookEdit", "Bash
 const auditions = new Auditions(join(dataDir, "auditions-posted.json"));
 /** Auditions being posted now (their stage in the view). */
 const auditionsPosting = new Set<string>();
-const auditionsChanged = () => win?.webContents.send("auditions:changed");
+/** The Auditions view changed: the window reads it again, and so do open Offstage pages (see remote: the stream). */
+const auditionsChanged = () => {
+  win?.webContents.send("auditions:changed");
+  remoteAuditionsChanged();
+};
 /** Each configured repo's GitHub slug, by its main checkout (kept: origins rarely move). */
 const repoSlugs = new Map<string, string | null>();
 async function auditionRepoOf(): Promise<(slug: string) => string | undefined> {
@@ -1516,26 +1520,25 @@ function auditionRun(f: Feature): AuditionRun {
     instructionsFrom: a.instructionsFrom,
   };
 }
-handle("auditions:overview", (_e, force?: boolean) =>
-  attempt(async () => {
-    const cwd = localConfig.repos[0]?.path ?? homedir();
-    const before = auditions.last();
-    const list = await auditions.list(await auditionRepoOf(), cwd, Boolean(force));
-    if (list !== before && !force) auditionsChanged();
-    return { list, runs: auditionHosts().map(auditionRun), posted: auditions.posted(), postponed: auditions.postponed() };
-  }),
-);
-// Postponing a review request (owner/name#number): for `days` days, indefinitely (null), or bringing it back ("off").
-handle("auditions:postpone", (_e, slug: string, number: number, days: number | null | "off") =>
-  attempt(() => {
-    if (days !== null && days !== "off" && !(typeof days === "number" && days > 0)) throw new Error("Postpone for a number of days, indefinitely, or bring it back.");
-    if (typeof slug !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(slug)) throw new Error("Not a GitHub repo (owner/name).");
-    if (!Number.isInteger(number) || number <= 0) throw new Error("Not a PR number.");
-    const title = auditions.last()?.requests.find((r) => r.slug.toLowerCase() === slug.toLowerCase() && r.number === number)?.title;
-    auditions.postpone(slug, number, days, title);
-    auditionsChanged();
-  }),
-);
+/** The Auditions view's overview (the window's and the phone's): the requests (kept 5 minutes unless `force`), runs, posted and postponed. */
+async function auditionsOverview(force: boolean): Promise<AuditionsOverview> {
+  const cwd = localConfig.repos[0]?.path ?? homedir();
+  const before = auditions.last();
+  const list = await auditions.list(await auditionRepoOf(), cwd, force);
+  if (list !== before && !force) auditionsChanged();
+  return { list, runs: auditionHosts().map(auditionRun), posted: auditions.posted(), postponed: auditions.postponed() };
+}
+handle("auditions:overview", (_e, force?: boolean) => attempt(() => auditionsOverview(Boolean(force))));
+/** Postpones a review request (owner/name#number): for `days` days, indefinitely (null), or brings it back ("off"). */
+function postponeAudition(slug: string, number: number, days: number | null | "off"): void {
+  if (days !== null && days !== "off" && !(typeof days === "number" && days > 0)) throw new Error("Postpone for a number of days, indefinitely, or bring it back.");
+  if (typeof slug !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(slug)) throw new Error("Not a GitHub repo (owner/name).");
+  if (!Number.isInteger(number) || number <= 0) throw new Error("Not a PR number.");
+  const title = auditions.last()?.requests.find((r) => r.slug.toLowerCase() === slug.toLowerCase() && r.number === number)?.title;
+  auditions.postpone(slug, number, days, title);
+  auditionsChanged();
+}
+handle("auditions:postpone", (_e, slug: string, number: number, days: number | null | "off") => attempt(() => postponeAudition(slug, number, days)));
 /** Starts an audition of a PR: its run folder and checkout, its instructions, then its hidden chat on the first message. */
 async function startAudition(repoName: string, number: number): Promise<AuditionRun> {
   const repo = localConfig.repos.find((r) => r.name === repoName);
@@ -1611,21 +1614,21 @@ const auditionHost = (id: string): Feature => {
   if (!f?.auditionFor) throw new Error("That audition is over.");
   return f;
 };
-handle("auditions:edit", (_e, id: string, patch: { verdict?: AuditionVerdict; body?: string; drop?: string[] }) =>
-  attempt(() => {
-    const f = auditionHost(id);
-    const d = readDraft(f.folder);
-    const next = {
-      ...d,
-      ...(patch.verdict === "approve" || patch.verdict === "comment" ? { verdict: patch.verdict } : {}),
-      ...(typeof patch.body === "string" ? { body: patch.body } : {}),
-      comments: Array.isArray(patch.drop) ? d.comments.filter((c) => !patch.drop!.includes(c.id)) : d.comments,
-    };
-    writeDraft(f.folder, next);
-    auditionsChanged();
-    return next;
-  }),
-);
+/** Changes an audition's draft as the user does in the view: its verdict, its general comment, line comments dropped. */
+function editAudition(id: string, patch: { verdict?: AuditionVerdict; body?: string; drop?: string[] }): AuditionDraft {
+  const f = auditionHost(id);
+  const d = readDraft(f.folder);
+  const next = {
+    ...d,
+    ...(patch.verdict === "approve" || patch.verdict === "comment" ? { verdict: patch.verdict } : {}),
+    ...(typeof patch.body === "string" ? { body: patch.body } : {}),
+    comments: Array.isArray(patch.drop) ? d.comments.filter((c) => !patch.drop!.includes(c.id)) : d.comments,
+  };
+  writeDraft(f.folder, next);
+  auditionsChanged();
+  return next;
+}
+handle("auditions:edit", (_e, id: string, patch: { verdict?: AuditionVerdict; body?: string; drop?: string[] }) => attempt(() => editAudition(id, patch)));
 /** The run is over: its chat stops, its transcript is kept in its folder (posted) or the folder goes (discarded), its checkout goes. */
 async function endAudition(f: Feature, keep: boolean): Promise<void> {
   const a = f.auditionFor!;
@@ -1670,12 +1673,12 @@ async function postAudition(id: string, by: PostedAudition["by"]): Promise<Poste
   return posted;
 }
 handle("auditions:post", (_e, id: string) => attempt(() => postAudition(id, "you")));
-handle("auditions:discard", (_e, id: string) =>
-  attempt(async () => {
-    await endAudition(auditionHost(id), false);
-    auditionsChanged();
-  }),
-);
+/** Discards an audition: nothing is posted; its chat, checkout and run folder go. */
+async function discardAudition(id: string): Promise<void> {
+  await endAudition(auditionHost(id), false);
+  auditionsChanged();
+}
+handle("auditions:discard", (_e, id: string) => attempt(() => discardAudition(id)));
 /** An audition's turn ended: posted now where its repo posts by itself (once it has a verdict), else it waits in the view. */
 async function auditionTurnEnded(id: string): Promise<void> {
   const f = featureById(id);
@@ -3541,6 +3544,16 @@ const remote = new RemoteServer({
       hall,
     };
   },
+  // The Auditions view on the phone: the desktop's own functions (and their checks), nothing of its own.
+  auditions: {
+    overview: (force) => auditionsOverview(force),
+    start: (repo, number) => startAudition(repo, number),
+    edit: (id, patch) => editAudition(id, patch),
+    post: (id) => postAudition(id, "you"),
+    discard: (id) => discardAudition(id),
+    postpone: async (slug, number, days) => postponeAudition(slug, number, days),
+    chat: (chatId) => auditionHosts().some((f) => auditionChat(f.id)?.id === chatId),
+  },
   todos: {
     get: () => todoList.get(),
     update: (fn) => {
@@ -3637,6 +3650,10 @@ store.subscribe(() => {
   notifyRemote();
   publishRemote({ kind: "state" });
 });
+/** The Auditions view changed: open pages read it again (an Auditions tab, an audition's page, the tab's count). */
+function remoteAuditionsChanged(): void {
+  remote.notify({ auditions: true });
+}
 /** An event for the peers that follow this instance (see RemoteServer.publish). */
 function publishRemote(ev: unknown): void {
   remote.publish(ev);

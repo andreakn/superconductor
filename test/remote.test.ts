@@ -25,6 +25,9 @@ let shownView: ChatItem[] | null = null;
 const acted: unknown[][] = [];
 const startedFeatures: { repos: string[]; text?: string; size?: string; hall?: string }[] = [];
 const made: string[] = [];
+const audCalls: unknown[][] = [];
+const audRun = { id: "aud1", chatId: "ac1", repo: "app", slug: "o/app", number: 12, title: "Add a toggle", url: "https://github.com/o/app/pull/12", author: "ann", headSha: "abcdef1234", startedAt: "2026-12-01T10:00:00Z", post: "draft" as const, stage: "ready" as const, draft: { verdict: "comment" as const, body: "Looks fine", comments: [{ id: "k1", path: "src/a.ts", line: 4, side: "RIGHT" as const, body: "Nit" }] }, instructionsFrom: ["built-in"] };
+const audRequest = { slug: "o/app", repo: "app", number: 13, title: "Fix the thing", url: "https://github.com/o/app/pull/13", author: "bob", draft: false, createdAt: "2026-12-01T10:00:00Z", updatedAt: "2026-12-01T10:00:00Z", additions: 3, deletions: 1, changedFiles: 1, head: "fix", headSha: "fff", base: "main", direct: true, teams: [] };
 const waiting = { key: "app#4", repo: "app", number: 4, title: "Dark mode", url: "https://github.com/o/app/issues/4", featureId: "f", questions: ["Which page?", "Which colours?"] };
 const server = new RemoteServer({
   dataDir: dir,
@@ -68,6 +71,19 @@ const server = new RemoteServer({
     retire: async (id, mode) => (acted.push(["retire", id, mode]), { ok: true, value: "Archived Autumn Leaves." }),
     fight: async (id) => (acted.push(["fight", id]), { ok: true, value: undefined }),
     copilot: async (id, repo) => (acted.push(["copilot", id, repo]), repo === "app" ? { ok: true, value: "Copilot was asked to review app's PR." } : { ok: false, error: "Not asked: no PR." }),
+  },
+  auditions: {
+    overview: async (force) => (audCalls.push(["overview", force]), { list: { requests: [audRequest], elsewhere: 0, checkedAt: "2026-12-01T10:00:00Z" }, runs: [audRun], posted: [], postponed: [] }),
+    start: async (repo, number) => (audCalls.push(["start", repo, number]), audRun),
+    edit: (id, patch) => {
+      audCalls.push(["edit", id, patch]);
+      if (id !== audRun.id) throw new Error("That audition is over.");
+      return audRun.draft;
+    },
+    post: async (id) => (audCalls.push(["post", id]), { slug: "o/app", number: 12, title: "Add a toggle", url: audRun.url, headSha: audRun.headSha, verdict: "comment", comments: 1, postedAt: "2026-12-01T11:00:00Z", by: "you" }),
+    discard: async (id) => void audCalls.push(["discard", id]),
+    postpone: (slug, number, days) => void audCalls.push(["postpone", slug, number, days]),
+    chat: (chatId) => chatId === audRun.chatId,
   },
   update: {
     info: async (fetch) => (fetched.push(fetch), updateInfo),
@@ -627,6 +643,103 @@ test("the phone page lists a wish that waits for you to merge its PR (risk above
   assert.ok(REMOTE_PAGE.includes("w.holds") && REMOTE_PAGE.includes("waits for you to merge: "));
   assert.ok(REMOTE_PAGE.includes("w.risk, w.cost"), "the verifier's risk line and what it cost");
   assert.ok(REMOTE_PAGE.includes("f.cost"), "a feature's cost by its heading");
+});
+
+test("Offstage: a paired phone sees the auditions with the sidebar's count; unpaired and headerless requests are refused", async () => {
+  const base = await server.start("lan", 0, "127.0.0.1");
+  const post = (path: string, body: unknown, headers: Record<string, string>) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  audCalls.length = 0;
+  assert.equal((await fetch(base + "api/auditions")).status, 401, "not paired");
+  assert.equal((await post("api/auditions/start", { repo: "app", number: 13 }, { "x-superconductor": "1" })).status, 401, "not paired");
+  assert.equal((await post("api/auditions/aud1/post", {}, { "x-superconductor": "1" })).status, 401, "not paired");
+  const { code } = server.newPairingCode();
+  const auth = { cookie: `sc_remote=${server.pair(code, "phone")!}` };
+  for (const [path, body] of [["api/auditions/start", { repo: "app", number: 13 }], ["api/auditions/aud1/edit", { verdict: "approve" }], ["api/auditions/aud1/post", {}], ["api/auditions/aud1/discard", {}], ["api/auditions/postpone", { slug: "o/app", number: 13, days: 1 }]] as const)
+    assert.equal((await post(path, body, auth)).status, 403, `${path} needs the custom header`);
+  assert.equal((await fetch(base + "api/auditions/aud1/post", { headers: auth })).status, 405, "GET does not post");
+  assert.deepEqual(audCalls, [], "nothing reached the auditions");
+
+  const ov = (await (await fetch(base + "api/auditions?force=1", { headers: auth })).json()) as { count: number; runs: unknown[]; list: { requests: unknown[] } };
+  // The request waits for an audition (1) and the run's review is ready to post (1): the microphone's count.
+  assert.equal(ov.count, 2);
+  assert.equal(ov.runs.length, 1);
+  assert.equal(ov.list.requests.length, 1);
+  await fetch(base + "api/auditions", { headers: auth });
+  assert.deepEqual(audCalls, [["overview", true], ["overview", false]], "force=1 reads GitHub now");
+});
+
+test("Offstage: start, edit, post, discard and postpone reach the desktop's auditions with checked arguments; bad input does nothing", async () => {
+  const base = await server.start("lan", 0, "127.0.0.1");
+  const { code } = server.newPairingCode();
+  const h = { cookie: `sc_remote=${server.pair(code, "phone")!}`, "x-superconductor": "1" };
+  const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...h }, body: JSON.stringify(body) });
+  audCalls.length = 0;
+  const bad: [string, unknown][] = [
+    ["api/auditions/start", { repo: "app", number: 1.5 }],
+    ["api/auditions/start", { repo: "app", number: "13" }],
+    ["api/auditions/start", { number: 13 }],
+    ["api/auditions/aud1/edit", { verdict: "request_changes" }],
+    ["api/auditions/aud1/edit", { body: 42 }],
+    ["api/auditions/aud1/edit", { body: "x".repeat(65_537) }],
+    ["api/auditions/aud1/edit", { drop: "k1" }],
+    ["api/auditions/postpone", { slug: "not a slug", number: 13, days: 1 }],
+    ["api/auditions/postpone", { slug: "o/app/extra", number: 13, days: 1 }],
+    ["api/auditions/postpone", { slug: "o/app", number: 13, days: 0 }],
+    ["api/auditions/postpone", { slug: "o/app", number: 13, days: -2 }],
+    ["api/auditions/postpone", { slug: "o/app", number: -1, days: 1 }],
+  ];
+  for (const [path, body] of bad) assert.equal((await post(path, body)).status, 400, `${path} ${JSON.stringify(body).slice(0, 60)}`);
+  assert.equal((await post("api/auditions/aud1/rewrite", {})).status, 404, "no such action");
+  assert.deepEqual(audCalls, [], "bad input never reached the auditions");
+
+  const started = (await (await post("api/auditions/start", { repo: "app", number: 13 })).json()) as { ok: boolean; value: { id: string } };
+  assert.equal(started.value.id, "aud1", "the new run, to open it");
+  assert.equal((await post("api/auditions/aud1/edit", { verdict: "approve", body: "LGTM", drop: ["k1"] })).status, 200);
+  assert.equal((await post("api/auditions/aud1/post", {})).status, 200);
+  assert.equal((await post("api/auditions/aud1/discard", {})).status, 200);
+  assert.equal((await post("api/auditions/postpone", { slug: "o/app", number: 13, days: 3 })).status, 200);
+  assert.equal((await post("api/auditions/postpone", { slug: "o/app", number: 13, days: null })).status, 200);
+  assert.equal((await post("api/auditions/postpone", { slug: "o/app", number: 13, days: "off" })).status, 200);
+  const over = await post("api/auditions/gone/edit", { body: "x" });
+  assert.equal(over.status, 400);
+  assert.deepEqual(await over.json(), { error: "That audition is over." }, "the desktop's own error");
+  assert.deepEqual(audCalls, [
+    ["start", "app", 13],
+    ["edit", "aud1", { verdict: "approve", body: "LGTM", drop: ["k1"] }],
+    ["post", "aud1"],
+    ["discard", "aud1"],
+    ["postpone", "o/app", 13, 3],
+    ["postpone", "o/app", 13, null],
+    ["postpone", "o/app", 13, "off"],
+    ["edit", "gone", { body: "x" }],
+  ]);
+});
+
+test("Offstage: a live audition's chat opens and can be steered; its permissions stay its own; a random hidden chat is still 404", async () => {
+  const base = await server.start("lan", 0, "127.0.0.1");
+  const { code } = server.newPairingCode();
+  const auth = { cookie: `sc_remote=${server.pair(code, "phone")!}` };
+  const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...auth, "x-superconductor": "1" }, body: JSON.stringify(body) });
+  sent.length = 0;
+  assert.equal((await fetch(base + "api/chats/ac1", { headers: auth })).status, 200, "the audition's chat is read");
+  assert.equal((await post("api/chats/ac1/send", { text: "be stricter" })).status, 200);
+  assert.deepEqual(sent, ["be stricter"]);
+  assert.equal((await post("api/chats/ac1/stop", {})).status, 200);
+  assert.equal((await post("api/chats/ac1/permission", { id: "p", answer: "allow" })).status, 404, "its permissions are answered by its own rules");
+  assert.equal((await post("api/chats/ac1/question", { id: "q", answers: {} })).status, 404);
+  assert.equal((await fetch(base + "api/chats/hidden-x", { headers: auth })).status, 404, "another hidden chat");
+  assert.equal((await post("api/chats/hidden-x/send", { text: "x" })).status, 404);
+  assert.deepEqual(sent, ["be stricter"]);
+});
+
+test("Offstage: the page has an Auditions tab with Review, Postpone, Post, Discard and Open chat", () => {
+  assert.ok(REMOTE_PAGE.includes('auditions: "Auditions"'), "the Auditions tab");
+  assert.ok(/PANES = \[[^\]]*"todo", "auditions"\]/.test(REMOTE_PAGE), "after Todo");
+  for (const word of ['"Review"', '"Postpone…"', '"Indefinitely"', '"Bring back"', '"Post review"', '"Post approval"', '"Discard"', '"Open chat"', '"Drop"', '"Refresh"', '"Recently posted"', '"Under way / ready"', '"Requested of you"'])
+    assert.ok(REMOTE_PAGE.includes(word), word);
+  assert.ok(REMOTE_PAGE.includes('api("auditions" + (force ? "?force=1" : ""))'), "Refresh forces a fresh read");
+  assert.ok(REMOTE_PAGE.includes("if (d.auditions) audsStale = true"), "the stream says when auditions changed");
+  assert.ok(REMOTE_PAGE.includes("auds.count"), "the tab counts as the desktop's microphone");
 });
 
 test("Offstage's Chats tab archives or deletes a standalone chat from its row, without opening it", () => {

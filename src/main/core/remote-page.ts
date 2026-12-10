@@ -122,6 +122,25 @@ details[open] > summary::before { content:"▾"; }
 .wish label.full input { flex:none; width:20px; height:20px; margin:0; accent-color:var(--accent); }
 .row.wishrow { border-color:var(--accent); }
 a { color:var(--accent); }
+.aud-bar { display:flex; align-items:center; gap:8px; margin:0 0 6px; } .aud-bar .muted { flex:1; }
+.aud { display:block; }
+.aud .head { display:flex; align-items:flex-start; gap:8px; }
+.aud .head a, .aud .head b { flex:1; min-width:0; display:block; padding:10px 0; overflow-wrap:anywhere; font-weight:600; }
+.aud .meta { display:flex; flex-wrap:wrap; gap:4px 10px; }
+.aud .opts { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+.aud .opts select { flex:1 1 9em; }
+.aud .opts button { flex:1 1 7em; }
+.aud-detail { display:flex; flex-direction:column; gap:10px; }
+.aud-detail h2 { font-size:17px; margin:0; overflow-wrap:anywhere; }
+.aud-detail h2 a { display:inline-block; padding:8px 0; }
+.seg { display:flex; } .seg button { flex:1; border-radius:0; } .seg button:first-child { border-radius:10px 0 0 10px; } .seg button:last-child { border-radius:0 10px 10px 0; border-left:none; }
+.seg button.on { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.aud-detail textarea { resize:vertical; max-height:none; }
+.aud-c { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:6px 6px 10px 12px; }
+.aud-c .where { display:flex; align-items:center; gap:8px; } .aud-c .where code { flex:1; min-width:0; overflow-wrap:anywhere; background:none; padding:0; }
+.aud-c pre { margin:4px 6px 6px 0; padding:6px 8px; overflow-x:auto; font:12px ui-monospace, Menlo, monospace; background:var(--soft); border-radius:6px; }
+.aud-c .body { white-space:pre-wrap; overflow-wrap:anywhere; padding-right:6px; }
+.aud-actions { display:flex; flex-wrap:wrap; gap:8px; } .aud-actions button { flex:1 1 8em; }
 .update button { align-self:stretch; }
 .update { display:flex; flex-direction:column; gap:6px; align-items:flex-start; padding:11px 12px; margin:4px 0 10px; background:var(--card); border:1px solid var(--accent); border-radius:12px; }
 .todo-add { display:flex; gap:8px; margin:0 0 10px; }
@@ -153,7 +172,7 @@ const api = async (path, body) => {
 let chatId = null, overview = null, stream = null, refreshing = false, again = false, wishing = false, answering = null, featureView = null;
 
 function showPair(msg) {
-  chatId = null; featureView = null; wishing = false; answering = null; $("tabs").hidden = true; $("hall").hidden = true; $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
+  chatId = null; featureView = null; audView = null; wishing = false; answering = null; $("tabs").hidden = true; $("hall").hidden = true; $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
   const m = $("main"); m.replaceChildren();
   const box = el("div", "pair");
   box.append(el("b", "", "Pair this device"), el("span", "muted small", "In Superconductor: Configure → System → Remote access → Pair a device. Type the code it shows."));
@@ -178,7 +197,9 @@ async function pairFromQr() {
   start();
 }
 async function start() {
-  if (!stream) { stream = new EventSource("api/stream"); stream.onmessage = (e) => { const d = JSON.parse(e.data); if (!chatId || !d.chatId || d.chatId === chatId) refresh(); }; }
+  if (!stream) { stream = new EventSource("api/stream"); stream.onmessage = (e) => { const d = JSON.parse(e.data); if (d.auditions) audsStale = true; if (!chatId || !d.chatId || d.chatId === chatId) refresh(); }; }
+  // As the desktop: the review requests are read again every 5 minutes.
+  if (!audsTimer) audsTimer = setInterval(() => { audsStale = true; refresh(); }, 5 * 60000);
   refresh();
   if (!updateTimer) {
     loadUpdate(true);
@@ -190,7 +211,7 @@ async function start() {
 // Superconductor's own update: "New version (n)" as the desktop shows it, and updating it from here. The app
 // restarts when it is done: the page follows the update, waits for the app to come back, then reloads.
 let update = null, updateTimer = null, followingUpdate = false;
-const onHome = () => overview && !chatId && !featureView && !wishing && !answering;
+const onHome = () => overview && !chatId && !featureView && !audView && !wishing && !answering;
 async function loadUpdate(askGitHub) {
   try { update = await api("update" + (askGitHub ? "?fetch=1" : "")); } catch (e) { return; }
   if (update.run && (update.run.state === "running" || update.run.state === "restarting")) followUpdate();
@@ -251,11 +272,15 @@ async function refresh() {
     overview = await api("overview" + (hall ? "?hall=" + encodeURIComponent(hall) : ""));
     // A hall that is gone: back to following the desktop's.
     if (hall && overview.hall && overview.hall !== hall) setHall(null);
-    // While a todo is being typed (added or renamed), the Todo tab is not drawn again: that would wipe it.
-    const typing = tab === "todo" && onHome() && document.activeElement && document.activeElement.tagName === "INPUT" && $("main").contains(document.activeElement);
+    // While a todo is being typed (added or renamed), the Todo tab is not drawn again: that would wipe it. So with
+    // an audition's general comment being typed, or a Postpone picker open.
+    const active = document.activeElement, inMain = active && $("main").contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+    const typing = Boolean(inMain && ((tab === "todo" && onHome()) || (tab === "auditions" && onHome()) || (audView && !chatId)));
+    // The Auditions list: once for the tab's count, then again when it changed (the stream says so).
+    if (!auds || audsStale) await loadAuditions(false);
     // The Todo tab's count needs the list once; after that it is fetched again only while the tab is shown.
     if (((tab === "todo" && !chatId && !featureView) || !todos) && !typing) await loadTodos();
-    if (!wishing && !answering && !typing) chatId ? await showChat(chatId) : featureView ? showFeature(featureView) : showHome();
+    if (!wishing && !answering && !typing) chatId ? await showChat(chatId) : featureView ? showFeature(featureView) : audView ? showAudition(audView) : showHome();
   } catch (e) { if (e.message !== "not paired") console.warn(e); }
   refreshing = false;
   if (again) { again = false; refresh(); }
@@ -604,19 +629,22 @@ function showFeature(fid) {
 // The home screen's tabs, as the desktop's left pane: Music (the folder tree), Chats (standalone chats) and, when
 // some orchestra works its wishlist unsupervised, Wishes. The server decides each feature's tab (pane). The
 // choice is kept on this device only, like the folders.
-const TAB = "sc-remote-tab", PANES = ["features", "chats", "wishes", "todo"], TAB_LABEL = { features: "Music", chats: "Chats", wishes: "Wishes", todo: "Todo" };
+const TAB = "sc-remote-tab", PANES = ["features", "chats", "wishes", "todo", "auditions"], TAB_LABEL = { features: "Music", chats: "Chats", wishes: "Wishes", todo: "Todo", auditions: "Auditions" };
 let tab = (() => { try { const t = localStorage.getItem(TAB); return PANES.includes(t) ? t : "features"; } catch (e) { return "features"; } })();
 // A remembered Wishes tab falls back to Music while it is hidden.
 const shownTab = () => (tab === "wishes" && !overview.wishesTab ? "features" : tab);
 function setTab(t) {
   tab = t; try { localStorage.setItem(TAB, t); } catch (e) {} history.replaceState({ tab: t }, "");
   if (t === "todo") loadTodos().then(() => { if (onHome()) showHome(); }, () => {});
+  if (t === "auditions") loadAuditions(false).then(() => { if (onHome()) showHome(); }, () => {});
   showHome();
 }
 const inPane = (p) => overview.features.filter((f) => f.pane === p);
 const chatsOf = (f) => overview.chats.filter((c) => c.featureId === f.id);
 function paneStats(p) {
   if (p === "todo") return { n: todos && todos.nodes ? countOpen(todos.nodes) : 0, working: 0, wants: 0 };
+  // The desktop sidebar's microphone count: requests waiting for an audition, and reviews to post.
+  if (p === "auditions") return { n: auds && auds.count ? auds.count : 0, working: auds && auds.runs ? auds.runs.filter((r) => r.stage === "auditioning").length : 0, wants: 0 };
   const fs = inPane(p), ids = new Set(fs.map((f) => f.id));
   const cs = overview.chats.filter((c) => ids.has(c.featureId));
   return { n: fs.length, working: fs.filter((f) => cs.some((c) => c.featureId === f.id && c.running)).length, wants: cs.filter((c) => c.waiting).length + waitingWishes().filter((w) => ids.has(w.featureId)).length + fs.filter((f) => f.blessing).length };
@@ -730,6 +758,7 @@ function showHome() {
   if (n) { m.append(el("div", "section", "Needs you")); ww.forEach((w) => m.append(wishRow(w, false))); toBless.forEach((f) => m.append(featureHeading(f))); waiting.forEach((c) => m.append(chatRow(c, false))); }
   const shown = shownTab();
   if (shown === "todo") showTodos(m);
+  else if (shown === "auditions") showAuditions(m);
   else if (shown === "chats") {
     const nb = el("button", "primary newbtn", "+ New chat"); nb.onclick = () => newChat(nb);
     m.append(nb);
@@ -753,6 +782,221 @@ function showHome() {
   const foot = el("p", "muted small"); foot.append(notes);
   m.append(foot);
   m.append(el("p", "muted small", "Paired as " + overview.device + "."));
+}
+
+// Auditions (the desktop's Auditions view): agent reviews of the PRs whose review is requested of you or your
+// teams. Review starts one (read-only, in the background); its draft waits here to be trimmed and posted, and its
+// chat opens to steer it. Every button runs the desktop's own code; the stream says when it changed.
+let auds = null, audsStale = false, audsTimer = null, audsLoading = false, audView = null, audNews = null, audPostponed = false;
+const audKey = (r) => r.slug + "#" + r.number;
+async function loadAuditions(force) {
+  audsStale = false;
+  if (force) { audsLoading = true; if (onHome()) showHome(); }
+  try { auds = await api("auditions" + (force ? "?force=1" : "")); } catch (e) { if (e.message === "not paired") throw e; auds = Object.assign({}, auds || { list: { requests: [], elsewhere: 0 }, runs: [], posted: [], postponed: [], count: 0 }, { error: e.message }); }
+  audsLoading = false;
+}
+async function audAct(path, body) {
+  const r = await api("auditions/" + path, body || {});
+  await loadAuditions(false);
+  return r;
+}
+function stageLabel(r) {
+  if (r.stage === "auditioning") return "Auditioning…";
+  if (r.stage === "posting") return "Posting…";
+  if (r.stage === "failed") return "Stopped";
+  const n = r.draft.comments.length;
+  return r.draft.verdict === "approve" ? "Approve ready" : n + (n === 1 ? " comment" : " comments") + " ready";
+}
+function openAudition(id) { audView = id; closingChat = null; history.pushState({ audition: id }, ""); showAudition(id); }
+// An audition's chat is not in the overview (its host is hidden): made from its run, to open and steer it.
+function auditionChatOf(id) {
+  const r = auds && auds.runs.find((x) => x.chatId === id);
+  return r ? { id, featureId: r.id, title: "Audition #" + r.number, repo: r.repo, agent: "the agent", running: r.stage === "auditioning", waiting: false } : null;
+}
+const ghLink = (url, text) => { const a = el("a", "", text); if (/^https:[/][/]/.test(url)) { a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; } return a; };
+const postponeText = (p) => p && p.until ? "until " + new Date(p.until).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) : "indefinitely";
+function runRow(r) {
+  const row = el("div", "row");
+  row.append(el("span", "dot" + (r.stage === "auditioning" || r.stage === "posting" ? " run" : " wait")));
+  const t = el("div", "t");
+  t.append(el("b", "", "#" + r.number + " " + r.title), el("span", "muted small", r.repo + " · " + stageLabel(r)));
+  if (r.error) t.append(el("span", "err small", r.error));
+  const open = el("button", r.stage === "ready" ? "primary" : "", "Open");
+  row.append(t, open);
+  row.onclick = () => openAudition(r.id);
+  return row;
+}
+function postponePicker(r) {
+  const sel = el("select");
+  sel.setAttribute("aria-label", "Postpone #" + r.number);
+  const opt = (v, text) => { const o = el("option", "", text); o.value = v; sel.append(o); };
+  opt("", "Postpone…");
+  [1, 2, 3, 5].forEach((d) => opt(String(d), d + (d === 1 ? " day" : " days")));
+  opt("indefinitely", "Indefinitely");
+  sel.onchange = async () => {
+    const v = sel.value; if (!v) return;
+    sel.disabled = true; sel.blur();
+    try { await audAct("postpone", { slug: r.slug, number: r.number, days: v === "indefinitely" ? null : Number(v) }); } catch (e) { audNews = e.message; }
+    if (onHome()) showHome();
+  };
+  return sel;
+}
+let audStarting = new Set();
+function requestRow(r, live, postedAt) {
+  const run = live.get(audKey(r)), posted = postedAt.get(audKey(r) + "@" + r.headSha);
+  const box = el("div", "row aud");
+  const head = el("div", "head"); head.append(ghLink(r.url, "#" + r.number + " " + r.title));
+  box.append(head);
+  const meta = el("div", "meta muted small");
+  meta.append(el("span", "", r.repo), el("span", "", r.author), el("span", "", agoText(r.createdAt) + " ago"), el("span", "", "+" + r.additions + " −" + r.deletions + " in " + r.changedFiles + (r.changedFiles === 1 ? " file" : " files")));
+  if (r.draft) meta.append(el("span", "stage", "draft"));
+  if (posted && !run) meta.append(el("span", "stage", posted.verdict === "approve" ? "approved ✓" : "reviewed ✓"));
+  box.append(meta);
+  const o = el("div", "opts");
+  if (run) { const b = el("button", "", stageLabel(run) + " · Open"); b.onclick = () => openAudition(run.id); o.append(b); }
+  else {
+    const go = el("button", "primary", audStarting.has(audKey(r)) ? "Starting…" : "Review");
+    go.disabled = audStarting.has(audKey(r));
+    go.onclick = async () => {
+      if (!confirm("Have an agent review #" + r.number + " “" + r.title + "” in the background? It reads the change, read-only, and drafts a review for you to post.")) return;
+      audStarting.add(audKey(r)); showHome();
+      try { const res = await audAct("start", { repo: r.repo, number: r.number }); audStarting.delete(audKey(r)); if (res.value && res.value.id) return openAudition(res.value.id); }
+      catch (e) { audNews = e.message; }
+      audStarting.delete(audKey(r));
+      if (onHome()) showHome();
+    };
+    o.append(postponePicker(r), go);
+  }
+  box.append(o);
+  return box;
+}
+function showAuditions(m) {
+  if (!auds) { m.append(el("p", "muted small", "Listening for review requests…")); return; }
+  const now = Date.now();
+  const runs = auds.runs || [], list = auds.list || { requests: [], elsewhere: 0 };
+  const live = new Map(runs.map((r) => [audKey(r), r]));
+  const postedAt = new Map((auds.posted || []).map((p) => [audKey(p) + "@" + p.headSha, p]));
+  const later = new Map((auds.postponed || []).filter((p) => !p.until || Date.parse(p.until) > now).map((p) => [audKey(p), p]));
+  const all = list.requests || [];
+  const putOff = all.filter((r) => later.has(audKey(r)) && !live.has(audKey(r)));
+  const requests = all.filter((r) => !putOff.includes(r));
+  const bar = el("div", "aud-bar");
+  bar.append(el("span", "muted small", auds.count ? auds.count + " waiting for you" : "Nothing waiting for you"));
+  const rf = el("button", "", audsLoading ? "Listening…" : "Refresh"); rf.disabled = audsLoading;
+  rf.onclick = () => loadAuditions(true).then(() => { if (onHome()) showHome(); }, () => {});
+  bar.append(rf); m.append(bar);
+  if (auds.error || list.error) m.append(el("p", "err small", auds.error || list.error));
+  if (audNews) { const n = el("p", "small"); const x = el("button", "", "Dismiss"); x.onclick = () => { audNews = null; showHome(); }; n.append(el("span", "", audNews + " "), x); m.append(n); }
+  const ready = runs.filter((r) => r.stage !== "auditioning"), going = runs.filter((r) => r.stage === "auditioning");
+  if (runs.length) { m.append(el("div", "section", "Under way / ready")); ready.concat(going).forEach((r) => m.append(runRow(r))); }
+  const mine = requests.filter((r) => r.direct), teams = requests.filter((r) => !r.direct);
+  m.append(el("div", "section", "Requested of you"));
+  if (mine.length) mine.forEach((r) => m.append(requestRow(r, live, postedAt)));
+  else m.append(el("p", "muted small", "No reviews requested of you."));
+  const byTeam = new Map();
+  for (const r of teams) { const t = r.teams.join(", ") || "your teams"; byTeam.set(t, (byTeam.get(t) || []).concat([r])); }
+  for (const [team, rs] of byTeam) { m.append(el("div", "section", "Requested of " + team)); rs.forEach((r) => m.append(requestRow(r, live, postedAt))); }
+  if (list.elsewhere) m.append(el("p", "muted small", list.elsewhere + " more in repos not set up here."));
+  if (putOff.length) {
+    const h = el("button", "folder-h");
+    h.append(el("span", "", audPostponed ? "▾" : "▸"), el("span", "", "Postponed"), el("span", "n", String(putOff.length)));
+    h.onclick = () => { audPostponed = !audPostponed; showHome(); };
+    m.append(h);
+    if (audPostponed) {
+      for (const r of putOff) {
+        const box = el("div", "row aud");
+        const head = el("div", "head"); head.append(ghLink(r.url, "#" + r.number + " " + r.title)); box.append(head);
+        box.append(el("div", "meta muted small", r.repo + " · " + r.author + " · " + postponeText(later.get(audKey(r)))));
+        const o = el("div", "opts"); const back = el("button", "", "Bring back");
+        back.onclick = async () => { back.disabled = true; try { await audAct("postpone", { slug: r.slug, number: r.number, days: "off" }); } catch (e) { audNews = e.message; } showHome(); };
+        o.append(back); box.append(o); m.append(box);
+      }
+    }
+  }
+  const posted = (auds.posted || []).slice(0, 10);
+  if (posted.length) {
+    m.append(el("div", "section", "Recently posted"));
+    for (const p of posted) {
+      const box = el("div", "row aud");
+      const head = el("div", "head"); head.append(ghLink(p.url, p.slug.split("/")[1] + " #" + p.number + " " + p.title)); box.append(head);
+      box.append(el("div", "meta muted small", (p.verdict === "approve" ? "approved" : p.comments + (p.comments === 1 ? " comment" : " comments")) + " · " + (p.by === "itself" ? "posted by itself " : "posted ") + agoText(p.postedAt) + " ago"));
+      m.append(box);
+    }
+  }
+}
+// One audition: its draft to read, trim and post (as the desktop's), and its chat to steer it.
+let audError = null, audBusy = false;
+async function audEdit(id, patch) {
+  try { await audAct(id + "/edit", patch); audError = null; } catch (e) { audError = e.message; }
+  if (audView === id && !chatId) showAudition(id);
+}
+function showAudition(id) {
+  const r = auds && auds.runs.find((x) => x.id === id);
+  // Posted or discarded (here or on the desktop): back to the list.
+  if (!r) { audView = null; audError = null; return showHome(); }
+  const d = r.draft, auditioning = r.stage === "auditioning";
+  document.title = "Audition #" + r.number; $("title").textContent = "Audition #" + r.number + " · " + r.repo;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  const m = $("main"); m.replaceChildren();
+  const box = el("div", "aud-detail");
+  const h = el("h2"); h.append(ghLink(r.url, "#" + r.number + " " + r.title)); box.append(h);
+  box.append(el("div", "muted small", r.repo + " · by " + r.author + " · reviewed at " + r.headSha.slice(0, 7) + " · instructions: " + r.instructionsFrom.join(" + ") + " · " + (r.post === "auto" ? "posts by itself" : "waits for you to post")));
+  if (auditioning) box.append(el("p", "muted", "The agent is reading the change; its comments show here as it drafts them."));
+  if (r.error) box.append(el("p", "err small", r.error));
+  if (audError) box.append(el("p", "err small", audError));
+  if (r.chatId) { const oc = el("button", "", "Open chat"); oc.onclick = () => { chatId = r.chatId; history.pushState({ chatId }, ""); refresh(); }; box.append(oc); }
+  const seg = el("div", "seg"); seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Verdict");
+  for (const v of ["approve", "comment"]) {
+    const b = el("button", d.verdict === v ? "on" : "", v === "approve" ? "Approve" : "Comment");
+    b.disabled = auditioning; b.setAttribute("aria-pressed", d.verdict === v ? "true" : "false");
+    b.onclick = () => audEdit(r.id, { verdict: v });
+    seg.append(b);
+  }
+  box.append(seg);
+  if (!d.verdict && !auditioning) box.append(el("span", "muted small", "No verdict yet: pick one, or ask in the chat."));
+  box.append(el("span", "muted small", "General comment"));
+  const ta = el("textarea"); ta.rows = Math.min(12, Math.max(3, d.body.split(String.fromCharCode(10)).length + 1)); ta.value = d.body; ta.disabled = auditioning;
+  ta.placeholder = d.verdict === "approve" ? "Optional with an approval" : "The overall take, and what does not belong on one line";
+  ta.setAttribute("aria-label", "General comment");
+  ta.onblur = () => { if (ta.value !== d.body) audEdit(r.id, { body: ta.value }); };
+  box.append(ta);
+  const n = d.comments.length;
+  box.append(el("span", "muted small", n + (n === 1 ? " line comment" : " line comments")));
+  for (const c of d.comments) {
+    const cb = el("div", "aud-c");
+    const w = el("div", "where");
+    w.append(el("code", "", c.path + ":" + (c.startLine !== undefined ? c.startLine + "-" : "") + c.line + (c.side === "LEFT" ? " (old)" : "")));
+    const drop = el("button", "", "Drop"); drop.disabled = auditioning; drop.onclick = () => audEdit(r.id, { drop: [c.id] });
+    w.append(drop); cb.append(w);
+    if (c.lineText !== undefined) cb.append(el("pre", "", c.lineText));
+    cb.append(el("div", "body", c.body));
+    box.append(cb);
+  }
+  const acts = el("div", "aud-actions");
+  const canPost = r.stage === "ready" && Boolean(d.verdict) && (d.verdict === "approve" || n > 0 || ta.value.trim().length > 0);
+  const post = el("button", "primary", audBusy || r.stage === "posting" ? "Posting…" : d.verdict === "approve" ? "Post approval" : "Post review");
+  post.disabled = !canPost || audBusy;
+  post.onclick = async () => {
+    if (!confirm("Post your review of #" + r.number + " “" + r.title + "” in " + r.repo + " to GitHub, as yours" + (d.verdict === "approve" ? " (an approval)" : "") + "?")) return;
+    audBusy = true; showAudition(r.id);
+    try {
+      if (ta.value !== d.body) await audAct(r.id + "/edit", { body: ta.value });
+      const res = await audAct(r.id + "/post");
+      const p = res.value || {};
+      audNews = "Posted your review of #" + r.number + " in " + r.repo + ": " + (p.verdict === "approve" ? "approved" : (p.comments || 0) + ((p.comments || 0) === 1 ? " comment" : " comments")) + ".";
+      audError = null;
+    } catch (e) { audError = e.message; }
+    audBusy = false;
+    if (audView === r.id && !chatId) { if (!auds.runs.some((x) => x.id === r.id)) history.back(); else showAudition(r.id); }
+  };
+  const discard = el("button", "danger", "Discard"); discard.disabled = audBusy;
+  discard.onclick = async () => {
+    if (!confirm("Discard the audition of #" + r.number + " “" + r.title + "”? Nothing is posted; its draft and chat go.")) return;
+    try { await audAct(r.id + "/discard"); audError = null; } catch (e) { audError = e.message; }
+    if (audView === r.id && !chatId) { if (!auds.runs.some((x) => x.id === r.id)) history.back(); else showAudition(r.id); }
+  };
+  acts.append(post, discard); box.append(acts);
+  m.append(box);
 }
 
 // The personal Todo list (the desktop's Todo view): folders as headings (open or closed on this device only),
@@ -1172,7 +1416,7 @@ function showBar() {
   return box;
 }
 async function showChat(id) {
-  const c = overview.chats.find((x) => x.id === id);
+  const c = overview.chats.find((x) => x.id === id) || auditionChatOf(id);
   if (!c) { chatId = null; return showHome(); }
   $("tabs").hidden = true; $("hall").hidden = true;
   const v = await api("chats/" + id + showQuery());
@@ -1236,6 +1480,7 @@ window.onpopstate = (e) => {
   chatId = (e.state && e.state.chatId) || null;
   if (e.state && PANES.includes(e.state.tab)) { tab = e.state.tab; try { localStorage.setItem(TAB, tab); } catch (x) {} }
   featureView = (e.state && e.state.feature) || null; retireFor = null; closingChat = null;
+  audView = (e.state && e.state.audition) || null;
   if (e.state && e.state.wish) return showWish();
   if (e.state && e.state.newFeature) return showNewFeature();
   if (e.state && e.state.wishes) return showWishes();
