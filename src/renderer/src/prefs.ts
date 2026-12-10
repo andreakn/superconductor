@@ -58,3 +58,18 @@ export function useChatShow(): ChatShow {
   }, []);
   return show;
 }
+
+const SKIN_KEY = "superconductor-skin";
+
+/** The opt-in psychedelic rainbow skin (off by default). */
+export function psychedelicOn(): boolean {
+  return localStorage.getItem(SKIN_KEY) === "psychedelic";
+}
+
+/** Persists the choice and sets/clears `data-skin="psychedelic"` on <html>; every skin rule in styles.css hangs off it. */
+export function applyPsychedelic(on: boolean): void {
+  if (on) localStorage.setItem(SKIN_KEY, "psychedelic");
+  else localStorage.removeItem(SKIN_KEY);
+  if (on) document.documentElement.dataset.skin = "psychedelic";
+  else delete document.documentElement.dataset.skin;
+}
