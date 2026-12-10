@@ -39,8 +39,7 @@ import { Pager, pagerInstanceId, parsePagerUrl } from "./core/pager.ts";
 import { normalizeStation } from "../shared/radio.ts";
 import { remoteDenied, runsHere } from "../shared/remote-api.ts";
 import { TrustedLogin } from "./core/trust.ts";
-import { cleanWishAgents, Wishes, wishRepoChoices } from "./core/wishes.ts";
-import { visibleWishRepos } from "../shared/wishpick.ts";
+import { cleanWishAgents, Wishes, wishRepoChoices, listedWishRepos } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
 import { auditionReadRefusal, Auditions, readDraft, writeDraft } from "./core/auditions.ts";
 import {
@@ -1372,6 +1371,8 @@ async function wishRepos(line?: string): Promise<RepoEntry[]> {
   const ok = await Promise.all(list.map((r) => repoOnGitHub(r.path)));
   return list.filter((_, i) => ok[i]);
 }
+/** Whether each configured repo can take wishes at all (on GitHub, not left out), in config order. */
+const wishOnGitHub = () => Promise.all(localConfig.repos.map((r) => (r.wishes?.off ? false : repoOnGitHub(r.path))));
 /** The open wishes of the repos (in an orchestra, or all), a few repos at a time (each is a gh call). */
 async function listWishes(line?: string): Promise<{ wishes: Wish[]; errors: { repo: string; error: string }[]; repos: string[] }> {
   const repos = await wishRepos(line);
@@ -1404,7 +1405,7 @@ const wishMe = () => ({ ...me(), repoNeeds: Object.fromEntries(localConfig.repos
 handle("wishes:me", () => wishMe());
 // For the Add-a-wish dialog: which of them an orchestra works unsupervised (it lists those first).
 handle("wishes:repos", () =>
-  attempt(async () => wishRepoChoices(localConfig.repos, localConfig.lines, await Promise.all(localConfig.repos.map((r) => (r.wishes?.off ? false : repoOnGitHub(r.path)))))),
+  attempt(async () => wishRepoChoices(localConfig.repos, localConfig.lines, await wishOnGitHub())),
 );
 handle("wishes:create", (_e, repo: string, title: string, body: string, agents?: WishAgents, needs?: string[]) => attempt(() => addWish(repo, title, body, cleanWishAgents(agents), needs)));
 // Tuning: the repos' open Dependabot alerts (core/tuning.ts), and tuning a repo up (a sketch on autopilot).
@@ -3664,8 +3665,7 @@ const remote = new RemoteServer({
   answerQuestion: (chatId, id, answers) => answerQuestion(chatId, id, answers),
   interrupt: (chatId) => chats.interrupt(chatId),
   // Same rule as the desktop Add-a-wish dialog without "Show all repos": GitHub, not left out, orchestra works wishes unsupervised.
-  wishRepos: async () =>
-    visibleWishRepos(wishRepoChoices(localConfig.repos, localConfig.lines, await Promise.all(localConfig.repos.map((r) => (r.wishes?.off ? false : repoOnGitHub(r.path))))), false),
+  wishRepos: async () => listedWishRepos(localConfig.repos, localConfig.lines, await wishOnGitHub()),
   wishAgents: async () => {
     const choices = agentChoices((localConfig.localLlms ?? []).map((l) => ({ id: l.id, name: l.name })));
     const models = await Promise.all(choices.map((c) => chats.models(c.value).catch(() => [])));
