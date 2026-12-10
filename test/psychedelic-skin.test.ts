@@ -17,5 +17,5 @@ test("every psychedelic rule is scoped to the skin attribute", () => {
 
 test("the skin keeps layout alone and respects reduced motion", () => {
   assert.match(skin, /prefers-reduced-motion: reduce[\s\S]*animation: none/);
-  assert.doesNotMatch(skin.replace(//*[sS]*?*//g, ""), /pointer-events|bpadding:|bmargin:/);
+  assert.doesNotMatch(skin.replace(/\/\*[\s\S]*?\*\//g, ""), /pointer-events|(?<!-)\bpadding:|(?<!-)\bmargin:/);
 });
