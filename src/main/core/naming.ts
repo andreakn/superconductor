@@ -52,11 +52,21 @@ function compiles(regex: string): boolean {
 }
 
 /**
- * The feature's branch name for a repo: `<prefix>/<KEY>-<song>` as usual, unless the repo's branch rule
- * rejects it; then the first of the usual prefixes (and, without a key, a no-key placeholder) that passes.
- * Nothing passes: the usual name (the agent is told the rule, and asks before pushing).
+ * The short tag that keeps a feature's song-named branches apart from other features' with the same song (on
+ * other instances, or earlier ones here, whose merged PRs would otherwise be taken for this feature's): the
+ * start of its id.
  */
-export function branchFor(rules: NamingRules | null, prefix: string, song: string, key: string | undefined, n: number): string {
+export const branchTag = (featureId: string): string => featureId.replace(/[^0-9a-z]/gi, "").slice(0, 4).toLowerCase();
+
+/**
+ * The feature's branch name for a repo: `<prefix>/<KEY>-<song>` with a Jira key, else `<prefix>/<song>-<tag>`
+ * (`tag`: branchTag), unless the repo's branch rule rejects it; then the first of the usual prefixes (and,
+ * without a key, a no-key placeholder) that passes. Nothing passes: the usual name (the agent is told the
+ * rule, and asks before pushing).
+ */
+export function branchFor(rules: NamingRules | null, prefix: string, song: string, key: string | undefined, n: number, tag?: string): string {
+  // A Jira key makes the name unique already; a song alone does not.
+  if (!key && tag) song = `${song}-${tag}`;
   const usual = platformBranch(prefix, song, key, n);
   if (!rules?.branch) return usual;
   const passes = (b: string) => new RegExp(rules.branch!).test(b);

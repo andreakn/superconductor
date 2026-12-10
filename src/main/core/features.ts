@@ -42,7 +42,7 @@ import { movementName, roman } from "../../shared/movements.ts";
 import { addPlatformToPlan, appendLog } from "./docs.ts";
 import * as g from "./git.ts";
 import { currentPlatform, endedPlatform, platformBlockers } from "./platforms.ts";
-import { branchFor, namingRules } from "./naming.ts";
+import { branchFor, branchTag, namingRules } from "./naming.ts";
 import { type IssueExtra, type Jira, leadingKey, parseKey, readFeatureJira, writeFeatureJira } from "./jira.ts";
 import { copyLocalFiles, DEFAULT_LOCAL_FILES, findLocalFiles } from "./localfiles.ts";
 import { servesLine } from "../../shared/lines.ts";
@@ -1218,9 +1218,9 @@ export class Features {
     return ok(undefined);
   }
 
-  /** `<prefix>/<KEY>-<song>` with a Jira key, else `<prefix>/<song>`; `-p<n>` from platform 2 on; renamed to pass the repo's own branch rule (core/naming.ts). */
+  /** `<prefix>/<KEY>-<song>` with a Jira key, else `<prefix>/<song>-<tag>`; `-p<n>` from platform 2 on; renamed to pass the repo's own branch rule (core/naming.ts). */
   private branchName(f: Feature, key: string | undefined, repoRoot: string): string {
-    return branchFor(namingRules(repoRoot), this.eff(f.line).branchPrefix, f.name, key, currentPlatform(f).n);
+    return branchFor(namingRules(repoRoot), this.eff(f.line).branchPrefix, f.name, key, currentPlatform(f).n, branchTag(f.id));
   }
 
   /**
