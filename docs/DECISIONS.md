@@ -3607,7 +3607,7 @@ unless one below says otherwise.
      - **Icons from what is already known.** Each heading carries the
        feature's status (💡 planning, 🔨 active, 👀 review, ⏳ waiting, ✅ done,
        ⏸ paused), a dot when a chat works or needs you, and one chip per repo
-       PR (◌ draft, ○ open, ✓ merged, ✕ closed; CI ✓ / ✗ / …), each with a
+       PR (✎ draft, ○ open, ✓ merged, ✕ closed; CI ✓ / ✗ / …), each with a
        tooltip and a folded legend. The PRs come from the feature's last
        overview (`lastPrs` in `index.ts`, kept as `lastComponents` is), so the
        overview never asks GitHub; a feature not looked at since the start
