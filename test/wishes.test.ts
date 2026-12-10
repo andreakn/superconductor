@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { claimBody } from "../src/shared/claims.ts";
-import { encodeWishAgents, parseWishAgents, stageOf, Wishes, wishRepoChoices } from "../src/main/core/wishes.ts";
+import { encodeWishAgents, parseWishAgents, stageOf, listedWishRepos, Wishes, wishRepoChoices } from "../src/main/core/wishes.ts";
 import type { LineSettings, RepoEntry } from "../src/shared/types.ts";
 
 /** Answers by the first two words of the command ("api graphql"); `me`: the trusted login (null: gh cannot say). */
@@ -132,6 +132,13 @@ test("the Add-a-wish choices: repos on GitHub with wishes on, in order, each wit
     { name: "unknown-line", unsupervised: false },
     { name: "a-on", unsupervised: true },
   ]);
+});
+
+test("the remote page lists only the repos the desktop dialog shows by default: unsupervised orchestras", () => {
+  const lines: Record<string, LineSettings> = { on: { unsupervised: { enabled: true } }, off: { unsupervised: { enabled: false } } };
+  const repo = (name: string, extra: Partial<RepoEntry> = {}): RepoEntry => ({ name, path: `/code/${name}`, ...extra });
+  const repos = [repo("a-on", { line: "on" }), repo("b-off", { line: "off" }), repo("c-none"), repo("d-wishes-off", { line: "on", wishes: { off: true } }), repo("e-not-github", { line: "on" }), repo("f-on", { line: "on" })];
+  assert.deepEqual(listedWishRepos(repos, lines, [true, true, true, false, false, true]), ["a-on", "f-on"]);
 });
 
 test("a wish's own agents are a hidden marker at the end of its body, read back and taken out", () => {
