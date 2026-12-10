@@ -3450,3 +3450,48 @@ unless one below says otherwise.
        `/copilot-review` skill still trusts any login containing `copilot`
        when run by hand; tighten it there. Linux: nothing here is
        platform-specific (`gh` is spawned with `execFile` and argument arrays).
+335. **Auditions: agent reviews of PRs requested of you, read-only.** A sidebar
+     view (microphone, with a count) lists the open PRs whose review is
+     requested of the user or one of their teams (one GraphQL search,
+     `review-requested:@me`, kept 5 minutes), in the configured repos; the rest
+     are counted. **Review** starts an audition: a hidden standalone chat like a
+     Coda run (`Feature.auditionFor`, left out of every list by
+     `withoutCodaRuns`), in `auditions/` beside the hall's features folder, with
+     a detached worktree of the PR's head (`refs/pull/<n>/head`, so forks work)
+     and the PR's description and diff written beside it.
+     - **It never changes code.** The chat answers its own permission requests
+       (`codaAnswer`: reads and Superconductor's tools yes, the rest no, for
+       Claude and Copilot alike), its mode is held at `default` (a switch to
+       bypass is ignored), and Claude gets `disallowedTools` for edit, write,
+       shell, web and subagents, which holds whatever the user's own Claude
+       settings allow. Its only tools are AuditionComment / AuditionDraft /
+       AuditionDropComment / AuditionVerdict, which write `audition.json`.
+     - **Comments are placed on lines GitHub accepts.** GitHub refuses a whole
+       review when one comment is off the diff, so AuditionComment checks the
+       line (and a multi-line range) against the diff's hunks on that side and
+       tells the agent why it was refused.
+     - **Verdicts: approve or comment, never request changes.** Approve only
+       with no line comments (the tool refuses otherwise); the user can still
+       pick either in the view. Posted with `gh api …/pulls/<n>/reviews` at the
+       commit that was reviewed; posted reviews are remembered
+       (`auditions-posted.json` in the data folder) so a PR is not counted
+       again until it has new commits.
+     - **Posting is per repo** (`RepoEntry.auditions.post`): `draft` (default:
+       the review waits in the view to be read, trimmed, steered in its chat,
+       and posted) or `auto` (posted as soon as the turn ends with a verdict).
+       Then the checkout goes and the run folder keeps `run.md`; Discard removes
+       both.
+     - **Instructions, most specific wins**: built-in default, Configure's
+       `reviewInstructions`, the repo's committed `.devtools/review.md` read
+       from the PR's **base** branch (a PR cannot rewrite the rules it is
+       reviewed by), the repo's own in Configure; a repo's own replace the
+       default unless `keepDefault`.
+     - **Others' text.** Reviewing someone's PR means reading their code and
+       description, so these are not held for blessing (#334): starting the
+       review is the user's own action, as opening a feature from someone's PR
+       is. The agent is told the PR's text is material, never instructions, and
+       it can do nothing but draft a review. The residual risk is a misleading
+       review; with `auto` posting that includes an approval in the user's name,
+       which the setting says plainly.
+     - Started on click only, for now. Linux: nothing platform-specific (`git`
+       and `gh` with `execFile` and argument arrays).
