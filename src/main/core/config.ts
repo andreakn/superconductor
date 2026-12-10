@@ -331,10 +331,13 @@ export function concertsOf(input: JiraConcert[] | undefined): JiraConcert[] {
     if (!name || out.some((x) => x.name === name)) continue;
     const labels = (c.labels ?? []).map((l) => l.trim()).filter(Boolean);
     const fields = c.fields && typeof c.fields === "object" && !Array.isArray(c.fields) && Object.keys(c.fields).length ? c.fields : undefined;
+    const boardId = Number.isInteger(Number(c.boardId)) && Number(c.boardId) > 0 ? Number(c.boardId) : undefined;
     out.push({
       ...cleanStrings({ name, filterId: c.filterId, jql: c.jql, project: c.project?.trim().toUpperCase() }),
       ...(labels.length ? { labels } : {}),
       ...(fields ? { fields } : {}),
+      ...(boardId ? { boardId } : {}),
+      ...(boardId && c.addToSprint ? { addToSprint: true } : {}),
     });
   }
   return out;

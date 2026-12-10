@@ -120,7 +120,8 @@ export async function taskKeyFor(key: string, summary: string, line?: string, co
     void tell(made.error);
     return null;
   }
-  return made.value;
+  if (made.value.warning) void tell(made.value.warning);
+  return made.value.key;
 }
 
 /** A choice of the orchestra's concerts (or none), for a new task and its subtasks to match. */

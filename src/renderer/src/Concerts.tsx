@@ -96,6 +96,21 @@ export function ConcertsEditor({ value, onChange, site }: { value: JiraConcert[]
               />
               <input className="concert-labels" value={labelsText(c)} placeholder="labels, comma-separated" onChange={(e) => set(i, { labelsText: e.target.value })} />
             </div>
+            <div className="row">
+              <input
+                className="concert-board"
+                value={c.boardId ?? ""}
+                placeholder="board id (…/boards/919)"
+                title="The Scrum board that shows the filter: its id is the number in …/boards/919"
+                onChange={(e) => {
+                  const id = Number(e.target.value.replace(/\D/g, ""));
+                  set(i, id > 0 ? { boardId: id } : { boardId: undefined, addToSprint: undefined });
+                }}
+              />
+              <label className="small" title="Put a new task in the board's active sprint (looked up each time), so it shows on the board and not only in its backlog. Subtasks follow their task. Kanban boards and boards without an active sprint are left alone, with a warning.">
+                <input type="checkbox" checked={!!c.addToSprint} disabled={!c.boardId} onChange={(e) => set(i, { addToSprint: e.target.checked || undefined })} /> add new tasks to the active sprint
+              </label>
+            </div>
             <textarea
               className={`concert-fields${err ? " invalid" : ""}`}
               rows={2}

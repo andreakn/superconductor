@@ -168,6 +168,24 @@ export class Jira {
   }
 
   /**
+   * Puts an issue in the active sprint of a Scrum board (looked up each time: the id changes with every
+   * sprint). Never throws: `warning` says why the issue stays where it is (no active sprint, a Kanban
+   * board, no access). Sub-tasks need no call: they follow their parent.
+   */
+  async addToActiveSprint(boardId: number, key: string): Promise<{ sprint?: string; warning?: string }> {
+    const stays = (why: string) => ({ warning: `${key} was not put in a sprint: ${why}.` });
+    try {
+      const r = await this.call<{ values?: { id: number; name?: string }[] }>("GET", `/rest/agile/1.0/board/${boardId}/sprint?state=active`);
+      const sprint = r.values?.[0];
+      if (!sprint) return stays(`board ${boardId} has no active sprint`);
+      await this.call("POST", `/rest/agile/1.0/sprint/${sprint.id}/issue`, { issues: [key] });
+      return { sprint: sprint.name ?? String(sprint.id) };
+    } catch (e) {
+      return stays(`board ${boardId}: ${(e as Error).message}`);
+    }
+  }
+
+  /**
    * A story (else a task) under the epic `epic`, in the epic's project: what a feature linked to an epic
    * should be linked to instead, so its repos' subtasks are not straight under the epic. `extra`: a
    * concert's labels and field values; required fields the epic has a value for are copied from it.
@@ -350,6 +368,16 @@ export function testerClause(field: string | undefined): string | null {
   if (!f) return null;
   const id = /^(?:customfield_|cf\[)(\d+)\]?$/i.exec(f)?.[1];
   return `${id ? `cf[${id}]` : quote(f)} = currentUser()`;
+}
+
+/** Puts a new issue in its concert's active sprint when the concert says so; the warning when it could not (never throws). */
+export async function addToConcertSprint(
+  j: Pick<Jira, "addToActiveSprint">,
+  concert: Pick<JiraConcert, "boardId" | "addToSprint"> | undefined,
+  key: string,
+): Promise<string | undefined> {
+  if (!concert?.addToSprint || !concert.boardId) return undefined;
+  return (await j.addToActiveSprint(concert.boardId, key)).warning;
 }
 
 /** What a concert adds to a new issue. */
