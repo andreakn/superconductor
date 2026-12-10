@@ -2815,3 +2815,91 @@ html:root[data-scheme="win311"] {
 .wish-rubric ul { margin: 4px 0 0; padding-left: 18px; list-style: none; }
 .wish-rubric > div { margin-top: 2px; }
 .feature-cost { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+
+/*
+ * Psychedelic rainbow skin (Settings → Look; prefs.ts applyPsychedelic sets <html data-skin="psychedelic">).
+ * Opt-in, off by default, purely visual: only backgrounds, borders, shadows and colours; no layout, sizing or pointer-events.
+ * Every surface wears the same rainbow under a translucent plate of the scheme's own background, so text stays readable,
+ * and each one drifts at its own speed, direction and delay so they never move in step.
+ */
+:root[data-skin="psychedelic"] {
+  --psy-rainbow: linear-gradient(115deg, #ff0080, #ff8c00, #ffe600, #36e04a, #00d4ff, #6a5cff, #d100ff, #ff0080);
+  --psy-conic: conic-gradient(from 0deg at 50% 50%, #ff0080, #ffe600, #00e5ff, #a100ff, #ff0080);
+  --psy-glass-a: 52%; /* how much of the scheme background sits over the rainbow */
+  --psy-glass: color-mix(in srgb, var(--bg) var(--psy-glass-a), transparent);
+  --psy-plate: linear-gradient(var(--psy-glass), var(--psy-glass));
+}
+@keyframes psy-drift-a { 0% { background-position: 0 0, 0% 50%; } 50% { background-position: 0 0, 100% 50%; } 100% { background-position: 0 0, 0% 50%; } }
+@keyframes psy-drift-b { 0% { background-position: 0 0, 50% 0%; } 50% { background-position: 0 0, 50% 100%; } 100% { background-position: 0 0, 50% 0%; } }
+@keyframes psy-drift-c { 0% { background-position: 0 0, 100% 100%; } 100% { background-position: 0 0, 0% 0%; } }
+@keyframes psy-wobble { 0%, 100% { transform: rotate(-3deg) scale(1); filter: hue-rotate(0deg); } 50% { transform: rotate(3deg) scale(1.06); filter: hue-rotate(180deg); } }
+@keyframes psy-glow { 0%, 100% { text-shadow: 0 0 6px #ff0080, 0 0 14px #ffe600; } 33% { text-shadow: 0 0 6px #00e5ff, 0 0 14px #ff0080; } 66% { text-shadow: 0 0 6px #ffe600, 0 0 14px #a100ff; } }
+
+:root[data-skin="psychedelic"] body {
+  background: var(--psy-plate), var(--psy-rainbow);
+  background-size: 100% 100%, 400% 400%;
+  background-attachment: fixed;
+  animation: psy-drift-a 23s ease-in-out infinite;
+}
+:root[data-skin="psychedelic"] .sidebar {
+  background: var(--psy-plate), var(--psy-conic);
+  background-size: 100% 100%, 300% 300%;
+  animation: psy-drift-b 17s linear infinite reverse;
+}
+:root[data-skin="psychedelic"] .ws-view {
+  background: var(--psy-plate), var(--psy-rainbow);
+  background-size: 100% 100%, 400% 400%;
+  animation: psy-drift-c 31s ease-in-out infinite alternate;
+  animation-delay: -7s;
+}
+:root[data-skin="psychedelic"] .tabs,
+:root[data-skin="psychedelic"] .term-bar {
+  background: var(--psy-plate), var(--psy-rainbow);
+  background-size: 100% 100%, 500% 500%;
+  animation: psy-drift-a 11s linear infinite;
+  animation-delay: -3s;
+}
+:root[data-skin="psychedelic"] .term-bar { animation-duration: 13s; animation-direction: reverse; animation-delay: -9s; }
+/* The terminal itself is never animated: only its wrapper's background drifts, under a heavier plate. */
+:root[data-skin="psychedelic"] .term-body {
+  background: linear-gradient(color-mix(in srgb, var(--card) 80%, transparent), color-mix(in srgb, var(--card) 80%, transparent)), var(--psy-rainbow);
+  background-size: 100% 100%, 400% 400%;
+  animation: psy-drift-b 29s ease-in-out infinite;
+  animation-delay: -15s;
+}
+:root[data-skin="psychedelic"] button:not(.icon):not(.link):not(.primary) {
+  background: var(--psy-plate), var(--psy-rainbow);
+  background-size: 100% 100%, 300% 300%;
+  animation: psy-drift-a 7s linear infinite;
+}
+:root[data-skin="psychedelic"] button:nth-child(2n):not(.icon):not(.link):not(.primary) { animation-duration: 9s; animation-direction: reverse; animation-delay: -2s; }
+:root[data-skin="psychedelic"] button:nth-child(3n):not(.icon):not(.link):not(.primary) { animation-duration: 12s; animation-delay: -5s; }
+:root[data-skin="psychedelic"] button.primary {
+  background: var(--accent) var(--psy-rainbow);
+  background-size: 300% 300%;
+  animation: psy-drift-a 5s linear infinite;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+}
+:root[data-skin="psychedelic"] .ws-row:nth-child(2n) { background: var(--psy-plate), var(--psy-rainbow); background-size: 100% 100%, 400% 400%; animation: psy-drift-c 19s linear infinite; }
+:root[data-skin="psychedelic"] .ws-row:nth-child(3n) { background: var(--psy-plate), var(--psy-conic); background-size: 100% 100%, 300% 300%; animation: psy-drift-b 14s linear infinite reverse; }
+:root[data-skin="psychedelic"] .ws-row.active { background: var(--psy-rainbow); background-size: 300% 300%; animation: psy-drift-a 6s linear infinite; }
+
+/* Rainbow borders and glowing headings */
+:root[data-skin="psychedelic"] .sidebar { border-right: 3px solid #ff0080; border-image: linear-gradient(#ff0080, #ffe600, #36e04a, #00d4ff, #a100ff) 1; }
+:root[data-skin="psychedelic"] .term-panel { border-top: 3px solid #00d4ff; border-image: linear-gradient(90deg, #ff0080, #ffe600, #36e04a, #00d4ff, #a100ff) 1; }
+:root[data-skin="psychedelic"] .tabs { border-bottom: 2px solid #ffe600; border-image: linear-gradient(90deg, #a100ff, #00d4ff, #36e04a, #ffe600, #ff0080) 1; }
+:root[data-skin="psychedelic"] h1,
+:root[data-skin="psychedelic"] h2,
+:root[data-skin="psychedelic"] h3 { animation: psy-glow 4s ease-in-out infinite; }
+:root[data-skin="psychedelic"] .brand { display: inline-block; animation: psy-wobble 3.5s ease-in-out infinite; text-shadow: 0 0 8px #ff0080, 0 0 16px #00e5ff; }
+:root[data-skin="psychedelic"] .brand { transform-origin: 20% 50%; }
+
+/* Rainbow scrollbar and selection */
+:root[data-skin="psychedelic"] ::-webkit-scrollbar { width: 12px; height: 12px; }
+:root[data-skin="psychedelic"] ::-webkit-scrollbar-thumb { background: linear-gradient(#ff0080, #ffe600, #36e04a, #00d4ff, #a100ff); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+:root[data-skin="psychedelic"] ::-webkit-scrollbar-track { background: color-mix(in srgb, var(--bg) 70%, transparent); }
+:root[data-skin="psychedelic"] ::selection { background: #ff00c8; color: #fff; text-shadow: 0 0 2px #000; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-skin="psychedelic"] *, :root[data-skin="psychedelic"] *::before, :root[data-skin="psychedelic"] *::after { animation: none !important; }
+}

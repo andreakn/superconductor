@@ -20,7 +20,7 @@ import {
 } from "../../shared/types.ts";
 import { type Agent, MODES } from "../../shared/chat.ts";
 import { useApps } from "./Menu.tsx";
-import { applyColorScheme, applyTheme, getColorScheme, getTheme, notificationsOn, setNotifications } from "./prefs.ts";
+import { applyColorScheme, applyPsychedelic, applyTheme, getColorScheme, getTheme, notificationsOn, psychedelicOn, setNotifications } from "./prefs.ts";
 import { FIRST_YEAR, LAST_YEAR, SONGS, SPREAD_YEARS } from "../../shared/songs.ts";
 import { linesOf } from "../../shared/lines.ts";
 import { DEFAULT_REVIEW_INSTRUCTIONS, postingOf } from "../../shared/auditions.ts";
@@ -93,6 +93,7 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
   const [message, setMessage] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(getTheme);
   const [scheme, setScheme] = useState<ColorScheme>(getColorScheme);
+  const [psychedelic, setPsychedelic] = useState(psychedelicOn);
   const [notify, setNotify] = useState(notificationsOn);
   const [scan, setScan] = useState<{ folder: string; found: RepoEntry[]; picked: Set<string> } | null>(null);
   const [jiraTest, setJiraTest] = useState<string | null>(null);
@@ -799,6 +800,17 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                 </button>
               ))}
             </div>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={psychedelic}
+                onChange={(e) => {
+                  setPsychedelic(e.target.checked);
+                  applyPsychedelic(e.target.checked);
+                }}
+              />
+              Psychedelic rainbow skin (animated, purely for fun)
+            </label>
             <label className="check">
               <input
                 type="checkbox"

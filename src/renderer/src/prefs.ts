@@ -26,6 +26,17 @@ export function applyColorScheme(scheme: ColorScheme): void {
   else document.documentElement.dataset.scheme = scheme;
 }
 
+export function psychedelicOn(): boolean {
+  return localStorage.getItem("superconductor-psychedelic") === "on";
+}
+
+/** The opt-in rainbow skin: a purely visual <html data-skin="psychedelic"> block in styles.css. Off by default. */
+export function applyPsychedelic(on: boolean): void {
+  localStorage.setItem("superconductor-psychedelic", on ? "on" : "off");
+  if (on) document.documentElement.dataset.skin = "psychedelic";
+  else delete document.documentElement.dataset.skin;
+}
+
 export function notificationsOn(): boolean {
   return localStorage.getItem("superconductor-notifications") !== "off";
 }
