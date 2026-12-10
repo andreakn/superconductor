@@ -6,6 +6,7 @@ import { WishlistView } from "./Wishlist.tsx";
 import { PlanningScreen } from "./Planning.tsx";
 import { CodaScreen, useCoda } from "./Coda.tsx";
 import { TuningScreen, urgentCount, useTuning } from "./Tuning.tsx";
+import { auditionCount, AuditionsScreen, useAuditions } from "./Auditions.tsx";
 import { AgentsScreen, useAgentsOverview } from "./AgentsOverview.tsx";
 import { isHeavy } from "../../shared/agentsview.ts";
 import { TodoListScreen, useTodoList } from "./TodoList.tsx";
@@ -117,7 +118,7 @@ import { defaultRepoChat, repoChatTabs } from "../../shared/repochat.ts";
 
 const api = window.superconductor;
 
-type Screen = "feature" | "configure" | "board" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "todolist" | "agents";
+type Screen = "feature" | "configure" | "board" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents";
 
 export function App() {
   const terminals = useTerminals();
@@ -617,6 +618,9 @@ export function App() {
   const repoCount = (config?.config.repos ?? []).length;
   // Tuning's count in the sidebar: the critical and high alerts of every repo (kept 30 min in the main process).
   const tuningUrgent = urgentCount(useTuning(repoCount > 0));
+  // Auditions' count: PRs requested of you or your teams waiting for a review, and reviews ready to post.
+  const auditions = useAuditions(repoCount > 0);
+  const auditionsWaiting = auditionCount(auditions.view?.list ?? null, auditions.view?.runs ?? [], auditions.view?.posted ?? []);
   const stagesKey = (state.wishRuns ?? []).map((r) => `${r.repo}#${r.number}:${r.stage}`).join(",");
   const tallySeq = useRef(0);
   const tallyFrom = (v: { wishes: Wish[]; repos: string[] }) => setTally(v.repos.length ? wishTally(v.wishes) : null);
@@ -713,6 +717,16 @@ export function App() {
               <path d="M8 2v8a4 4 0 0 0 8 0V2 M12 14v8 M10 22h4" />
             </svg>
             {tuningUrgent > 0 && <span className="bell-count tuning-count">{tuningUrgent}</span>}
+          </button>
+          <button
+            className={`brand-icon bell${screen === "auditions" ? " active" : ""}`}
+            onClick={() => setScreen((s) => (s === "auditions" ? "feature" : "auditions"))}
+            title={`Auditions: PRs whose review is requested of you or your teams, reviewed by an agent for you to post${auditionsWaiting ? ` (${auditionsWaiting} waiting for you)` : ""}`}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z M19 10v1a7 7 0 0 1-14 0v-1 M12 18v4 M8 22h8" />
+            </svg>
+            {auditionsWaiting > 0 && <span className="bell-count planning-count">{auditionsWaiting}</span>}
           </button>
           <button
             className={`brand-icon bell${screen === "todolist" ? " active" : ""}`}
@@ -886,6 +900,8 @@ export function App() {
           <TodoListScreen list={todo.list} update={todo.update} onTransform={(k, n) => void turnTodoInto(k, n)} canWish={(config.config.repos ?? []).length > 0} onOpenFeature={select} onOpenArchived={showEnded} orchestras={Object.keys(config.config.lines ?? {})} />
         ) : screen === "coda" ? (
           <CodaScreen view={coda} />
+        ) : screen === "auditions" ? (
+          <AuditionsScreen view={auditions.view} error={auditions.error} loading={auditions.loading} reload={auditions.reload} features={rawState.features} chats={rawState.chats} />
         ) : screen === "tuning" ? (
           <TuningScreen repos={config.config.repos ?? []} features={state.features} onOpenFeature={select} />
         ) : screen === "planning" ? (

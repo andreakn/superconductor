@@ -2391,6 +2391,36 @@ button.planning-chip { font: inherit; background: var(--card); padding: 1px 2px;
 .tuning-view .tuning-mute:hover { color: var(--text); }
 .chip.tuning-muted-chip { margin: 0; background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--muted); }
 
+/* Auditions: agent reviews of the PRs requested of you or your teams */
+.auditions-view h2 { margin-top: 18px; }
+.audition-team h3 { margin: 10px 0 2px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.audition-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 10px; margin: 4px 0; border: 1px solid var(--border); border-radius: 8px; }
+.audition-row.is-draft { opacity: 0.7; }
+.audition-row.posted { border-style: dashed; }
+.audition-row .spacer { flex: 1; }
+.audition-repo { font-size: 12px; font-weight: 600; color: var(--muted); }
+.audition-title { padding: 0; color: var(--text); text-align: left; font-weight: 500; }
+.chip.audition-posted { background: color-mix(in srgb, var(--ok) 20%, transparent); margin: 0; }
+.chip.audition-stage { margin: 0; }
+.chip.audition-stage.stage-ready { background: color-mix(in srgb, var(--ok) 20%, transparent); }
+.chip.audition-stage.stage-failed { background: color-mix(in srgb, var(--danger) 18%, transparent); }
+.auditions-detail { flex: 1; display: flex; min-height: 0; }
+.auditions-draft { width: 46%; max-width: 640px; min-width: 340px; padding: 14px 18px 24px; overflow-y: auto; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+.auditions-draft > * { flex-shrink: 0; }
+.auditions-draft-head h2 { font-size: 16px; margin: 6px 0 2px; }
+.auditions-chat { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.audition-verdict { align-self: flex-start; align-items: center; }
+.audition-body { display: flex; flex-direction: column; gap: 3px; }
+.audition-body textarea { width: 100%; font: inherit; font-size: 13px; }
+.audition-comments { display: flex; flex-direction: column; gap: 8px; }
+.audition-comment { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--card); }
+.audition-comment-head { display: flex; align-items: center; gap: 8px; }
+.audition-comment-head .spacer { flex: 1; }
+.audition-where { font-size: 12px; word-break: break-all; }
+.audition-line { margin: 4px 0; padding: 2px 6px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; background: color-mix(in srgb, var(--text) 6%, transparent); border-radius: 4px; }
+.audition-comment-body { font-size: 13px; white-space: pre-wrap; }
+.audition-actions { display: flex; gap: 8px; margin-top: 4px; }
+
 /* Find in chat (Cmd+F): a bar over the transcript, matches painted with the CSS Custom Highlight API */
 .chat-find-bar { display: flex; align-items: center; gap: 4px; align-self: flex-end; margin: 6px 0 2px; padding: 4px 6px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); }
 .chat-area.single .chat-find-bar { margin-right: 40px; } /* clear of the "+" in the corner */
@@ -2772,3 +2802,5 @@ html:root[data-scheme="win311"] {
 .bless-item { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .bless-body { margin: 0; padding: 8px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12.5px; border-radius: 6px; background: var(--bg); }
 .bless-item .row { display: flex; gap: 8px; }
+.repo-auditions { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 4px 18px; }
+.repo-auditions textarea { width: 100%; font: inherit; font-size: 13px; }

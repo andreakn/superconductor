@@ -1,0 +1,359 @@
+// Auditions: the open PRs whose review is requested of you or your teams (in the configured repos), and the agent
+// reviews of them. Review starts one in the background, read-only; its draft (verdict, general comment, line comments)
+// waits here to be read, trimmed and posted (or is posted by itself where the repo says so). Its chat sits beside the
+// draft, to steer it: drop a comment, look again, be stricter.
+import { useEffect, useRef, useState } from "react";
+import { auditionCount, type AuditionRequest, type AuditionRun, type PostedAudition } from "../../shared/auditions.ts";
+import type { Chat } from "../../shared/chat.ts";
+import { agoText } from "../../shared/slack.ts";
+import type { AuditionsOverview, Feature } from "../../shared/types.ts";
+import { SingleChat } from "./Chat.tsx";
+import { askConfirm } from "./Dialog.tsx";
+import { repoLabel } from "./labels.ts";
+
+export { auditionCount };
+
+const api = window.superconductor;
+
+/** The Auditions overview (the sidebar's count and the view), read again when it changes and every 5 minutes. */
+export function useAuditions(enabled: boolean): { view: AuditionsOverview | null; error: string | null; loading: boolean; reload: (force?: boolean) => Promise<void> } {
+  const [view, setView] = useState<AuditionsOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const seq = useRef(0);
+  const reload = async (force = false) => {
+    const mine = ++seq.current;
+    if (force) setLoading(true);
+    const r = await api.auditions(force).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    if (mine !== seq.current) return; // a newer read answers instead
+    setLoading(false);
+    if (r.ok) {
+      setView(r.value);
+      setError(null);
+    } else setError(r.error);
+  };
+  useEffect(() => {
+    if (!enabled) return setView(null);
+    void reload();
+    const off = api.onAuditionsChanged(() => void reload());
+    const t = setInterval(() => void reload(), 5 * 60_000);
+    return () => {
+      off();
+      clearInterval(t);
+    };
+  }, [enabled]);
+  return { view, error, loading, reload };
+}
+
+const key = (r: { slug: string; number: number }) => `${r.slug}#${r.number}`;
+
+export function AuditionsScreen(props: {
+  view: AuditionsOverview | null;
+  error: string | null;
+  loading: boolean;
+  reload: (force?: boolean) => Promise<void>;
+  /** Every feature and chat, the hidden ones too: an audition's chat is shown beside its draft. */
+  features: Feature[];
+  chats: Chat[];
+}) {
+  const { view } = props;
+  const [open, setOpen] = useState<string | null>(null);
+  const [starting, setStarting] = useState<Set<string>>(new Set());
+  const [news, setNews] = useState<string | null>(null);
+  const now = Date.now();
+
+  const runs = view?.runs ?? [];
+  const shown = runs.find((r) => r.id === open);
+  useEffect(() => {
+    // The audition shown was posted or discarded: back to the list.
+    if (open && view && !shown) setOpen(null);
+  }, [open, view, shown]);
+  if (shown) {
+    const host = props.features.find((f) => f.id === shown.id);
+    const chat = props.chats.find((c) => c.id === shown.chatId);
+    return <AuditionDetail run={shown} host={host} chat={chat} onBack={() => setOpen(null)} onNews={setNews} />;
+  }
+
+  const live = new Map(runs.map((r) => [key(r), r]));
+  const postedAt = new Map((view?.posted ?? []).map((p) => [`${key(p)}@${p.headSha}`, p]));
+  const requests = view?.list.requests ?? [];
+  const mine = requests.filter((r) => r.direct);
+  const teams = requests.filter((r) => !r.direct);
+  const byTeam = new Map<string, AuditionRequest[]>();
+  for (const r of teams) {
+    const t = r.teams.join(", ") || "your teams";
+    byTeam.set(t, [...(byTeam.get(t) ?? []), r]);
+  }
+  const ready = runs.filter((r) => r.stage !== "auditioning");
+  const going = runs.filter((r) => r.stage === "auditioning");
+  const count = auditionCount(view?.list ?? null, runs, view?.posted ?? []);
+
+  const start = async (r: AuditionRequest) => {
+    setStarting((s) => new Set(s).add(key(r)));
+    const res = await api.startAudition(r.repo, r.number);
+    setStarting((s) => new Set([...s].filter((k) => k !== key(r))));
+    if (res.ok) setOpen(res.value.id);
+    else setNews(res.error);
+  };
+
+  const row = (r: AuditionRequest) => {
+    const run = live.get(key(r));
+    const posted = postedAt.get(`${key(r)}@${r.headSha}`);
+    return (
+      <div key={key(r)} className={`audition-row${r.draft ? " is-draft" : ""}`}>
+        <span className="audition-repo">{repoLabel(r.repo)}</span>
+        <button className="link audition-title" onClick={() => void api.openUrl(r.url)} title={`Open #${r.number} on GitHub`}>
+          #{r.number} {r.title}
+        </button>
+        {r.draft && <span className="chip">draft</span>}
+        <span className="muted small">
+          {r.author} · {agoText(r.createdAt, now)} · <span className="add">+{r.additions}</span> <span className="del">−{r.deletions}</span> in {r.changedFiles} file{r.changedFiles === 1 ? "" : "s"}
+        </span>
+        <span className="spacer" />
+        {posted && !run && (
+          <span className="chip audition-posted" title={`You posted a review of this commit ${agoText(posted.postedAt, now)}`}>
+            {posted.verdict === "approve" ? "approved ✓" : "reviewed ✓"}
+          </span>
+        )}
+        {run ? (
+          <button className="small" onClick={() => setOpen(run.id)}>
+            {stageLabel(run)}
+          </button>
+        ) : (
+          <button className="primary small" disabled={starting.has(key(r))} onClick={() => void start(r)} title="An agent reviews it in the background, read-only: line comments and a verdict, for you to post">
+            {starting.has(key(r)) ? "Starting…" : "Review"}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="settings auditions-view">
+      <header className="ws-header">
+        <h1>Auditions</h1>
+        <span className="muted">{view ? (count ? `${count} waiting for you` : "Nothing waiting for you") : props.loading ? "Listening…" : ""}</span>
+        <span className="spacer" />
+        <button onClick={() => void props.reload(true)} disabled={props.loading} title="Read the review requests from GitHub again (they are kept for 5 minutes)">
+          {props.loading ? "Listening…" : "Refresh"}
+        </button>
+      </header>
+      <p className="muted small">
+        Open PRs whose review is requested of you or one of your teams, in the repos set up here. <b>Review</b> has an agent audition one in the background: it reads
+        the change in a checkout of its own and drafts line comments and a general comment, or approves when nothing of note is found. It never changes code. Its
+        review waits here for you to read, trim and post, unless the repo posts by itself (Configure → Repositories → auditions).
+      </p>
+      {(props.error || view?.list.error) && <p className="del">{props.error ?? view?.list.error}</p>}
+      {news && (
+        <p className="tuning-news small">
+          {news}{" "}
+          <button className="link small" onClick={() => setNews(null)}>
+            Dismiss
+          </button>
+        </p>
+      )}
+      {ready.length > 0 && (
+        <section>
+          <h2>Ready for you</h2>
+          {ready.map((r) => (
+            <RunRow key={r.id} r={r} onOpen={() => setOpen(r.id)} />
+          ))}
+        </section>
+      )}
+      {going.length > 0 && (
+        <section>
+          <h2>Auditioning</h2>
+          {going.map((r) => (
+            <RunRow key={r.id} r={r} onOpen={() => setOpen(r.id)} />
+          ))}
+        </section>
+      )}
+      <section>
+        <h2>Requested from you</h2>
+        {mine.length ? mine.map(row) : <p className="muted small">{view ? "No reviews requested of you." : ""}</p>}
+      </section>
+      {byTeam.size > 0 && (
+        <section>
+          <h2>Requested from your teams</h2>
+          {[...byTeam.entries()].map(([team, list]) => (
+            <div key={team} className="audition-team">
+              <h3>{team}</h3>
+              {list.map(row)}
+            </div>
+          ))}
+        </section>
+      )}
+      {view && view.list.elsewhere > 0 && (
+        <p className="muted small">
+          {view.list.elsewhere} more in repos not set up here (add them in Configure to review them here).
+        </p>
+      )}
+      {(view?.posted.length ?? 0) > 0 && (
+        <section>
+          <h2>Posted lately</h2>
+          {view!.posted.slice(0, 10).map((p) => (
+            <PostedRow key={`${key(p)}@${p.headSha}`} p={p} now={now} />
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function stageLabel(r: AuditionRun): string {
+  if (r.stage === "auditioning") return "Auditioning…";
+  if (r.stage === "posting") return "Posting…";
+  if (r.stage === "failed") return "Stopped";
+  return r.draft.verdict === "approve" ? "Approve ready" : `${r.draft.comments.length} comment${r.draft.comments.length === 1 ? "" : "s"} ready`;
+}
+
+function RunRow({ r, onOpen }: { r: AuditionRun; onOpen: () => void }) {
+  return (
+    <div className="audition-row">
+      <span className="audition-repo">{repoLabel(r.repo)}</span>
+      <button className="link audition-title" onClick={onOpen}>
+        #{r.number} {r.title}
+      </button>
+      <span className="muted small">{r.author}</span>
+      {r.error && <span className="del small">{r.error}</span>}
+      <span className="spacer" />
+      <span className={`chip audition-stage stage-${r.stage}`}>{stageLabel(r)}</span>
+      <button className={r.stage === "ready" ? "primary small" : "small"} onClick={onOpen}>
+        Open
+      </button>
+    </div>
+  );
+}
+
+function PostedRow({ p, now }: { p: PostedAudition; now: number }) {
+  return (
+    <div className="audition-row posted">
+      <span className="chip audition-posted">{p.verdict === "approve" ? "approved" : `${p.comments} comment${p.comments === 1 ? "" : "s"}`}</span>
+      <button className="link audition-title" onClick={() => void api.openUrl(p.url)}>
+        {p.slug.split("/")[1]} #{p.number} {p.title}
+      </button>
+      <span className="spacer" />
+      <span className="muted small">
+        {p.by === "itself" ? "posted by itself" : "posted"} {agoText(p.postedAt, now)}
+      </span>
+    </div>
+  );
+}
+
+/** One audition: its draft to read, trim and post, with its chat beside it to steer. */
+function AuditionDetail(props: { run: AuditionRun; host?: Feature; chat?: Chat; onBack: () => void; onNews: (s: string) => void }) {
+  const { run } = props;
+  const d = run.draft;
+  const [body, setBody] = useState(d.body);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The agent may rewrite the general comment while the user is not editing it.
+  const editing = useRef(false);
+  useEffect(() => {
+    if (!editing.current) setBody(d.body);
+  }, [d.body]);
+
+  const edit = async (patch: Parameters<typeof api.editAudition>[1]) => {
+    const r = await api.editAudition(run.id, patch);
+    setError(r.ok ? null : r.error);
+  };
+  const post = async () => {
+    if (editing.current) await edit({ body });
+    setBusy(true);
+    const r = await api.postAudition(run.id);
+    setBusy(false);
+    if (r.ok) {
+      props.onNews(`Posted your review of #${run.number} in ${repoLabel(run.repo)}: ${r.value.verdict === "approve" ? "approved" : `${r.value.comments} comment${r.value.comments === 1 ? "" : "s"}`}.`);
+      props.onBack();
+    } else setError(r.error);
+  };
+  const discard = async () => {
+    if (!(await askConfirm(`Discard the audition of #${run.number}? Nothing is posted; its draft and chat go.`))) return;
+    const r = await api.discardAudition(run.id);
+    if (r.ok) props.onBack();
+    else setError(r.error);
+  };
+  const auditioning = run.stage === "auditioning";
+  const canPost = run.stage === "ready" && Boolean(d.verdict) && (d.verdict === "approve" || d.comments.length > 0 || body.trim().length > 0);
+
+  return (
+    <div className="auditions-detail">
+      <div className="auditions-draft">
+        <div className="auditions-draft-head">
+          <button className="link small" onClick={props.onBack}>
+            ← Auditions
+          </button>
+          <h2>
+            <button className="link audition-title" onClick={() => void api.openUrl(run.url)} title="Open the PR on GitHub">
+              #{run.number} {run.title}
+            </button>
+          </h2>
+          <div className="muted small">
+            {repoLabel(run.repo)} · by {run.author} · reviewed at <code>{run.headSha.slice(0, 7)}</code> · instructions: {run.instructionsFrom.join(" + ")} ·{" "}
+            {run.post === "auto" ? "posts by itself" : "waits for you to post"}
+          </div>
+        </div>
+        {auditioning && <p className="muted">The agent is reading the change; its comments show here as it drafts them.</p>}
+        {run.error && <p className="del small">{run.error}</p>}
+        {error && <p className="del small">{error}</p>}
+        <div className="segmented small audition-verdict" title="The review's verdict on GitHub">
+          <button className={d.verdict === "approve" ? "active" : ""} disabled={auditioning} onClick={() => void edit({ verdict: "approve" })}>
+            Approve
+          </button>
+          <button className={d.verdict === "comment" ? "active" : ""} disabled={auditioning} onClick={() => void edit({ verdict: "comment" })}>
+            Comment
+          </button>
+        </div>
+        {!d.verdict && !auditioning && <span className="muted small">No verdict yet: pick one, or ask in the chat.</span>}
+        <label className="audition-body">
+          <span className="muted small">General comment</span>
+          <textarea
+            rows={Math.min(12, Math.max(3, body.split("\n").length + 1))}
+            value={body}
+            disabled={auditioning}
+            placeholder={d.verdict === "approve" ? "Optional with an approval" : "The overall take, and what does not belong on one line"}
+            onFocus={() => (editing.current = true)}
+            onChange={(e) => setBody(e.target.value)}
+            onBlur={() => {
+              editing.current = false;
+              if (body !== d.body) void edit({ body });
+            }}
+          />
+        </label>
+        <div className="audition-comments">
+          <span className="muted small">
+            {d.comments.length} line comment{d.comments.length === 1 ? "" : "s"}
+          </span>
+          {d.comments.map((c) => (
+            <div key={c.id} className="audition-comment">
+              <div className="audition-comment-head">
+                <code className="audition-where" title={c.side === "LEFT" ? "On the base version (a deleted line)" : "On the PR's version"}>
+                  {c.path}:{c.startLine !== undefined ? `${c.startLine}-` : ""}
+                  {c.line}
+                  {c.side === "LEFT" ? " (old)" : ""}
+                </code>
+                <span className="spacer" />
+                <button className="link small" disabled={auditioning} onClick={() => void edit({ drop: [c.id] })} title="Leave this comment out of the review">
+                  Drop
+                </button>
+              </div>
+              {c.lineText !== undefined && <pre className="audition-line">{c.lineText}</pre>}
+              <div className="audition-comment-body">{c.body}</div>
+            </div>
+          ))}
+        </div>
+        <div className="audition-actions">
+          <button className="primary" disabled={!canPost || busy} onClick={() => void post()} title="Posts it to GitHub as your review">
+            {busy || run.stage === "posting" ? "Posting…" : d.verdict === "approve" ? "Post approval" : "Post review"}
+          </button>
+          <button disabled={busy} onClick={() => void discard()}>
+            Discard
+          </button>
+        </div>
+      </div>
+      <div className="auditions-chat">
+        {props.chat && props.host ? <SingleChat chat={props.chat} ws={props.host} /> : <div className="chat-empty muted">Its chat is gone.</div>}
+      </div>
+    </div>
+  );
+}
