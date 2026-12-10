@@ -2,11 +2,11 @@
 // lines, the review payload, whose instructions win, the run folder and checkout, and the agent's review tools.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { Auditions, AUDITIONS_FRESH_MS, prMarkdown, readDraft, writeDraft } from "../src/main/core/auditions.ts";
+import { auditionReadRefusal, Auditions, AUDITIONS_FRESH_MS, prMarkdown, readDraft, writeDraft } from "../src/main/core/auditions.ts";
 import { codaAnswer } from "../src/main/core/chats.ts";
 import { Comments } from "../src/main/core/comments.ts";
 import { superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
@@ -355,4 +355,33 @@ test("audition runs and their chats are never listed, as Coda runs", () => {
   const s = withoutCodaRuns({ features: [host, { id: "f1" }], chats: [{ featureId: "aud1" }, { featureId: "f1" }] });
   assert.deepEqual(s.features.map((f) => f.id), ["f1"]);
   assert.deepEqual(s.chats, [{ featureId: "f1" }]);
+});
+
+test("an audition reads only inside its run folder, symlinks followed", () => {
+  const run = join(tmp, "confined");
+  mkdirSync(join(run, "api", "src"), { recursive: true });
+  writeFileSync(join(run, "api", "src", "a.ts"), "x");
+  writeFileSync(join(tmp, "credentials"), "key");
+  symlinkSync(join(tmp, "credentials"), join(run, "api", "creds.ts"));
+  symlinkSync(tmp, join(run, "api", "up"));
+  const ok = (tool: string, input: object) => assert.equal(auditionReadRefusal(tool, input, run), null, `${tool} ${JSON.stringify(input)}`);
+  const no = (tool: string, input: object) => assert.match(auditionReadRefusal(tool, input, run) ?? "", /reads only inside its own folder/, `${tool} ${JSON.stringify(input)}`);
+  ok("Read", { file_path: join(run, "api", "src", "a.ts") });
+  ok("Read", { file_path: "input/diff.patch" });
+  ok("Grep", { pattern: "TODO" });
+  ok("Grep", { pattern: "TODO", path: join(run, "api") });
+  ok("Glob", { pattern: "**/*.ts" });
+  ok("Glob", { pattern: `${run}/api/**/*.ts` });
+  ok("Edit", { file_path: "/etc/hosts" }); // not a read: refused elsewhere
+  no("Read", { file_path: join(tmp, "credentials") });
+  no("Read", { file_path: "~/.aws/credentials".replace("~", "/Users/nobody") });
+  no("Read", { file_path: "../credentials" });
+  no("Read", { file_path: join(run, "api", "creds.ts") });
+  no("Read", { file_path: join(run, "api", "up", "credentials") });
+  no("Grep", { pattern: "key", path: tmp });
+  no("Grep", { pattern: "key", path: join(run, "api", "up") });
+  no("Glob", { pattern: "/Users/**/.ssh/*" });
+  no("Glob", { pattern: "../../**/*" });
+  no("LS", { path: "/" });
+  no("NotebookRead", { notebook_path: join(tmp, "n.ipynb") });
 });

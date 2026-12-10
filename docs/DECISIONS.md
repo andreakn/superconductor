@@ -3474,6 +3474,14 @@ unless one below says otherwise.
        shell, web and subagents, which holds whatever the user's own Claude
        settings allow. Its only tools are AuditionComment / AuditionDraft /
        AuditionDropComment / AuditionVerdict, which write `audition.json`.
+     - **It reads only inside its run folder** (the checkout, `input/pr.md`,
+       `input/diff.patch`), symlinks followed (a PR can commit one pointing at
+       `~/.aws/credentials`): `auditionReadRefusal`. Claude Code lets reads
+       through without asking `canUseTool`, so for Claude a `PreToolUse` hook
+       (`onFailure: "block"`) enforces it; for Copilot every request goes to the
+       chat's own answer, which checks it too. Otherwise a PR could steer a
+       review into quoting the user's files, posted unread where the repo posts
+       by itself.
      - **Comments are placed on lines GitHub accepts.** GitHub refuses a whole
        review when one comment is off the diff, so AuditionComment checks the
        line (and a multi-line range) against the diff's hunks on that side and

@@ -1,5 +1,5 @@
 // Electron glue: window, IPC and state wiring. The real work is in ./core.
-import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { type HookCallback, query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { homedir, hostname } from "node:os";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, protocol, safeStorage, screen, shell, systemPreferences } from "electron";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -39,7 +39,7 @@ import { remoteDenied, runsHere } from "../shared/remote-api.ts";
 import { TrustedLogin } from "./core/trust.ts";
 import { cleanWishAgents, Wishes, wishRepoChoices } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
-import { Auditions, readDraft, writeDraft } from "./core/auditions.ts";
+import { auditionReadRefusal, Auditions, readDraft, writeDraft } from "./core/auditions.ts";
 import { AUDITION_RESUME, auditionMessage, type AuditionRun, type AuditionVerdict, type PostedAudition, postingOf, reviewInstructions } from "../shared/auditions.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
 import { identity } from "../shared/claims.ts";
@@ -369,7 +369,27 @@ const claudeExtras: ExtraOptions = (chat, f) => {
     // A standalone chat has no feature to work on: toolsFor gives it only SetChatTitle.
     mcpServers: { superconductor: superconductorMcp(toolContext(chat, f)) },
     // An audition never changes code: whatever the user's own Claude settings allow, these tools are not there.
-    ...(f.auditionFor || chat.audition ? { disallowedTools: AUDITION_DISALLOWED } : {}),
+    ...(f.auditionFor || chat.audition
+      ? {
+          disallowedTools: AUDITION_DISALLOWED,
+          // Reads stay inside the run folder: Claude Code lets some reads through without asking, a hook sees them all.
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: "Read|NotebookRead|Grep|Glob|LS",
+                onFailure: "block" as const,
+                hooks: [
+                  (async (input) => {
+                    const call = input as { tool_name?: string; tool_input?: unknown };
+                    const why = auditionReadRefusal(call.tool_name ?? "", call.tool_input, f.folder);
+                    return why ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: why } } : {};
+                  }) satisfies HookCallback,
+                ],
+              },
+            ],
+          },
+        }
+      : {}),
     systemPrompt: { type: "preset", preset: "claude_code", append: superconductorInstructions(f, "claude", chat, addable(f.id), linked, forLine(localConfig, f.line).prInstructions, lessonsFor(f, chat), lawsInForce()) },
     ...(linked.length ? { additionalDirectories: linked.map((l) => l.folder) } : {}),
   };

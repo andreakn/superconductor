@@ -5,8 +5,8 @@
 //   <run>/input/diff.patch  the PR's diff against its base (gh pr diff)
 //   <run>/<repo>/           a detached worktree of the repo's main checkout at the PR's head
 //   <run>/audition.json     the draft: verdict, general comment, line comments
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { type AuditionDraft, type AuditionList, type DiffLines, diffLines, emptyDraft, parseRequests, type PostedAudition, REQUESTS_QUERY, REQUESTS_SEARCH, reviewPayload } from "../../shared/auditions.ts";
 import { run as runCommand } from "./run.ts";
 
@@ -120,6 +120,40 @@ export class Auditions {
     const list = [p, ...this.posted().filter((x) => !(x.slug === p.slug && x.number === p.number && x.headSha === p.headSha))].slice(0, POSTED_KEPT);
     writeFileSync(this.postedFile, JSON.stringify(list, null, 2));
   }
+}
+
+/** The reading tools an audition has, and where each keeps the path it reads (Claude's names; Copilot's reads come as Read). */
+const READ_PATHS: Record<string, string[]> = { Read: ["file_path"], NotebookRead: ["notebook_path"], Grep: ["path"], Glob: ["path", "pattern"], LS: ["path"] };
+
+/** A path as it really is (symlinks followed), for one that may not exist yet: its nearest existing folder's real path. */
+function realPath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    const up = dirname(p);
+    return up === p ? p : join(realPath(up), basename(p));
+  }
+}
+
+/**
+ * Why an audition may not make this read (null: it may). It reads inside its run folder only (the checkout, the PR's
+ * description and diff): a PR is others' text, and a review may go to GitHub unread, so nothing else on the machine
+ * (keys, other repos) may end up in it. Symlinks are followed: a PR can commit one that points out of the checkout.
+ */
+export function auditionReadRefusal(tool: string, input: unknown, folder: string): string | null {
+  const fields = READ_PATHS[tool];
+  if (!fields) return null;
+  const root = realPath(folder);
+  const args = (input ?? {}) as Record<string, unknown>;
+  for (const field of fields) {
+    const v = args[field];
+    if (typeof v !== "string" || !v.trim()) continue;
+    // A Glob pattern only says where when it is a path of its own (absolute, or climbing out).
+    if (field === "pattern" && !isAbsolute(v) && !v.split(/[\\/]/).includes("..")) continue;
+    const at = realPath(resolve(folder, field === "pattern" ? v.replace(/[*?[{].*$/, "") || "." : v));
+    if (at !== root && !at.startsWith(root + sep)) return `An audition reads only inside its own folder (${folder}): the PR's checkout, input/pr.md and input/diff.patch. ${v} is outside it.`;
+  }
+  return null;
 }
 
 /** A run's draft (an empty one when there is none yet). */

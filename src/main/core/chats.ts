@@ -1,6 +1,7 @@
 // Chats: one agent session per chat tab (Claude Code or GitHub Copilot).
 // This engine owns the transcript, the queue, approvals and questions; the
 // agent adapters in ./agents translate their SDKs. Electron-free.
+import { auditionReadRefusal } from "./auditions.ts";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -532,7 +533,11 @@ export class Chats {
       askPermission: (tool, input, signal, reason) => {
         if (!current()) return Promise.resolve("deny");
         const c = this.chat(chatId);
-        if (c?.coda || c?.audition) return Promise.resolve(codaAnswer(tool));
+        if (c?.coda) return Promise.resolve(codaAnswer(tool));
+        if (c?.audition) {
+          const folder = this.store.get().features.find((f) => f.id === c.featureId)?.folder;
+          return Promise.resolve(folder && codaAnswer(tool) === "allow" && !auditionReadRefusal(tool, input, folder) ? "allow" : "deny");
+        }
         const id = randomUUID();
         return new Promise((resolve) => {
           live.permissions.set(id, resolve);

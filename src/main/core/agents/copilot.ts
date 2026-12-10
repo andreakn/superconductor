@@ -254,10 +254,12 @@ async function decide(req: PermissionRequest, mode: Mode, feature: Feature, host
     const rel = relative(feature.folder, isAbsolute(p) ? p : `${feature.folder}/${p}`);
     return !rel.startsWith("..") && !isAbsolute(rel);
   };
+  // An audition decides every request itself (core/chats.ts): reads only, inside its run folder, whatever the mode.
   const auto =
-    mode === "bypassPermissions" ||
+    !feature.auditionFor &&
+    (mode === "bypassPermissions" ||
     (req.kind === "read" && inside(req.path)) ||
-    (mode === "acceptEdits" && req.kind === "write" && inside(req.fileName));
+    (mode === "acceptEdits" && req.kind === "write" && inside(req.fileName)));
   if (auto) return { kind: "approve-once" };
 
   const { tool, input } = describe(req);
