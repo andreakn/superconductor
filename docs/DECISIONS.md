@@ -3450,3 +3450,11 @@ unless one below says otherwise.
        `/copilot-review` skill still trusts any login containing `copilot`
        when run by hand; tighten it there. Linux: nothing here is
        platform-specific (`gh` is spawned with `execFile` and argument arrays).
+335. **A plainer icon: notes on a staff, in monochrome.** Superconductor is a
+     work app first, so the purple-and-gold baton gave way to three notes
+     rising up a staff along the baton's sweep, its tip a small spark, white
+     and greys on a near-black tile (`assets/icon.svg`, rendered to
+     `assets/icon.png` by `scripts/make-icon.mjs` as before). The user picked
+     it from ten ideas and six colour schemes. Nothing else changes:
+     `scripts/start.mjs` remakes `.superconductor-app` when the icon's hash
+     changes, and the window icon on Windows and Linux reads the same PNG.
