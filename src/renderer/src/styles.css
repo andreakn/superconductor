@@ -2825,9 +2825,15 @@ html:root[data-scheme="win311"] {
 :root[data-skin="psychedelic"] {
   --psy-rainbow: linear-gradient(115deg, #ff0080, #ff8c00, #ffe600, #36e04a, #00d4ff, #6a5cff, #d100ff, #ff0080);
   --psy-conic: conic-gradient(from 0deg at 50% 50%, #ff0080, #ffe600, #00e5ff, #a100ff, #ff0080);
+  --muted: color-mix(in srgb, var(--text) 75%, var(--bg)); /* secondary text stays legible on the rainbow */
   --psy-glass-a: 52%; /* how much of the scheme background sits over the rainbow */
   --psy-glass: color-mix(in srgb, var(--bg) var(--psy-glass-a), transparent);
   --psy-plate: linear-gradient(var(--psy-glass), var(--psy-glass));
+  /* text-dense surfaces (chat input, diff, logs) sit under a heavier plate, the active row under a lighter one */
+  --psy-glass-heavy: color-mix(in srgb, var(--card) 82%, transparent);
+  --psy-plate-heavy: linear-gradient(var(--psy-glass-heavy), var(--psy-glass-heavy));
+  --psy-glass-lite: color-mix(in srgb, var(--bg) 66%, transparent);
+  --psy-plate-lite: linear-gradient(var(--psy-glass-lite), var(--psy-glass-lite));
 }
 @keyframes psy-drift-a { 0% { background-position: 0 0, 0% 50%; } 50% { background-position: 0 0, 100% 50%; } 100% { background-position: 0 0, 0% 50%; } }
 @keyframes psy-drift-b { 0% { background-position: 0 0, 50% 0%; } 50% { background-position: 0 0, 50% 100%; } 100% { background-position: 0 0, 50% 0%; } }
@@ -2882,22 +2888,55 @@ html:root[data-scheme="win311"] {
 }
 :root[data-skin="psychedelic"] .ws-row:nth-child(2n) { background: var(--psy-plate), var(--psy-rainbow); background-size: 100% 100%, 400% 400%; animation: psy-drift-c 19s linear infinite; }
 :root[data-skin="psychedelic"] .ws-row:nth-child(3n) { background: var(--psy-plate), var(--psy-conic); background-size: 100% 100%, 300% 300%; animation: psy-drift-b 14s linear infinite reverse; }
-:root[data-skin="psychedelic"] .ws-row.active { background: var(--psy-rainbow); background-size: 300% 300%; animation: psy-drift-a 6s linear infinite; }
+:root[data-skin="psychedelic"] .ws-row.active { background: var(--psy-plate-lite), var(--psy-rainbow); background-size: 100% 100%, 300% 300%; animation: psy-drift-a 6s linear infinite; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); }
+/* A wish's rows keep the genie's purple: the rainbow behind them is limited to violets and pinks. */
+:root[data-skin="psychedelic"] .ws-row.wish-theme,
+:root[data-skin="psychedelic"] .ws-row.wish-theme:nth-child(n),
+:root[data-skin="psychedelic"] .ws-row.wish-theme.active { background: var(--psy-plate), linear-gradient(115deg, #7a55c9, #d100ff, #6a5cff, #ff4fd8, #7a55c9); background-size: 100% 100%, 400% 400%; animation: psy-drift-a 9s linear infinite; }
+:root[data-skin="psychedelic"] .ws-row.wish-theme.active { background: var(--psy-plate-lite), linear-gradient(115deg, #7a55c9, #d100ff, #6a5cff, #ff4fd8, #7a55c9); background-size: 100% 100%, 400% 400%; }
+
+/* Content surfaces: each has its own opaque var(--card)/var(--bg) in the base stylesheet, so each is re-painted here. */
+:root[data-skin="psychedelic"] .log,
+:root[data-skin="psychedelic"] .plan-section,
+:root[data-skin="psychedelic"] .gh-bar,
+:root[data-skin="psychedelic"] .board-row { background: var(--psy-plate), var(--psy-conic); background-size: 100% 100%, 300% 300%; animation: psy-drift-b 21s linear infinite; animation-delay: -4s; }
+:root[data-skin="psychedelic"] .repo-row,
+:root[data-skin="psychedelic"] .scope-panel .repo-row,
+:root[data-skin="psychedelic"] .tile,
+:root[data-skin="psychedelic"] .comment,
+:root[data-skin="psychedelic"] .permission.open,
+:root[data-skin="psychedelic"] .question.open { background: var(--psy-plate), var(--psy-rainbow); background-size: 100% 100%, 400% 400%; animation: psy-drift-c 15s linear infinite reverse; animation-delay: -8s; }
+:root[data-skin="psychedelic"] .msg-user { background: var(--psy-plate), var(--psy-rainbow); background-size: 100% 100%, 300% 300%; animation: psy-drift-a 13s ease-in-out infinite; animation-delay: -1s; }
+:root[data-skin="psychedelic"] .dialog,
+:root[data-skin="psychedelic"] .menu,
+:root[data-skin="psychedelic"] .popover { background: var(--psy-plate-heavy), var(--psy-conic); background-size: 100% 100%, 300% 300%; animation: psy-drift-b 18s linear infinite; animation-delay: -6s; }
+:root[data-skin="psychedelic"] .file-head,
+:root[data-skin="psychedelic"] .save-bar,
+:root[data-skin="psychedelic"] .diff .hunk td,
+:root[data-skin="psychedelic"] .diff.side-by-side th { background: var(--psy-plate), var(--psy-rainbow); background-size: 100% 100%, 500% 500%; animation: psy-drift-a 10s linear infinite; animation-delay: -2s; }
+/* Text-dense areas: heavy plate, and only the textarea wrapper's background moves. */
+:root[data-skin="psychedelic"] .composer textarea,
+:root[data-skin="psychedelic"] .scratch-text,
+:root[data-skin="psychedelic"] .dialog input,
+:root[data-skin="psychedelic"] .dialog textarea,
+:root[data-skin="psychedelic"] textarea.wide,
+:root[data-skin="psychedelic"] .tool-io,
+:root[data-skin="psychedelic"] .msg-text pre { background: var(--psy-plate-heavy), var(--psy-rainbow); background-size: 100% 100%, 400% 400%; animation: psy-drift-c 27s ease-in-out infinite alternate; animation-delay: -11s; }
+:root[data-skin="psychedelic"] .diff { background: var(--psy-plate-heavy), var(--psy-conic); background-size: 100% 100%, 300% 300%; animation: psy-drift-b 33s linear infinite; animation-delay: -13s; }
+:root[data-skin="psychedelic"] .composer { border-top: 3px solid #ff0080; border-image: linear-gradient(90deg, #ff0080, #ffe600, #36e04a, #00d4ff, #a100ff) 1; }
 
 /* Rainbow borders and glowing headings */
 :root[data-skin="psychedelic"] .sidebar { border-right: 3px solid #ff0080; border-image: linear-gradient(#ff0080, #ffe600, #36e04a, #00d4ff, #a100ff) 1; }
-:root[data-skin="psychedelic"] .term-panel { border-top: 3px solid #00d4ff; border-image: linear-gradient(90deg, #ff0080, #ffe600, #36e04a, #00d4ff, #a100ff) 1; }
+:root[data-skin="psychedelic"] .term-bar { border-top: 3px solid #00d4ff; border-image: linear-gradient(90deg, #ff0080, #ffe600, #36e04a, #00d4ff, #a100ff) 1; }
 :root[data-skin="psychedelic"] .tabs { border-bottom: 2px solid #ffe600; border-image: linear-gradient(90deg, #a100ff, #00d4ff, #36e04a, #ffe600, #ff0080) 1; }
 :root[data-skin="psychedelic"] h1,
 :root[data-skin="psychedelic"] h2,
 :root[data-skin="psychedelic"] h3 { animation: psy-glow 4s ease-in-out infinite; }
-:root[data-skin="psychedelic"] .brand { display: inline-block; animation: psy-wobble 3.5s ease-in-out infinite; text-shadow: 0 0 8px #ff0080, 0 0 16px #00e5ff; }
+:root[data-skin="psychedelic"] .brand { animation: psy-wobble 3.5s ease-in-out infinite; text-shadow: 0 0 8px #ff0080, 0 0 16px #00e5ff; }
 :root[data-skin="psychedelic"] .brand { transform-origin: 20% 50%; }
 
-/* Rainbow scrollbar and selection */
-:root[data-skin="psychedelic"] ::-webkit-scrollbar { width: 12px; height: 12px; }
-:root[data-skin="psychedelic"] ::-webkit-scrollbar-thumb { background: linear-gradient(#ff0080, #ffe600, #36e04a, #00d4ff, #a100ff); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
-:root[data-skin="psychedelic"] ::-webkit-scrollbar-track { background: color-mix(in srgb, var(--bg) 70%, transparent); }
+/* Scrollbar and selection. scrollbar-color keeps the native scrollbar's size, so layout cannot shift. */
+:root[data-skin="psychedelic"] * { scrollbar-color: #ff00c8 color-mix(in srgb, var(--bg) 70%, transparent); }
 :root[data-skin="psychedelic"] ::selection { background: #ff00c8; color: #fff; text-shadow: 0 0 2px #000; }
 
 @media (prefers-reduced-motion: reduce) {
