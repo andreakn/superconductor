@@ -180,6 +180,20 @@ test("a passed per-commit sign-off (a tester's verification) is told apart; thre
   assert.equal(waiting.checks.state, "pending");
 });
 
+test("the Tester Verification check run passing is automation, not a sign-off; pending statuses mean nobody signed", () => {
+  const nodes = [
+    { __typename: "CheckRun", name: "Tester Verification", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-12-10T12:00:00Z", checkSuite: { workflowRun: { workflow: { name: "Tester Verification" } } } },
+    { __typename: "StatusContext", context: "tester-verification", state: "PENDING", createdAt: "2026-12-10T12:00:00Z" },
+    { __typename: "StatusContext", context: "tester-verification/NWP-9056", state: "PENDING", createdAt: "2026-12-10T12:00:00Z" },
+  ];
+  const p = shape("storefront", { number: 2115, state: "OPEN", headRefOid: "h", commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes } } } }] } });
+  assert.equal(p.checks.signedOff, undefined);
+  assert.deepEqual(p.checks.awaitingSignOff, ["tester-verification", "tester-verification/NWP-9056"]);
+  const alone = shape("storefront", { number: 2115, state: "OPEN", headRefOid: "h", commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: nodes.slice(0, 1) } } } }] } });
+  assert.equal(alone.checks.signedOff, undefined);
+  assert.equal(alone.checks.state, "passing");
+});
+
 const raw = (reviewThreads: unknown[], extra: Record<string, unknown> = {}) => ({ number: 1, state: "OPEN", headRefOid: "h", url: "pr", reviewThreads: { nodes: reviewThreads }, ...extra });
 const gthread = (login: string, type: string, body: string, url: string, editor?: string) => ({ isResolved: false, path: "a.ts", line: 1, comments: { totalCount: 1, nodes: [{ author: { login, __typename: type }, editor: editor ? { login: editor } : null, body, url }] } });
 

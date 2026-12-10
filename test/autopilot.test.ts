@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AutopilotInput, autopilotStep, changesMessage, ciProgress, MAX_CONFLICTS, needsFreshLook } from "../src/main/core/autopilot.ts";
+import { shape } from "../src/main/core/prdetails.ts";
 import { autopilotAllowed, autopilotStage, autoStepsPassed, fightOffered } from "../src/shared/autopilot.ts";
 import type { PrDetails, PrNote, PrThread } from "../src/shared/github.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState } from "../src/shared/types.ts";
@@ -372,6 +373,19 @@ test("a PR a tester signed off is not pushed to: control goes back when it needs
   // Nothing to push: it goes on as usual.
   const clean = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ checks: { ...signed, state: "passing", failed: [], passed: 2 } }), chat: idle }] }));
   assert.equal(clean.stop, undefined);
+});
+
+test("storefront #2115: the Tester Verification check run passing, its commit statuses pending: nobody signed off, so a push is not held back", () => {
+  const nodes = [
+    { __typename: "CheckRun", name: "Tester Verification", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-12-10T12:00:00Z", checkSuite: { workflowRun: { workflow: { name: "Tester Verification" } } } },
+    { __typename: "StatusContext", context: "tester-verification", state: "PENDING", createdAt: "2026-12-10T12:00:00Z" },
+    { __typename: "StatusContext", context: "tester-verification/NWP-9056", state: "PENDING", createdAt: "2026-12-10T12:00:00Z" },
+  ];
+  const reviewThreads = { nodes: [{ id: "PRRT_1", isResolved: false, isOutdated: false, path: "a.ts", line: 1, comments: { totalCount: 1, nodes: [{ author: { login: "copilot-pull-request-reviewer" }, body: "x", url: "u" }] } }] };
+  const real = shape("web", { number: 7, state: "OPEN", headRefOid: "c1", baseRefName: "main", mergeable: "MERGEABLE", reviewThreads, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes } } } }] } });
+  assert.equal(real.threads.length, 1);
+  const d = autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: real, chat: idle }] }));
+  assert.equal(d.stop, undefined);
 });
 
 test("a draft waiting only for a tester's sign-off is marked ready (the tester comes after review); merging waits for it", () => {
