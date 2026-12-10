@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { StackedTabs } from "./StackedTabs.tsx";
 import { ArchiveIcon, CodaIcon, HandIcon, PlaneIcon, PullRequestIcon } from "./Icons.tsx";
+import { AutopilotWaiting, autopilotWaitingTitle } from "./AutopilotWaiting.tsx";
 import { WishlistView } from "./Wishlist.tsx";
 import { PlanningScreen } from "./Planning.tsx";
 import { CodaScreen, useCoda } from "./Coda.tsx";
@@ -15,6 +15,7 @@ import { afterWish, type FailedWish, wishClosed, wishFailed, type WishForm } fro
 import { RemoteIndicator } from "./Remote.tsx";
 import { HallSwitcher } from "./Halls.tsx";
 import { RadioSwitcher } from "./Radio.tsx";
+import { instanceSwitched, useInstanceEpoch } from "./instance.ts";
 import { updateBlockedHint, updateCount, updateHintMode } from "../../shared/update.ts";
 import { TALLY_BUCKETS, tallyText, type WishTally, wishTally } from "../../shared/wishes.ts";
 import { anyAutoHandled, type Pane, paneOf, withoutCodaRuns } from "../../shared/panes.ts";
@@ -116,21 +117,21 @@ import { lastMovementReleases, movementName, roman } from "../../shared/movement
 import { defaultRepoChat, repoChatTabs } from "../../shared/repochat.ts";
 
 const api = window.superconductor;
-/** No features, no chats: before the first state, and while the window switches to another instance. */
-const NO_STATE: State = { features: [], chats: [], comments: [], visits: [], sidebar: EMPTY_SIDEBAR };
 
 type Screen = "feature" | "configure" | "board" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "todolist" | "agents";
 
 export function App() {
   const terminals = useTerminals();
   const runSummary = useRunSummary(terminals);
-  const [rawState, setState] = useState<State>(NO_STATE);
+  const [rawState, setState] = useState<State>({ features: [], chats: [], comments: [], visits: [], sidebar: EMPTY_SIDEBAR });
   // Coda runs work in the background: their hosts and chats are never listed (the Coda view shows the runs).
   const state = useMemo(() => withoutCodaRuns(rawState), [rawState]);
   const codaRunsKey = rawState.features
     .filter((f) => f.codaFor)
     .map((f) => f.id)
     .join(",");
+  // Bumped once the window shows another instance (a radio peer, or this one again): what was loaded once loads again.
+  const epoch = useInstanceEpoch();
   const coda = useCoda(codaRunsKey);
   // The agents at work in every hall (the Agents icon's count, and its screen).
   const agentRows = useAgentsOverview();
@@ -171,22 +172,28 @@ export function App() {
   const [selected, setSelectedRaw] = useState<string | null>(() => localStorage.getItem("superconductor-selected"));
   /** The instance the window shows: a peer on the radio station (null: this one). Its calls, state and events go there. */
   const [peerId, setPeerId] = useState<string | null>(null);
+  /** The instance being switched to (undefined: none): the window keeps showing the one it shows until the switch is done,
+   *  then shows the new one's state, name and everything else at once, never half of each. */
+  const [switchingTo, setSwitchingTo] = useState<string | null | undefined>(undefined);
+  const switchingRef = useRef(switchingTo);
+  switchingRef.current = switchingTo;
   const showInstance = (id: string | null) => {
-    const before = peerId;
-    // The features shown are the instance's being left: gone (their views unmounted, their polls stopped) before
-    // the switch, else they would ask the other instance about features it does not have ("Unknown feature.").
-    flushSync(() => {
-      setPeerId(id);
-      setState(NO_STATE);
-    });
+    if (switchingRef.current !== undefined) return;
+    setSwitchingTo(id);
+    switchingRef.current = id;
     api.radioSelect(id).then(
-      () => {
-        void api.getState().then(setState);
+      async () => {
+        const s = await api.getState().catch(() => null);
+        setSwitchingTo(undefined);
+        switchingRef.current = undefined;
+        setPeerId(id);
+        if (s) setState(s);
+        instanceSwitched();
         void loadConfig();
       },
       (e: Error) => {
-        setPeerId(before);
-        void api.getState().then(setState);
+        setSwitchingTo(undefined);
+        switchingRef.current = undefined;
         // Electron prefixes errors from the main process ("Error invoking remote method '…': Error: "): drop it.
         setError(e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, ""));
       },
@@ -247,7 +254,7 @@ export function App() {
   // Archived features, read from the archive folders; re-read when a feature ends or is continued.
   const [ended, setEnded] = useState<ArchivedFeature[]>([]);
   const [openEnded, setOpenEnded] = useState<string | null>(null);
-  useEffect(() => void api.archivedFeatures().then(setEnded), [state.visits.length, state.features.length]);
+  useEffect(() => void api.archivedFeatures().then(setEnded), [state.visits.length, state.features.length, epoch]);
   const showEnded = (folder: string) => {
     setOpenEnded(folder);
     setScreen("archived");
@@ -272,13 +279,17 @@ export function App() {
   useEffect(() => {
     void api.getState().then(setState);
     void loadConfig();
-    return api.onStateChanged(setState);
+    // While switching instance, the new one's state waits for the switch to be done (showInstance sets it with the rest).
+    return api.onStateChanged((s) => switchingRef.current === undefined && setState(s));
   }, []);
   // The peer shown was lost: the main process is back on this instance already; so is the window, and it says why.
   useEffect(
     () =>
       api.onRemoteLost((why) => {
         setPeerId(null);
+        setSwitchingTo(undefined);
+        switchingRef.current = undefined;
+        instanceSwitched();
         setError(why);
         void api.getState().then(setState);
         void loadConfig();
@@ -640,7 +651,7 @@ export function App() {
     void loadTally();
     const t = setInterval(() => void loadTally(), 5 * 60_000);
     return () => clearInterval(t);
-  }, [repoCount, wishesAdded, stagesKey, peerId]);
+  }, [repoCount, wishesAdded, stagesKey, epoch]);
 
   if (!config) return null;
   /** The Wishlist link with its tally and the Add-a-wish button: in Wishes when that tab is shown, else under Music. */
@@ -683,7 +694,7 @@ export function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <RadioSwitcher selected={peerId} onSelect={showInstance} />
+        <RadioSwitcher selected={peerId} switchingTo={switchingTo} onSelect={showInstance} />
         {!peerId && <HallSwitcher />}
         <div className="brand">
           <span className="spacer" />
@@ -1334,9 +1345,12 @@ function FeatureRow(props: { f: Feature; activity?: Activity; run?: RunSummary; 
   const menu = useRowMenu(f);
   const setup = f.repos.some((r) => r.setup === "failed") ? "failed" : f.repos.some((r) => r.setup === "running") ? "running" : "ok";
   // Most urgent first: an agent waiting for you, working; every branch merged; finished unseen; else the setup state.
+  const blessing = f.autopilot?.blessing;
   const [cls, title] = a?.waiting
     ? ["act-waiting", "Needs you"]
-    : a?.running
+    : blessing
+      ? ["act-waiting", `Needs you: ${blessing === 1 ? "a comment" : `${blessing} comments`} by others to bless (autopilot waits for it)`]
+      : a?.running
       ? ["act-running", "Working"]
       : allMerged(ov)
         ? ["merged", "Every branch is merged: ready to archive"]
@@ -1392,6 +1406,7 @@ function FeatureRow(props: { f: Feature; activity?: Activity; run?: RunSummary; 
             }
           />
         )}
+        {f.autopilot && <AutopilotWaiting a={f.autopilot} compact />}
         {sizeOf(f) !== "piece" &&
           (f.wish && sizeGlyph(f) === "🧞" ? (
             <AutoStepsMenu
@@ -1507,8 +1522,8 @@ function DeployBars({ repos }: { repos: RepoOverview[] }) {
   // Only the stages someone has reached (or a deploy to them has started); none: no bars.
   const progress = reachedStages(deployProgress(repos));
   if (!progress.length) return null;
-  const state = (r: { tagged: boolean; running?: boolean }) =>
-    r.running === true ? "✓ running" : r.running === false ? (r.tagged ? "… tagged, not running yet" : "– not running") : r.tagged ? "✓ tagged" : "–";
+  const state = (r: { tagged: boolean; running?: boolean; uncertain?: boolean }) =>
+    r.uncertain ? "? unconfirmed" : r.running === true ? "✓ running" : r.running === false ? (r.tagged ? "… tagged, not running yet" : "– not running") : r.tagged ? "✓ tagged" : "–";
   return (
     <span className="deploy-bars">
       {progress.map((p) => (
@@ -1520,7 +1535,7 @@ function DeployBars({ repos }: { repos: RepoOverview[] }) {
           <span className="deploy-name">{p.stage}</span>
           <span className="deploy-segments">
             {p.repos.map((r) => (
-              <span key={r.name} className={r.done ? "seg done" : r.tagged ? "seg pending" : "seg"} />
+              <span key={r.name} className={r.done ? "seg done" : r.uncertain ? "seg uncertain" : r.tagged ? "seg pending" : "seg"} />
             ))}
           </span>
           {p.total > 1 && (
@@ -2009,13 +2024,13 @@ function FeatureView(props: {
                   className={`autopilot-bar${fighting ? " fight-bar" : ""}`}
                   title={
                     fighting
-                      ? `${f.autopilot.waitingFor ? `Waiting for ${f.autopilot.waitingFor}\n\n` : ""}Fighting Copilot and CI since ${new Date(f.autopilot.since).toLocaleString()}: conflicts, failing CI and Copilot's comments are handled until a human can review; the PRs are then marked ready, never merged. Click 🥊 by the title to choose which steps it takes by itself`
-                      : `${f.autopilot.waitingFor ? `Waiting for ${f.autopilot.waitingFor}\n\n` : ""}On autopilot since ${new Date(f.autopilot.since).toLocaleString()}: its PRs are opened, kept up to date, revised and merged by themselves. Click ✈️ by the title to choose which steps it takes by itself`
+                      ? `${f.autopilot.waitingFor ? `${autopilotWaitingTitle(f.autopilot)}\n\n` : ""}Fighting Copilot and CI since ${new Date(f.autopilot.since).toLocaleString()}: conflicts, failing CI and Copilot's comments are handled until a human can review; the PRs are then marked ready, never merged. Click 🥊 by the title to choose which steps it takes by itself`
+                      : `${f.autopilot.waitingFor ? `${autopilotWaitingTitle(f.autopilot)}\n\n` : ""}On autopilot since ${new Date(f.autopilot.since).toLocaleString()}: its PRs are opened, kept up to date, revised and merged by themselves. Click ✈️ by the title to choose which steps it takes by itself`
                   }
                 >
                   <span className="autopilot-what" aria-label={fighting ? "Fight" : "Autopilot"}>
                     {fighting ? "🥊" : <PlaneIcon />}
-                    {f.autopilot.waitingFor ? "…" : ""}
+                    {f.autopilot.waitingKind ? <AutopilotWaiting a={f.autopilot} /> : f.autopilot.waitingFor ? "…" : ""}
                   </span>
                   <button onClick={() => void api.stopAutopilot(f.id)} aria-label="Manual control" title={`Manual control: turn ${fighting ? "the fight" : "autopilot"} off, the feature is yours again`}>
                     <HandIcon />
@@ -2121,6 +2136,7 @@ function FeatureView(props: {
         >
           Feature
           <AttentionDot chats={featureChats} />
+          <BlessDot f={f} />
         </button>
         {visibleRepos.map((r) => {
           const n = diff.byRepo[r.name]?.files.length ?? 0;
@@ -2298,6 +2314,7 @@ function FeatureView(props: {
               <button className={tab === "chat" ? "active" : ""} onClick={() => setTab("chat")}>
                 Chat
                 <AttentionDot chats={featureChats} />
+                <BlessDot f={f} />
               </button>
               <button className={tab === "plan" ? "active" : ""} onClick={() => setTab("plan")}>
                 Plan
@@ -2729,6 +2746,13 @@ function AttentionDot({ chats }: { chats: Chat[] }) {
   if (!title) return null;
   const needs = states.some((s) => s.state === "needs");
   return <span className={`wants-dot${needs ? " needs" : ""}`} title={title} />;
+}
+
+/** A feature on autopilot waiting for the user to bless comments of others (core/autopilot.ts): a red dot, as for a chat that asks. */
+function BlessDot({ f }: { f: Feature }) {
+  const n = f.autopilot?.blessing;
+  if (!n) return null;
+  return <span className="wants-dot needs" title={`Waiting for you to bless ${n === 1 ? "a comment" : `${n} comments`} by others on the PRs: no agent reads them before (the ✋ beside the PR)`} />;
 }
 
 /** A chat's name in a tooltip: its title, or where it lives while it has none yet. */

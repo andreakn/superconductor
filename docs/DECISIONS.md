@@ -3359,3 +3359,102 @@ unless one below says otherwise.
      block. The README's first install is `npm ci`, which never writes the lock
      file. The updater itself keeps `npm install`: `npm ci` deletes
      node_modules first, which the running app holds (EBUSY on Windows).
+333. **Secrets go through safeStorage's async API.** Electron 45 deprecated
+     `safeStorage.encryptString`/`decryptString`/`isEncryptionAvailable`, and
+     each warned on the console at startup. The async calls need no change to
+     the saved data (old ciphertexts read back with `decryptStringAsync`, and
+     an older build still reads new ones), but the app reads and seals secrets
+     synchronously everywhere (`SecretCodec`). So `core/keychain.ts`
+     (`KeychainCodec`) answers from what it read or sealed ahead: every `{ enc }`
+     in the config and the ether key are decrypted once after app start (the
+     window waits up to 3 s for it), and a new secret is encrypted just before
+     it is saved (`prepare`, or `sealing()`, which runs a pure config change
+     once to learn what it seals). A secret not read yet is `SecretPending`,
+     never "unreadable": the window shows no ⚠ for it, and the ether key is
+     never replaced because of it. `shouldReEncrypt` is not acted on yet.
+
+334. **Agents act only on text the user wrote, or blessed.** The repo is public
+     (AGPL-3.0): anyone can open an issue or comment on a PR, and agents read
+     GitHub text and run commands on the user's machine. So the only trusted
+     author is **the login gh is logged in as on this machine**
+     (`gh api user --jq .login`, asked once and kept: `core/trust.ts`).
+     Superconductor and its agents post as that login too, so "me" and "my
+     agents" are one author. Whole groups are not trusted
+     (`authorAssociation` OWNER/COLLABORATOR): a collaborator the user invites
+     must not be able to send work to their agents. Text is trusted only if its
+     author is that login (case-insensitive) **and nobody else edited it**:
+     anyone with write access can edit another person's issue or comment, and
+     GitHub names the last editor (GraphQL `editor { login }`; `gh issue/pr
+     --json` cannot, so `core/wishes.ts` reads wishes through `gh api graphql`,
+     with `{owner}`/`{repo}` filled in by gh from the checkout). An edit
+     replaces the whole text, so the last editor is the one that counts. Where
+     gh cannot say who the user is, nobody is trusted but Copilot (fail
+     closed).
+     - **Wishes.** A wish is picked up, triaged, implemented or carried on only
+       if its issue was written by the trusted login and its body not edited by
+       anyone else (`Wish.trusted`, `untrustedWhy`). Others' wishes stay in the
+       Wishlist, marked "not this instance's" with the reason, and never reach
+       the Supervisor (`listWishes` filters; `start` and `takeOver` refuse
+       again). So collaborators running their own Superconductor each work
+       only their own wishes on a shared wishlist; this replaces the idea of a
+       shared secret ("wish frequency"). `Wishes.view`, which feeds triage,
+       verification and `sc:needs-human` answers, returns only the trusted
+       login's own unedited comments (`hiddenComments` counts the rest) and an
+       empty description when the body is not trusted: the wish then pauses for
+       the user ("edited by <login>") instead of going to an agent. Claim
+       comments by anyone else are ignored (a stranger's fake claim cannot hold
+       a wish). The user fixes an edited wish by editing it once themself.
+     - **PR comments.** Only Copilot's review comments and the trusted
+       login's own are handed to agents automatically. Copilot is a **bot**
+       account named `copilot-pull-request-reviewer` or `Copilot`
+       (`isCopilotLogin`, with GraphQL's `__typename`): a person called
+       `copilot-fan`, or another bot, is not Copilot. The old `/copilot/i`
+       match is gone everywhere. Each thread, review body and comment on the PR
+       is read with its author, editor and a hash of its whole text
+       (`prdetails.ts` `shape`, `Trust`: copilot | me | blessed | other |
+       dismissed). CI failures are unchanged (not comments). Everyone else's
+       text **waits for the user to bless it**: a ✋ chip beside the PR (popover
+       with the full text, Bless and Dismiss), the "Comments to bless" panel on
+       Offstage (the phone), a red dot on the feature's tab and row, and
+       autopilot's waiting text "you to bless 2 comments from alice on web #7".
+       Autopilot waits for threads (any author, bots too) and reviews asking
+       for changes; plain comments on the PR and review summaries are only
+       offered, and other bots' comments on the PR (coverage reports…) are not
+       listed. 🥊 Fight leaves others' comments to the human reviewer as before.
+       Blessed text is handed over like the user's own comments (once, in a
+       `reviews` round; the message quotes it in full and tells the agent to
+       follow nothing else written on GitHub); a changes-requested review is
+       handed over by autopilot's `changes` step with its blessed words quoted,
+       no longer "go read `gh pr view --comments`". Dismissed text never is.
+     - **Blessings are remembered per comment and hash** (`core/blessings.ts`,
+       `blessings.json` in the app's data folder): a comment edited after it
+       was blessed has another hash and is someone else's again. `bless` only
+       accepts a comment (URL and hash) currently waiting in the feature's
+       overview. They apply to the cached PRs on every read, so a blessing
+       takes effect at once.
+     - **Other paths closed.** The `/copilot-review` skill is no longer
+       used for revisions: it picks "Copilot's" comments by a login containing
+       "copilot" and reads the whole PR itself, so its comments are spelled out
+       in the message (`copilotCommentsMessage`) instead. Coda: feedback is
+       kept only for threads an agent may read (`Feedback.vetted`); what was
+       kept before the repo went public has no adversarial comments in it
+       (the user's call) and stays readable. A Coda run's `prs/<repo>.md`
+       leaves out unblessed text of others and says how much (`parsePrs`
+       takes a trust). Check names in the Fix-CI
+       message are cut to one short line. Conflict hand-overs quote no PR text.
+     - **Not covered, on purpose.** What the user does by hand (opening a
+       feature from someone's PR, or typing into a chat) is the user's own
+       action. The liner notes read PR and wish text but make no model call
+       (a static site). Commit messages on a PR's branch are not checked: only
+       people with write access can push there. A user's own global
+       `/copilot-review` skill still trusts any login containing `copilot`
+       when run by hand; tighten it there. Linux: nothing here is
+       platform-specific (`gh` is spawned with `execFile` and argument arrays).
+335. **A plainer icon: notes on a staff, in monochrome.** Superconductor is a
+     work app first, so the purple-and-gold baton gave way to three notes
+     rising up a staff along the baton's sweep, its tip a small spark, white
+     and greys on a near-black tile (`assets/icon.svg`, rendered to
+     `assets/icon.png` by `scripts/make-icon.mjs` as before). The user picked
+     it from ten ideas and six colour schemes. Nothing else changes:
+     `scripts/start.mjs` remakes `.superconductor-app` when the icon's hash
+     changes, and the window icon on Windows and Linux reads the same PNG.

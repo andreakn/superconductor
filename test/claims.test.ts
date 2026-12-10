@@ -24,9 +24,11 @@ test("a claim comment reads back as the claim it makes, and carries a line for p
   assert.equal(commentIdOf("https://github.com/me/web/issues/3#issuecomment-123456"), 123456);
   assert.deepEqual(
     claimsIn([
-      { url: "https://github.com/me/web/issues/3#issuecomment-5", body },
-      { url: "https://github.com/me/web/issues/3#issuecomment-6", body: "thanks" },
-    ]).map((x) => x.id),
+      { url: "https://github.com/me/web/issues/3#issuecomment-5", body, author: { login: "me" } },
+      { url: "https://github.com/me/web/issues/3#issuecomment-6", body: "thanks", author: { login: "me" } },
+      { url: "https://github.com/me/web/issues/3#issuecomment-7", body, author: { login: "mallory" } },
+      { url: "https://github.com/me/web/issues/3#issuecomment-8", body, author: { login: "me" }, editor: { login: "mallory" } },
+    ], "Me").map((x) => x.id),
     [5],
   );
 });

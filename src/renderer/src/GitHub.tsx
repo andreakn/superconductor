@@ -18,6 +18,7 @@ import { copilotPending, copilotWanted, type Feature, type RepoStatus, type Feat
 import { activeChat } from "./Chat.tsx";
 import { askConfirm, askText, tell } from "./Dialog.tsx";
 import { MenuButton, type MenuItem, useApps } from "./Menu.tsx";
+import { BlessChip } from "./Bless.tsx";
 import { HealthDot, JiraStatusChip, PrChip, PrDetailsPanel } from "./Overview.tsx";
 import { StatusChip } from "./Plan.tsx";
 import { repoLabel } from "./labels.ts";
@@ -301,6 +302,16 @@ export function RepoRow(props: {
     <>
       {ov?.reported?.status && <AgentIcon status={ov.reported.status} at={ov.reported.at} text={ov.reported.text} />}
       {ov?.pr ? <PrChip pr={ov.pr} /> : ghPr && <PrLink pr={ghPr} />}
+      {live && ov?.pr && !feature.archived && (
+        <BlessChip
+          pr={ov.pr}
+          featureId={feature.id}
+          onDone={() => {
+            refresh();
+            props.onChanged();
+          }}
+        />
+      )}
       {live && ov?.pr && !feature.archived && (
         <CopilotIcon pr={ov.pr} busy={!!busy} onRequest={() => void act("Asking Copilot…", () => requestCopilot(feature.id, repo.name))} />
       )}

@@ -4,6 +4,7 @@
 // Items can be checked in on a day (you worked on it); the Log shows, per day, what was checked in and the music
 // worked on (shared/worklog.ts).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useInstanceEpoch } from "./instance.ts";
 import {
   addNode,
   type BecameKind,
@@ -33,6 +34,8 @@ const api = window.superconductor;
 export function useTodoList() {
   const [list, setList] = useState<TodoList>(EMPTY_TODOLIST);
   const latest = useRef(list);
+  // The list is the shown instance's (saved whole there): another instance shown loads its list before any change is saved.
+  const epoch = useInstanceEpoch();
   useEffect(() => {
     let alive = true;
     const load = () =>
@@ -47,7 +50,7 @@ export function useTodoList() {
       alive = false;
       off();
     };
-  }, []);
+  }, [epoch]);
   const update = useCallback((fn: (l: TodoList) => TodoList) => {
     const next = fn(latest.current);
     if (next === latest.current) return;

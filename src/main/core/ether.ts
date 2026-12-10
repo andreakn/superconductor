@@ -18,7 +18,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { type ClientRequest, type IncomingMessage, request as httpRequest } from "node:http";
 import { join } from "node:path";
 import type { Secret } from "../../shared/types.ts";
-import { type SecretCodec, seal, unseal } from "./config.ts";
+import { type SecretCodec, SecretPending, seal, unseal } from "./config.ts";
 
 export const CHANNEL_PREFIX = "superconductor ether v1\0";
 export const ATTACH_PREFIX = "ether-attach v1";
@@ -71,23 +71,29 @@ export function identityOf(key: KeyObject): EtherIdentity {
   return { channel: channelOf(pub), pub, sign: (msg) => sign(null, msg, key) };
 }
 
+/** Where this instance's key is kept (see loadIdentity). */
+export const etherKeyFile = (dataDir: string) => join(dataDir, "ether-key.json");
+
 /**
  * This instance's key (ether-key.json in the data folder: the private key sealed with the OS keychain where there
  * is one), made the first time. A key sealed with another keychain cannot be read: a new one is made, and with it
  * a new channel (the address to share changes).
  */
-export function loadIdentity(dataDir: string, codec: SecretCodec): EtherIdentity {
-  const file = join(dataDir, "ether-key.json");
+export async function loadIdentity(dataDir: string, codec: SecretCodec): Promise<EtherIdentity> {
+  const file = etherKeyFile(dataDir);
   if (existsSync(file)) {
     try {
       const stored = JSON.parse(readFileSync(file, "utf8")) as { key: Secret };
       return identityOf(createPrivateKey({ key: Buffer.from(unseal(stored.key, codec), "base64"), format: "der", type: "pkcs8" }));
-    } catch {
+    } catch (e) {
+      // Not read from the keychain yet is not unreadable: never replace a key that may be good.
+      if (e instanceof SecretPending) throw e;
       // unreadable: a new key below
     }
   }
   const { privateKey } = generateKeyPairSync("ed25519");
   const der = privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
+  await codec.prepare?.([der]);
   writeFileSync(file, `${JSON.stringify({ v: 1, key: seal(der, codec) }, null, 2)}\n`, { mode: 0o600 });
   return identityOf(privateKey);
 }

@@ -1,8 +1,10 @@
 // Everything about a feature's pull requests in one GitHub GraphQL call (via
 // `gh api graphql`): per repo the newest PR on its branch, with review threads,
 // reviews, checks, merge state and size. Cached 60 s; refresh bypasses it.
-import { type CopilotReview, copilotVerdict, humanReview, latestRuns, type MergeMethod, type PrDetails, type PrThread, SIGN_OFF } from "../../shared/github.ts";
+import { createHash } from "node:crypto";
+import { type CopilotReview, copilotVerdict, humanReview, isCopilotLogin, latestRuns, type MergeMethod, type PrDetails, type PrNote, type PrThread, SIGN_OFF, type Trust } from "../../shared/github.ts";
 import { git, run } from "./run.ts";
+import { sameLogin } from "./trust.ts";
 
 export type Runner = (file: string, args: string[], cwd?: string) => Promise<string>;
 export type PrQuery = { repo: string; slug: string; branch: string };
@@ -44,8 +46,9 @@ export function slugOf(checkout: string): Promise<string | null> {
 
 const FIELDS = `number title url state isDraft reviewDecision mergeable mergeStateStatus additions deletions changedFiles
   headRefName headRefOid baseRefName updatedAt author { login } mergeCommit { oid }
-  reviewThreads(first: 100) { nodes { id isResolved isOutdated path line comments(first: 1) { totalCount nodes { author { login } body url } } } }
-  latestReviews(first: 30) { nodes { state author { __typename login } body submittedAt commit { oid } } }
+  reviewThreads(first: 100) { nodes { id isResolved isOutdated path line comments(first: 1) { totalCount nodes { author { __typename login } editor { login } body url } } } }
+  latestReviews(first: 30) { nodes { state url author { __typename login } editor { login } body submittedAt commit { oid } } }
+  comments(last: 30) { nodes { author { __typename login } editor { login } body url createdAt } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { name slug } } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
     __typename
@@ -73,13 +76,71 @@ function allowedMergeMethods(r: Raw): MergeMethod[] {
   return out;
 }
 
-export function shape(repo: string, pr: Raw, repository?: Raw, now = Date.now()): PrDetails {
+/** The first 16 hex digits of the sha-256 of a comment's whole text: what a blessing is for (an edited comment is blessed anew). */
+export const textHash = (body: string): string => createHash("sha256").update(body).digest("hex").slice(0, 16);
+
+/** Whether a GraphQL author is Copilot's account: a bot of its name (the name alone only where GitHub did not say what kind of account it is). */
+const copilotAuthor = (a: Raw | null | undefined): boolean => Boolean(a?.login) && isCopilotLogin(String(a!.login), a!.__typename === undefined ? undefined : a!.__typename === "Bot");
+
+/** How much of someone else's comment is kept to be shown (and read) when blessing it; the hash covers all of it. */
+const OTHERS_BODY = 4000;
+
+/**
+ * Whose a piece of text is (shared/github.ts Trust): Copilot's (a bot of its name), the trusted login's (`me`), or someone
+ * else's. Whoever wrote it, text last edited by anyone but its author or the trusted login is someone else's: write access
+ * is enough to edit another person's comment. `me` unknown: only Copilot's is trusted.
+ */
+export function trustOfText(me: string | undefined, author: Raw | null | undefined, editor: Raw | null | undefined): { trust: Trust; bot?: boolean; editedBy?: string } {
+  const login = String(author?.login ?? "");
+  const bot = author?.__typename === undefined ? undefined : author.__typename === "Bot";
+  const edited = editor?.login ? String(editor.login) : undefined;
+  const editedBy = edited && !sameLogin(edited, login) && !sameLogin(edited, me) ? edited : undefined;
+  if (editedBy) return { trust: "other", bot, editedBy };
+  if (login && copilotAuthor(author)) return { trust: "copilot", bot };
+  if (login && sameLogin(login, me) && (!edited || sameLogin(edited, me))) return { trust: "me", bot };
+  return { trust: "other", bot };
+}
+
+/** The clip of a comment kept for display: Copilot's and the user's briefly, anyone else's in full up to OTHERS_BODY (it is what the user blesses). */
+const clip = (body: string, trust: Trust): string => body.slice(0, trust === "other" ? OTHERS_BODY : 500);
+
+/**
+ * `me`: the trusted login (gh's own), absent when gh could not say. Review threads, review bodies and comments of anyone
+ * else are marked `other` (core/blessings.ts and `applyBlessings` decide whether the user blessed them).
+ */
+export function shape(repo: string, pr: Raw, repository?: Raw, now = Date.now(), me?: string): PrDetails {
   const threads: PrThread[] = (pr.reviewThreads?.nodes ?? [])
     .filter((t: Raw) => !t.isResolved)
     .map((t: Raw) => {
       const c = t.comments?.nodes?.[0] ?? {};
-      return { ...(t.id ? { id: String(t.id) } : {}), path: t.path, line: t.line ?? null, outdated: Boolean(t.isOutdated), author: c.author?.login ?? "", body: String(c.body ?? "").slice(0, 500), url: c.url ?? pr.url, replies: Math.max(0, (t.comments?.totalCount ?? 1) - 1) };
+      const full = String(c.body ?? "");
+      const who = trustOfText(me, c.author, c.editor);
+      return {
+        ...(t.id ? { id: String(t.id) } : {}),
+        path: t.path,
+        line: t.line ?? null,
+        outdated: Boolean(t.isOutdated),
+        author: c.author?.login ?? "",
+        body: clip(full, who.trust),
+        url: c.url ?? pr.url,
+        replies: Math.max(0, (t.comments?.totalCount ?? 1) - 1),
+        ...(who.bot !== undefined ? { bot: who.bot } : {}),
+        trust: who.trust,
+        hash: textHash(full),
+        ...(who.editedBy ? { editedBy: who.editedBy } : {}),
+      };
     });
+  // Review bodies and comments of anyone but Copilot and the trusted login: offered to be blessed (never handed over before).
+  const notes: PrNote[] = [
+    ...(pr.latestReviews?.nodes ?? []).map((r: Raw) => ({ kind: "review" as const, node: r, state: String(r.state ?? ""), at: r.submittedAt as string | undefined })),
+    ...(pr.comments?.nodes ?? []).map((c: Raw) => ({ kind: "comment" as const, node: c, state: undefined, at: c.createdAt as string | undefined })),
+  ].flatMap(({ kind, node, state, at }) => {
+    const full = String(node.body ?? "");
+    if (!full.trim() || !node.url) return [];
+    const who = trustOfText(me, node.author, node.editor);
+    if (who.trust !== "other") return [];
+    return [{ kind, url: String(node.url), author: node.author?.login ?? "", body: clip(full, who.trust), ...(at ? { at } : {}), ...(state ? { state } : {}), ...(who.bot !== undefined ? { bot: who.bot } : {}), trust: who.trust, hash: textHash(full), ...(who.editedBy ? { editedBy: who.editedBy } : {}) }];
+  });
   const contexts: Raw[] = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? [];
   const allRuns = contexts.map((c) =>
     c.__typename === "CheckRun"
@@ -96,7 +157,7 @@ export function shape(repo: string, pr: Raw, repository?: Raw, now = Date.now())
   const pending = checks.filter((c) => !FAILED.includes(c.result) && !PASSED.includes(c.result) && !ignored.includes(c));
   const reviews = (pr.latestReviews?.nodes ?? []).map((r: Raw) => ({ state: r.state as string, author: r.author?.login as string }));
   // Copilot's latest review: its verdict heading, and whether it saw the latest commit.
-  const byCopilot = (pr.latestReviews?.nodes ?? []).filter((r: Raw) => /copilot/i.test(r.author?.login ?? "")).at(-1);
+  const byCopilot = (pr.latestReviews?.nodes ?? []).filter((r: Raw) => copilotAuthor(r.author) && !trustOfText(me, r.author, r.editor).editedBy).at(-1);
   const copilot: CopilotReview | undefined = byCopilot
     ? { ...copilotVerdict(String(byCopilot.body ?? "")), at: byCopilot.submittedAt ?? "", current: !pr.headRefOid || byCopilot.commit?.oid === pr.headRefOid }
     : undefined;
@@ -122,6 +183,8 @@ export function shape(repo: string, pr: Raw, repository?: Raw, now = Date.now())
     author: pr.author?.login ?? "",
     updatedAt: pr.updatedAt,
     threads,
+    ...(notes.length ? { notes } : {}),
+    ...(me ? { me } : {}),
     approvals: reviews.filter((r: { state: string }) => r.state === "APPROVED").map((r: { author: string }) => r.author),
     changesRequested: reviews.filter((r: { state: string }) => r.state === "CHANGES_REQUESTED").map((r: { author: string }) => r.author),
     // People and bots by login, teams by name ("Shop Developers").
@@ -144,12 +207,39 @@ export function shape(repo: string, pr: Raw, repository?: Raw, now = Date.now())
   };
 }
 
+/** What the user decided about a comment of someone else's, as it read then (core/blessings.ts). */
+export type BlessLookup = (url: string, hash: string) => "blessed" | "dismissed" | undefined;
+
+/**
+ * The PR with the user's blessings applied: someone else's threads and notes the user blessed (or dismissed) as they
+ * read now become `blessed` (`dismissed`); an edited one has another hash and stays `other` until it is blessed anew.
+ */
+export function applyBlessings(pr: PrDetails, lookup: BlessLookup): PrDetails {
+  const decide = <T extends { url: string; hash?: string; trust?: Trust }>(x: T): T => {
+    if (x.trust !== "other" && x.trust !== undefined) return x;
+    const d = x.hash ? lookup(x.url, x.hash) : undefined;
+    return d ? { ...x, trust: d } : x;
+  };
+  return { ...pr, threads: pr.threads.map(decide), ...(pr.notes ? { notes: pr.notes.map(decide) } : {}) };
+}
+
+export type PrDetailsOptions = {
+  /** The login to trust (core/trust.ts); absent or unknown: only Copilot is trusted. */
+  trusted?: () => Promise<string | undefined>;
+  /** The user's blessings, looked up each time PRs are asked for (a blessing takes effect at once). */
+  blessing?: BlessLookup;
+};
+
+type Fetched = { prs: Record<string, PrDetails | null>; error?: string };
+
 export class PrDetailsCache {
   private run: Runner;
-  private cache = new Map<string, { at: number; value: Promise<{ prs: Record<string, PrDetails | null>; error?: string }> }>();
+  private opts: PrDetailsOptions;
+  private cache = new Map<string, { at: number; value: Promise<Fetched> }>();
 
-  constructor(runner: Runner = (f, a, cwd) => run(f, a, cwd)) {
+  constructor(runner: Runner = (f, a, cwd) => run(f, a, cwd), opts: PrDetailsOptions = {}) {
     this.run = runner;
+    this.opts = opts;
   }
 
   /** Drops what is cached, after Superconductor changed a PR itself. */
@@ -158,18 +248,28 @@ export class PrDetailsCache {
   }
 
   /** PR per repo name (null = no PR on that branch). One GraphQL call; 60 s cache. */
-  get(qs: PrQuery[], fresh = false): Promise<{ prs: Record<string, PrDetails | null>; error?: string }> {
+  get(qs: PrQuery[], fresh = false): Promise<Fetched> {
     const key = qs.map((q) => `${q.repo}=${q.slug}#${q.branch}`).join(",");
     const hit = this.cache.get(key);
-    if (hit && !fresh && Date.now() - hit.at < 60_000) return hit.value;
+    if (hit && !fresh && Date.now() - hit.at < 60_000) return this.blessed(hit.value);
     const value = this.fetch(qs);
     this.cache.set(key, { at: Date.now(), value });
     value.catch(() => this.cache.delete(key));
-    return value;
+    return this.blessed(value);
   }
 
-  private async fetch(qs: PrQuery[]): Promise<{ prs: Record<string, PrDetails | null>; error?: string }> {
+  /** The cached PRs with the blessings as they are now. */
+  private async blessed(value: Promise<Fetched>): Promise<Fetched> {
+    const r = await value;
+    const lookup = this.opts.blessing;
+    if (!lookup) return r;
+    return { ...r, prs: Object.fromEntries(Object.entries(r.prs).map(([repo, pr]) => [repo, pr ? applyBlessings(pr, lookup) : pr])) };
+  }
+
+  private async fetch(qs: PrQuery[]): Promise<Fetched> {
     if (!qs.length) return { prs: {} };
+    // Unknown (gh cannot say): nobody is trusted but Copilot.
+    const me = await this.opts.trusted?.().catch(() => undefined);
     let body: Raw;
     try {
       body = JSON.parse(await this.run("gh", ["api", "graphql", "-f", `query=${buildQuery(qs)}`]));
@@ -182,7 +282,7 @@ export class PrDetailsCache {
     qs.forEach((q, i) => {
       const repository = body.data?.[`r${i}`];
       const pr = repository?.pullRequests?.nodes?.[0];
-      prs[q.repo] = pr ? shape(q.repo, pr, repository) : null;
+      prs[q.repo] = pr ? shape(q.repo, pr, repository, Date.now(), me) : null;
     });
     return { prs, error: body.errors?.[0]?.message };
   }

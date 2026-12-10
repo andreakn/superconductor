@@ -15,7 +15,7 @@ import { attachMessage, channelOf, identityOf, loadIdentity, parseEtherAddress, 
 import { dial } from "../src/main/core/radio.ts";
 import { RadioPeers } from "../src/main/core/radio-peers.ts";
 import { RemoteServer } from "../src/main/core/remote.ts";
-import type { SecretCodec } from "../src/main/core/config.ts";
+import { type SecretCodec, SecretPending } from "../src/main/core/config.ts";
 
 const RFC_SEED = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
 const rfcKey = () => createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(RFC_SEED, "hex")]), format: "der", type: "pkcs8" });
@@ -33,18 +33,22 @@ test("the channel and the attach signature match the relay's test vector", () =>
   assert.equal(id.sign(msg).toString("base64url"), "9y4IYcFYrBl-s0C-RISKUMQhK5E-jq_BHNs50hi20Gr0VFCGXToWU20VjmVjwj9OKAwmUaTIKrzKYwhm4CskBQ");
 });
 
-test("the key is made once, kept sealed in the data folder, and read back to the same channel", () => {
+test("the key is made once, kept sealed in the data folder, and read back to the same channel", async () => {
   const dir = mkdtempSync(join(tmpdir(), "superconductor-ether-key-"));
   try {
     const codec: SecretCodec = { canEncrypt: true, encrypt: (s) => `x${Buffer.from(s).toString("hex")}`, decrypt: (s) => Buffer.from(s.slice(1), "hex").toString() };
-    const a = loadIdentity(dir, codec);
-    const b = loadIdentity(dir, codec);
+    const a = await loadIdentity(dir, codec);
+    const b = await loadIdentity(dir, codec);
     assert.equal(a.channel, b.channel);
     const stored = JSON.parse(readFileSync(join(dir, "ether-key.json"), "utf8")) as { key: { enc?: string } };
     assert.ok(stored.key.enc, "sealed with the keychain");
     // Another keychain cannot read it: a new key, a new channel.
-    const other = loadIdentity(dir, { ...codec, decrypt: () => { throw new Error("other keychain"); } });
+    const other = await loadIdentity(dir, { ...codec, decrypt: () => { throw new Error("other keychain"); } });
     assert.notEqual(other.channel, a.channel);
+    // Not read from the keychain yet: the key is kept, never replaced.
+    const before = readFileSync(join(dir, "ether-key.json"), "utf8");
+    await assert.rejects(loadIdentity(dir, { ...codec, decrypt: () => { throw new SecretPending(); } }), SecretPending);
+    assert.equal(readFileSync(join(dir, "ether-key.json"), "utf8"), before);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -2,6 +2,7 @@
 // user (a permission or a question), or finished while the user looked away.
 import { useSyncExternalStore } from "react";
 import { noticeBody } from "../../shared/chat.ts";
+import { onInstanceSwitched } from "./instance.ts";
 
 export type Activity = { running: boolean; waiting: number; unread: boolean };
 /** `body`: what it is about (the question, what approval is for, the answer's start). */
@@ -56,17 +57,30 @@ window.superconductor.onChatEvent((chatId, e) => {
 
 // The window hears only the events after it loads, and a hall switch reloads it: the chats already at work say so
 // here, or they would look idle until their next status. The answer is as new as any event heard before it.
-void window.superconductor
-  .chatActivity()
-  .then((list) => {
-    for (const a of list) {
-      const c = get(a.chatId);
-      c.running = a.running;
-      c.waiting = new Set(a.waiting);
-    }
-    if (list.length) changed();
-  })
-  .catch(() => {});
+// Switching to another instance (a peer on the radio station, or back) does not reload the window: what was known
+// is of the other instance (its events were not heard meanwhile), so it is dropped and asked for again.
+let loads = 0;
+function loadActivity(): void {
+  const n = ++loads;
+  void window.superconductor
+    .chatActivity()
+    .then((list) => {
+      if (n !== loads) return; // asked of an instance no longer shown
+      for (const a of list) {
+        const c = get(a.chatId);
+        c.running = a.running;
+        c.waiting = new Set(a.waiting);
+      }
+      if (list.length) changed();
+    })
+    .catch(() => {});
+}
+loadActivity();
+onInstanceSwitched(() => {
+  chats.clear();
+  changed();
+  loadActivity();
+});
 
 window.addEventListener("focus", () => {
   if (visibleChat && chats.get(visibleChat)?.unread) {
