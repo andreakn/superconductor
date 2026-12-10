@@ -2821,3 +2821,91 @@ html:root[data-scheme="win311"] {
 .wish-rubric ul { margin: 4px 0 0; padding-left: 18px; list-style: none; }
 .wish-rubric > div { margin-top: 2px; }
 .feature-cost { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+
+/* ===== Psychedelic skin (Settings → Look). Opt-in: every rule hangs off [data-skin="psychedelic"]. ===== */
+@keyframes psy-flow-a { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+@keyframes psy-flow-b { 0% { background-position: 100% 0%; } 50% { background-position: 0% 100%; } 100% { background-position: 100% 0%; } }
+@keyframes psy-flow-c { 0% { background-position: 0% 0%; } 100% { background-position: 100% 100%; } }
+@keyframes psy-hue { from { filter: hue-rotate(0deg); } to { filter: hue-rotate(360deg); } }
+@keyframes psy-wobble { 0%, 100% { transform: rotate(-3deg) scale(1); } 50% { transform: rotate(3deg) scale(1.06); } }
+@keyframes psy-glow { 0%, 100% { text-shadow: 0 0 6px #ff00c8, 0 0 14px #00e5ff; } 50% { text-shadow: 0 0 6px #fff200, 0 0 14px #7a00ff; } }
+
+[data-skin="psychedelic"] {
+  --psy-a: linear-gradient(115deg, #ff004c, #ff9100, #ffee00, #00e676, #00b0ff, #7c4dff, #ff00c8, #ff004c);
+  --psy-b: conic-gradient(from 90deg at 30% 60%, #00e5ff, #7c4dff, #ff00c8, #ff9100, #ffee00, #00e676, #00e5ff);
+  --psy-c: radial-gradient(circle at 20% 20%, #ff00c8, transparent 45%), radial-gradient(circle at 80% 30%, #00e5ff, transparent 45%), radial-gradient(circle at 50% 90%, #ffee00, transparent 50%), linear-gradient(60deg, #7c4dff, #00e676);
+  --psy-d: linear-gradient(200deg, #00e676, #00b0ff, #7c4dff, #ff00c8, #ff9100, #00e676);
+  --psy-plate: color-mix(in srgb, var(--card) 78%, transparent);
+}
+/* Shared mechanics: a big gradient, slowly panned; each surface sets its own duration, direction and delay. */
+[data-skin="psychedelic"] body,
+[data-skin="psychedelic"] .sidebar,
+[data-skin="psychedelic"] .ws-view,
+[data-skin="psychedelic"] .tabs,
+[data-skin="psychedelic"] .term-bar,
+[data-skin="psychedelic"] .term-body,
+[data-skin="psychedelic"] .dialog,
+[data-skin="psychedelic"] .composer textarea,
+[data-skin="psychedelic"] .changes-bar,
+[data-skin="psychedelic"] .file-diff,
+[data-skin="psychedelic"] button,
+[data-skin="psychedelic"] .msg-user {
+  background-size: 400% 400%;
+  animation: psy-flow-a 14s linear infinite;
+}
+[data-skin="psychedelic"] body { background-image: var(--psy-a); animation-duration: 23s; }
+[data-skin="psychedelic"] .sidebar { background-image: var(--psy-d); animation-duration: 17s; animation-direction: reverse; animation-delay: -4s; border-right: 3px solid transparent; border-image: var(--psy-a) 1; }
+[data-skin="psychedelic"] .ws-view { background-image: var(--psy-c); animation-name: psy-flow-b; animation-duration: 31s; animation-delay: -9s; }
+[data-skin="psychedelic"] .tabs { background-image: var(--psy-b); animation-name: psy-flow-c; animation-duration: 11s; animation-delay: -2s; animation-direction: alternate; }
+[data-skin="psychedelic"] .term-bar { background-image: var(--psy-d); animation-name: psy-flow-b; animation-duration: 9s; animation-delay: -6s; }
+[data-skin="psychedelic"] .term-body { background-image: var(--psy-b); animation-duration: 27s; animation-delay: -13s; }
+[data-skin="psychedelic"] .changes-bar { background-image: var(--psy-a); animation-name: psy-flow-c; animation-duration: 13s; animation-delay: -1s; animation-direction: alternate; }
+[data-skin="psychedelic"] .file-diff { background-image: var(--psy-c); animation-name: psy-flow-b; animation-duration: 37s; animation-delay: -20s; }
+[data-skin="psychedelic"] .dialog { background-image: var(--psy-a); animation-duration: 7s; border: 3px solid transparent; border-image: var(--psy-b) 1; }
+[data-skin="psychedelic"] .composer textarea { background-image: var(--psy-d); animation-duration: 19s; animation-delay: -7s; color: #fff; text-shadow: 0 1px 2px #000, 0 0 3px #000; caret-color: #fff; border-color: #fff; }
+[data-skin="psychedelic"] .composer textarea::placeholder { color: #fff; opacity: 0.85; }
+[data-skin="psychedelic"] button { background-image: var(--psy-b); animation-duration: 6s; animation-delay: -3s; text-shadow: 0 1px 2px #000, 0 0 3px #000; color: #fff; }
+[data-skin="psychedelic"] button.primary { background-image: var(--psy-a); animation-duration: 4s; }
+[data-skin="psychedelic"] .msg-user { background-image: var(--psy-d); animation-duration: 12s; animation-direction: alternate; text-shadow: 0 1px 2px #000, 0 0 3px #000; color: #fff; }
+/* Readable text: translucent, blurred plates over the busiest surfaces. */
+[data-skin="psychedelic"] .msg-text,
+[data-skin="psychedelic"] .chat-hello,
+[data-skin="psychedelic"] .changes-empty,
+[data-skin="psychedelic"] .tile,
+[data-skin="psychedelic"] .plan-section,
+[data-skin="psychedelic"] .board-row,
+[data-skin="psychedelic"] .repo-row,
+[data-skin="psychedelic"] .status-chip,
+[data-skin="psychedelic"] .waiting-for,
+[data-skin="psychedelic"] .comment,
+[data-skin="psychedelic"] .menu,
+[data-skin="psychedelic"] .popover,
+[data-skin="psychedelic"] .permission.open,
+[data-skin="psychedelic"] .question.open,
+[data-skin="psychedelic"] .file-head { background: var(--psy-plate); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border-radius: var(--radius); }
+[data-skin="psychedelic"] .diff { background: color-mix(in srgb, var(--card) 82%, transparent); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+[data-skin="psychedelic"] .diff .hunk td { background: color-mix(in srgb, var(--card) 70%, transparent); }
+[data-skin="psychedelic"] .sidebar .ws-row,
+[data-skin="psychedelic"] .sidebar .repo-head,
+[data-skin="psychedelic"] .sidebar .muted { text-shadow: 0 1px 2px #000, 0 0 4px #000; color: #fff; }
+[data-skin="psychedelic"] .tabs button,
+[data-skin="psychedelic"] .term-bar button,
+[data-skin="psychedelic"] .term-tab,
+[data-skin="psychedelic"] .term-toggle { text-shadow: 0 1px 2px #000, 0 0 3px #000; color: #fff; }
+[data-skin="psychedelic"] .ws-view .muted, [data-skin="psychedelic"] .dialog .muted, [data-skin="psychedelic"] .ws-view small { color: var(--text); text-shadow: 0 0 4px rgba(255, 255, 255, 0.8); }
+/* Rows: a dark plate on the active one; wish-theme rows get their own moving purple-pink wash so they stay apart. */
+[data-skin="psychedelic"] .ws-row:hover { background: rgba(0, 0, 0, 0.35); }
+[data-skin="psychedelic"] .ws-row.active { background: rgba(0, 0, 0, 0.55); outline: 2px solid #fff; }
+[data-skin="psychedelic"] .ws-row.wish-theme { background-image: linear-gradient(90deg, rgba(124, 77, 255, 0.6), rgba(255, 0, 200, 0.6), rgba(124, 77, 255, 0.6)); background-size: 300% 100%; animation: psy-flow-a 5s linear infinite; }
+[data-skin="psychedelic"] .ws-row.wish-theme.active { background-color: rgba(0, 0, 0, 0.55); }
+/* Extras */
+[data-skin="psychedelic"] h1, [data-skin="psychedelic"] h2, [data-skin="psychedelic"] h3 { animation: psy-glow 3s ease-in-out infinite; }
+[data-skin="psychedelic"] .brand { transform-origin: left center; animation: psy-wobble 2.4s ease-in-out infinite, psy-hue 6s linear infinite; }
+[data-skin="psychedelic"] .brand-icon { color: #fff; }
+[data-skin="psychedelic"] ::selection { background: #ff00c8; color: #fff; }
+[data-skin="psychedelic"] ::-webkit-scrollbar { width: 12px; height: 12px; }
+[data-skin="psychedelic"] ::-webkit-scrollbar-thumb { background: var(--psy-a); border-radius: 6px; border: 2px solid rgba(0, 0, 0, 0.4); }
+[data-skin="psychedelic"] ::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.35); }
+@media (prefers-reduced-motion: reduce) {
+  [data-skin="psychedelic"] *, [data-skin="psychedelic"] *::before, [data-skin="psychedelic"] *::after { animation: none !important; }
+}
