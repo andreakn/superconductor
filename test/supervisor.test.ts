@@ -9,6 +9,7 @@ import type { Feature, UnsupervisedSettings, Wish, WishAgents, WishRun, WishStag
 import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, Supervisor, type SupervisorDeps } from "../src/main/core/supervisor.ts";
 import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
+import { WISH_CHAT_TITLE } from "../src/shared/wishchat.ts";
 import { type Claim, holderOf, type InstanceIdentity } from "../src/shared/claims.ts";
 
 const wish = (number: number, repo = "web", stage: WishStage = "new", createdAt = `2026-11-0${number}T00:00:00Z`) => ({ repo, number, title: `Wish ${number}`, body: "Do it", url: `u${number}`, labels: [], createdAt, author: "me", stage, trusted: true });
@@ -22,8 +23,12 @@ test("new wishes start oldest first, within the orchestra's and each repo's limi
   assert.deepEqual(pickWishes(o, [wish(1)], [{ key: "web#1", line: "chn", stage: "needs-human" } as WishRun]), [], "one it already knows (paused) is not started again");
 });
 
+/** What an approving verifier gives besides its words: every criterion passed, low risk. */
+const PASS = { grade: "pass" as const, note: "checked" };
+const GOOD = { rubric: { requirements: PASS, builds: PASS, tests: PASS, coverage: PASS, testQuality: PASS, codeQuality: PASS, scope: PASS }, risk: "low" as const, riskReason: "small and tested" };
+
 const pr = (over: Partial<PrDetails> = {}): PrDetails =>
-  ({ number: 12, state: "OPEN", base: "main", mergeable: "MERGEABLE", mergeState: "CLEAN", checks: { state: "passing", total: 2, passed: 2, failed: [], pending: 0 }, requested: [], threads: [], mergeMethods: ["squash", "merge"], ...over }) as PrDetails;
+  ({ number: 12, headOid: "abc123", state: "OPEN", base: "main", mergeable: "MERGEABLE", mergeState: "CLEAN", checks: { state: "passing", total: 2, passed: 2, failed: [], pending: 0 }, requested: [], threads: [], mergeMethods: ["squash", "merge"], ...over }) as PrDetails;
 
 test("needsBaseMerge and nextConflictCount: only consecutive failures count", () => {
   assert.equal(needsBaseMerge(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" })), true);
@@ -36,21 +41,44 @@ test("needsBaseMerge and nextConflictCount: only consecutive failures count", ()
   assert.equal(nextConflictCount(2, pr({ state: "CLOSED" })), 2);
 });
 
-test("a PR is merged only when GitHub says CLEAN, CI ran and passed, Copilot is done, and 15 s have passed", () => {
+test("a PR is merged only when GitHub says CLEAN, CI ran and passed, Copilot is done, 15 s have passed, and it is the commit the verifier approved", () => {
   const t = 1_000_000;
-  assert.deepEqual(mergeReadiness(pr(), t, t + 16_000), { merge: true, how: "CI passed" });
-  assert.equal(mergeReadiness(pr(), t, t + 5_000).merge, false, "too soon");
+  assert.deepEqual(mergeReadiness(pr(), t, t + 16_000, "abc123"), { merge: true, how: "CI passed" });
+  assert.equal(mergeReadiness(pr(), t, t + 5_000, "abc123").merge, false, "too soon");
   const noCi = { checks: { state: "none" as const, total: 0, passed: 0, failed: [], pending: 0 }, headOid: "abc123" };
   assert.equal((mergeReadiness(pr(noCi), t, t + 60_000, "abc123") as { wait?: string }).wait, "giving CI time to start");
   const merged = mergeReadiness(pr(noCi), t, t + 3 * 60_000, "abc123");
   assert.ok(merged.merge && /verifier's build/.test(merged.how ?? ""), "no CI on PRs: merged on the verified commit");
-  assert.match(String((mergeReadiness(pr(noCi), t, t + 3 * 60_000, "other") as { human?: string }).human), /changed after verification/, "changed since it was verified: asks the user");
-  assert.match(String((mergeReadiness(pr(noCi), t, t + 3 * 60_000) as { human?: string }).human), /nothing proves it builds/, "never verified: asks the user");
-  assert.equal((mergeReadiness(pr({ checks: { state: "pending", total: 2, passed: 1, failed: [], pending: 1 } }), t, t + 60_000) as { wait?: string }).wait, "checks running");
-  assert.equal(mergeReadiness(pr({ requested: ["Copilot"] }), t, t + 60_000).merge, false);
-  assert.equal(mergeReadiness(pr({ threads: [{ path: "a", line: 1, outdated: false, author: "copilot-pull-request-reviewer", body: "x", url: "", replies: 0 }] }), t, t + 60_000).merge, false);
-  assert.equal(mergeReadiness(pr({ mergeState: "BLOCKED" }), t, t + 60_000).merge, false);
-  assert.match(String((mergeReadiness(pr({ mergeState: "BEHIND" }), t, t + 60_000) as { wait?: string }).wait), /behind/, "behind its base: says so");
+  assert.equal((mergeReadiness(pr({ checks: { state: "pending", total: 2, passed: 1, failed: [], pending: 1 } }), t, t + 60_000, "abc123") as { wait?: string }).wait, "checks running");
+  assert.equal(mergeReadiness(pr({ requested: ["Copilot"] }), t, t + 60_000, "abc123").merge, false);
+  assert.equal(mergeReadiness(pr({ threads: [{ path: "a", line: 1, outdated: false, author: "copilot-pull-request-reviewer", body: "x", url: "", replies: 0 }] }), t, t + 60_000, "abc123").merge, false);
+  assert.equal(mergeReadiness(pr({ mergeState: "BLOCKED" }), t, t + 60_000, "abc123").merge, false);
+  assert.match(String((mergeReadiness(pr({ mergeState: "BEHIND" }), t, t + 60_000, "abc123") as { wait?: string }).wait), /behind/, "behind its base: says so");
+  assert.match(String((mergeReadiness(pr({ headOid: undefined }), t, t + 60_000, "abc123") as { wait?: string }).wait), /which commit/, "no head to compare: waits");
+});
+
+test("a PR whose head moved after the verifier approved it is verified again on the delta, with or without CI", () => {
+  const t = 1_000_000;
+  const noCi = { checks: { state: "none" as const, total: 0, passed: 0, failed: [], pending: 0 } };
+  assert.deepEqual(mergeReadiness(pr({ headOid: "def456" }), t, t + 60_000, "abc123"), { merge: false, reverify: { from: "abc123" } }, "CI green is not enough: a revision pushed after the approval");
+  assert.deepEqual(mergeReadiness(pr({ ...noCi, headOid: "def456" }), t, t + 3 * 60_000, "abc123"), { merge: false, reverify: { from: "abc123" } }, "no CI: the same");
+  assert.deepEqual(mergeReadiness(pr(), t, t + 60_000), { merge: false, reverify: {} }, "never approved: all of it");
+  // Nothing is re-verified while something else is still being settled: one round per batch of pushes.
+  assert.equal((mergeReadiness(pr({ headOid: "def456", checks: { state: "pending", total: 2, passed: 1, failed: [], pending: 1 } }), t, t + 60_000, "abc123") as { wait?: string }).wait, "checks running");
+  assert.equal((mergeReadiness(pr({ headOid: "def456", requested: ["Copilot"] }), t, t + 60_000, "abc123") as { wait?: string }).wait, "Copilot is reviewing");
+});
+
+test("only risk up to the orchestra's highest is merged by itself; above it, a person is told why", () => {
+  const t = 1_000_000;
+  const at = (risk: "low" | "medium" | "high" | undefined, max: "low" | "medium" | "high" | undefined, reason?: string) => mergeReadiness(pr(), t, t + 60_000, "abc123", {}, { risk, max, reason });
+  assert.equal(at("low", "low").merge, true);
+  assert.equal(at("low", undefined).merge, true, "default: low");
+  assert.equal(at("medium", "medium").merge, true);
+  assert.equal(at("high", "medium").merge, false);
+  const held = at("medium", "low", "touches the claims") as { hold?: string };
+  assert.match(held.hold ?? "", /Medium merge risk \(touches the claims\)/);
+  assert.match(held.hold ?? "", /only .*Low.* or below is merged without you/);
+  assert.match(String((at(undefined, "high") as { hold?: string }).hold), /no merge risk was given/, "never graded: fail closed, even where high is allowed");
 });
 
 /** Issue #1 as GitHub has it: shared by the instances of a test (its labels and its claim comments). */
@@ -148,7 +176,7 @@ function world(
         if (!c || !w) return undefined;
         return { ...(typeof w === "string" ? { short: w, detail: `asks: ${w}` } : w), title: `web · ${c.title}` };
       },
-      main: () => chats.filter((c) => !/^(Triage|Verify \d+)$/.test(c.title)).at(-1),
+      main: () => chats.filter((c) => !WISH_CHAT_TITLE.test(c.title)).at(-1),
       interrupt: async () => {},
     },
     pr: async () => thePr,
@@ -225,7 +253,7 @@ test("a wish goes triage → implement → verify (a round of fixes) → PR → 
   await w.s.tick();
   const verify2 = w.chats.find((c) => c.title === "Verify 2")!;
   assert.ok(verify2, "a fresh verifier each round");
-  w.s.verdict("f1", verify2.id, { kind: "verification", approved: true, summary: "Builds, tests pass, does it" });
+  w.s.verdict("f1", verify2.id, { kind: "verification", approved: true, ...GOOD, summary: "Builds, tests pass, does it" });
   w.finish("Verify 2");
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "pr");
@@ -378,7 +406,7 @@ test("a PR that conflicts with its base is resolved by the implementer, verified
   await w.s.tick();
   w.finish("New chat");
   await w.s.tick();
-  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
   w.finish("Verify 1");
   await w.s.tick();
   w.finish("New chat"); // opened the PR
@@ -393,7 +421,7 @@ test("a PR that conflicts with its base is resolved by the implementer, verified
   await w.s.tick();
   const verify2 = w.chats.find((c) => c.title === "Verify 2")!;
   assert.match(w.sent.at(-1)!.text, /resolve conflicts/, "the verifier looks at the resolution");
-  w.s.verdict("f1", verify2.id, { kind: "verification", approved: true, summary: "resolution keeps both" });
+  w.s.verdict("f1", verify2.id, { kind: "verification", approved: true, ...GOOD, summary: "resolution keeps both" });
   w.finish("Verify 2");
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "pr");
@@ -416,7 +444,7 @@ test("conflicts that keep coming back go to the user after 3 attempts", async ()
   await w.s.tick();
   w.finish("New chat");
   await w.s.tick();
-  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
   w.finish("Verify 1");
   await w.s.tick();
   w.finish("New chat");
@@ -425,7 +453,7 @@ test("conflicts that keep coming back go to the user after 3 attempts", async ()
     await w.s.tick(); // asks to resolve
     w.finish("New chat");
     await w.s.tick(); // verifies
-    w.s.verdict("f1", w.chats.find((c) => c.title === `Verify ${round}`)!.id, { kind: "verification", approved: true, summary: "ok" });
+    w.s.verdict("f1", w.chats.find((c) => c.title === `Verify ${round}`)!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
     w.finish(`Verify ${round}`);
     await w.s.tick(); // asks to push
     w.finish("New chat");
@@ -443,7 +471,7 @@ const toOpenPr = async (w: ReturnType<typeof world>) => {
   await w.s.tick();
   w.finish("New chat");
   await w.s.tick();
-  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
   w.finish("Verify 1");
   await w.s.tick();
   w.finish("New chat"); // opened the PR
@@ -453,7 +481,7 @@ const resolve = async (w: ReturnType<typeof world>, round: number) => {
   await w.s.tick(); // asks to resolve
   w.finish("New chat");
   await w.s.tick(); // verifies
-  w.s.verdict("f1", w.chats.find((c) => c.title === `Verify ${round}`)!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.s.verdict("f1", w.chats.find((c) => c.title === `Verify ${round}`)!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
   w.finish(`Verify ${round}`);
   await w.s.tick(); // asks to push
   w.finish("New chat");
@@ -491,7 +519,7 @@ test("a PR that is behind its base is brought up to date like a conflict, then m
 
   w.finish("New chat");
   await w.s.tick();
-  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 2")!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 2")!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
   w.finish("Verify 2");
   await w.s.tick();
   assert.match(w.sent.at(-1)!.text, /Push your commits to PR #12/);
@@ -954,7 +982,7 @@ async function toVerified(steps: Feature["autoSteps"]) {
   await w.s.tick();
   w.finish("New chat");
   await w.s.tick();
-  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, summary: "ok" });
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
   w.finish("Verify 1");
   await w.s.tick();
   return w;
@@ -1046,4 +1074,260 @@ test("a wish whose issue someone else edited meanwhile is paused for the user, a
   assert.deepEqual(w.sent, [], "triage was not asked: the issue text stayed with the user");
   assert.match(w.comments.at(-1)!, /edited by mallory/);
   assert.equal(w.paused.length, 1);
+});
+
+// ---- the verifier's rubric and risk, the gate to merging, verification of what is pushed after it, the budget (decision 337)
+
+const failing = (c: "requirements" | "builds" | "tests") => ({ ...GOOD.rubric, [c]: { grade: "fail" as const, note: "broken" } });
+
+test("a verdict's failed requirements, builds or tests criterion overrides approved, and a missing risk is high", async () => {
+  const w = world();
+  await w.s.tick();
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  const id = w.chats.find((c) => c.title === "Verify 1")!.id;
+  // The prompt asks for the rubric, each criterion, and the risk.
+  assert.match(w.sent.at(-1)!.text, /Meets requirements[\s\S]*Builds[\s\S]*Tests pass[\s\S]*Test coverage[\s\S]*Test quality[\s\S]*Code quality[\s\S]*Scope/);
+  assert.match(w.sent.at(-1)!.text, /merge risk, low, medium or high/);
+  const said = w.s.verdict("f1", id, { kind: "verification", approved: true, summary: "ok", rubric: failing("tests"), risk: "low", riskReason: "small" });
+  assert.match(said, /approved overridden: Tests pass: broken/);
+  const v = w.runs()[0].verdict as { approved: boolean; fixes?: string[] };
+  assert.equal(v.approved, false);
+  assert.match(String(v.fixes), /Failed in your own rubric: Tests pass: broken/);
+  const noRisk = w.s.verdict("f1", id, { kind: "verification", approved: true, summary: "ok", rubric: GOOD.rubric });
+  assert.match(noRisk, /no risk was given: counted as high/);
+  assert.equal((w.runs()[0].verdict as { risk?: string }).risk, "high");
+  w.finish("Verify 1");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "pr", "approved without risk still goes on to a PR (merging is gated, not opening it)");
+  assert.equal(w.runs()[0].verified?.risk, "high");
+});
+
+test("the verifier is told to apply the repo's qa-code-review skill, by its path", async () => {
+  const w = world();
+  w.d.qaSkill = (_f, repo) => `/tmp/f/${repo}/.claude/skills/qa-code-review/SKILL.md`;
+  await w.s.tick();
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  assert.match(w.sent.at(-1)!.text, /QA review skill: read \/tmp\/f\/web\/\.claude\/skills\/qa-code-review\/SKILL\.md first/);
+});
+
+test("approval puts the rubric and risk on the issue and the run; medium risk waits for the user (said once), low is merged", async () => {
+  const w = world();
+  await toOpenPrWith(w, { ...GOOD, risk: "medium", riskReason: "touches the claims" });
+  assert.match(w.comments.find((c) => c.startsWith("✅"))!, /\| Builds \| ✅ \| checked \|[\s\S]*Merge risk: 🟠 Medium\*\*: touches the claims/);
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [], "medium is above the default low");
+  assert.equal(w.runs()[0].stage, "pr", "it waits; it is not an escalation");
+  assert.match(String(w.runs()[0].waitingFor), /you to merge PR #12: .*Medium merge risk \(touches the claims\)/);
+  const told = w.comments.filter((c) => c.startsWith("⏸"));
+  assert.equal(told.length, 1);
+  await w.s.tick();
+  await w.s.tick();
+  assert.equal(w.comments.filter((c) => c.startsWith("⏸")).length, 1, "said once per level");
+  assert.equal(w.paused.length, 0);
+  // The user merges it by hand: the wish is done.
+  w.setPr(pr({ state: "MERGED" }));
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "merged");
+});
+
+test("an orchestra that allows medium risk merges it; high still waits", async () => {
+  const w = world({ enabled: true, maxRounds: 2, maxMergeRisk: "medium" });
+  await toOpenPrWith(w, { ...GOOD, risk: "medium", riskReason: "shared code" });
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+  const h = world({ enabled: true, maxMergeRisk: "medium" });
+  await toOpenPrWith(h, { ...GOOD, risk: "high", riskReason: "migrates data" });
+  h.setPr(pr());
+  await h.s.tick();
+  h.tick(20_000);
+  await h.s.tick();
+  assert.deepEqual(h.merged, []);
+});
+
+/** A world driven to an open PR whose verification was approved with `verdict` (the PR is the verifier's commit, abc123). */
+async function toOpenPrWith(w: ReturnType<typeof world>, verdict: { rubric: unknown; risk: "low" | "medium" | "high"; riskReason: string }) {
+  await w.s.tick();
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: true, summary: "ok", ...verdict } as never);
+  w.finish("Verify 1");
+  await w.s.tick();
+  w.finish("New chat"); // opened the PR
+}
+
+test("commits pushed after approval (a revision, a CI fix) are verified on their own before the PR is merged, with CI green", async () => {
+  const w = world();
+  await toOpenPrWith(w, GOOD);
+  w.setPr(pr({ headOid: "def456" })); // a revision pushed; CI is green on it
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [], "green CI on an unverified head is not enough");
+  assert.equal(w.runs()[0].stage, "verifying");
+  assert.equal(w.runs()[0].reverifies, 1);
+  assert.deepEqual(w.runs()[0].reverifying, { from: "abc123", to: "def456" });
+  assert.match(w.comments.at(-1)!, /Re-verifying.*abc123 → def456/);
+  const re = w.chats.find((c) => c.title === "Re-verify 1")!;
+  assert.ok(re, "its own fresh chat");
+  assert.match(w.sent.at(-1)!.text, /git -C web diff abc123\.\.def456/);
+  assert.match(w.sent.at(-1)!.text, /VerificationVerdict/);
+  assert.notEqual(w.chats.find((c) => !WISH_CHAT_TITLE.test(c.title))?.id, re.id, "it is not taken for the implementer");
+
+  const sentBefore = w.sent.length;
+  w.s.verdict("f1", re.id, { kind: "verification", approved: true, ...GOOD, summary: "the revisions are right" });
+  w.finish("Re-verify 1");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "pr");
+  assert.equal(w.runs()[0].rounds, 1, "an approval of the delta is no extra round");
+  assert.equal(w.runs()[0].verifiedHead, "def456");
+  assert.equal(w.sent.length, sentBefore, "nothing to push: it is on the PR already");
+  assert.match(w.comments.at(-1)!, /Re-verified/);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12], "merged at the commit that was verified");
+});
+
+test("a delta that is not approved goes back to the implementer and counts as a round; a head that keeps moving asks the user", async () => {
+  const w = world({ enabled: true, maxRounds: 3 });
+  await toOpenPrWith(w, GOOD);
+  w.setPr(pr({ headOid: "def456" }));
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Re-verify 1")!.id, { kind: "verification", approved: false, summary: "The CI fix broke the null case", fixes: ["Restore it"], ...GOOD });
+  w.finish("Re-verify 1");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.equal(w.runs()[0].rounds, 2, "round 1 was the first approval; this one counts");
+  assert.equal(w.runs()[0].reverifying, undefined);
+  assert.match(w.sent.at(-1)!.text, /Restore it/);
+
+  const e = world();
+  await toOpenPrWith(e, GOOD);
+  for (let i = 1; i <= 3; i++) {
+    e.setPr(pr({ headOid: `h${i}` }));
+    await e.s.tick();
+    e.tick(20_000);
+    await e.s.tick();
+    assert.equal(e.runs()[0].stage, "verifying", `re-verification ${i}`);
+    e.d.head = async () => `h${i}`;
+    e.s.verdict("f1", e.chats.find((c) => c.title === `Re-verify ${i}`)!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
+    e.finish(`Re-verify ${i}`);
+    await e.s.tick();
+  }
+  e.setPr(pr({ headOid: "h4" }));
+  await e.s.tick();
+  e.tick(20_000);
+  await e.s.tick();
+  assert.equal(e.runs()[0].stage, "needs-human");
+  assert.match(String(e.runs()[0].note), /keep being pushed to PR #12/);
+});
+
+test("what a wish's chats used is kept on its run; going over the budget asks the user, and carrying on starts the allowance afresh", async () => {
+  const w = world({ enabled: true, maxUsd: 5 });
+  let cost = 1.5;
+  w.d.usage = () => ({ costUsd: cost, tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 } });
+  await w.s.tick(); // starts it
+  await w.s.tick();
+  assert.equal(w.runs()[0].usage?.costUsd, 1.5);
+  assert.equal(w.runs()[0].stage, "triaging");
+  cost = 5.01;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.match(String(w.runs()[0].note), /cost \$5\.01, over the \$5\.00 budget/);
+  assert.equal(w.runs()[0].usage?.costUsd, 5.01);
+  // The user raises nothing but answers: it carries on with a fresh allowance of the same size, not at once over it again.
+  w.setLabels(["wish"]);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging");
+  assert.equal(w.runs()[0].budgetBase, 5.01);
+  cost = 7;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging", "$1.99 of its new $5.00");
+  cost = 10.1;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+});
+
+test("no budget set: no cap on what it costs; a merge says what it cost", async () => {
+  const w = world();
+  w.d.usage = () => ({ costUsd: 123 });
+  await toOpenPrWith(w, GOOD);
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "merged");
+  assert.match(w.comments.at(-1)!, /It cost \$123 of Claude usage in 2 round\(s\)/);
+});
+
+test("a round on what was pushed after approval never lowers the risk the whole was graded at", async () => {
+  const w = world({ enabled: true, maxMergeRisk: "medium" });
+  await toOpenPrWith(w, { ...GOOD, risk: "high", riskReason: "migrates data" });
+  w.setPr(pr({ headOid: "def456" }));
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Re-verify 1")!.id, { kind: "verification", approved: true, ...GOOD, risk: "low", riskReason: "a one-line CI fix", summary: "fine" });
+  w.finish("Re-verify 1");
+  await w.s.tick();
+  assert.equal(w.runs()[0].verified?.risk, "high", "the delta alone was low; the work is still high");
+  assert.equal(w.runs()[0].verified?.riskReason, "migrates data");
+  await w.s.tick();
+  assert.deepEqual(w.merged, [], "above medium: still waits for the user");
+  assert.match(w.comments.at(-1)!, /High merge risk/);
+});
+
+test("a commit that landed on the PR from outside (GitHub's apply suggestion) is verified once, at the PR's own head, not in a loop", async () => {
+  const w = world();
+  await toOpenPrWith(w, GOOD); // this worktree's head stays abc123: the fake never moves it
+  w.setPr(pr({ headOid: "from-github" }));
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.match(w.sent.at(-1)!.text, /abc123\.\.from-github/);
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Re-verify 1")!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
+  w.finish("Re-verify 1");
+  await w.s.tick();
+  assert.equal(w.runs()[0].verifiedHead, "from-github", "what was checked is the PR's commit, whatever this worktree has");
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+  assert.equal(w.runs()[0].reverifies, 1);
+});
+
+test("a hold ends when its reason does; a wish held for the user is not stopped by its budget", async () => {
+  const w = world({ enabled: true, maxUsd: 5 });
+  let cost = 1;
+  w.d.usage = () => ({ costUsd: cost });
+  await toOpenPrWith(w, { ...GOOD, risk: "medium", riskReason: "shared" });
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].riskNoted, "medium");
+  cost = 9; // the user chats in the feature while the PR waits for them
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "pr", "no escalation while it waits for the user");
+  // The PR is checked again and CI is running: not a hold any more.
+  w.setPr(pr({ checks: { state: "pending", total: 2, passed: 1, failed: [], pending: 1 } }));
+  await w.s.tick();
+  assert.equal(w.runs()[0].riskNoted, undefined);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human", "over budget now that it is working again");
 });

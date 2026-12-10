@@ -18,9 +18,11 @@ import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome } from "../shared/types.ts";
 import type { AppId, ArchivedFeature, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
+import { rubricLine } from "../shared/verdict.ts";
+import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
 import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
-import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, needsFreshLook, resolveMessage } from "./core/autopilot.ts";
+import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
 import { autopilotAllowed, autopilotStage } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
 import { normalize as normalizeSidebar } from "../shared/sidebar.ts";
@@ -43,7 +45,7 @@ import { auditionReadRefusal, Auditions, readDraft, writeDraft } from "./core/au
 import { AUDITION_RESUME, auditionMessage, type AuditionRun, type AuditionVerdict, type PostedAudition, postingOf, reviewInstructions } from "../shared/auditions.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
 import { identity } from "../shared/claims.ts";
-import { FROM_CHAT, isHeld, Supervisor } from "./core/supervisor.ts";
+import { agentsFor, FROM_CHAT, isHeld, Supervisor } from "./core/supervisor.ts";
 import { type ComposerMessage, sendFromComposer } from "./core/wishreply.ts";
 import { remoteBranch } from "./core/github.ts";
 import QRCode from "qrcode";
@@ -129,7 +131,7 @@ import { autoArchiveReason } from "./core/autoarchive.ts";
 import { Terminals } from "./core/terminals.ts";
 import { checkForUpdate, update } from "./core/updater.ts";
 import { installMenu } from "./menu.ts";
-import { autoStatus } from "../shared/linernotes.ts";
+import { addUsage, autoStatus, type TurnUsage, usageText } from "../shared/linernotes.ts";
 import { ghNotes, type NoteSource, noteFile, noteOfArchive, notesForArchive, rebuildAll, writeIndexes, writeNote as writeLinerNote } from "./core/linernotes.ts";
 import { Watching } from "./core/watching.ts";
 
@@ -329,7 +331,7 @@ const toolContext = (chat: Chat, f: Feature) => ({
   setComponents: (featureId: string, repo: string, components: string[] | null) => features.setComponents(featureId, repo, components, "agent", trackedNow(featureId, repo)),
   linkJira: (featureId: string, repo: string, key: string | null) => features.setSubtask(featureId, repo, key),
   linkedChats: (featureId: string, name: string) => linkedChats(featureId, name),
-  wishVerdict: (featureId: string, chatId: string | undefined, v: WishVerdict) => supervisor.verdict(featureId, chatId, v),
+  wishVerdict: (featureId: string, chatId: string | undefined, v: WishVerdict) => autopilotVerdict(featureId, chatId, v) ?? supervisor.verdict(featureId, chatId, v),
   coda: codaOfFeature(f),
   promoteChat: (featureId: string, size?: FeatureSize) => promoteChat(featureId, size ? { size } : {}, "agent"),
   startFeature: (fromId: string, input: StartFeatureInput) => startFeatureFrom(fromId, input),
@@ -1678,8 +1680,21 @@ function resumeAuditions(): void {
   }
 }
 
+/** What all of a feature's chats used (each chat's usage is kept by Chats, so this is cheap to ask often). */
+const featureUsage = (featureId: string, list: Chat[] = store.get().chats): TurnUsage => list.filter((c) => c.featureId === featureId).reduce((u, c) => addUsage(u, chats.usageOf(c.id)), {} as TurnUsage);
+/** `{ cost }` for a feature that has used something, for the phone's overview. */
+const costOf = (featureId: string, list: Chat[]): { cost?: string } => {
+  const text = usageText(featureUsage(featureId, list));
+  return text ? { cost: text } : {};
+};
+/** A wish's QA review skill (qa-code-review): the one in its worktree (committed in the repo), else the user's own. */
+const qaSkillOf = (f: Feature, repo: string): string | undefined =>
+  [f.repos.find((r) => r.name === repo)?.path, homedir()]
+    .filter((d): d is string => Boolean(d))
+    .map((d) => join(d, ".claude", "skills", "qa-code-review", "SKILL.md"))
+    .find((p) => existsSync(p));
 // Unsupervised work on the wishlists (core/supervisor.ts): every 30 s, for the orchestras that have it on.
-const wishChatTitle = /^(Triage|Verify \d+)$/;
+const wishChatTitle = WISH_CHAT_TITLE;
 const supervisor = new Supervisor({
   now: () => Date.now(),
   me,
@@ -1747,6 +1762,8 @@ const supervisor = new Supervisor({
     return res.prs[r.name] ?? null;
   },
   head: (featureId) => git(featureOrThrow(featureId).repos[0].path, "rev-parse", "HEAD"),
+  usage: featureUsage,
+  qaSkill: qaSkillOf,
   merge: (path, pr, method) => github.merge(path, pr, method),
   prMessage: (f) => {
     const r = f.repos[0];
@@ -1772,6 +1789,13 @@ supervisor.restore(store.get().features, (featureId) => store.get().chats.find((
 setTimeout(() => void supervisor.tick(), 20_000);
 setInterval(() => void supervisor.tick(), 30_000);
 handle("supervisor:runs", () => store.get().wishRuns ?? []);
+handle("features:usage", (_e, featureId: string) => featureUsage(featureId));
+// A wish with a budget: its chats stop (the SDK's maxBudgetUsd) at what is left of it when a session starts.
+chats.budgetFor = (featureId) => {
+  const run = (store.get().wishRuns ?? []).find((r) => r.featureId === featureId && !r.handedOff && r.stage !== "merged");
+  const cap = run && localConfig.lines[run.line]?.unsupervised?.maxUsd;
+  return run && cap ? Math.max(0, cap - ((featureUsage(featureId).costUsd ?? 0) - (run.budgetBase ?? 0))) : undefined;
+};
 // A chat's request answered (in the window or on the remote page): a wish it paused carries on where it was.
 function answerPermission(chatId: string, id: string, answer: "allow" | "always" | "deny"): void {
   chats.answerPermission(chatId, id, answer);
@@ -2555,6 +2579,15 @@ async function autopilot(featureId: string, ov: FeatureOverview, fresh = false):
     chats: store.get().chats.filter((c) => c.featureId === f.id).map((c) => ({ ...chatNow(c.id), title: c.title })),
     revision: f.revision ?? {},
     ...(f.autoSteps ? { steps: f.autoSteps } : {}),
+    // Before it merges, a fresh-context verifier checks each PR's head, and only up to the orchestra's highest risk is merged by itself.
+    ...(a.goal === "review"
+      ? {}
+      : {
+          verify: {
+            max: (f.line ? localConfig.lines[f.line]?.unsupervised : undefined)?.maxMergeRisk ?? UNSUPERVISED_DEFAULTS.maxMergeRisk,
+            chats: Object.fromEntries(Object.entries(a.verify ?? {}).filter(([, x]) => x.chatId && store.get().chats.some((c) => c.id === x.chatId)).map(([repo, x]) => [repo, chatNow(x.chatId!)])),
+          },
+        }),
   };
   const d = autopilotStep(a, input);
   // Merging, marking ready, asking Copilot, asking for PRs and handing control back: never on cached PRs (needsFreshLook).
@@ -2613,6 +2646,27 @@ async function autopilot(featureId: string, ov: FeatureOverview, fresh = false):
       }
       prDetails.forget();
       log(`asked Copilot to review ${x.repo}'s PR #${x.pr}.`);
+    } else if (x.kind === "verify") {
+      const settings = (f.line ? localConfig.lines[f.line]?.unsupervised : undefined);
+      const pick = agentsFor(settings, localConfig.repos.find((y) => y.name === x.repo)?.wishes, undefined).verifier;
+      // Its own fresh chat, in the feature (like a wish's verifier): never the repo's chat that did the work.
+      const c = chats.create(f.id, pick?.agent);
+      if (!c.ok) throw new Error(`could not start a verifier: ${c.error}`);
+      chats.rename(c.value.id, `Verify ${x.round}`);
+      if (pick?.model) await chats.configure(c.value.id, { model: pick.model as Model, ...(pick.effort ? { effort: pick.effort } : {}) });
+      const sent = chats.send(c.value.id, verifyMessage({ repo: x.repo, pr: x.pr, head: x.head, ...(x.from ? { from: x.from } : {}), skill: qaSkillOf(f, x.repo) }));
+      if (!sent.ok) throw new Error(`could not ask the verifier: ${sent.error}`);
+      state = { ...state, verify: { ...state.verify, [x.repo]: { ...state.verify![x.repo], chatId: c.value.id, turns: chats.state(c.value.id).turns } } };
+      log(`asked a fresh verifier to check ${x.repo}'s PR #${x.pr} (commit ${x.head.slice(0, 8)}${x.from ? `, what came after ${x.from.slice(0, 8)}` : ""}) before merging it.`);
+    } else if (x.kind === "nudgeVerify") {
+      chats.send(x.chatId, "Give your verdict with VerificationVerdict (approved or not, the rubric and the merge risk).");
+      log(`the verifier of ${x.repo} ended without a verdict; asked once more.`);
+    } else if (x.kind === "fixVerify") {
+      const c = repoChat(x.repo) ?? orCreate(() => chats.create(f.id, undefined, x.repo));
+      if (!c) throw new Error(`could not start a chat for ${x.repo}`);
+      const sent = chats.send(c.id, fixVerifyMessage(x));
+      if (!sent.ok) throw new Error(`could not hand ${x.repo} what the verifier found: ${sent.error}`);
+      log(`the verifier found problems in ${x.repo}'s PR #${x.pr}; asked its chat to fix them.`);
     } else if (x.kind === "resolve" || x.kind === "changes") {
       const c = repoChat(x.repo) ?? orCreate(() => chats.create(f.id, undefined, x.repo));
       if (!c) throw new Error(`could not start a chat for ${x.repo}`);
@@ -2644,8 +2698,20 @@ async function autopilot(featureId: string, ov: FeatureOverview, fresh = false):
     features.setAutopilot(f.id, undefined);
     return autopilotNews(f, `ready for human review: ${d.reviewReady.join(", ")}.`, true);
   }
-  // Still on? (Manual control may have been taken meanwhile.)
-  if (featureById(f.id)?.autopilot) features.setAutopilot(f.id, state);
+  if (d.held?.length) autopilotNews(f, `${d.held.join("; ")} wait for you to merge: only ${(f.line ? localConfig.lines[f.line]?.unsupervised : undefined)?.maxMergeRisk ?? UNSUPERVISED_DEFAULTS.maxMergeRisk} risk or below is merged by itself (the orchestra's setting).`, false);
+  // Still on? (Manual control may have been taken meanwhile.) A verdict that came in during the pass is kept.
+  if (featureById(f.id)?.autopilot) features.setAutopilot(f.id, keepVerdicts(state, featureById(f.id)?.autopilot));
+}
+/** A verifier chat of an autopilot feature gives its verdict (the Superconductor tool): kept in the feature's autopilot state. */
+function autopilotVerdict(featureId: string, chatId: string | undefined, v: WishVerdict): string | undefined {
+  const f = featureById(featureId);
+  if (!f?.autopilot || !chatId || v.kind !== "verification") return undefined;
+  const r = recordVerification(f.autopilot, chatId, v, Date.now());
+  if (!r) return undefined;
+  features.setAutopilot(f.id, r.state);
+  const [repo, x] = Object.entries(r.state.verify ?? {}).find(([, y]) => y.chatId === chatId)!;
+  appendLog(f.folder, { from: "superconductor", text: `Autopilot: the verifier of ${repo} says ${x.done?.approved ? "approved" : "not yet"}, ${x.done?.risk} merge risk${x.done?.riskReason ? ` (${x.done.riskReason})` : ""}: ${x.done?.summary}` });
+  return r.message;
 }
 /**
  * ✈ Autopilot, from the window or the phone. With `message` (Create PRs' request), the feature's chat is asked to
@@ -3242,6 +3308,9 @@ function waitingWishOf(r: WishRun): RemoteWaitingWish {
     ...(f && !f.archived ? { featureId: f.id } : {}),
     ...(r.note ? { note: r.note } : {}),
     ...(r.questions?.length ? { questions: r.questions } : {}),
+    ...(r.stage === "pr" && r.riskNoted && r.waitingFor ? { holds: r.waitingFor } : {}),
+    ...(r.verified ? { risk: rubricLine(r.verified.rubric, r.verified.risk) } : {}),
+    ...(usageText(r.usage) ? { cost: usageText(r.usage) } : {}),
   };
 }
 /** A live feature's repos as its header's PR buttons see them (shared/github.ts), from its overview. */
@@ -3408,6 +3477,7 @@ const remote = new RemoteServer({
         ...(f.jiraTask ? { task: f.jiraTask.key } : {}),
         ...(f.autopilot ? { autopilot: true } : {}),
         ...(f.autopilot?.blessing ? { blessing: f.autopilot.blessing } : {}),
+        ...costOf(f.id, shown.chats),
         // Its tab as the window lists it: the page does not repeat the rule.
         ...remotePane(f, wishesTab),
       })),
@@ -3420,7 +3490,8 @@ const remote = new RemoteServer({
           const st = chats.state(c.id);
           return { id: c.id, featureId: c.featureId, title: c.title, ...(c.repo ? { repo: c.repo } : {}), agent: agentShortName(c.agent, locals), running: st.running, waiting: st.waiting };
         }),
-      wishes: (store.get().wishRuns ?? []).filter((r) => isHeld(r) && r.stage === "needs-human").map(waitingWishOf),
+      // Waiting for you: with a question, or to merge a PR the verifier called riskier than this orchestra merges by itself.
+      wishes: (store.get().wishRuns ?? []).filter((r) => isHeld(r) && (r.stage === "needs-human" || (r.stage === "pr" && r.riskNoted))).map(waitingWishOf),
       halls: allHalls(readHalls(hallsPath), settings).filter((h) => store.has(h.id)).map((h) => ({ id: h.id, name: h.name })),
       hall,
     };

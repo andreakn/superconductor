@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { applyEvent, type ChatEvent, type ChatItem, emptyView } from "../src/shared/chat.ts";
-import { ClaudeProvider, type QueryLike } from "../src/main/core/agents/claude.ts";
+import { budgetOption, ClaudeProvider, type QueryLike } from "../src/main/core/agents/claude.ts";
 import { localTarget } from "../src/main/core/agents/local.ts";
 import { Chats } from "../src/main/core/chats.ts";
 import { Store } from "../src/main/core/store.ts";
@@ -89,7 +89,9 @@ function fakeQuery() {
           duration_ms: 10,
           num_turns: 1,
           result: "",
-        } as SDKMessage;
+          // The session's running totals (the SDK's are cumulative), for the message "cost".
+          ...(text === "cost" ? { total_cost_usd: 0.5 * n, modelUsage: { opus: { inputTokens: 100 * n, outputTokens: 10 * n, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.5 * n } } } : {}),
+        } as unknown as SDKMessage;
       }
     }
     const gen = run();
@@ -667,4 +669,31 @@ test("working counts the chats with a turn running or messages queued (an update
   fake.release();
   await until(() => !view(events).running && events.some((e) => e.t === "result"));
   assert.equal(chats.working(), 0, "a finished turn no longer counts, though its session stays open");
+});
+
+test("a chat's usage is kept as its turns end (and read from its transcript once), for a wish's cost", async () => {
+  const { chats, events, chatId } = setup();
+  assert.deepEqual(chats.usageOf(chatId), {}, "nothing yet");
+  chats.send(chatId, "cost");
+  await until(() => events.filter((e) => e.t === "result").length === 1);
+  assert.equal(chats.usageOf(chatId).costUsd, 0.5);
+  chats.send(chatId, "cost");
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  const u = chats.usageOf(chatId);
+  assert.equal(u.costUsd, 1, "each turn adds only its own share of the session's running total");
+  assert.deepEqual(u.tokens, { input: 200, output: 20, cacheRead: 0, cacheWrite: 0 });
+  assert.equal(chats.usageSoFar(chatId).costUsd, 1, "the transcript says the same");
+});
+
+test("a wish's budget that is left caps the session (maxBudgetUsd); none, no cap", async () => {
+  const a = setup();
+  a.chats.send(a.chatId, "hi");
+  await until(() => a.events.some((e) => e.t === "result"));
+  assert.equal(a.fake.calls.options.maxBudgetUsd, undefined);
+  const b = setup();
+  b.chats.budgetFor = (featureId) => (featureId === "w1" ? 2.345 : undefined);
+  b.chats.send(b.chatId, "hi");
+  await until(() => b.events.some((e) => e.t === "result"));
+  assert.equal(b.fake.calls.options.maxBudgetUsd, 2.35, "to the cent");
+  assert.equal(budgetOption(0).maxBudgetUsd, 0.01, "a spent budget stops the session at once, never means no cap");
 });

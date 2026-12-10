@@ -472,3 +472,118 @@ test("Copilot's comments are only those of a bot of its name; the user's own are
   assert.match(autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ threads: [thread({ author: "copilot-fan", trust: undefined })] }) }] })).state.waitingFor ?? "", /bless a comment from copilot-fan/);
   assert.match(autopilotStep(state(), input({ repos: [{ name: "web", base: "main", work: true, pr: pr({ threads: [thread({ author: "copilot-pull-request-reviewer", trust: undefined, bot: true })] }) }] })).state.waitingFor ?? "", /Copilot|review comments/);
 });
+
+// ---- a fresh-context verifier checks each PR's head before autopilot merges it (decision 337)
+import { fixVerifyMessage, MAX_VERIFY, recordVerification, verifyMessage } from "../src/main/core/autopilot.ts";
+import type { WishVerdict } from "../src/shared/types.ts";
+
+const PASS = { grade: "pass" as const, note: "ok" };
+const RUBRIC = { requirements: PASS, builds: PASS, tests: PASS, coverage: PASS, testQuality: PASS, codeQuality: PASS, scope: PASS };
+const verdict = (over: Partial<Extract<WishVerdict, { kind: "verification" }>> = {}): Extract<WishVerdict, { kind: "verification" }> => ({ kind: "verification", approved: true, summary: "fine", rubric: RUBRIC, risk: "low", riskReason: "small", ...over });
+const verifying = (over: Partial<AutopilotInput> = {}) => input({ verify: { max: "low", chats: {} }, ...over });
+const approved = (risk: "low" | "medium" | "high", head = "c1", more: object = {}) => ({ head, chatId: "v1", turns: 0, rounds: 0, done: { approved: true, risk, summary: "fine", at: long }, ...more });
+
+test("a cleared PR is verified before it is merged: a verifier is asked for its head, and nothing merges yet", () => {
+  const d = autopilotStep(state(), verifying());
+  assert.deepEqual(d.actions, [{ kind: "verify", repo: "web", pr: 7, head: "c1", round: 1 }]);
+  assert.equal(d.stop, undefined);
+  assert.deepEqual(d.state.verify, { web: { head: "c1", rounds: 0 } });
+  assert.match(d.state.waitingFor ?? "", /verifier to check web/);
+  assert.equal(needsFreshLook(d), true, "the head it verifies is the PR's now, not a cached one");
+});
+
+test("a verifier at work is waited for; one that ended without a verdict is asked once more, then control goes back", () => {
+  const ask = state({ verify: { web: { head: "c1", chatId: "v1", turns: 0, rounds: 0 } } });
+  const d = autopilotStep(ask, verifying({ verify: { max: "low", chats: { web: { running: false, waiting: false, turns: 0 } } } }));
+  assert.deepEqual(d.actions, []);
+  assert.match(d.state.waitingFor ?? "", /the verifier on web #7/);
+  const ended = autopilotStep(ask, verifying({ verify: { max: "low", chats: { web: { running: false, waiting: false, turns: 1 } } } }));
+  assert.deepEqual(ended.actions, [{ kind: "nudgeVerify", repo: "web", chatId: "v1" }]);
+  assert.equal(ended.state.verify!.web.nudged, true);
+  const twice = autopilotStep(ended.state, verifying({ verify: { max: "low", chats: { web: { running: false, waiting: false, turns: 2 } } } }));
+  assert.match(twice.stop ?? "", /ended twice without a verdict/);
+  const gone = autopilotStep(ask, verifying());
+  assert.deepEqual(gone.actions.map((a) => a.kind), ["verify"], "its chat is gone: asked afresh");
+});
+
+test("an approval within the orchestra's highest risk is merged, together with the other PRs", () => {
+  const repos = [{ name: "web", base: "main", work: true, pr: pr() }, { name: "api", base: "main", work: true, pr: pr({ number: 3, headOid: "a1" }) }];
+  const s = state({ verify: { web: approved("low"), api: approved("medium", "a1") } });
+  const held = autopilotStep(s, verifying({ repos }));
+  assert.deepEqual(held.actions, [], "api's medium risk is above low: nothing merges");
+  assert.equal(held.stop, undefined);
+  assert.match(held.state.waitingFor ?? "", /you to merge api #3 \(🟠 Medium merge risk\): only 🟢 Low or below/);
+  assert.equal(held.state.waitingKind, "you");
+  assert.deepEqual(held.held, ["api #3 (🟠 Medium merge risk)"], "said the first time");
+  assert.equal(autopilotStep(held.state, verifying({ repos })).held, undefined, "and once");
+  const allowed = autopilotStep(s, verifying({ repos, verify: { max: "medium", chats: {} } }));
+  assert.deepEqual(allowed.actions.map((a) => a.kind), ["merge"]);
+  assert.equal(allowed.held, undefined);
+});
+
+test("a head that moved after an approval is verified again, on what came after", () => {
+  const s = state({ verify: { web: approved("low", "c0") } });
+  const d = autopilotStep(s, verifying());
+  assert.deepEqual(d.actions, [{ kind: "verify", repo: "web", pr: 7, head: "c1", from: "c0", round: 1 }]);
+  assert.match(verifyMessage({ repo: "web", pr: 7, head: "c1abcdef12", from: "c0abcdef12" }), /git -C web diff c0abcdef12\.\.HEAD/);
+  assert.match(verifyMessage({ repo: "web", pr: 7, head: "c1abcdef12" }), /GetWorkspaceDiff \(repo web\)[\s\S]*VerificationVerdict[\s\S]*merge risk/);
+});
+
+test("problems go to the repo's chat, and the next head is verified again; three rounds of them hand control back", () => {
+  const bad = { head: "c1", chatId: "v1", turns: 0, rounds: 0, done: { approved: false, risk: "low" as const, summary: "null case", fixes: ["Handle null"], at: long } };
+  const d = autopilotStep(state({ verify: { web: bad } }), verifying());
+  assert.deepEqual(d.actions, [{ kind: "fixVerify", repo: "web", pr: 7, summary: "null case", fixes: ["Handle null"] }]);
+  assert.deepEqual(d.state.verify!.web, { head: "c1", rounds: 1, handed: true, turns: 1 });
+  assert.match(fixVerifyMessage({ pr: 7, summary: "null case", fixes: ["Handle null"] }), /Handle null[\s\S]*push the fix to the PR's branch/);
+  // Its chat is at it; then it pushed (a new head): verified again, with the rounds so far.
+  assert.match(autopilotStep(d.state, verifying({ repos: [{ name: "web", base: "main", work: true, pr: pr(), chat: { running: false, waiting: false, turns: 2 } }] })).stop ?? "", /ended without pushing a fix/);
+  const pushed = autopilotStep(d.state, verifying({ repos: [{ name: "web", base: "main", work: true, pr: pr({ headOid: "c2" }), chat: idle }] }));
+  assert.deepEqual(pushed.actions, [{ kind: "verify", repo: "web", pr: 7, head: "c2", round: 2 }]);
+  const last = autopilotStep(state({ verify: { web: { ...bad, rounds: MAX_VERIFY - 1 } } }), verifying());
+  assert.match(last.stop ?? "", /not verified after 3 rounds: null case/);
+});
+
+test("fight never verifies or merges; no verification setting: as before", () => {
+  const f = autopilotStep(state({ goal: "review" }), verifying({ repos: [{ name: "web", base: "main", work: true, pr: pr({ requested: [] }) }] }));
+  assert.deepEqual(f.actions.filter((a) => a.kind === "verify"), []);
+  assert.deepEqual(autopilotStep(state(), input()).actions.map((a) => a.kind), ["merge"]);
+  const off = autopilotStep(state(), verifying({ steps: { merge: false } }));
+  assert.deepEqual(off.actions, [], "merging is the user's: nothing to verify for it");
+});
+
+test("recordVerification takes a verdict for the PR its chat was asked about, enforcing the rubric", () => {
+  const s = state({ verify: { web: { head: "c1", chatId: "v1", turns: 0, rounds: 0 } } });
+  assert.equal(recordVerification(s, "other", verdict(), NOW), undefined, "not a verifier");
+  const r = recordVerification(s, "v1", verdict({ rubric: { ...RUBRIC, tests: { grade: "fail", note: "red" } } }), NOW)!;
+  assert.equal(r.state.verify!.web.done?.approved, false);
+  assert.match(r.message, /approved overridden/);
+  assert.equal(recordVerification(r.state, "v1", verdict(), NOW), undefined, "once");
+  const high = recordVerification(s, "v1", verdict({ risk: undefined }), NOW)!;
+  assert.equal(high.state.verify!.web.done?.risk, "high");
+});
+
+test("keepVerdicts: a verdict that came in during a pass is not lost; one for another chat or head is not taken", async () => {
+  const { keepVerdicts } = await import("../src/main/core/autopilot.ts");
+  const mine = state({ verify: { web: { head: "c1", chatId: "v1", turns: 0, rounds: 0 } } });
+  const done = { approved: true, risk: "low" as const, summary: "ok", at: long };
+  assert.deepEqual(keepVerdicts(mine, state({ verify: { web: { head: "c1", chatId: "v1", turns: 0, rounds: 0, done } } })).verify!.web.done, done);
+  assert.equal(keepVerdicts(mine, state({ verify: { web: { head: "c1", chatId: "other", turns: 0, rounds: 0, done } } })).verify!.web.done, undefined);
+  assert.equal(keepVerdicts(mine, state({ verify: { web: { head: "c0", chatId: "v1", turns: 0, rounds: 0, done } } })).verify!.web.done, undefined);
+  assert.equal(keepVerdicts(mine, undefined), mine);
+});
+
+test("a verdict on what came after an approved head never lowers the risk; a hold is said once even while another PR is checked", () => {
+  const s = state({ verify: { web: approved("high", "c0") } });
+  const d = autopilotStep(s, verifying());
+  assert.equal(d.state.verify!.web.floor, "high");
+  const r = recordVerification({ ...d.state, verify: { web: { ...d.state.verify!.web, chatId: "v2", turns: 0 } } }, "v2", verdict({ risk: "low" }), NOW)!;
+  assert.equal(r.state.verify!.web.done?.risk, "high");
+  // api is held for risk while web's verifier still runs: the hold is not announced twice.
+  const repos = [{ name: "web", base: "main", work: true, pr: pr() }, { name: "api", base: "main", work: true, pr: pr({ number: 3, headOid: "a1" }) }];
+  const first = autopilotStep(state({ verify: { web: approved("low"), api: approved("medium", "a1") } }), verifying({ repos }));
+  assert.ok(first.held);
+  const busy = autopilotStep({ ...first.state, verify: { ...first.state.verify, web: { head: "c1", chatId: "v1", turns: 0, rounds: 0 } } }, verifying({ repos, verify: { max: "low", chats: { web: { running: false, waiting: false, turns: 0 } } } }));
+  assert.equal(busy.held, undefined);
+  const after = autopilotStep({ ...busy.state, verify: { ...busy.state.verify, web: approved("low") } }, verifying({ repos }));
+  assert.equal(after.held, undefined, "still the same hold: not told again");
+});

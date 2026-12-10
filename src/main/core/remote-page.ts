@@ -275,9 +275,13 @@ function wishRow(w, inTree) {
   r.append(el("span", "dot wait"));
   const t = el("div", "t");
   const n = (w.questions || []).length;
-  const what = n ? n + (n === 1 ? " question" : " questions") + " for you" : w.note || "needs you";
-  t.append(el("b", "", inTree ? "Wish #" + w.number + " needs your answers" : "#" + w.number + " " + w.title + " · " + w.repo), el("span", "muted small", "wish · " + what));
-  r.append(t); r.onclick = () => { history.pushState({ answer: w.key }, ""); showAnswer(w.key); };
+  const what = w.holds ? "waits for you to merge: " + w.holds : n ? n + (n === 1 ? " question" : " questions") + " for you" : w.note || "needs you";
+  t.append(el("b", "", inTree ? "Wish #" + w.number + (w.holds ? " waits for your merge" : " needs your answers") : "#" + w.number + " " + w.title + " · " + w.repo), el("span", "muted small", "wish · " + what));
+  const facts = [w.risk, w.cost].filter(Boolean).join(" · ");
+  if (facts) t.append(el("span", "muted small", facts));
+  r.append(t);
+  // A PR waiting to be merged has no form: the issue (and its PR) open in the browser.
+  r.onclick = w.holds ? () => { if (/^https:[/][/]/.test(w.url)) window.open(w.url, "_blank", "noopener"); } : () => { history.pushState({ answer: w.key }, ""); showAnswer(w.key); };
   return r;
 }
 
@@ -329,6 +333,7 @@ function featureHeading(f, label) {
   const h = el("button", "feat");
   h.append(el("span", "", label || featureLabel(f)));
   if (f.autopilot) h.append(el("span", "", "✈"));
+  if (f.cost) h.append(el("span", "muted small", f.cost));
   if (f.blessing) { const w = el("span", "wants", "✋ " + f.blessing); w.title = n_(f.blessing, "a comment", "comments") + " to bless"; h.append(w); }
   h.append(el("span", "go", "›"));
   h.onclick = () => openFeature(f.id);

@@ -3458,7 +3458,95 @@ unless one below says otherwise.
      it from ten ideas and six colour schemes. Nothing else changes:
      `scripts/start.mjs` remakes `.superconductor-app` when the icon's hash
      changes, and the window icon on Windows and Linux reads the same PNG.
-336. **Auditions: agent reviews of PRs requested of you, read-only.** A sidebar
+336. **Song-named branches carry a tag from the feature's id.** Songs are
+     unique per instance at one moment, not across instances or over time.
+     When another instance's feature (or an earlier one here) had used the
+     same song, its branch name was the same, and Superconductor, which finds
+     a repo's PR by branch name (`gh pr list --head`), took that feature's
+     merged PR for this one and showed a feature that had only just started
+     as merged. A branch without a Jira key is now `<prefix>/<song>-<tag>`,
+     with the first four characters of the feature's id as the tag
+     (`branchTag`, `core/naming.ts`). It is fixed for the feature, so every
+     repo and movement (`-p2`) shares it, and it needs nothing new in the
+     state. A Jira key is unique enough on its own, so `<prefix>/<KEY>-<song>`
+     stays as it was, and so does renaming a branch to its key. Branches made
+     before this keep their names. Linux: nothing platform-specific.
+
+337. **A verifier grades a rubric and gives a merge risk; only low risk merges
+     by itself; what is pushed after approval is verified again.** The
+     unsupervised pipeline's verdict was a yes or no, and the only proof that
+     the merged PR was the verified one was for repos without CI. Now:
+     - **Rubric and risk** (`shared/verdict.ts`, `VerificationVerdict` in
+       `core/mcp.ts`, one table for Claude and Copilot): each of requirements,
+       builds, tests, coverage, test quality, code quality and scope is `pass`,
+       `fail` or `n/a` with a note, and `risk` is `low | medium | high` with a
+       reason. A failed requirements, builds or tests criterion overrides
+       `approved` (the answer to the verifier says so, and the failures join
+       the fixes); a missing or unknown risk is **high** (`enforceRubric`;
+       fail closed). The verifier prompt carries the rubric's questions
+       (`verifierRubricLines`) and, when the repo (its worktree) or the user
+       has `.claude/skills/qa-code-review/SKILL.md`, its path to read and
+       apply (`qaSkill`; by path, so it works for Copilot too).
+     - **Risk-gated merge.** `UnsupervisedSettings.maxMergeRisk` (default
+       `low`, Configure → Unsupervised → "Merges up to"). `mergeReadiness`
+       returns `hold` for a risk above it: the wish stays in stage `pr`
+       ("waiting for you to merge PR #n: 🟠 Medium merge risk (reason)" in 🔁,
+       the Wishlist and on the phone), the issue gets one comment per level,
+       nothing escalates; merging by hand finishes it as usual. A run
+       approved before this existed has no risk, so it is held too.
+     - **Autopilot has no wish issue and used to have no verifier at all.**
+       Now, before its `merge` action (never in 🥊 fight), a fresh-context
+       verifier chat (the orchestra's or repo's verifier pick; title
+       `Verify n`, no repo, so it is never taken for a repo's chat) checks
+       each PR's head (`verifyGate`, `AutopilotState.verify`). Problems go to
+       the repo's chat (`fixVerifyMessage`), the pushed head is verified again,
+       three failing rounds hand control back; a verdict above the orchestra's
+       `maxMergeRisk` waits for the user ("you to merge …", news once). The
+       verdict reaches the state through the same tool (`autopilotVerdict`
+       before `Supervisor.verdict`), and `keepVerdicts` keeps one that came
+       in while a pass was under way. Its log line carries the verdict.
+     - **Re-verify after verification.** `mergeReadiness` requires
+       `pr.headOid === verifiedHead` with or without CI (before: only without).
+       A moved head (a revision's or a CI fix's push) is not merged: once
+       everything else is settled (CI, Copilot, GitHub's CLEAN, so once per
+       batch of pushes, not per push) it returns `reverify`, and the
+       supervisor runs a short round (`Re-verify n` chat, told the commit it
+       approved and `git diff <verifiedHead>..HEAD`), with no push (it is on
+       the PR already). `verifiedHead` becomes the PR's own head that was
+       checked (`reverifying.to`), not this worktree's, so a commit that
+       landed from outside (GitHub's "apply suggestion") is verified once, not
+       in a loop. A round on a delta sees only that, so it **never lowers**
+       the risk the whole was graded at (`maxRisk`; autopilot's `floor`). An
+       approval sets the new `verifiedHead`; a
+       finding goes back to the implementer and counts as a round (an
+       approval of the delta does not). At most 3 such rounds
+       (`REVERIFY_MAX`), then the user. A run never approved (no head) is
+       verified in full the same way.
+     - **Shown.** The issue's ✅/🔁 comments carry the rubric table and the
+       risk; the 🔁 rows, the Wishlist and the phone show the risk line, the
+       rubric (a click) and the cost (`WishFacts`).
+
+338. **What a wish costs is recorded and capped.** `result` messages already
+     put cost, tokens and models in each chat's transcript (`resultTotals`,
+     `usageDelta`) and the liner notes added them up after archiving. Now
+     `Chats.usageOf` keeps each chat's total up to date as its turns end (read
+     from the transcript once), `featureUsage` adds a feature's chats, and the
+     supervisor keeps the sum on the run (`WishRun.usage`, every tick, so it
+     outlives its chats). Shown on the wish card, in the feature's header
+     (`features:usage`, every 15 s) and on the phone (wishes and feature
+     rows). `maxUsd` (Configure → Unsupervised → "Budget $", empty: no cap,
+     as there was no data to pick a default from) is checked every tick: over
+     it, the wish asks the user (`escalate`); carrying on starts the
+     allowance afresh from what was spent (`budgetBase`, as `startedAt` does
+     for hours). Also, a chat started for a wish with a budget gets the SDK's
+     `maxBudgetUsd` = what is left (`Chats.budgetFor`, `budgetOption`): it
+     counts spend since that session started, so it is only a ceiling per
+     chat, and its `error_max_budget_usd` ends the turn with a plain message;
+     the tick's check is the one that counts. **Copilot's SDK reports tokens
+     only** (its "cost" is a billing multiplier), so its chats show tokens and
+     are not part of the dollar budget. Autopilot features show their cost but
+     have no budget.
+339. **Auditions: agent reviews of PRs requested of you, read-only.** A sidebar
      view (microphone, with a count) lists the open PRs whose review is
      requested of the user or one of their teams (one GraphQL search,
      `review-requested:@me`, kept 5 minutes), in the configured repos; the rest

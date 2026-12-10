@@ -442,6 +442,13 @@ export function duration(msIn: number): string {
   return `${Math.floor(h / 24)} d ${h % 24} h`;
 }
 export const money = (usd: number | undefined) => (usd === undefined ? "—" : usd >= 100 ? `$${usd.toFixed(0)}` : `$${usd.toFixed(2)}`);
+/** What a chat, wish or feature used, in a few words: its Claude cost, else (Copilot reports tokens only) its tokens; empty when nothing was reported. */
+export function usageText(u: TurnUsage | undefined): string {
+  if (!u) return "";
+  if (u.costUsd !== undefined && u.costUsd > 0) return money(u.costUsd);
+  const t = tokenSum(u.tokens);
+  return t > 0 ? `${count(t)} tokens` : "";
+}
 export function count(n: number): string {
   return n >= 1e9 ? `${(n / 1e9).toFixed(1)} G` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e4 ? `${(n / 1e3).toFixed(0)} k` : String(n);
 }

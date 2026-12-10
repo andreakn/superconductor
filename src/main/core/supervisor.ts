@@ -26,18 +26,23 @@ import type { Agent, Chat } from "../../shared/chat.ts";
 import { BEAT_MS, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, missingTags, needsOf } from "../../shared/claims.ts";
 import { type PrDetails, unansweredCopilotThreads } from "../../shared/github.ts";
 import { isHeld } from "../../shared/wishchat.ts";
+import { money, type TurnUsage } from "../../shared/linernotes.ts";
+import { enforceRubric, maxRisk, RISK_MARK, riskWithin, rubricMarkdown, verifierRubricLines } from "../../shared/verdict.ts";
 import {
   type AgentPick,
   autoOn,
   type Feature,
   type NewFeature,
   type Result,
+  REVERIFY_MAX,
+  type Risk,
   UNSUPERVISED_DEFAULTS,
   type UnsupervisedSettings,
   type Wish,
   WISH_AGENT_ROLES,
   type WishAgents,
   type WishRun,
+  type VerifiedWork,
   type WishStage,
 } from "../../shared/types.ts";
 
@@ -110,6 +115,10 @@ export type SupervisorDeps = {
   pr(featureId: string): Promise<PrDetails | null>;
   /** The commit checked out in the wish's worktree. */
   head(featureId: string): Promise<string>;
+  /** What all of a feature's chats used so far (cost, tokens, models). */
+  usage?(featureId: string): TurnUsage;
+  /** Where the repo's QA review skill (qa-code-review) is, for the verifier to apply: in the wish's worktree, else the user's. */
+  qaSkill?(f: Feature, repo: string): string | undefined;
   merge(path: string, pr: number, method: "squash" | "merge" | "rebase"): Promise<void>;
   /** The message asking the main chat to push and open the PR (with the orchestra's PR instructions). */
   prMessage(f: Feature): string;
@@ -136,7 +145,7 @@ const withTimeout = <T>(p: Promise<T>, what: string): Promise<T> =>
   Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${what} took more than ${STEP_MS / 60_000} minutes`)), STEP_MS))]);
 
 const settingsWith = (s: UnsupervisedSettings) => ({ ...UNSUPERVISED_DEFAULTS, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) }) as Required<
-  Pick<UnsupervisedSettings, "label" | "parallel" | "maxRounds" | "maxHours">
+  Pick<UnsupervisedSettings, "label" | "parallel" | "maxRounds" | "maxHours" | "maxMergeRisk">
 > &
   UnsupervisedSettings;
 
@@ -192,9 +201,12 @@ export function nextConflictCount(count: number, pr: Pick<PrDetails, "state" | "
 }
 
 /**
- * Whether a PR may be merged now, and if not, why (or that the user is needed). With CI on the PR it
- * must have run and passed. Without (none started within 2 minutes: the repo has no CI on PRs), the
- * verifier's own build and test run is the proof, so the PR's head must be exactly the commit it approved.
+ * Whether a PR may be merged now, and if not, why (or that the user is needed). It must have CI that ran and
+ * passed (no CI within 2 minutes: the repo has none on PRs, and the verifier's own build and tests are the
+ * proof), Copilot done and GitHub saying CLEAN; and its head must be exactly the commit the verifier approved:
+ * if it moved (a revision or a CI fix was pushed), `reverify` asks for a short round on what was pushed since
+ * (`from`: the approved commit; none: never approved). Last, the risk the verifier gave must be within the
+ * highest an orchestra merges by itself (`gate`): else `hold` says why a person has to merge it.
  */
 export function mergeReadiness(
   pr: PrDetails,
@@ -202,7 +214,8 @@ export function mergeReadiness(
   now: number,
   verifiedHead?: string,
   auto: { ci?: boolean; feedback?: boolean } = {},
-): { merge: true; how?: string } | { merge: false; wait?: string; human?: string } {
+  gate?: { risk?: Risk; max?: Risk; reason?: string },
+): { merge: true; how?: string } | { merge: false; wait?: string; human?: string; reverify?: { from?: string }; hold?: string } {
   if (pr.state === "MERGED") return { merge: false, wait: "merged already" };
   if (pr.state !== "OPEN") return { merge: false, human: `The PR is ${pr.state.toLowerCase()}.` };
   if (now - seenAt < MERGE_WAIT_MS) return { merge: false, wait: "giving checks time to start" };
@@ -210,13 +223,18 @@ export function mergeReadiness(
   if (pr.mergeState === "BEHIND") return { merge: false, wait: "behind its base" };
   const noCi = pr.checks.total === 0;
   if (noCi && now - seenAt <= NO_CI_MS) return { merge: false, wait: "giving CI time to start" };
-  if (noCi && (!verifiedHead || !pr.headOid || pr.headOid !== verifiedHead))
-    return { merge: false, human: "No CI runs on this repo's PRs, and the PR is not the commit the verifier built and tested (it changed after verification): nothing proves it builds." };
   if (pr.checks.state === "pending") return { merge: false, wait: "checks running" };
   if (pr.checks.state === "failing") return { merge: false, wait: auto.ci === false ? "checks failing (fixing them is yours: auto CI is off)" : "checks failing (the revisions fix CI)" };
   if (pr.requested.some((l) => /copilot/i.test(l))) return { merge: false, wait: "Copilot is reviewing" };
   if (unansweredCopilotThreads(pr).length) return { merge: false, wait: auto.feedback === false ? "Copilot's comments unanswered (answering them is yours: auto feedback is off)" : "Copilot's comments unanswered (the revisions answer them)" };
   if (pr.mergeState !== "CLEAN" && pr.mergeState !== "HAS_HOOKS") return { merge: false, wait: `GitHub says ${pr.mergeState}` };
+  // Everything else is settled: what is merged must be what was verified.
+  if (!pr.headOid) return { merge: false, wait: "GitHub to say which commit the PR is at" };
+  if (pr.headOid !== verifiedHead) return { merge: false, reverify: { ...(verifiedHead ? { from: verifiedHead } : {}) } };
+  if (gate && !riskWithin(gate.risk, gate.max)) {
+    const level = gate.risk ? `${RISK_MARK[gate.risk]} merge risk${gate.reason ? ` (${gate.reason})` : ""}` : "no merge risk was given when it was verified";
+    return { merge: false, hold: `${level}: only ${RISK_MARK[gate.max ?? "low"]} or below is merged without you` };
+  }
   return noCi ? { merge: true, how: "no CI on PRs here: merged on the verifier's build and tests of this very commit" } : { merge: true, how: "CI passed" };
 }
 
@@ -301,6 +319,11 @@ export class Supervisor {
     if (v.kind === "verification" && (run.stage !== "verifying" || chatId !== run.verifyChatId)) return "Only the verification chat gives the verification verdict, while verifying.";
     if (v.kind === "triage" && v.ready && !v.plan?.trim()) return "Ready needs a plan: give it.";
     if (v.kind === "triage" && !v.ready && !v.questions?.length) return "Not ready needs the questions that block you.";
+    if (v.kind === "verification") {
+      const { verdict, changed } = enforceRubric(v);
+      this.update(run.key, { verdict });
+      return changed ? `Recorded, with this change: ${changed}. Superconductor takes it from here: end your turn.` : "Recorded. Superconductor takes it from here: end your turn.";
+    }
     this.update(run.key, { verdict: v });
     return "Recorded. Superconductor takes it from here: end your turn.";
   }
@@ -528,6 +551,10 @@ export class Supervisor {
     if (!f || !path) return this.escalate(r, "Its feature or repo is gone.");
     const s = settingsWith(this.d.settingsOf(r.line));
     if (this.d.now() - Date.parse(r.startedAt) > s.maxHours * 3_600_000) return this.escalate(r, `It has taken more than ${s.maxHours} hour(s).`);
+    // What its chats used so far is kept on the run; Claude's cost counts against the budget (Copilot reports tokens only).
+    r = this.refreshUsage(r, f.id);
+    const spent = (r.usage?.costUsd ?? 0) - (r.budgetBase ?? 0);
+    if (s.maxUsd && spent > s.maxUsd && !r.riskNoted) return this.escalate(r, `It has cost ${money(spent)}, over the ${money(s.maxUsd)} budget for a wish. See the usage in its feature; raise the budget in Configure → Unsupervised, then carry on.`);
 
     switch (r.stage) {
       case "triaging": {
@@ -563,10 +590,23 @@ export class Supervisor {
         if (v?.kind === "verification") {
           const round = r.rounds + 1;
           if (v.approved) {
-            const head = await this.d.head(f.id).catch(() => undefined);
-            if (head) this.update(r.key, { verifiedHead: head });
-            await this.d.issue.comment(path, r.number, `✅ **Verified** (round ${round}${head ? `, commit ${head.slice(0, 8)}` : ""}):\n\n${v.summary}`);
+            const delta = r.reverifying;
+            // What was checked is the commit the PR is at (a delta round says which); else this worktree's.
+            const head = delta?.to ?? (await this.d.head(f.id).catch(() => undefined));
+            // The rubric and risk this approval was given with: what lets the PR be merged by itself (or not). A round on what
+            // was pushed after an approval sees only that: it never lowers the risk the whole was graded at.
+            const risk = delta && r.verified ? maxRisk(r.verified.risk, v.risk) : (v.risk ?? "high");
+            const riskReason = risk === v.risk || !r.verified?.riskReason ? v.riskReason : r.verified.riskReason;
+            const verified: VerifiedWork = { risk, ...(riskReason ? { riskReason } : {}), ...(v.rubric ? { rubric: v.rubric } : {}), ...(head ? { head } : {}), round, at: new Date(this.d.now()).toISOString() };
+            this.update(r.key, { verified, riskNoted: undefined, ...(head ? { verifiedHead: head } : {}) });
+            const graded = rubricMarkdown(v.rubric, verified.risk, verified.riskReason);
+            await this.d.issue.comment(path, r.number, `✅ **${delta ? "Re-verified" : "Verified"}** (${delta ? "what was pushed after the first approval" : `round ${round}`}${head ? `, commit ${head.slice(0, 8)}` : ""}):\n\n${v.summary}${graded ? `\n\n${graded}` : ""}`);
             await this.d.issue.setStage(path, r.number, "pr");
+            // What was pushed after an approval is already on the PR: back to waiting for it to merge, nothing to push.
+            if (delta) {
+              this.update(r.key, { stage: "pr", verdict: undefined, reverifying: undefined, waitingFor: undefined });
+              return;
+            }
             const main = this.d.chat.main(f.id);
             if (!main) return this.escalate(r, "Its main chat is gone.");
             const at = this.d.chat.state(main.id).turns;
@@ -586,10 +626,11 @@ export class Supervisor {
             return;
           }
           const fixes = (v.fixes ?? []).map((x) => `- ${x}`).join("\n");
-          await this.d.issue.comment(path, r.number, `🔁 **Not yet** (round ${round} of ${s.maxRounds}):\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}`);
-          if (round >= s.maxRounds) return this.escalate(this.update(r.key, { rounds: round }), `Not verified after ${round} round(s).`);
+          const graded = rubricMarkdown(v.rubric, v.risk, v.riskReason);
+          await this.d.issue.comment(path, r.number, `🔁 **Not yet** (round ${round} of ${s.maxRounds}${r.reverifying ? ", checking what was pushed after the first approval" : ""}):\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}${graded ? `\n\n${graded}` : ""}`);
+          if (round >= s.maxRounds) return this.escalate(this.update(r.key, { rounds: round, reverifying: undefined }), `Not verified after ${round} round(s).`);
           await this.d.issue.setStage(path, r.number, "implementing");
-          return this.implement(this.update(r.key, { rounds: round, verdict: undefined }), f, `The verification found problems. Fix them:\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}`);
+          return this.implement(this.update(r.key, { rounds: round, verdict: undefined, reverifying: undefined }), f, `The verification found problems. Fix them:\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}`);
         }
         return this.waitOrNudge(r, r.verifyChatId, "Give your verdict with VerificationVerdict (approved, or not with the fixes).");
       }
@@ -648,7 +689,11 @@ export class Supervisor {
         if (f.revision?.[r.repo]?.usedUp?.length) return this.escalate(r, `The revisions ran out (${f.revision[r.repo].usedUp!.join(", ")}): Copilot's comments or CI need you.`);
         if (!autoOn(f, "merge")) return this.waiting(r, `you to merge PR #${pr.number} (auto-merge is off)`);
         if (s.merge === false) return this.waiting(r, `you to merge PR #${pr.number} (merging is off for this orchestra)`);
-        const ready = mergeReadiness(pr, seen, this.d.now(), this.run(r.key)?.verifiedHead, { ci: autoOn(f, "ci"), feedback: autoOn(f, "feedback") });
+        const now = this.run(r.key);
+        const ready = mergeReadiness(pr, seen, this.d.now(), now?.verifiedHead, { ci: autoOn(f, "ci"), feedback: autoOn(f, "feedback") }, { risk: now?.verified?.risk, max: s.maxMergeRisk, reason: now?.verified?.riskReason });
+        if (now?.riskNoted && (ready.merge || !ready.hold)) this.update(r.key, { riskNoted: undefined }); // no longer held for the user
+        if (!ready.merge && ready.reverify) return this.reverify(now ?? r, f, pr, ready.reverify.from);
+        if (!ready.merge && ready.hold) return this.holdForUser(now ?? r, path, pr.number, ready.hold);
         if (!ready.merge) return ready.human ? this.escalate(r, ready.human) : this.waiting(r, `PR #${pr.number}: ${ready.wait}`);
         const method = pr.mergeMethods?.includes("squash") || !pr.mergeMethods?.length ? "squash" : pr.mergeMethods[0];
         await this.d.merge(path, pr.number, method);
@@ -659,7 +704,9 @@ export class Supervisor {
   }
 
   private async merged(r: WishRun, path: string, pr: number, how?: string): Promise<void> {
-    await this.d.issue.comment(path, r.number, `🎉 **Merged** in #${pr}${how ? ` (${how})` : ""}.`).catch(() => {});
+    if (r.featureId) r = this.refreshUsage(r, r.featureId);
+    const cost = r.usage?.costUsd;
+    await this.d.issue.comment(path, r.number, `🎉 **Merged** in #${pr}${how ? ` (${how})` : ""}${cost ? `. It cost ${money(cost)} of Claude usage in ${r.rounds + 1} round(s)` : ""}.`).catch(() => {});
     await this.d.issue.setStage(path, r.number, "merged").catch(() => {});
     this.update(r.key, { stage: "merged", pr, waitingFor: undefined });
     if (r.featureId) this.d.log(r.featureId, `Unsupervised: merged PR #${pr}; wish ${r.key} is done.`);
@@ -689,7 +736,7 @@ export class Supervisor {
   }
 
   /** A fresh chat (the verifier's model) that has not seen the implementer's checks the work. */
-  private async verify(r: WishRun, f: Feature): Promise<void> {
+  private async verify(r: WishRun, f: Feature, delta?: { from?: string; to?: string }): Promise<void> {
     const s = settingsWith(this.d.settingsOf(r.line));
     const path = this.d.repoPath(r.repo)!;
     await this.d.issue.setStage(path, r.number, "verifying");
@@ -698,8 +745,9 @@ export class Supervisor {
     const pick = agentsFor(s, this.d.repoAgents(r.repo), issue.agents).verifier;
     const c = this.d.chat.create(f.id, pick?.agent);
     if (!c.ok) return this.escalate(r, `Could not start the verification chat: ${c.error}`);
-    this.d.chat.rename(c.value.id, `Verify ${r.rounds + 1}`);
+    this.d.chat.rename(c.value.id, `${delta ? "Re-verify" : "Verify"} ${delta ? (r.reverifies ?? 1) : r.rounds + 1}`);
     if (pick?.model) await this.d.chat.configure(c.value.id, { model: pick.model, ...(pick.effort ? { effort: pick.effort } : {}) });
+    const skill = this.d.qaSkill?.(f, r.repo);
     const message = [
       `Verify the work on wish #${r.number} in ${r.repo} (${r.url}), independently: you have not seen how it was done, and should not take anyone's word for it.`,
       "",
@@ -711,12 +759,48 @@ export class Supervisor {
         ? ["", `This round follows merging the base into the branch to resolve conflicts with work merged meanwhile: check the resolution above all (both sides' changes still do what they were meant to; nothing dropped or doubled).`]
         : []),
       "",
-      `The changes are in ${r.repo}/ (committed on its branch, not pushed). Read them with GetWorkspaceDiff, run the build and the tests yourself, and check them against the wish and the plan: errors, misunderstandings, things left out, things changed that should not be. Do not change code.`,
-      "Then call VerificationVerdict: approved only if it builds, the tests pass and it does what was asked; else not, with the concrete fixes.",
+      ...(delta
+        ? [
+            `The work was verified${delta.from ? ` at commit ${delta.from}` : ""} and then changed: commits were pushed to its PR since (answers to review comments, CI fixes)${delta.to ? `; it is now at ${delta.to}` : ""}. The PR is in ${r.repo}/. ${delta.from ? `Look at exactly what changed: git -C ${r.repo} log --oneline ${delta.from}..${delta.to ?? "HEAD"} and git -C ${r.repo} diff ${delta.from}..${delta.to ?? "HEAD"} (git -C ${r.repo} fetch origin first if a commit is missing; and GetWorkspaceDiff for the whole)` : "Read all of it with GetWorkspaceDiff"}. Check that each change does what its reason asked and broke nothing, then that the whole still does what the wish asks: run the build and the tests yourself${delta.to ? `, and if the worktree is not at ${delta.to} (git -C ${r.repo} rev-parse HEAD), say so in your verdict; never check out another commit there` : ""}. Do not change code.`,
+          ]
+        : [`The changes are in ${r.repo}/ (committed on its branch, not pushed). Read them with GetWorkspaceDiff, run the build and the tests yourself, and check them against the wish and the plan: errors, misunderstandings, things left out, things changed that should not be. Do not change code.`]),
+      ...verifierRubricLines(skill),
     ].join("\n");
     const sent = this.d.chat.send(c.value.id, message);
     if (!sent.ok) return this.escalate(r, `Could not ask the verifier: ${sent.error}`);
-    this.update(r.key, { stage: "verifying", verifyChatId: c.value.id, verdict: undefined, nudged: false, waitTurns: 0 });
+    this.update(r.key, { stage: "verifying", verifyChatId: c.value.id, verdict: undefined, nudged: false, waitTurns: 0, reverifying: delta });
+  }
+
+  /**
+   * Its PR moved on after the verifier approved it (revisions answering Copilot, CI fixes): a short round on what
+   * was pushed since, before it may be merged (a few times at most: a head that keeps moving is the user's).
+   */
+  private async reverify(r: WishRun, f: Feature, pr: { number: number; headOid?: string }, from?: string): Promise<void> {
+    const n = (r.reverifies ?? 0) + 1;
+    if (n > REVERIFY_MAX)
+      return this.escalate(r, `Commits keep being pushed to PR #${pr.number} after it was verified (${REVERIFY_MAX} short re-verifications done; now at ${pr.headOid?.slice(0, 8) ?? "?"}, last approved ${from?.slice(0, 8) ?? "never"}). Look at it, then merge it or say what to do.`);
+    const path = this.d.repoPath(r.repo)!;
+    await this.d.issue.comment(path, r.number, `🔎 **Re-verifying** PR #${pr.number}: it moved on after it was verified${from ? ` (${from.slice(0, 8)} → ${pr.headOid?.slice(0, 8) ?? "now"})` : ""}, so what was pushed since is checked before it is merged.`).catch(() => {});
+    return this.verify(this.update(r.key, { reverifies: n }), f, { ...(from ? { from } : {}), ...(pr.headOid ? { to: pr.headOid } : {}) });
+  }
+
+  /** A PR that waits for the user to merge: said on the issue once per risk, and in the wish's waiting text. */
+  private async holdForUser(r: WishRun, path: string, pr: number, why: string): Promise<void> {
+    const risk = r.verified?.risk ?? "high";
+    if (r.riskNoted !== risk) {
+      await this.d.issue.comment(path, r.number, `⏸ **PR #${pr} waits for you to merge it**: ${why}.`).catch(() => {});
+      this.update(r.key, { riskNoted: risk });
+      if (r.featureId) this.d.log(r.featureId, `Unsupervised: PR #${pr} waits for you: ${why}.`);
+      this.d.notify(`${r.key}: PR #${pr} waits for you to merge: ${why}`);
+    }
+    return this.waiting(r, `you to merge PR #${pr}: ${why}`);
+  }
+
+  /** The usage its chats report, kept on the run when it changed. */
+  private refreshUsage(r: WishRun, featureId: string): WishRun {
+    const u = this.d.usage?.(featureId);
+    if (!u || JSON.stringify(u) === JSON.stringify(r.usage ?? {})) return r;
+    return this.update(r.key, { usage: u });
   }
 
   /** A step's chat ended its turn without a verdict: ask once more, then the user. */
@@ -874,7 +958,7 @@ export class Supervisor {
     const stage = this.pausedStage(r);
     if (r.answeredInChat && stage && this.inChatAnswered(r)) {
       await this.d.issue.setStage(path, r.number, stage);
-      this.update(r.key, { stage, note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString() });
+      this.update(r.key, { stage, note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0 });
       this.d.resume(f.id);
       this.d.log(f.id, `Unsupervised: answered in its chat; carrying on (${stage}).`);
       return;
@@ -882,7 +966,7 @@ export class Supervisor {
     const labels = await this.d.issue.labels(path, r.number);
     if (labels.includes("sc:needs-human")) return;
     await this.d.issue.setStage(path, r.number, "triaging");
-    this.update(r.key, { stage: "triaging", note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString() });
+    this.update(r.key, { stage: "triaging", note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0, reverifies: 0, reverifying: undefined });
     this.d.resume(f.id);
     await this.triage(r.key, f, { number: r.number, repo: r.repo }, "The user has answered (see the issue's comments). Work done so far is in the repo; plan the rest.");
   }

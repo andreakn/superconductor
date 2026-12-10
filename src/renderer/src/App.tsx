@@ -3,6 +3,7 @@ import { StackedTabs } from "./StackedTabs.tsx";
 import { ArchiveIcon, CodaIcon, HandIcon, PlaneIcon, PullRequestIcon } from "./Icons.tsx";
 import { AutopilotWaiting, autopilotWaitingTitle } from "./AutopilotWaiting.tsx";
 import { WishlistView } from "./Wishlist.tsx";
+import { usageText } from "../../shared/linernotes.ts";
 import { PlanningScreen } from "./Planning.tsx";
 import { CodaScreen, useCoda } from "./Coda.tsx";
 import { TuningScreen, urgentCount, useTuning } from "./Tuning.tsx";
@@ -942,6 +943,7 @@ export function App() {
             onAdd={() => setWishing(true)}
             reload={wishesAdded}
             featureOf={(w) => state.wishRuns?.find((r) => r.repo === w.repo && r.number === w.number)?.featureId}
+            runOf={(w) => state.wishRuns?.find((r) => r.repo === w.repo && r.number === w.number)}
             onLoaded={(v) => {
               tallySeq.current++; // this answer is newer than any fetch still under way
               tallyFrom(v);
@@ -1881,6 +1883,7 @@ function FeatureView(props: {
           <h1>
             <SongName name={f.name} />{" "}
             <FeatureTitle f={f} />
+            <FeatureCost featureId={f.id} />
             {/* Always by the title: blinking while on autopilot, translucent while off; either way it opens the steps menu. */}
             {!f.archived && (f.autopilot || canAutopilot) && (
               <AutoStepsMenu
@@ -2816,6 +2819,22 @@ function AttentionBell({ chats, features, onOpen }: { chats: Chat[]; features: F
       )}
     </span>
   );
+}
+
+/** What all the feature's chats used so far (Claude's cost, else tokens), by its title; fetched when shown and every 15 s. */
+function FeatureCost({ featureId }: { featureId: string }) {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    let gone = false;
+    const load = () => void api.featureUsage(featureId).then((u) => !gone && setText(usageText(u)));
+    load();
+    const t = setInterval(load, 15_000);
+    return () => {
+      gone = true;
+      clearInterval(t);
+    };
+  }, [featureId]);
+  return text ? <span className="feature-cost" title="What this feature's chats used so far: Claude's cost, or Copilot's tokens (it reports no money)">{text}</span> : null;
 }
 
 /** The feature's title, edited in place (click it). */

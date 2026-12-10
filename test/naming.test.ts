@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { branchFor, namingRules, namingText, rulesIn } from "../src/main/core/naming.ts";
+import { branchFor, branchTag, namingRules, namingText, rulesIn } from "../src/main/core/naming.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-naming-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -68,6 +68,14 @@ test("picks a prefix (and a no-key placeholder) the repo's rule accepts", () => 
   assert.equal(branchFor(rules, "feature", "imagine", "SHOP-8716", 1), "feat/SHOP-8716-imagine");
   assert.equal(branchFor(rules, "feature", "imagine", undefined, 1), "feat/NOJIRA-imagine");
   assert.equal(branchFor(rules, "fix", "imagine", "SHOP-2", 3), "fix/SHOP-2-imagine-p3");
+});
+
+test("tags song-only branch names so features with the same song stay apart; a Jira key needs no tag", () => {
+  assert.equal(branchTag("1f712307-9d36-401c-a85f-bf8374566fce"), "1f71");
+  assert.equal(branchFor(null, "feature", "imagine", undefined, 1, "1f71"), "feature/imagine-1f71");
+  assert.equal(branchFor(null, "feature", "imagine", undefined, 2, "1f71"), "feature/imagine-1f71-p2");
+  assert.equal(branchFor(null, "feature", "imagine", "SHOP-1", 1, "1f71"), "feature/SHOP-1-imagine");
+  assert.equal(branchFor({ branch: BRANCH, file: "x" }, "feature", "imagine", undefined, 1, "1f71"), "feat/NOJIRA-imagine-1f71");
 });
 
 test("falls back to the usual name when nothing passes", () => {

@@ -9,8 +9,9 @@ import { defineTool, type Tool } from "@github/copilot-sdk";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { RUBRIC_TEXT } from "../../shared/verdict.ts";
 import { type Agent, type Chat, ATTACHED_MARK } from "../../shared/chat.ts";
-import { FEATURE_SIZES, type Feature, type FeatureRepo, type FeatureSize, type JiraAlignment, REPO_STATUSES, type WishVerdict, type RepoEntry, type RepoStatus, type Result, type RunOverview, type RunRepo, type RunScript, type Terminal, isChat, sizeOf } from "../../shared/types.ts";
+import { FEATURE_SIZES, RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type Feature, type FeatureRepo, type FeatureSize, type JiraAlignment, REPO_STATUSES, type WishVerdict, type RepoEntry, type RepoStatus, type Result, type RunOverview, type RunRepo, type RunScript, type Terminal, isChat, sizeOf } from "../../shared/types.ts";
 import { activeLessons, inForce, isProposal, type Lesson, type LessonSource, lawsText, lessonsText } from "../../shared/coda.ts";
 import type { Coda } from "./coda.ts";
 import type { Comments } from "./comments.ts";
@@ -294,7 +295,7 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       return ctx.wishVerdict(feature().id, chat()?.id, { kind: "triage", ...args });
     },
 
-    verificationVerdict(args: { approved: boolean; summary: string; fixes?: string[] }): string {
+    verificationVerdict(args: { approved: boolean; summary: string; fixes?: string[]; rubric?: Rubric; risk?: Risk; riskReason?: string }): string {
       if (!ctx.wishVerdict) return "Only unsupervised wishes have verdicts.";
       return ctx.wishVerdict(feature().id, chat()?.id, { kind: "verification", ...args });
     },
@@ -658,6 +659,9 @@ type ToolDef = {
   alwaysLoad?: boolean;
 };
 
+const gradeShape = (c: RubricCriterion) =>
+  z.object({ grade: z.enum(["pass", "fail", "n/a"]), note: z.string().describe("One line: what you checked and found") }).describe(`${RUBRIC_TEXT[c].label}: ${RUBRIC_TEXT[c].ask}`);
+const rubricShape = z.object(Object.fromEntries(RUBRIC_CRITERIA.map((c) => [c, gradeShape(c)])) as Record<RubricCriterion, ReturnType<typeof gradeShape>>);
 const repoArg = z.string().describe("The repo (its folder name in the feature)");
 const sourceArg = z.enum(["people", "copilot", "ci", "you"]).describe("What it comes from: people's review comments, Copilot's, failing CI, or the user's own correction");
 const noCoda = "Lessons are not kept here.";
@@ -791,13 +795,16 @@ const TOOLS: ToolDef[] = [
     claude: "VerificationVerdict",
     copilot: "superconductor_verification_verdict",
     description:
-      "Only when asked to verify an unsupervised wish: your verdict, after reading the diff and running the build and tests yourself. approved=true only if it builds, the tests pass and it does what the wish and plan ask; else approved=false with the concrete fixes.",
+      "Only when asked to verify an unsupervised wish: your verdict, after reading the diff and running the build and tests yourself. approved=true only if it builds, the tests pass and it does what the wish and plan ask; else approved=false with the concrete fixes. Always grade the rubric (each criterion pass, fail or n/a, with a note) and give the merge risk (low, medium or high) with its reason: a failed requirements, builds or tests criterion makes it not approved, and only low risk is merged without a person reading it.",
     shape: {
       approved: z.boolean(),
       summary: z.string().describe("What you checked and found, in a few sentences"),
       fixes: z.array(z.string()).optional().describe("What must be fixed (when not approved), one per item"),
+      rubric: rubricShape.describe("Each criterion graded: pass, fail or n/a (does not apply), with a one-line note of what you checked"),
+      risk: z.enum(RISKS).describe("low: small, well tested, easy to undo; medium: touches shared or important code, or is thinly tested; high: data, auth, money, migrations, deletes, wide changes, or tests that prove little"),
+      riskReason: z.string().describe("Why that risk, in one sentence"),
     },
-    run: (h, a: { approved: boolean; summary: string; fixes?: string[] }) => h.verificationVerdict(a),
+    run: (h, a: Parameters<Handlers["verificationVerdict"]>[0]) => h.verificationVerdict(a),
   },
   {
     claude: "Log",

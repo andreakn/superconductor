@@ -11,6 +11,7 @@ import type { TodoList } from "./todolist.ts";
 import type { WorkingChat } from "./working.ts";
 import type { AgentRow } from "./agentsview.ts";
 import type { WorkedMusic } from "./worklog.ts";
+import type { TurnUsage } from "./linernotes.ts";
 
 export type SetupState = "none" | "running" | "ok" | "failed";
 
@@ -598,8 +599,20 @@ export type WishRun = {
   pr?: number;
   /** When the PR was first seen (merging waits at least 15 s after it). */
   prSeenAt?: string;
-  /** The commit the verifier approved: without CI on the PR, the PR is merged only if its head is still this. */
+  /** The commit the verifier approved: the PR is merged only if its head is still this; else the delta is verified first. */
   verifiedHead?: string;
+  /** What the verifier approved with: its rubric and risk (the gate to merging, decision 337). */
+  verified?: VerifiedWork;
+  /** A short verification round of the commits pushed since `verifiedHead` (revisions, CI fixes) is under way; `from` is that commit. */
+  reverifying?: { from?: string; /** The PR's head being checked (the verified commit once approved). */ to?: string };
+  /** How many such rounds ran (at most REVERIFY_MAX before it asks the user). */
+  reverifies?: number;
+  /** The risk the issue was told is waiting for the user (said once per level). */
+  riskNoted?: Risk;
+  /** The cost already spent when the user last let it carry on: the budget counts from there. */
+  budgetBase?: number;
+  /** What its chats used so far (kept fresh every tick; stays after its chats are gone). */
+  usage?: TurnUsage;
   /** What it is waiting for now, in words (shown in 🔁 and the Wishlist). */
   waitingFor?: string;
   /** Consecutive failed tries to bring its PR up to date with the base (conflicts, or behind it): at most 3 before it asks the user. Back to 0 once the PR is seen clean. */
@@ -739,6 +752,10 @@ export type UnsupervisedSettings = {
   maxRounds?: number;
   /** At most this many hours on one wish before it asks you. */
   maxHours?: number;
+  /** At most this many US dollars of Claude's usage on one wish before it asks you (absent or 0: no cap). Copilot reports tokens only, so its chats are not counted. */
+  maxUsd?: number;
+  /** The highest risk the verifier may call a wish's work for it to be merged by itself (default low); above it, the PR waits for you. */
+  maxMergeRisk?: Risk;
   /** Merges the PR once GitHub would, its CI has run and passed (true unless false). */
   merge?: boolean;
 } & WishAgents;
@@ -755,7 +772,9 @@ export type WishAgents = {
   verifier?: AgentPick;
 };
 export const WISH_AGENT_ROLES = ["triage", "verifier"] as const;
-export const UNSUPERVISED_DEFAULTS = { label: "wish", parallel: 1, maxRounds: 3, maxHours: 2 } as const;
+export const UNSUPERVISED_DEFAULTS = { label: "wish", parallel: 1, maxRounds: 3, maxHours: 2, maxMergeRisk: "low" } as const;
+/** How many short verification rounds of commits pushed after approval a wish gets before it asks the user. */
+export const REVERIFY_MAX = 3;
 
 /** Where a wish stands; kept on the issue as an sc:* label (none: new). */
 export type WishStage = "new" | "triaging" | "planned" | "implementing" | "verifying" | "pr" | "merged" | "needs-human";
@@ -771,7 +790,19 @@ export const WISH_STAGE_LABELS: Record<Exclude<WishStage, "new">, { label: strin
 /** What a triage or verification chat reports through its verdict tool. */
 export type WishVerdict =
   | { kind: "triage"; ready: boolean; plan?: string; questions?: string[]; needs?: string[] }
-  | { kind: "verification"; approved: boolean; summary: string; fixes?: string[] };
+  | { kind: "verification"; approved: boolean; summary: string; fixes?: string[]; rubric?: Rubric; risk?: Risk; riskReason?: string };
+
+/** What the verifier grades, each criterion on its own (shared/verdict.ts). */
+export const RUBRIC_CRITERIA = ["requirements", "builds", "tests", "coverage", "testQuality", "codeQuality", "scope"] as const;
+export type RubricCriterion = (typeof RUBRIC_CRITERIA)[number];
+export type RubricGrade = "pass" | "fail" | "n/a";
+export type RubricEntry = { grade: RubricGrade; note: string };
+export type Rubric = Record<RubricCriterion, RubricEntry>;
+/** How risky it is to merge the work without a person reading it. */
+export const RISKS = ["low", "medium", "high"] as const;
+export type Risk = (typeof RISKS)[number];
+/** The verifier's approval, kept on the run: the rubric and risk, the commit and round it was given for. */
+export type VerifiedWork = { risk: Risk; riskReason?: string; rubric?: Rubric; head?: string; round: number; at: string };
 /** A wish: an open issue with the wish label in a repo's own GitHub issues. */
 export type Wish = {
   repo: string;
@@ -1216,6 +1247,27 @@ export type AutopilotState = {
   goal?: "merge" | "review";
   /** Fight: per repo, the PR head Copilot was asked to review (once per head). */
   copilotAsked?: Record<string, string>;
+  /** Before it merges, a fresh-context verifier checks each PR's head (core/autopilot.ts): per repo, where that stands. */
+  verify?: Record<string, AutopilotVerify>;
+  /** The PRs the user was told wait for them to merge (their text), so it is said once. */
+  heldNoted?: string;
+};
+
+/** Autopilot's verification of one PR, for the head it was asked about. */
+export type AutopilotVerify = {
+  head: string;
+  /** The verifier's chat, and its turns when asked; nudged once if it ends without a verdict. */
+  chatId?: string;
+  turns?: number;
+  nudged?: boolean;
+  /** Rounds that found problems so far (at most 3 before control goes back to the user). */
+  rounds: number;
+  /** The risk an earlier head was approved at: a verdict on what came after never lowers it. */
+  floor?: Risk;
+  /** The fixes were handed to the repo's chat: the head moves when it pushes (`turns`: its turns then). */
+  handed?: boolean;
+  /** The verdict, once given. */
+  done?: { approved: boolean; risk: Risk; riskReason?: string; summary: string; fixes?: string[]; rubric?: Rubric; at: string };
 };
 
 /**
@@ -1423,6 +1475,8 @@ export type SuperconductorApi = {
   wishRepos(): Promise<Result<{ name: string; unsupervised: boolean }[]>>;
   /** The wishes worked (or paused) unsupervised. */
   wishRuns(): Promise<WishRun[]>;
+  /** What all of a feature's chats used so far (cost, tokens, models). */
+  featureUsage(featureId: string): Promise<TurnUsage>;
   /** This instance as the other instances see it (its name, tags, how long a holder may be quiet), and the tags each repo's wishes need. */
   wishMe(): Promise<InstanceIdentity & { repoNeeds: Record<string, string[]> }>;
   /** Takes a wish over by hand (whoever holds it) and starts it here, from triage. */
