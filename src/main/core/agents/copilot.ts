@@ -5,7 +5,7 @@
 import { addUsage, type TurnUsage } from "../../../shared/linernotes.ts";
 import type { CopilotClient, CopilotSession, ModelInfo, PermissionRequest, PermissionRequestResult, SessionConfig, Tool } from "@github/copilot-sdk";
 import { isAbsolute, relative } from "node:path";
-import type { Chat, Mode, ModelOption } from "../../../shared/chat.ts";
+import { type Chat, type Effort, EFFORTS, type Mode, type ModelOption } from "../../../shared/chat.ts";
 import type { Feature } from "../../../shared/types.ts";
 import { ASK_TIMEOUT_MS, type AgentHost, type AgentProvider, type AgentSession, chatCwd, clip, errorText } from "./types.ts";
 
@@ -52,7 +52,7 @@ export class CopilotProvider implements AgentProvider {
       { value: "default", label: "Default model" },
       ...list
         .filter((m) => m.policy?.state !== "disabled")
-        .map((m) => ({ value: m.id, label: m.name || m.id, efforts: m.supportedReasoningEfforts })),
+        .map((m) => ({ value: m.id, label: m.name || m.id, efforts: m.supportedReasoningEfforts?.filter((e): e is Effort => (EFFORTS as string[]).includes(e)) })),
     ];
   }
 
