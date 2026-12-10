@@ -282,7 +282,8 @@ export function copilotVerdict(body: string): { verdict: CopilotReview["verdict"
 
 /**
  * A check a person passes for one commit (a tester's verification in Jira, a QA sign-off): a push sets it back,
- * so the person has to do it again. Its name says so ("tester-verification/SHOP-1", "qa-approval").
+ * so the person has to do it again. Its name says so ("tester-verification/SHOP-1", "qa-approval"). Only a commit
+ * status can be one: a check run of the same name is an automation run that passes on every push (core/prdetails.ts).
  */
 export const SIGN_OFF = /\b(tester[-_ ]?verification|manual[-_ ]?verification|qa[-_ ]?(approval|sign[-_ ]?off|verified))\b/i;
 

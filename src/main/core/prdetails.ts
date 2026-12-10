@@ -155,6 +155,9 @@ export function shape(repo: string, pr: Raw, repository?: Raw, now = Date.now(),
   // Only stalled checks and nothing passed: nothing proves the PR builds, so they are still waited for.
   const ignored = passed.length ? stuck : [];
   const pending = checks.filter((c) => !FAILED.includes(c.result) && !PASSED.includes(c.result) && !ignored.includes(c));
+  // Only a commit status can be a person's sign-off: a check run is an automation run (the "Tester Verification" job
+  // that posts the real gate passes on every push), so it never counts, whatever its name.
+  const isSignOff = (c: { name: string; run: boolean }) => !c.run && SIGN_OFF.test(c.name);
   const reviews = (pr.latestReviews?.nodes ?? []).map((r: Raw) => ({ state: r.state as string, author: r.author?.login as string }));
   // Copilot's latest review: its verdict heading, and whether it saw the latest commit.
   const byCopilot = (pr.latestReviews?.nodes ?? []).filter((r: Raw) => copilotAuthor(r.author) && !trustOfText(me, r.author, r.editor).editedBy).at(-1);
@@ -201,8 +204,8 @@ export function shape(repo: string, pr: Raw, repository?: Raw, now = Date.now(),
       failed: failed.map(({ name, url }) => ({ name, url })),
       pending: pending.length,
       ...(ignored.length ? { stalled: ignored.map(({ name, url }) => ({ name, url })) } : {}),
-      ...(passed.some((c) => SIGN_OFF.test(c.name)) ? { signedOff: passed.filter((c) => SIGN_OFF.test(c.name)).map((c) => c.name) } : {}),
-      ...(pending.some((c) => SIGN_OFF.test(c.name)) ? { awaitingSignOff: pending.filter((c) => SIGN_OFF.test(c.name)).map((c) => c.name) } : {}),
+      ...(passed.some(isSignOff) ? { signedOff: passed.filter(isSignOff).map((c) => c.name) } : {}),
+      ...(pending.some(isSignOff) ? { awaitingSignOff: pending.filter(isSignOff).map((c) => c.name) } : {}),
     },
   };
 }
