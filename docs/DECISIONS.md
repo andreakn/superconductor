@@ -3694,3 +3694,9 @@ unless one below says otherwise.
        push to them. `PostedAudition` now keeps `repo` and `author`; older
        entries qualify through the repo setting, or the author on the request
        list. Offstage does not show the button yet. Nothing Linux-specific.
+344. **Offstage's Wish repo list follows the desktop dialog's default.** The
+     remote `wishRepos` dep lists `visibleWishRepos(wishRepoChoices(…), false)`:
+     on GitHub, not `wishes.off`, and in an orchestra that works wishes
+     unsupervised. `POST /api/wishes` checks the same list, so a hidden repo is
+     refused (400). The internal `wishRepos(line)` helper (used by the Wishlist
+     listing) is unchanged.
