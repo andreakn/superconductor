@@ -193,6 +193,11 @@ test("the page's script parses (it lives in a template string, where escapes are
   assert.ok(!REMOTE_PAGE.includes("innerHTML"), "chat text never becomes markup");
 });
 
+test("the Music tab groups each feature with its next action, wishes and chats in one card", () => {
+  assert.ok(REMOTE_PAGE.includes('el("div", "featgroup")'), "walk wraps each feature in a featgroup");
+  assert.ok(REMOTE_PAGE.includes(".featgroup {"), "featgroup is styled");
+});
+
 test("the page never makes iOS zoom in on focus: form controls are at least 16px, and the viewport caps the scale", async () => {
   const rule = /(?:^|\n)textarea, input, select \{([^}]*)\}/.exec(REMOTE_PAGE);
   assert.ok(rule, "the shared form-control rule exists");
@@ -363,7 +368,7 @@ test("the page shows status, work and PR icons on home with a legend, a next act
   const order = ["mergeButton", "createButton", "autopilotButton", "archiveNow"].map((x) => next.indexOf(x));
   assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), "Merge, then Create PR, then ✈ Autopilot, then Archive");
   assert.match(REMOTE_PAGE, /IntersectionObserver/, "home looks at a feature's state only once it scrolls into view");
-  assert.match(REMOTE_PAGE, /into\.append\(h, homeNext\(f, h\)\)/, "home shows the next action under each heading");
+  assert.match(REMOTE_PAGE, /g\.append\(h, homeNext\(f, h\)\)/, "home shows the next action under each heading");
   assert.ok(REMOTE_PAGE.includes('"🥊 Fight"') && REMOTE_PAGE.includes('"fight"'), "Fight on the feature page");
   assert.ok(REMOTE_PAGE.includes('"🤖 Ask Copilot"') && REMOTE_PAGE.includes('"copilot", { repo: p.repo }'), "Ask Copilot per PR");
 });

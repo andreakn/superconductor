@@ -64,6 +64,13 @@ input[type=checkbox] { min-height:0; }
 .feat { display:flex; flex-wrap:wrap; align-items:center; gap:6px; width:100%; min-height:44px; margin:12px 0 6px; padding:4px 2px; border:none; background:none; border-radius:8px; font-size:13px; font-weight:600; color:var(--muted); text-align:left; }
 .feat .nm { min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .feat .go { margin-left:auto; }
+.featgroup { border:1px solid var(--border); border-radius:14px; background:var(--card); padding:6px 10px 4px; margin:0 0 14px; }
+.featgroup .feat { margin:0 0 6px; padding:4px 2px 8px; font-size:15px; font-weight:700; color:var(--text); border-bottom:1px solid var(--border); border-radius:0; }
+.featgroup .next { margin:0 0 8px; }
+.featgroup .next:empty { display:none; }
+.featgroup .row { margin-left:10px; border-radius:10px; border-left:3px solid var(--border); }
+.featgroup .row.wishrow { border-left-color:var(--accent); }
+.featgroup > .muted { margin:4px 0 8px 10px; }
 .feat .pchips { flex-basis:100%; display:flex; flex-wrap:wrap; gap:4px 6px; padding-left:2px; }
 .pchip { display:inline-block; font-size:12px; font-weight:400; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:1px 7px; background:var(--card); white-space:nowrap; }
 .pchip .ok, .pchip .bad, .pchip .wip { margin-left:3px; }
@@ -332,12 +339,14 @@ function walk(parent, into) {
     } else {
       const f = overview.features.find((x) => "f:" + x.id === k);
       if (!f) continue;
+      const g = el("div", "featgroup");
       const h = featureHeading(f);
-      into.append(h, homeNext(f, h));
-      waitingWishes().filter((w) => w.featureId === f.id).forEach((w) => into.append(wishRow(w, true)));
+      g.append(h, homeNext(f, h));
+      waitingWishes().filter((w) => w.featureId === f.id).forEach((w) => g.append(wishRow(w, true)));
       const cs = overview.chats.filter((c) => c.featureId === f.id);
-      if (cs.length) cs.forEach((c) => into.append(chatRow(c, true)));
-      else into.append(el("p", "muted small", "no chats"));
+      if (cs.length) cs.forEach((c) => g.append(chatRow(c, true)));
+      else g.append(el("p", "muted small", "no chats"));
+      into.append(g);
     }
   }
 }
