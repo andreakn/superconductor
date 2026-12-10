@@ -1055,7 +1055,7 @@ export class Features {
    * under the chats folder, with no repos (and no Jira) until it is promoted.
    */
   /** A standalone chat in the chats folder (`folder`: elsewhere, as a Coda run's). */
-  createChat(extra: Pick<Feature, "title" | "codaFor" | "hall"> & { folder?: string } = {}): Result<Feature> {
+  createChat(extra: Pick<Feature, "title" | "codaFor" | "auditionFor" | "hall"> & { folder?: string } = {}): Result<Feature> {
     try {
       const { folder: at, hall: named, ...rest } = extra;
       const hall = named ?? this.halls?.active();
@@ -1387,6 +1387,11 @@ export class Features {
 
   /** Where each repo's revisions stand (kept by the revision runner). */
   /** Coda has learnt from these merged PRs (core/codarun.ts). */
+  /** Changes what an audition's host records (a failed post's error, cleared on the next try). */
+  patchAudition(featureId: string, patch: Partial<NonNullable<Feature["auditionFor"]>>): void {
+    this.patch(featureId, (x) => (x.auditionFor ? { ...x, auditionFor: { ...x.auditionFor, ...patch } } : x));
+  }
+
   setCoda(featureId: string, coda: NonNullable<Feature["coda"]>): void {
     if (this.get(featureId)) this.patch(featureId, (x) => ({ ...x, coda }));
   }

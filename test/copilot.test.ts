@@ -1,6 +1,6 @@
 // The Copilot adapter against a fake Copilot runtime: no network, no usage.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -52,6 +52,12 @@ function fakeRuntime() {
           success: r.kind !== "reject",
           result: { content: r.kind },
         });
+      }
+      if (prompt.startsWith("req ")) {
+        const r = await this.config.onPermissionRequest(JSON.parse(prompt.slice(4)), { sessionId: this.sessionId });
+        this.emit("assistant.message", { messageId: `r-${prompt}`, content: `decided ${r.kind}` });
+        this.emit("session.idle", {});
+        return;
       }
       if (prompt === "ask") {
         const a = await this.config.onUserInputRequest({ question: "Colour?", choices: ["Red", "Blue"] }, { sessionId: this.sessionId });
@@ -203,4 +209,37 @@ test("models come from the plan, without disabled ones; effort only where suppor
 test("classic tokens are hidden from the Copilot runtime, other tokens are kept", () => {
   const env = copilotEnv({ GH_TOKEN: "ghp_x", GITHUB_TOKEN: "github_pat_y", PATH: "/bin" });
   assert.deepEqual(env, { GITHUB_TOKEN: "github_pat_y", PATH: "/bin", SUPERCONDUCTOR: "1" }, "and marked as Superconductor's");
+});
+
+test("an audition decides Copilot's requests itself: reads inside its run folder only, nothing else, whatever the mode", async () => {
+  const run = join(tmp, "audition-run");
+  mkdirSync(join(run, "api"), { recursive: true });
+  writeFileSync(join(run, "api", "a.ts"), "x");
+  writeFileSync(join(tmp, "secret.txt"), "key");
+  symlinkSync(join(tmp, "secret.txt"), join(run, "api", "link.ts"));
+  const store = new Store(join(tmp, `${Math.random()}`, "state.json"));
+  store.update((s) => ({
+    ...s,
+    features: [{ id: "a1", kind: "chat", name: "finse", folder: run, createdAt: "", archived: false, port: 41000, repos: [], auditionFor: {} as never }],
+  }));
+  const rt = fakeRuntime();
+  const provider = new CopilotProvider(() => rt.client as never, () => ({ tools: [], instructions: "" }));
+  const events: ChatEvent[] = [];
+  const chats = new Chats(store, join(tmp, `${Math.random()}`), { copilot: provider }, (_id, e) => events.push(e));
+  const c = chats.create("a1", "copilot", undefined, { audition: true });
+  assert.ok(c.ok);
+  await chats.configure(c.value.id, { mode: "bypassPermissions" });
+  assert.equal(store.get().chats[0].mode, "default", "an audition keeps asking");
+  const ask = async (req: object) => {
+    const before = events.filter((e) => e.t === "result").length;
+    chats.send(c.value.id, `req ${JSON.stringify(req)}`);
+    await until(() => events.filter((e) => e.t === "result").length > before);
+    return texts(events).at(-1);
+  };
+  assert.equal(await ask({ kind: "read", path: join(run, "api", "a.ts"), intention: "read" }), "decided approve-once");
+  assert.equal(await ask({ kind: "read", path: join(tmp, "secret.txt"), intention: "read" }), "decided reject");
+  assert.equal(await ask({ kind: "read", path: join(run, "api", "link.ts"), intention: "read" }), "decided reject", "a symlink out of the checkout");
+  assert.equal(await ask({ kind: "write", fileName: join(run, "api", "a.ts"), intention: "edit", canOfferSessionApproval: false }), "decided reject");
+  assert.equal(await ask({ kind: "shell", fullCommandText: "cat ~/.aws/credentials", intention: "run", canOfferSessionApproval: true }), "decided reject");
+  assert.equal(view(events).items.filter((i) => i.kind === "permission").length, 0, "nobody is asked");
 });

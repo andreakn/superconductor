@@ -253,6 +253,16 @@ const api: SuperconductorApi = {
   tuningOverview: invoke("tuning:overview"),
   tuneUp: invoke("tuning:tuneUp"),
   muteTuning: invoke("tuning:mute"),
+  auditions: invoke("auditions:overview"),
+  startAudition: invoke("auditions:start"),
+  editAudition: invoke("auditions:edit"),
+  postAudition: invoke("auditions:post"),
+  discardAudition: invoke("auditions:discard"),
+  onAuditionsChanged: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on("auditions:changed", handler);
+    return () => ipcRenderer.removeListener("auditions:changed", handler);
+  },
   onTuningChanged: (listener) => {
     const handler = () => listener();
     ipcRenderer.on("tuning:changed", handler);

@@ -1,6 +1,7 @@
 // Shapes shared by the main process, the preload bridge and the renderer.
 import type { CodaOverview, Lesson } from "./coda.ts";
 import type { TuningMute, TuningOverview } from "./tuning.ts";
+import type { AuditionDraft, AuditionList, AuditionPosting, AuditionRun, AuditionVerdict, PostedAudition, RepoAuditions } from "./auditions.ts";
 import type { Agent, AgentProfile, BuiltinAgent, Chat, ChatCommand, ChatEvent, Effort, Mode, Model, ModelChoice, ModelOption } from "./chat.ts";
 import type { CommitList, DiffComment, FileChange, WorkspaceChanges } from "./diff.ts";
 import type { GitHubStatus, MergeMethod, MergeOutcome, PrDetails, ReviewerEntity, SyncWay } from "./github.ts";
@@ -108,6 +109,8 @@ export type RepoEntry = {
   localFiles?: string[];
   /** Muted in Tuning (not the user's to tune): left out of the sidebar's count and listed last, for good or until `until`. */
   tuningMute?: TuningMute;
+  /** Auditions (agent reviews of PRs requested of you): whether its reviews post by themselves, and its own review instructions. */
+  auditions?: RepoAuditions;
 };
 
 /**
@@ -273,6 +276,11 @@ export type Feature = {
    * runs from before Coda had its own view lack it (they were visible chats).
    */
   codaFor?: { name: string; title?: string; folder: string; archived: boolean; repos: string[]; startedAt?: string };
+  /**
+   * An audition (core/auditions.ts): a hidden standalone chat reviewing a PR, read-only, in a run folder with a
+   * detached checkout of the PR's head (`checkout`, a worktree of the repo's main checkout `source`).
+   */
+  auditionFor?: AuditionFor;
   /** Repos dropped from it by archiving them (newest last): revivable here, findable in the repertoire. */
   dropped?: DroppedRepo[];
   /** Per repo, a model its chats start on instead of the profile's (for that agent; models differ per agent). */
@@ -283,6 +291,25 @@ export type Feature = {
   platform?: CurrentPlatform;
   /** Its earlier platforms, oldest first. */
   platforms?: PastPlatform[];
+};
+
+/** What an audition reviews, and how its review reaches GitHub. */
+export type AuditionFor = {
+  repo: string;
+  slug: string;
+  number: number;
+  url: string;
+  title: string;
+  author: string;
+  headSha: string;
+  base: string;
+  source: string;
+  checkout: string;
+  post: AuditionPosting;
+  startedAt: string;
+  instructionsFrom: string[];
+  /** Posting it failed (GitHub's answer); it waits in the view to be posted again. */
+  postError?: string;
 };
 
 /**
@@ -847,6 +874,8 @@ export type LocalConfig = {
   monikersFile?: string;
   /** How PRs should be written (title, description style); added to Create PR requests to the agent. */
   prInstructions?: string;
+  /** What auditions (agent reviews) look for, instead of the built-in default; a repo can have its own. */
+  reviewInstructions?: string;
   /** Commands to open a folder in an app, overriding detection; "{path}" is replaced. */
   openWith?: Partial<Record<AppId, string>>;
   /** The year new features' songs are picked around, likelier the nearer (SPREAD_YEARS; picked on the timeline). */
@@ -987,6 +1016,9 @@ export type JiraInput = Omit<JiraConfig, "token"> & { token?: string | null; has
 export type LineView = Omit<LineSettings, "jira" | "slack"> & { jira?: JiraView; slack?: SlackView };
 /** `renamedFrom`: the line's name when it was loaded, so its saved token follows a rename. */
 export type LineInput = Omit<LineSettings, "jira" | "slack"> & { jira?: JiraInput; slack?: SlackInput; renamedFrom?: string };
+/** The Auditions view: what is requested of you, the auditions under way or ready, and what was posted lately. */
+export type AuditionsOverview = { list: AuditionList; runs: AuditionRun[]; posted: PostedAudition[] };
+
 export type ConfigView = Omit<LocalConfig, "jira" | "lines" | "localLlms" | "spotify"> & { jira?: JiraView; lines?: Record<string, LineView>; localLlms?: LocalLlmView[]; spotify?: SpotifyView };
 export type ConfigInput = Omit<LocalConfig, "jira" | "lines" | "localLlms" | "spotify"> & { jira?: JiraInput; lines?: Record<string, LineInput>; localLlms?: LocalLlmInput[] };
 
@@ -1767,6 +1799,20 @@ export type SuperconductorApi = {
   muteTuning(repo: string, days: number | null | "off"): Promise<Result<void>>;
   /** The kept alerts changed (read again from GitHub), or a repo was muted or unmuted. */
   onTuningChanged(listener: () => void): () => void;
+  /**
+   * Auditions: the open PRs whose review is requested of you or your teams (kept 5 minutes; `force` reads again),
+   * the auditions under way or waiting to be posted, and the reviews posted lately.
+   */
+  auditions(force?: boolean): Promise<Result<AuditionsOverview>>;
+  /** Starts an audition of a PR in a configured repo: an agent reviews it in the background, read-only. */
+  startAudition(repo: string, number: number): Promise<Result<AuditionRun>>;
+  /** Changes a draft before it is posted: its verdict, its general comment, or drops line comments (by id). */
+  editAudition(id: string, patch: { verdict?: AuditionVerdict; body?: string; drop?: string[] }): Promise<Result<AuditionDraft>>;
+  /** Posts an audition's review to GitHub as yours, then ends the run. */
+  postAudition(id: string): Promise<Result<PostedAudition>>;
+  /** Ends an audition without posting anything (its checkout and chat go). */
+  discardAudition(id: string): Promise<Result<void>>;
+  onAuditionsChanged(listener: () => void): () => void;
   /** Learns a proposal: told to every new chat in the repo from now on. */
   learnLesson(repo: string, id: string): Promise<Result<void>>;
   /** Forgets a lesson: a proposal is dropped (and not proposed again), a lesson in force is retired. */

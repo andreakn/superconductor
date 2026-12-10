@@ -1,5 +1,5 @@
 // Electron glue: window, IPC and state wiring. The real work is in ./core.
-import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { type HookCallback, query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { homedir, hostname } from "node:os";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, protocol, safeStorage, screen, shell, systemPreferences } from "electron";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -41,6 +41,8 @@ import { remoteDenied, runsHere } from "../shared/remote-api.ts";
 import { TrustedLogin } from "./core/trust.ts";
 import { cleanWishAgents, Wishes, wishRepoChoices } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
+import { auditionReadRefusal, Auditions, readDraft, writeDraft } from "./core/auditions.ts";
+import { AUDITION_RESUME, auditionMessage, type AuditionRun, type AuditionVerdict, type PostedAudition, postingOf, reviewInstructions } from "../shared/auditions.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
 import { identity } from "../shared/claims.ts";
 import { agentsFor, FROM_CHAT, isHeld, Supervisor } from "./core/supervisor.ts";
@@ -107,7 +109,7 @@ import { readIgnoreFile, strategyOf, tagNextRelease, tagPlan } from "./core/tagg
 import { archivedChatEvents, archivedDocs, listArchived } from "./core/archived.ts";
 import { DEFAULT_LOCAL_FILES, scanLocalFiles } from "./core/localfiles.ts";
 import { LocalSync } from "./core/localsync.ts";
-import { type LinkedContext, type StartFeatureInput, superconductorCopilotTools, superconductorInstructions, superconductorMcp } from "./core/mcp.ts";
+import { auditionInstructionsFile, type LinkedContext, type StartFeatureInput, superconductorCopilotTools, superconductorInstructions, superconductorMcp } from "./core/mcp.ts";
 import { featureOverview } from "./core/overview.ts";
 import { Blessings } from "./core/blessings.ts";
 import { PrDetailsCache, slugOf } from "./core/prdetails.ts";
@@ -334,6 +336,7 @@ const toolContext = (chat: Chat, f: Feature) => ({
   promoteChat: (featureId: string, size?: FeatureSize) => promoteChat(featureId, size ? { size } : {}, "agent"),
   startFeature: (fromId: string, input: StartFeatureInput) => startFeatureFrom(fromId, input),
   configuredRepos: () => localConfig.repos.map((r) => r.name),
+  auditionChanged: () => auditionsChanged(),
 });
 /** The features linked to this one for context, where they are now: live, or archived since (deleted ones are left out). */
 function linkedContext(f: Feature): LinkedContext[] {
@@ -367,6 +370,28 @@ const claudeExtras: ExtraOptions = (chat, f) => {
   return {
     // A standalone chat has no feature to work on: toolsFor gives it only SetChatTitle.
     mcpServers: { superconductor: superconductorMcp(toolContext(chat, f)) },
+    // An audition never changes code: whatever the user's own Claude settings allow, these tools are not there.
+    ...(f.auditionFor || chat.audition
+      ? {
+          disallowedTools: AUDITION_DISALLOWED,
+          // Reads stay inside the run folder: Claude Code lets some reads through without asking, a hook sees them all.
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: "Read|NotebookRead|Grep|Glob|LS",
+                onFailure: "block" as const,
+                hooks: [
+                  (async (input) => {
+                    const call = input as { tool_name?: string; tool_input?: unknown };
+                    const why = auditionReadRefusal(call.tool_name ?? "", call.tool_input, f.folder);
+                    return why ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: why } } : {};
+                  }) satisfies HookCallback,
+                ],
+              },
+            ],
+          },
+        }
+      : {}),
     systemPrompt: { type: "preset", preset: "claude_code", append: superconductorInstructions(f, "claude", chat, addable(f.id), linked, forLine(localConfig, f.line).prInstructions, lessonsFor(f, chat), lawsInForce()) },
     ...(linked.length ? { additionalDirectories: linked.map((l) => l.folder) } : {}),
   };
@@ -413,7 +438,9 @@ const chats = new Chats(
     if (e.t === "status" && !e.running && !e.queued.length) {
       const host = featureById(store.get().chats.find((c) => c.id === chatId)?.featureId ?? "");
       if (host?.codaFor) setImmediate(() => finishCoda(host.id));
-    }
+      // An audition's turn ended: its review waits in the view, or is posted now where the repo says so.
+      if (host?.auditionFor) setImmediate(() => void auditionTurnEnded(host.id));
+    } else if (e.t === "status" && featureById(store.get().chats.find((c) => c.id === chatId)?.featureId ?? "")?.auditionFor) auditionsChanged();
   },
   () => ({
     agent: localConfig.defaultAgent,
@@ -1439,6 +1466,224 @@ handle("tuning:mute", (_e, repo: string, days: number | null | "off") =>
     win?.webContents.send("tuning:changed");
   }),
 );
+// --- Auditions (core/auditions.ts): agent reviews of the PRs requested of the user or their teams. A hidden
+// standalone chat per PR, read-only, in a run folder with a detached checkout of the PR's head; its draft is posted as
+// the user's review, by itself or from the Auditions view (per repo), then the run goes.
+/** What Claude Code may not use in an audition (the permission answers deny the rest; this holds whatever the user's settings allow). */
+const AUDITION_DISALLOWED = ["Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "BashOutput", "KillShell", "WebFetch", "WebSearch", "Agent", "Task"];
+const auditions = new Auditions(join(dataDir, "auditions-posted.json"));
+/** Auditions being posted now (their stage in the view). */
+const auditionsPosting = new Set<string>();
+const auditionsChanged = () => win?.webContents.send("auditions:changed");
+/** Each configured repo's GitHub slug, by its main checkout (kept: origins rarely move). */
+const repoSlugs = new Map<string, string | null>();
+async function auditionRepoOf(): Promise<(slug: string) => string | undefined> {
+  const pairs = await Promise.all(
+    localConfig.repos.map(async (r) => {
+      if (!repoSlugs.has(r.path)) repoSlugs.set(r.path, await slugOf(r.path).catch(() => null));
+      return [repoSlugs.get(r.path)?.toLowerCase(), r.name] as const;
+    }),
+  );
+  const bySlug = new Map(pairs.filter((p): p is readonly [string, string] => Boolean(p[0])));
+  return (slug) => bySlug.get(slug.toLowerCase());
+}
+const auditionHosts = () => store.get().features.filter((f) => f.auditionFor && !f.archived);
+const auditionChat = (hostId: string) => store.get().chats.find((c) => c.featureId === hostId);
+/** Where a hall's audition runs go: auditions/ beside its features folder. */
+const auditionsRoot = (hall: string) => join(dirname(store.paths(hall).featuresRoot), "auditions");
+function auditionRun(f: Feature): AuditionRun {
+  const a = f.auditionFor!;
+  const chat = auditionChat(f.id);
+  const draft = readDraft(f.folder);
+  const outcome = chat ? runOutcome(chats.events(chat.id)) : ({ ended: true, error: "Its chat is gone." } as const);
+  const stage: AuditionRun["stage"] = auditionsPosting.has(f.id) ? "posting" : !outcome.ended ? "auditioning" : draft.verdict ? "ready" : "failed";
+  const error = a.postError ?? ("error" in outcome && outcome.error ? outcome.error : stage === "failed" ? "It ended without a verdict." : undefined);
+  return {
+    id: f.id,
+    ...(chat ? { chatId: chat.id } : {}),
+    repo: a.repo,
+    slug: a.slug,
+    number: a.number,
+    title: a.title,
+    url: a.url,
+    author: a.author,
+    headSha: a.headSha,
+    startedAt: a.startedAt,
+    post: a.post,
+    stage,
+    draft,
+    ...(error ? { error } : {}),
+    instructionsFrom: a.instructionsFrom,
+  };
+}
+handle("auditions:overview", (_e, force?: boolean) =>
+  attempt(async () => {
+    const cwd = localConfig.repos[0]?.path ?? homedir();
+    const before = auditions.last();
+    const list = await auditions.list(await auditionRepoOf(), cwd, Boolean(force));
+    if (list !== before && !force) auditionsChanged();
+    return { list, runs: auditionHosts().map(auditionRun), posted: auditions.posted() };
+  }),
+);
+/** Starts an audition of a PR: its run folder and checkout, its instructions, then its hidden chat on the first message. */
+async function startAudition(repoName: string, number: number): Promise<AuditionRun> {
+  const repo = localConfig.repos.find((r) => r.name === repoName);
+  if (!repo) throw new Error(`No repository called "${repoName}".`);
+  if (!Number.isInteger(number) || number <= 0) throw new Error("Which PR? Give its number.");
+  const live = auditionHosts().find((f) => f.auditionFor!.repo === repoName && f.auditionFor!.number === number);
+  if (live) throw new Error(`#${number} in ${repoName} is auditioning already.`);
+  const slug = await slugOf(repo.path);
+  if (!slug) throw new Error(`${repoName}'s origin is not on GitHub.`);
+  // The PR as it is now: the audition reviews its latest commit.
+  const pr = JSON.parse(await run("gh", ["pr", "view", String(number), "--repo", slug, "--json", "title,url,author,headRefOid,baseRefName,state"], repo.path)) as {
+    title: string;
+    url: string;
+    author?: { login?: string };
+    headRefOid: string;
+    baseRefName: string;
+    state: string;
+  };
+  if (pr.state !== "OPEN") throw new Error(`#${number} in ${repoName} is ${pr.state.toLowerCase()}: nothing to review.`);
+  const hall = store.active;
+  const startedAt = new Date();
+  const folder = join(auditionsRoot(hall), `${repoName}-${number}-${startedAt.toISOString().slice(0, 19).replace(/[:T]/g, "-")}`);
+  mkdirSync(folder, { recursive: true });
+  let checkout = join(folder, repoName);
+  try {
+    const prep = await auditions.prepare({ slug, number, headSha: pr.headRefOid, base: pr.baseRefName, repo: repoName }, repo.path, folder);
+    checkout = prep.checkout;
+    const ins = reviewInstructions({ global: localConfig.reviewInstructions, ...(prep.repoFile ? { repoFile: prep.repoFile } : {}), ...(repo.auditions ? { repo: repo.auditions } : {}) });
+    writeFileSync(auditionInstructionsFile(folder), ins.text);
+    const made = features.createChat({
+      hall,
+      title: `Audition #${number} ${repoName}`,
+      folder,
+      auditionFor: {
+        repo: repoName,
+        slug,
+        number,
+        url: pr.url,
+        title: pr.title,
+        author: pr.author?.login ?? "ghost",
+        headSha: pr.headRefOid,
+        base: pr.baseRefName,
+        source: repo.path,
+        checkout,
+        post: postingOf(repo),
+        startedAt: startedAt.toISOString(),
+        instructionsFrom: ins.from,
+      },
+    });
+    if (!made.ok) throw new Error(made.error);
+    const host = made.value;
+    const chat = chats.create(host.id, undefined, undefined, { audition: true });
+    if (!chat.ok) {
+      features.forget(host.id);
+      throw new Error(chat.error);
+    }
+    const sent = chats.send(chat.value.id, auditionMessage({ repo: repoName, number, title: pr.title, author: pr.author?.login ?? "ghost", url: pr.url }, { pr: prep.prFile, diff: prep.diffFile, checkout }));
+    if (!sent.ok) {
+      chats.forgetFeature(host.id);
+      features.forget(host.id);
+      throw new Error(sent.error);
+    }
+    auditionsChanged();
+    return auditionRun(featureById(host.id) ?? host);
+  } catch (e) {
+    await auditions.cleanup(repo.path, checkout, folder).catch(() => {});
+    throw new Error(`Audition of #${number} in ${repoName}: ${(e as Error).message}`);
+  }
+}
+handle("auditions:start", (_e, repo: string, number: number) => attempt(() => startAudition(repo, Number(number))));
+const auditionHost = (id: string): Feature => {
+  const f = featureById(id);
+  if (!f?.auditionFor) throw new Error("That audition is over.");
+  return f;
+};
+handle("auditions:edit", (_e, id: string, patch: { verdict?: AuditionVerdict; body?: string; drop?: string[] }) =>
+  attempt(() => {
+    const f = auditionHost(id);
+    const d = readDraft(f.folder);
+    const next = {
+      ...d,
+      ...(patch.verdict === "approve" || patch.verdict === "comment" ? { verdict: patch.verdict } : {}),
+      ...(typeof patch.body === "string" ? { body: patch.body } : {}),
+      comments: Array.isArray(patch.drop) ? d.comments.filter((c) => !patch.drop!.includes(c.id)) : d.comments,
+    };
+    writeDraft(f.folder, next);
+    auditionsChanged();
+    return next;
+  }),
+);
+/** The run is over: its chat stops, its transcript is kept in its folder (posted) or the folder goes (discarded), its checkout goes. */
+async function endAudition(f: Feature, keep: boolean): Promise<void> {
+  const a = f.auditionFor!;
+  const chat = auditionChat(f.id);
+  chats.stopFeature(f.id);
+  if (keep && chat) {
+    try {
+      writeFileSync(join(f.folder, "run.md"), transcriptMarkdown(chat, chats.events(chat.id).filter((e) => e.t !== "status")));
+    } catch {
+      // The transcript is a courtesy.
+    }
+  }
+  await auditions.cleanup(a.source, a.checkout, keep ? undefined : f.folder).catch(() => {});
+  chats.forgetFeature(f.id);
+  features.forget(f.id);
+}
+/** Posts an audition's review as the user's, then ends it. `by`: the user (Post) or by itself (the repo posts by itself). */
+async function postAudition(id: string, by: PostedAudition["by"]): Promise<PostedAudition> {
+  const f = auditionHost(id);
+  const a = f.auditionFor!;
+  const draft = readDraft(f.folder);
+  if (!draft.verdict) throw new Error("It has no verdict yet.");
+  if (auditionsPosting.has(id)) throw new Error("It is being posted.");
+  auditionsPosting.add(id);
+  features.patchAudition(id, { postError: undefined });
+  auditionsChanged();
+  try {
+    await auditions.post(f.folder, a, draft, a.source);
+  } catch (e) {
+    const msg = ((e as { stderr?: string }).stderr?.trim() || (e as Error).message).split("\n")[0];
+    features.patchAudition(id, { postError: `GitHub refused the review: ${msg}` });
+    throw new Error(`#${a.number} in ${a.repo}: GitHub refused the review: ${msg}`);
+  } finally {
+    auditionsPosting.delete(id);
+    auditionsChanged();
+  }
+  const posted: PostedAudition = { slug: a.slug, number: a.number, title: a.title, url: a.url, headSha: a.headSha, verdict: draft.verdict, comments: draft.comments.length, postedAt: new Date().toISOString(), by };
+  auditions.notePosted(posted);
+  auditions.stale();
+  await endAudition(f, true);
+  auditionsChanged();
+  return posted;
+}
+handle("auditions:post", (_e, id: string) => attempt(() => postAudition(id, "you")));
+handle("auditions:discard", (_e, id: string) =>
+  attempt(async () => {
+    await endAudition(auditionHost(id), false);
+    auditionsChanged();
+  }),
+);
+/** An audition's turn ended: posted now where its repo posts by itself (once it has a verdict), else it waits in the view. */
+async function auditionTurnEnded(id: string): Promise<void> {
+  const f = featureById(id);
+  if (!f?.auditionFor) return;
+  auditionsChanged();
+  const r = auditionRun(f);
+  if (r.stage !== "ready" || f.auditionFor.post !== "auto" || f.auditionFor.postError) return;
+  const done = await attempt(() => postAudition(id, "itself"));
+  if (!done.ok) console.error(done.error);
+}
+/** Auditions under way when Superconductor last quit carry on; those that ended wait in the view (or post, where they would have). */
+function resumeAuditions(): void {
+  for (const host of auditionHosts()) {
+    const chat = auditionChat(host.id);
+    if (chat && !runOutcome(chats.events(chat.id)).ended && chats.send(chat.id, AUDITION_RESUME).ok) continue;
+    void auditionTurnEnded(host.id);
+  }
+}
+
 /** What all of a feature's chats used (each chat's usage is kept by Chats, so this is cheap to ask often). */
 const featureUsage = (featureId: string, list: Chat[] = store.get().chats): TurnUsage => list.filter((c) => c.featureId === featureId).reduce((u, c) => addUsage(u, chats.usageOf(c.id)), {} as TurnUsage);
 /** `{ cost }` for a feature that has used something, for the phone's overview. */
@@ -3225,7 +3470,7 @@ const remote = new RemoteServer({
     const hall = hallId && store.has(hallId) ? hallId : store.active;
     const shown = store.of(hall);
     const cfg = hall === store.active ? localConfig : configOf(hall);
-    const live = shown.features.filter((f) => !f.archived && !f.codaFor);
+    const live = shown.features.filter((f) => !f.archived && !f.codaFor && !f.auditionFor);
     const locals = (cfg.localLlms ?? []).map((l) => ({ id: l.id, name: l.name }));
     const wishesTab = anyAutoHandled(cfg.repos, cfg.lines);
     return {
@@ -3627,6 +3872,7 @@ app.whenReady().then(async () => {
   createWindow();
   // Coda runs under way when Superconductor quit carry on in the background.
   setTimeout(resumeCodaRuns, 5000);
+  setTimeout(resumeAuditions, 5000);
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
     // A background start's hidden window (core/background.ts): clicking the Dock icon shows it.
