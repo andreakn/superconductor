@@ -31,7 +31,7 @@ const server = new RemoteServer({
   label: "Superconductor on test",
   overview: () => ({
     features: [
-      { id: "f", name: "Autumn Leaves", pane: "features" },
+      { id: "f", name: "Autumn Leaves", pane: "features", status: "review", prs: [{ repo: "app", state: "OPEN", checks: "failing" }, { repo: "lib", state: "MERGED", checks: "passing" }] },
       { id: "k", name: "Kind Chat", kind: "chat", pane: "chats" },
       { id: "w", name: "Dark Wish", wish: true, pane: "wishes" },
     ],
@@ -66,6 +66,8 @@ const server = new RemoteServer({
     merge: async (id) => (acted.push(["merge", id]), { ok: false, error: "Not every PR still to merge is cleared." }),
     retirePlan: async () => ({ ok: true, value: { archiveTo: "/archive/f", closing: [{ repo: "app", pr: 3 }], losing: [] } }),
     retire: async (id, mode) => (acted.push(["retire", id, mode]), { ok: true, value: "Archived Autumn Leaves." }),
+    fight: async (id) => (acted.push(["fight", id]), { ok: true, value: undefined }),
+    copilot: async (id, repo) => (acted.push(["copilot", id, repo]), repo === "app" ? { ok: true, value: "Copilot was asked to review app's PR." } : { ok: false, error: "Not asked: no PR." }),
   },
   update: {
     info: async (fetch) => (fetched.push(fetch), updateInfo),
@@ -311,6 +313,59 @@ test("a paired phone turns autopilot on and off, creates and merges PRs, and arc
   assert.deepEqual(((await (await fetch(base + "api/features/f/retire", { headers: auth })).json()) as { closing: unknown[] }).closing, [{ repo: "app", pr: 3 }]);
   assert.deepEqual(await (await post("api/features/f/retire", { mode: "archive" }, h)).json(), { ok: true, message: "Archived Autumn Leaves." });
   assert.deepEqual(acted, [["autopilot", "f", true], ["autopilot", "f", false], ["prs", "f", true], ["bless", "f", "https://github.com/o/app/pull/3#r1", "0123456789abcdef", "dismiss"], ["merge", "f"], ["retire", "f", "archive"]]);
+});
+
+test("Offstage's overview carries each feature's status and its PRs' state and CI (from what is known, no look-up)", async () => {
+  const base = await server.start("lan", 0, "127.0.0.1");
+  const { code } = server.newPairingCode();
+  const auth = { cookie: `sc_remote=${server.pair(code, "phone")!}` };
+  const ov = (await (await fetch(base + "api/overview", { headers: auth })).json()) as RemoteOverview;
+  const f = ov.features.find((x) => x.id === "f")!;
+  assert.equal(f.status, "review");
+  assert.deepEqual(f.prs, [{ repo: "app", state: "OPEN", checks: "failing" }, { repo: "lib", state: "MERGED", checks: "passing" }]);
+  assert.equal(ov.features.find((x) => x.id === "k")!.prs, undefined, "no overview made yet: no PRs claimed");
+});
+
+test("a paired phone starts 🥊 Fight and asks Copilot to review a PR; unpaired, headerless and unknown requests do nothing", async () => {
+  const base = await server.start("lan", 0, "127.0.0.1");
+  const post = (path: string, body: unknown, headers: Record<string, string>) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  acted.length = 0;
+  assert.equal((await post("api/features/f/fight", {}, { "x-superconductor": "1" })).status, 401, "not paired");
+  assert.equal((await post("api/features/f/copilot", { repo: "app" }, { "x-superconductor": "1" })).status, 401, "not paired");
+  const { code } = server.newPairingCode();
+  const auth = { cookie: `sc_remote=${server.pair(code, "phone")!}` };
+  const h = { ...auth, "x-superconductor": "1" };
+  assert.equal((await post("api/features/f/fight", {}, auth)).status, 403, "changes need the custom header");
+  assert.equal((await post("api/features/f/copilot", { repo: "app" }, auth)).status, 403, "changes need the custom header");
+  assert.equal((await post("api/features/nope/fight", {}, h)).status, 404, "only live features");
+  assert.equal((await post("api/features/nope/copilot", { repo: "app" }, h)).status, 404, "only live features");
+  assert.equal((await post("api/features/f/copilot", {}, h)).status, 400, "Copilot needs the repo");
+  assert.equal((await fetch(base + "api/features/f/fight", { headers: auth })).status, 405, "GET does not fight");
+  assert.deepEqual(acted, [], "nothing done by the refused requests");
+
+  assert.deepEqual(await (await post("api/features/f/fight", {}, h)).json(), { ok: true });
+  assert.deepEqual(await (await post("api/features/f/copilot", { repo: "app" }, h)).json(), { ok: true, message: "Copilot was asked to review app's PR." });
+  const refused = await post("api/features/f/copilot", { repo: "lib" }, h);
+  assert.equal(refused.status, 409);
+  assert.deepEqual(await refused.json(), { error: "Not asked: no PR." });
+  assert.deepEqual(acted, [["fight", "f"], ["copilot", "f", "app"], ["copilot", "f", "lib"]]);
+});
+
+test("the page shows status, work and PR icons on home with a legend, a next action per feature loaded lazily, and Fight and Copilot on the feature page", () => {
+  for (const icon of ["💡", "🔨", "👀", "⏳", "✅", "⏸", "◌", "○", "✕"]) assert.ok(REMOTE_PAGE.includes(`"${icon}"`), icon);
+  assert.ok(REMOTE_PAGE.includes('"What the icons mean"'), "a legend explains them");
+  const heading = /function featureHeading\(f, label\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
+  assert.match(heading, /title = "Status: "/, "the status icon has a tooltip");
+  assert.match(heading, /A chat needs you/, "the work dot has a tooltip");
+  assert.match(heading, /prChip/, "each PR gets a chip");
+  assert.ok(!/api\(/.test(heading), "the heading never asks the server for more");
+  const next = /function nextAction\(f, s\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
+  const order = ["mergeButton", "createButton", "autopilotButton", "archiveNow"].map((x) => next.indexOf(x));
+  assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), "Merge, then Create PR, then ✈ Autopilot, then Archive");
+  assert.match(REMOTE_PAGE, /IntersectionObserver/, "home looks at a feature's state only once it scrolls into view");
+  assert.match(REMOTE_PAGE, /featureHeading\(f\), homeNext\(f\)/, "home shows the next action under each heading");
+  assert.ok(REMOTE_PAGE.includes('"🥊 Fight"') && REMOTE_PAGE.includes('"fight"'), "Fight on the feature page");
+  assert.ok(REMOTE_PAGE.includes('"🤖 Ask Copilot"') && REMOTE_PAGE.includes('"copilot", { repo: p.repo }'), "Ask Copilot per PR");
 });
 
 test("a paired phone's chat view is filtered like the desktop's Show picker, and a turn can be opened", async () => {

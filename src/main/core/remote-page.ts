@@ -61,8 +61,20 @@ input[type=checkbox] { min-height:0; }
 .folder-h { display:flex; align-items:center; gap:6px; width:100%; min-height:44px; margin:12px 0 6px; padding:6px 4px; border:none; background:none; color:var(--text); font-weight:600; text-align:left; border-radius:8px; }
 .folder-h .n { color:var(--muted); font-weight:400; font-size:13px; }
 .folder-in { padding-left:12px; border-left:2px solid var(--border); margin-left:8px; }
-.feat { display:flex; align-items:center; gap:6px; width:100%; min-height:44px; margin:12px 0 6px; padding:4px 2px; border:none; background:none; border-radius:8px; font-size:13px; font-weight:600; color:var(--muted); text-align:left; }
+.feat { display:flex; flex-wrap:wrap; align-items:center; gap:6px; width:100%; min-height:44px; margin:12px 0 6px; padding:4px 2px; border:none; background:none; border-radius:8px; font-size:13px; font-weight:600; color:var(--muted); text-align:left; }
+.feat .nm { min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .feat .go { margin-left:auto; }
+.feat .pchips { flex-basis:100%; display:flex; flex-wrap:wrap; gap:4px 6px; padding-left:2px; }
+.pchip { font-size:12px; font-weight:400; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:1px 7px; background:var(--card); white-space:nowrap; }
+.pchip .ok { color:var(--ok); } .pchip .bad { color:var(--danger); } .pchip .wip { color:var(--warn); }
+.next { display:flex; flex-wrap:wrap; gap:8px; margin:-2px 0 8px; }
+.next:empty { display:none; }
+.next button { padding:6px 12px; font-size:14px; }
+.legend { margin:0 2px 8px; font-size:13px; color:var(--muted); }
+.legend summary { min-height:32px; }
+.legend div { padding:2px 0 2px 18px; }
+.prs .pr { display:inline-flex; align-items:center; gap:6px; }
+.prs .pr button { min-height:36px; padding:4px 10px; font-size:13px; }
 .fbar { display:flex; flex-direction:column; gap:8px; margin:0 0 10px; }
 .fbar .opts { display:flex; flex-wrap:wrap; gap:8px; }
 .pilot { display:flex; align-items:center; gap:10px; padding:8px 12px; border:1px solid var(--accent); border-radius:12px; background:var(--soft); }
@@ -319,7 +331,7 @@ function walk(parent, into) {
     } else {
       const f = overview.features.find((x) => "f:" + x.id === k);
       if (!f) continue;
-      into.append(featureHeading(f));
+      into.append(featureHeading(f), homeNext(f));
       waitingWishes().filter((w) => w.featureId === f.id).forEach((w) => into.append(wishRow(w, true)));
       const cs = overview.chats.filter((c) => c.featureId === f.id);
       if (cs.length) cs.forEach((c) => into.append(chatRow(c, true)));
@@ -328,16 +340,95 @@ function walk(parent, into) {
   }
 }
 // A feature's heading (on home, and atop its chats): opens its page, with its PRs and what can be done with them.
+// Its status, whether a chat works or needs you, and each repo's PR (state and CI) as its last overview saw them:
+// drawn from what the server already knows, never asking GitHub (the home list's next actions do that, lazily).
 const n_ = (k, one, many) => (k === 1 ? one : k + " " + many);
+const STATUS_ICON = { planning: ["💡", "planning"], active: ["🔨", "active"], review: ["👀", "in review"], waiting: ["⏳", "waiting"], done: ["✅", "done"], paused: ["⏸", "paused"] };
+const PR_ICON = { DRAFT: ["◌", "draft"], OPEN: ["○", "open"], MERGED: ["✓", "merged"], CLOSED: ["✕", "closed"] };
+const CI_ICON = { passing: ["✓", "ok", "CI passing"], failing: ["✗", "bad", "CI failing"], pending: ["…", "wip", "CI running"] };
+// A PR's state and CI as icons (CI only while it is open), with the words for its tooltip.
+function prIcons(p, into) {
+  const st = PR_ICON[p.state] || ["?", String(p.state).toLowerCase()];
+  const ci = (p.state === "OPEN" || p.state === "DRAFT") && CI_ICON[p.checks];
+  into.append(el("span", "", st[0]));
+  if (ci) into.append(el("span", ci[1], ci[0]));
+  return "PR " + st[1] + (ci ? ", " + ci[2] : "");
+}
+function prChip(p) {
+  const c = el("span", "pchip", p.repo + " ");
+  c.title = p.repo + ": " + prIcons(p, c);
+  return c;
+}
+// The freshest PRs known here: the feature's state when it was looked at, else the overview's summary.
+const prsOf = (f) => { const c = featureCache[f.id]; return c && c.state ? c.state.prs : f.prs || []; };
 function featureHeading(f, label) {
   const h = el("button", "feat");
-  h.append(el("span", "", label || featureLabel(f)));
-  if (f.autopilot) h.append(el("span", "", "✈"));
+  const st = STATUS_ICON[f.status];
+  if (st) { const s = el("span", "", st[0]); s.title = "Status: " + st[1]; h.append(s); }
+  const cs = overview.chats.filter((c) => c.featureId === f.id);
+  const waiting = cs.some((c) => c.waiting), running = cs.some((c) => c.running);
+  if (waiting || running) { const d = el("span", "dot" + (waiting ? " wait" : " run")); d.title = waiting ? "A chat needs you" : "A chat is working"; h.append(d); }
+  h.append(el("span", "nm", label || featureLabel(f)));
+  if (f.autopilot) { const a = el("span", "", "✈"); a.title = "Autopilot is on"; h.append(a); }
   if (f.cost) h.append(el("span", "muted small", f.cost));
   if (f.blessing) { const w = el("span", "wants", "✋ " + f.blessing); w.title = n_(f.blessing, "a comment", "comments") + " to bless"; h.append(w); }
   h.append(el("span", "go", "›"));
+  const prs = prsOf(f);
+  if (prs.length) { const line = el("span", "pchips"); prs.forEach((p) => line.append(prChip(p))); h.append(line); }
   h.onclick = () => openFeature(f.id);
   return h;
+}
+// What the icons mean, folded away under the New feature button.
+function legend() {
+  const d = el("details", "legend");
+  d.append(el("summary", "", "What the icons mean"));
+  d.append(el("div", "", Object.values(STATUS_ICON).map((x) => x[0] + " " + x[1]).join(" · ")));
+  const dots = el("div"); const w = el("span", "dot wait"), r = el("span", "dot run"); w.style.display = r.style.display = "inline-block";
+  dots.append(w, " a chat needs you · ", r, " a chat is working · ✈ autopilot · ✋ comments to bless");
+  d.append(dots);
+  d.append(el("div", "", "PR: " + Object.values(PR_ICON).map((x) => x[0] + " " + x[1]).join(" · ") + " · CI: ✓ passing · ✗ failing · … running"));
+  return d;
+}
+// On home, under a feature's heading: its one next step (Merge, Create PR, ✈ Autopilot, Archive), with the feature
+// page's confirm prompts. Its state is asked for only once the heading scrolls into view (as opening it would),
+// and at most every 15 s.
+let homeSeen = null;
+function homeNext(f) {
+  const box = el("div", "next");
+  const draw = (s) => { const b = nextAction(f, s); box.replaceChildren(...(b ? [b] : [])); };
+  const c = featureCache[f.id];
+  if (c) draw(c.state);
+  const stale = !c || Date.now() - c.at > 15000 || Boolean(c.state && c.state.autopilot) !== Boolean(f.autopilot);
+  if (!stale) return box;
+  const load = () => loadFeature(f.id).then((s) => { if (box.isConnected) draw(s); }, () => {});
+  if (typeof IntersectionObserver === "undefined") { load(); return box; }
+  if (!homeSeen) homeSeen = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { homeSeen.unobserve(e.target); e.target._load(); } });
+  box._load = load;
+  setTimeout(() => { if (box.isConnected) homeSeen.observe(box); }, 0);
+  return box;
+}
+function nextAction(f, s) {
+  if (!s) return null;
+  if (s.merge) return mergeButton(f, s);
+  if (s.create) return createButton(f, s, false);
+  if (!s.autopilot && s.takeOff && s.canAutopilot) return autopilotButton(f, s);
+  if (s.merged) {
+    const b = el("button", "primary", "Archive");
+    b.onclick = () => archiveNow(f, b);
+    return b;
+  }
+  return null;
+}
+// Archive from home: what it would close and lose first (as the feature page's panel says), then one confirm.
+async function archiveNow(f, b) {
+  b.disabled = true;
+  let plan;
+  try { plan = await api("features/" + f.id + "/retire"); } catch (e) { alert(e.message); b.disabled = false; return; }
+  const lines = ["Archive " + featureLabel(f) + "? Its branches are deleted, here and on GitHub; its folder and chat logs move to " + plan.archiveTo + "."];
+  if (plan.closing.length) lines.push("Closes " + plan.closing.map((p) => p.repo + " #" + p.pr).join(", ") + ".");
+  for (const l of plan.losing) lines.push("⚠ " + l.repo + " loses " + [l.uncommitted && l.uncommitted + " uncommitted change(s)", l.unpushed && l.unpushed + " unpushed commit(s)"].filter(Boolean).join(", ") + ".");
+  b.disabled = false;
+  featureAct(f.id, b, "retire", { mode: "archive" }, lines.join("\\n"));
 }
 function openFeature(id) { chatId = null; featureView = id; retireFor = null; history.pushState({ feature: id }, ""); refresh(); }
 
@@ -350,8 +441,6 @@ function loadFeature(fid) {
   if (!featureLoading[fid]) featureLoading[fid] = api("features/" + fid).then((s) => { featureCache[fid] = { at: Date.now(), state: s }; return s; }).finally(() => { delete featureLoading[fid]; });
   return featureLoading[fid];
 }
-const PR_STATE = { OPEN: "open", DRAFT: "draft", MERGED: "merged", CLOSED: "closed" };
-const CHECKS = { passing: "✓", failing: "✗ CI", pending: "… CI", none: "" };
 async function featureAct(fid, b, path, body, ask) {
   if (ask && !confirm(ask)) return;
   b.disabled = true;
@@ -367,10 +456,31 @@ function featureBar(f, full) {
     loadFeature(f.id).then((s) => { if (box.isConnected) draw(s); }, (e) => { if (full && box.isConnected) box.replaceChildren(el("p", "err small", e.message)); });
   return box;
 }
+// The header's buttons, each with its confirm prompt: on the feature's page, and one of them on home.
+const nOf = (k, one, many) => (k === 1 ? one : many + " (" + k + ")");
+function autopilotButton(f, s) {
+  const b = el("button", "primary", "✈ Autopilot");
+  const what = s.create
+    ? "create " + nOf(s.create.length, "the PR", "the PRs") + " for " + s.create.join(", ") + ", then take them all the way (conflicts, review comments, CI) and merge once cleared?"
+    : s.takeOff === "prs"
+      ? "take the open PRs from here (conflicts, review comments, CI) and merge once cleared?"
+      : "once every chat is done with the work, have the PRs opened, then take them all the way and merge once cleared?";
+  b.onclick = () => featureAct(f.id, b, "autopilot", { on: true }, "Autopilot: " + what + " It hands control back only if it gets stuck.");
+  return b;
+}
+function createButton(f, s, draft) {
+  const b = el("button", draft ? "" : "primary", draft ? nOf(s.create.length, "Draft PR", "Draft PRs") : nOf(s.create.length, "Create PR", "Create PRs"));
+  b.onclick = () => featureAct(f.id, b, "prs", { draft }, "Ask the feature's chat to open a " + (draft ? "draft " : "") + "PR for " + s.create.join(", ") + "?");
+  return b;
+}
+function mergeButton(f, s) {
+  const b = el("button", "primary", "✓ " + nOf(s.merge.length, "Merge PR", "Merge PRs"));
+  b.onclick = () => featureAct(f.id, b, "merge", {}, "Merge " + s.merge.map((p) => p.repo + " #" + p.pr + " (" + p.method + ")").join(", ") + "?");
+  return b;
+}
 function featureItems(f, s, full) {
   if (!s) return [];
   const out = [];
-  const n = (k, one, many) => (k === 1 ? one : many + " (" + k + ")");
   if (s.autopilot) {
     const p = el("div", "pilot");
     p.append(el("span", "", "✈ Autopilot" + (s.autopilot.waitingFor ? ": waiting for " + s.autopilot.waitingFor : "")));
@@ -379,26 +489,13 @@ function featureItems(f, s, full) {
   }
   if (s.bless && s.bless.length) out.push(blessPanel(f, s));
   const o = el("div", "opts");
-  if ((s.create || s.takeOff) && s.canAutopilot) {
-    const b = el("button", "primary", "✈ Autopilot");
-    const what = s.create
-      ? "create " + n(s.create.length, "the PR", "the PRs") + " for " + s.create.join(", ") + ", then take them all the way (conflicts, review comments, CI) and merge once cleared?"
-      : s.takeOff === "prs"
-        ? "take the open PRs from here (conflicts, review comments, CI) and merge once cleared?"
-        : "once every chat is done with the work, have the PRs opened, then take them all the way and merge once cleared?";
-    b.onclick = () => featureAct(f.id, b, "autopilot", { on: true }, "Autopilot: " + what + " It hands control back only if it gets stuck.");
-    o.append(b);
-  }
-  if (s.create) {
-    const b = el("button", "primary", n(s.create.length, "Create PR", "Create PRs"));
-    b.onclick = () => featureAct(f.id, b, "prs", { draft: false }, "Ask the feature's chat to open a PR for " + s.create.join(", ") + "?");
-    const d = el("button", "", n(s.create.length, "Draft PR", "Draft PRs"));
-    d.onclick = () => featureAct(f.id, d, "prs", { draft: true }, "Ask the feature's chat to open a draft PR for " + s.create.join(", ") + "?");
-    o.append(b, d);
-  }
-  if (s.merge) {
-    const b = el("button", "primary", "✓ " + n(s.merge.length, "Merge PR", "Merge PRs"));
-    b.onclick = () => featureAct(f.id, b, "merge", {}, "Merge " + s.merge.map((p) => p.repo + " #" + p.pr + " (" + p.method + ")").join(", ") + "?");
+  if ((s.create || s.takeOff) && s.canAutopilot) o.append(autopilotButton(f, s));
+  if (s.create) o.append(createButton(f, s, false), createButton(f, s, true));
+  if (s.merge) o.append(mergeButton(f, s));
+  if (s.fight && !s.autopilot) {
+    const b = el("button", "", "🥊 Fight");
+    b.title = "Fight Copilot and CI until a human can review: conflicts, failing CI and Copilot's comments are handled; the PR is marked ready, never merged";
+    b.onclick = () => featureAct(f.id, b, "fight", {}, "Fight: keep the PRs free of conflicts, fix CI and answer Copilot's comments until a human can review them? Drafts are then marked ready, never merged.");
     o.append(b);
   }
   if ((full || s.merged) && !(retireFor && retireFor.id === f.id)) {
@@ -412,9 +509,19 @@ function featureItems(f, s, full) {
   if (s.prs.length) {
     const prs = el("div", "prs");
     for (const p of s.prs) {
-      const a = el("a", "", p.repo + " #" + p.number + " · " + (PR_STATE[p.state] || p.state) + (p.state === "OPEN" && CHECKS[p.checks] ? " " + CHECKS[p.checks] : ""));
+      const row = el("span", "pr");
+      const a = el("a", "", p.repo + " #" + p.number + " ");
+      const chip = el("span", "pchip"); chip.title = prIcons(p, chip); a.append(chip);
       if (/^https:[/][/]/.test(p.url)) { a.href = p.url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
-      prs.append(a);
+      row.append(a);
+      if (p.copilot === "pending") { const c = el("span", "muted", "🤖…"); c.title = "Copilot is reviewing"; row.append(c); }
+      else if (p.copilot === "wanted") {
+        const b = el("button", "", "🤖 Ask Copilot");
+        b.title = "Ask GitHub Copilot to review PR #" + p.number;
+        b.onclick = () => featureAct(f.id, b, "copilot", { repo: p.repo }, "Ask GitHub Copilot to review " + p.repo + " #" + p.number + "?");
+        row.append(b);
+      }
+      prs.append(row);
     }
     out.push(prs);
   } else if (full) out.push(el("div", "muted small", "No PRs yet."));
@@ -595,7 +702,7 @@ function showHome() {
     const nf = el("button", "primary newbtn", "+ New feature"); nf.onclick = () => { history.pushState({ newFeature: true }, ""); showNewFeature(); };
     m.append(nf);
     if (!overview.wishesTab) wishBar(m);
-    if (inPane("features").length) walk("root", m);
+    if (inPane("features").length) { m.append(legend()); walk("root", m); }
     else m.append(el("p", "muted", "No live features."));
   }
   // The liner notes (summaries of archived features): a static site under notes/, relative so it works under the ether's path too.
