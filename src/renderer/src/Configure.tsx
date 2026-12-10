@@ -890,7 +890,8 @@ function RepoAuditionsEditor({ repo, onChange }: { repo: RepoEntry; onChange: (r
       </label>
       <label className="check">
         <input type="radio" name={`audition-post-${repo.name}`} checked={postingOf(repo) === "auto"} onChange={() => set({ post: "auto" })} />
-        Post by itself: comments, or an approval in your name, go to GitHub as soon as the agent is done
+        Post by itself: comments, or an approval in your name, go to GitHub as soon as the agent is done, unread by anyone. Only for repos
+        whose PR authors you trust: a PR is their text, and it can try to steer what the agent writes.
       </label>
       <textarea
         rows={Math.min(12, Math.max(3, (a.instructions ?? "").split("\n").length + 1))}
