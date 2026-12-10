@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import { loadRepoConfig } from "../src/main/core/config.ts";
 import { commitOf, parseRunning, readRunning, resolveRunning, tagOf } from "../src/main/core/running.ts";
 import { runnables } from "../src/main/core/runscripts.ts";
-import { deployProgress, relevantVersions } from "../src/shared/stages.ts";
+import { deployProgress, isUncertain, relevantVersions, repoDeploy } from "../src/shared/stages.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-running-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -134,4 +134,24 @@ test("an untagged version that is a commit (a deploy of every push, by short sha
     { ...v("north", "prod", "bff@1.0.15"), tag: "bff@1.0.15", contains: false },
     v("volt", "test", "ffffffff"),
   ]);
+});
+
+test("a failed running.sh is uncertain: errored data never counts as deployed", () => {
+  const v = { component: "", env: "test", version: "v1", contains: true as const };
+  const base = { name: "r", stages: ["test"], release: [{ stage: "test", tags: ["v1"] }] };
+  assert.equal(isUncertain(undefined), false);
+  assert.equal(isUncertain({ versions: [v] }), false);
+  assert.equal(isUncertain({ versions: [], error: "exit 2" }), true);
+  // error, no versions: nothing live, falls back to tagged
+  const none = deployProgress([{ ...base, running: { versions: [], error: "exit 2" } }])[0].repos[0];
+  assert.equal(none.running, undefined);
+  // error with last-known versions: not done, flagged uncertain
+  const partial = deployProgress([{ ...base, running: { versions: [v], error: "exit 2" } }])[0].repos[0];
+  assert.equal(partial.done, false);
+  assert.equal(partial.uncertain, true);
+  assert.equal(repoDeploy({ ...base, running: { versions: [v], error: "exit 2" } }).reached, undefined);
+  // no error: confirmed
+  const fine = deployProgress([{ ...base, running: { versions: [v] } }])[0].repos[0];
+  assert.equal(fine.done, true);
+  assert.equal(fine.uncertain, undefined);
 });

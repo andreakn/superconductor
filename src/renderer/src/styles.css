@@ -1363,6 +1363,9 @@ a.tab-pr.link { text-decoration: underline dotted; cursor: pointer; } a.tab-pr.l
 .chip.running { font-size: 11px; background: color-mix(in srgb, var(--text) 7%, transparent); }
 .chip.running.ok { background: color-mix(in srgb, var(--ok) 20%, transparent); }
 .chip.running.behind { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.chip.running.uncertain { background: color-mix(in srgb, var(--warn) 10%, transparent); border: 1px dashed var(--warn); color: var(--muted); }
+.running-uncertain { color: var(--warn); font-weight: 700; margin-left: 2px; }
+.deploy-bar .seg.uncertain { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--warn) 55%, transparent) 0 3px, transparent 3px 6px); }
 .running-version { font-family: var(--mono); font-size: 10.5px; }
 .running-chips .chip-button { display: inline-flex; gap: 3px; padding: 0; text-decoration: none; color: inherit; }
 .running-popover { min-width: 280px; display: flex; flex-direction: column; gap: 8px; }

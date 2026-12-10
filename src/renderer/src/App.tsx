@@ -1503,8 +1503,8 @@ function DeployBars({ repos }: { repos: RepoOverview[] }) {
   // Only the stages someone has reached (or a deploy to them has started); none: no bars.
   const progress = reachedStages(deployProgress(repos));
   if (!progress.length) return null;
-  const state = (r: { tagged: boolean; running?: boolean }) =>
-    r.running === true ? "✓ running" : r.running === false ? (r.tagged ? "… tagged, not running yet" : "– not running") : r.tagged ? "✓ tagged" : "–";
+  const state = (r: { tagged: boolean; running?: boolean; uncertain?: boolean }) =>
+    r.uncertain ? "? unconfirmed" : r.running === true ? "✓ running" : r.running === false ? (r.tagged ? "… tagged, not running yet" : "– not running") : r.tagged ? "✓ tagged" : "–";
   return (
     <span className="deploy-bars">
       {progress.map((p) => (
@@ -1516,7 +1516,7 @@ function DeployBars({ repos }: { repos: RepoOverview[] }) {
           <span className="deploy-name">{p.stage}</span>
           <span className="deploy-segments">
             {p.repos.map((r) => (
-              <span key={r.name} className={r.done ? "seg done" : r.tagged ? "seg pending" : "seg"} />
+              <span key={r.name} className={r.done ? "seg done" : r.uncertain ? "seg uncertain" : r.tagged ? "seg pending" : "seg"} />
             ))}
           </span>
           {p.total > 1 && (

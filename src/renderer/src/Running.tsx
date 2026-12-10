@@ -6,7 +6,7 @@
 // release per environment, and the others, folded away.
 import { useState } from "react";
 import { chooserText, sharedSummary, shownComponents } from "../../shared/components.ts";
-import { relevantVersions } from "../../shared/stages.ts";
+import { isUncertain, relevantVersions } from "../../shared/stages.ts";
 import type { Feature, RepoComponents, RepoOverview, RunningVersion } from "../../shared/types.ts";
 import { tell } from "./Dialog.tsx";
 
@@ -32,6 +32,7 @@ export function RunningChips({ feature, ov, onChanged }: { feature: Feature; ov:
   const several = Boolean(info && info.all.length > 1);
   if (!running && !several) return null;
   const shown = relevantVersions(running, ov.components);
+  const uncertain = isUncertain(running);
 
   const chip = (env: string) => {
     const vs = shown.filter((v) => v.env === env);
@@ -43,10 +44,13 @@ export function RunningChips({ feature, ov, onChanged }: { feature: Feature; ov:
     return (
       <span
         key={env}
-        className={`chip running${!known ? "" : ok ? (pre ? " pre" : " ok") : " behind"}`}
-        title={`In ${env}:\n${vs.map((v) => `${mark(v)} ${v.component ? `${v.component}: ` : ""}${v.version}${v.preMerge ? " (pre-merge build)" : ""}${nextText(v)}`).join("\n")}${!known ? "" : ok ? (pre ? "\nA pre-merge build of this branch runs here." : "\nThis feature's change runs here.") : "\nNot deployed here yet."}`}
+        className={`chip running${!known ? "" : ok ? (pre ? " pre" : " ok") : " behind"}${uncertain ? " uncertain" : ""}`}
+        title={`${uncertain ? `Could not confirm what runs here: ${running?.error}. Showing last known data.
+
+` : ""}In ${env}:\n${vs.map((v) => `${mark(v)} ${v.component ? `${v.component}: ` : ""}${v.version}${v.preMerge ? " (pre-merge build)" : ""}${nextText(v)}`).join("\n")}${!known ? "" : ok ? (pre ? "\nA pre-merge build of this branch runs here." : "\nThis feature's change runs here.") : "\nNot deployed here yet."}`}
       >
         ▶ {env} {known ? (ok ? (pre ? "✓ pre-merge" : "✓") : "–") : <span className="running-version">{text}</span>}
+        {uncertain && <span className="running-uncertain"> ?</span>}
       </span>
     );
   };
@@ -61,7 +65,7 @@ export function RunningChips({ feature, ov, onChanged }: { feature: Feature; ov:
             {info.by === "agent" && <span className="muted"> · by agent</span>}
           </span>
         )}
-        {running?.error && !shown.length ? <span className="chip running behind">▶ ?</span> : envsOf(shown).map(chip)}
+        {running?.error && !shown.length ? <span className="chip running behind uncertain" title={`Could not confirm what runs where: ${running.error}`}>▶ ?</span> : envsOf(shown).map(chip)}
       </button>
       {open && (
         <>
@@ -74,7 +78,7 @@ export function RunningChips({ feature, ov, onChanged }: { feature: Feature; ov:
             )}
             {info && several && <ComponentPicker feature={feature} repo={ov.name} info={info} onChanged={onChanged} />}
             <ComponentStatus versions={running?.versions ?? []} info={info} tracked={ov.components} />
-            {running?.error && <div className="del small">Could not tell everything: {running.error}</div>}
+            {running?.error && <div className="del small">Status may be out of date: couldn't reach everything running.sh needs (a VPN, say). {running.error}</div>}
           </div>
         </>
       )}
