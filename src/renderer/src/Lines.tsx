@@ -382,7 +382,7 @@ function LineSection(props: {
         </label>
         <small className="muted">
           ✈ Autopilot (beside a feature's Create PRs, or while its work goes on, or once its PRs are open) opens the PRs, resolves their conflicts, answers
-          Copilot's and reviewers' comments, fixes CI and merges them once they are cleared, as if the feature were a wish. It hands control back only when it is stuck. A repo can say otherwise (Configure → Repos).
+          Copilot's and reviewers' comments, fixes CI and merges them once they are cleared, as if the feature were a wish: a fresh verifier checks each PR first, and only up to the risk set under Unsupervised ("Merges up to", low by default) is merged by itself. It hands control back only when it is stuck. A repo can say otherwise (Configure → Repos).
           Clicking a feature's ✈️ (or a wish's 🧞) chooses which of those steps it takes by itself; a step turned off is left to you, and it waits for you there.
           🥊 Fight (beside a PR's 🤖, or Create PRs ▾ → Create draft PRs and fight) does the same only until a human can review the PRs, and never merges: it is allowed in every repo, whatever this setting.
         </small>

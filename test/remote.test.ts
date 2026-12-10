@@ -562,3 +562,9 @@ test("Offstage: the page has a Todo tab and a hall picker kept on the device", (
   assert.ok(REMOTE_PAGE.includes("sc-remote-hall"), "the hall is kept on the device");
   assert.ok(!REMOTE_PAGE.includes("halls:"), "the halls:* channels stay local");
 });
+
+test("the phone page lists a wish that waits for you to merge its PR (risk above the orchestra's), with its risk and cost, and opens its issue instead of an answer form", () => {
+  assert.ok(REMOTE_PAGE.includes("w.holds") && REMOTE_PAGE.includes("waits for you to merge: "));
+  assert.ok(REMOTE_PAGE.includes("w.risk, w.cost"), "the verifier's risk line and what it cost");
+  assert.ok(REMOTE_PAGE.includes("f.cost"), "a feature's cost by its heading");
+});

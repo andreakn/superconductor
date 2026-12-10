@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { type RepoEntry, UNSUPERVISED_DEFAULTS, type UnsupervisedSettings, type WishRun } from "../../shared/types.ts";
+import { RISKS, type Risk, type RepoEntry, UNSUPERVISED_DEFAULTS, type UnsupervisedSettings, type WishRun } from "../../shared/types.ts";
 import { AgentModel } from "./AgentModel.tsx";
 import { repoLabel } from "./labels.ts";
 import { tagsFrom } from "./Instance.tsx";
 import { askConfirm } from "./Dialog.tsx";
+import { WishFacts } from "./WishFacts.tsx";
 
 /** Tags typed as a list, kept when the field is left. */
 function TagsInput({ value, onChange }: { value: string[]; onChange: (tags: string[]) => void }) {
@@ -63,6 +64,32 @@ export function UnsupervisedSection(props: {
         {num("parallel", "At once", "How many wishes at once in this orchestra")}
         {num("maxRounds", "Rounds", "Implement ⇄ verify rounds before it asks you")}
         {num("maxHours", "Hours", "Hours on one wish before it asks you")}
+        <label>
+          <span className="muted small">Budget $</span>
+          <input
+            type="number"
+            min={0}
+            step={0.5}
+            value={v.maxUsd ?? ""}
+            placeholder="no cap"
+            title="The most Claude usage one wish may cost, in US dollars, before it asks you (empty: no cap). Copilot reports tokens only, so its chats are not counted."
+            onChange={(e) => set({ maxUsd: Number(e.target.value) > 0 ? Number(e.target.value) : undefined })}
+          />
+        </label>
+        <label>
+          <span className="muted small">Merges up to</span>
+          <select
+            value={v.maxMergeRisk ?? UNSUPERVISED_DEFAULTS.maxMergeRisk}
+            title="The highest risk the verifier may give a wish's work for it to be merged by itself. Above it, the PR waits for you to merge it, with the reason on the issue."
+            onChange={(e) => set({ maxMergeRisk: e.target.value === UNSUPERVISED_DEFAULTS.maxMergeRisk ? undefined : (e.target.value as Risk) })}
+          >
+            {RISKS.map((r) => (
+              <option key={r} value={r}>
+                {r} risk
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="check">
           <input type="checkbox" checked={v.merge !== false} onChange={(e) => set({ merge: e.target.checked ? undefined : false })} />
           Merge when CI passes
@@ -171,6 +198,7 @@ function NeedsYou({ r, onOpenFeature, onOpenChat, close }: { r: WishRun; onOpenF
           {r.repo}#{r.number} {r.title}
         </button>
       </div>
+      <WishFacts run={r} />
       {r.note && (
         <div className="unsup-note">
           <Markdown remarkPlugins={[remarkGfm]}>{r.note}</Markdown>
@@ -258,6 +286,7 @@ export function UnsupervisedIndicator({
                 >
                   {r.repo}#{r.number} {r.title}
                 </button>
+                <WishFacts run={r} />
                 {r.waitingFor && (
                   <span className={r.waitingFor.startsWith("trouble:") ? "del small" : "muted small"}>
                     {r.waitingFor.startsWith("trouble:") ? r.waitingFor : `waiting for ${r.waitingFor}`}
