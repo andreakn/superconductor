@@ -14,9 +14,10 @@ function recorded(ac: AudioContext, dataUrl: string): Promise<AudioBuffer> {
 const RECORDINGS = { baton: BATON, marimba: MARIMBA } as const;
 const decoded = new Map<keyof typeof RECORDINGS, Promise<AudioBuffer>>();
 
-export type SoundName = "ping" | "chime" | "bell" | "pop" | "baton" | "marimba";
+export type SoundName = "ping" | "chime" | "bell" | "pop" | "baton" | "marimba" | "tick";
 export type SoundChoice = SoundName | "off";
-export type SoundKind = "done" | "needs";
+/** `progress`: a wish worked unsupervised finished one of its steps (triage, plan, implement…): not worth a "come and look". */
+export type SoundKind = "done" | "needs" | "progress";
 
 export const SOUNDS: { value: SoundName; label: string }[] = [
   { value: "ping", label: "Ping" },
@@ -25,9 +26,10 @@ export const SOUNDS: { value: SoundName; label: string }[] = [
   { value: "pop", label: "Pop" },
   { value: "baton", label: "Baton on the stand (click click click)" },
   { value: "marimba", label: "Marimba" },
+  { value: "tick", label: "Tick (very subtle)" },
 ];
 
-const DEFAULTS: Record<SoundKind, SoundChoice> = { done: "ping", needs: "bell" };
+const DEFAULTS: Record<SoundKind, SoundChoice> = { done: "ping", needs: "bell", progress: "tick" };
 
 // --- preferences (this machine, localStorage like the other UI prefs)
 
@@ -84,7 +86,8 @@ function tone(ac: AudioContext, out: AudioNode, freq: number, at: number, decay:
 export function playSound(name: SoundName, volume = soundVolume()): void {
   // Several chats finishing at once ring once.
   if (performance.now() - lastAt < 400) return;
-  lastAt = performance.now();
+  // A tick is background noise: it neither holds back a louder sound nor rings on top of one.
+  if (name !== "tick") lastAt = performance.now();
   ctx ??= new AudioContext();
   const ac = ctx;
   if (ac.state === "suspended") void ac.resume();
@@ -99,6 +102,10 @@ export function playSound(name: SoundName, volume = soundVolume()): void {
     case "chime":
       tone(ac, out, 880, 0, 0.9, 0.4);
       tone(ac, out, 1318.5, 0.13, 1.0, 0.4);
+      break;
+    case "tick":
+      // Barely there: one short, soft, high note, a hint that something moved.
+      tone(ac, out, 1760, 0, 0.1, 0.16);
       break;
     case "bell":
       // A struck bell: a fundamental with inharmonic partials, struck twice.

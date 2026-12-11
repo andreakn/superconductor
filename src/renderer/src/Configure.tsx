@@ -1468,7 +1468,11 @@ export function StagesEditor({ value, onChange }: { value?: ReleaseStage[]; onCh
 
 /** A sound when an agent is done or needs you (like Conductor's ping); this machine only. */
 function Sounds() {
-  const [choice, setChoice] = useState<Record<SoundKind, SoundChoice>>({ done: soundFor("done"), needs: soundFor("needs") });
+  const [choice, setChoice] = useState<Record<SoundKind, SoundChoice>>({
+    done: soundFor("done"),
+    needs: soundFor("needs"),
+    progress: soundFor("progress"),
+  });
   const [volume, setVolume] = useState(soundVolume);
   const [backgroundOnly, setBackgroundOnly] = useState(soundsInBackgroundOnly);
   const row = (kind: SoundKind, label: string) => (
@@ -1500,10 +1504,11 @@ function Sounds() {
   return (
     <section>
       <h2>Sounds</h2>
-      <p className="muted">A sound when a chat you are not looking at finishes, or asks for an answer or a permission.</p>
+      <p className="muted">A sound when a chat you are not looking at finishes, or asks for an answer or a permission. A wish worked unsupervised only ticks as it moves along; it rings when it needs you.</p>
       <div className="form">
         {row("done", "An agent is done")}
         {row("needs", "An agent needs you")}
+        {row("progress", "A wish moves to its next step")}
         <label>
           <span>Volume</span>
           <input
