@@ -5,6 +5,7 @@
 import { EFFORTS } from "../../shared/chat.ts";
 import { CLAIM_LABEL_PREFIX, type Claim, claimBody, cleanName, commentIdOf, holderOf, NEEDS_LABEL_PREFIX, parseClaim } from "../../shared/claims.ts";
 import { type AgentPick, type LineSettings, type RepoEntry, type Wish, WISH_AGENT_ROLES, WISH_STAGE_LABELS, type WishAgents, type WishStage } from "../../shared/types.ts";
+import { visibleWishRepos } from "../../shared/wishpick.ts";
 import { run as runCommand } from "./run.ts";
 import { isMine, sameLogin, TrustedLogin } from "./trust.ts";
 
@@ -25,6 +26,10 @@ export function wishRepoChoices(repos: RepoEntry[], lines: Record<string, LineSe
     .filter((r, i) => !r.wishes?.off && onGitHub[i])
     .map((r) => ({ name: r.name, unsupervised: Boolean(r.line && lines[r.line]?.unsupervised?.enabled) }));
 }
+
+/** The repo names the remote page offers: the desktop dialog's default list (unsupervised orchestras only). */
+export const listedWishRepos = (repos: RepoEntry[], lines: Record<string, LineSettings>, onGitHub: boolean[]): string[] =>
+  visibleWishRepos(wishRepoChoices(repos, lines, onGitHub), false);
 
 // Who triages and verifies a wish, when the wish says (the Add-a-wish dialog, the remote page): kept at the
 // end of its issue's body as a hidden comment, so it lives with the wish on GitHub (on any machine, across
