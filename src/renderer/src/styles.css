@@ -1129,6 +1129,11 @@ div.working-row { cursor: default; }
 .tab-pr.pr-merged { color: var(--merged); }
 .tab-pr.pr-closed { color: var(--muted); }
 
+/* × on a repo tab with no changes: removes the repo from the feature (after a confirm) */
+.tab-x { margin-left: -2px; padding: 0 2px; font-size: 13px; line-height: 1; font-weight: 400; color: var(--muted); opacity: 0.5; cursor: pointer; border-radius: 3px; }
+.scope-tabs button:hover .tab-x { opacity: 1; }
+.tab-x:hover { color: var(--danger); }
+
 /* Popovers (feature ⓘ, repo ⓘ) */
 .info-wrap { position: relative; display: inline-flex; }
 .info-wrap > button.active { border-color: var(--accent); }

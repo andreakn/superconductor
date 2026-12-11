@@ -466,7 +466,6 @@ export function RepoRow(props: {
     return (
       <span className="repo-inline">
         {tagDialog}
-      {dropDialog}
         {dropDialog}
         {chips}
         {!busy && behindChip}
