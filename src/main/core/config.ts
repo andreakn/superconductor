@@ -75,6 +75,7 @@ export type ResolvedLocalConfig = {
   reviewInstructions?: string;
   monikersFile?: string;
   releaseStages?: LocalConfig["releaseStages"];
+  autopilotCustomers?: LocalConfig["autopilotCustomers"];
   openWith?: LocalConfig["openWith"];
   defaultAgent: Agent;
   defaultMode: NonNullable<LocalConfig["defaultMode"]>;
@@ -155,6 +156,7 @@ export function loadLocalConfig(superconductorDir: string): ResolvedLocalConfig 
     reviewInstructions: c.reviewInstructions,
     monikersFile: c.monikersFile ? expandHome(c.monikersFile) : undefined,
     releaseStages: c.releaseStages,
+    autopilotCustomers: c.autopilotCustomers,
     defaultAgent: c.defaultAgent ?? "claude",
     defaultMode: c.defaultMode ?? "bypassPermissions",
     agentProfiles: c.agentProfiles?.length ? c.agentProfiles : DEFAULT_PROFILES,

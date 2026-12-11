@@ -101,7 +101,7 @@ import { LocalFilesOffer } from "./LocalFiles.tsx";
 import { RunView, useRunOverview } from "./Run.tsx";
 import { TerminalPanel, useTerminalDrawer, useTerminals } from "./Terminals.tsx";
 import { lineConfig, linesOf, reposFor } from "../../shared/lines.ts";
-import { autopilotAllowed, autopilotStage, autoStepsPassed } from "../../shared/autopilot.ts";
+import { autopilotStage, autoStepsPassed, featureAutopilotAllowed } from "../../shared/autopilot.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { shortSummary } from "../../shared/jirakey.ts";
 import { NextPlatformDialog, PlatformStrip } from "./Platforms.tsx";
@@ -922,7 +922,7 @@ export function App() {
         ) : screen === "coda" ? (
           <CodaScreen view={coda} />
         ) : screen === "auditions" ? (
-          <AuditionsScreen view={auditions.view} error={auditions.error} loading={auditions.loading} reload={auditions.reload} features={rawState.features} chats={rawState.chats} />
+          <AuditionsScreen view={auditions.view} error={auditions.error} loading={auditions.loading} reload={auditions.reload} features={rawState.features} chats={rawState.chats} onOpenFeature={select} />
         ) : screen === "tuning" ? (
           <TuningScreen repos={config.config.repos ?? []} features={state.features} onOpenFeature={select} />
         ) : screen === "planning" ? (
@@ -1811,8 +1811,9 @@ function FeatureView(props: {
     if (!r.ok) return void tell(r.error);
     openChat(chat.id);
   };
-  // Autopilot may be offered when every repo in the feature allows it (its own setting, else its orchestra's).
-  const canAutopilot = autopilotAllowed(f.repos, config.config.repos ?? [], config.config.lines, f.line);
+  // Autopilot may be offered when every repo in the feature allows it (its own setting, else its orchestra's), or
+  // every repo took over a PR by one of its autopilot customers (✈ Autopilot from an approved audition).
+  const canAutopilot = featureAutopilotAllowed(f.repos, config.config.repos ?? [], config.config.lines, f.line, config.config.autopilotCustomers);
   // Beside Create PRs it asks for them right away; at other stages it takes the feature on from where it stands.
   // A fighting feature (🥊) may still go on full autopilot: its goal becomes merging.
   const fighting = f.autopilot?.goal === "review";

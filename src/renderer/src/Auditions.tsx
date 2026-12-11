@@ -2,8 +2,8 @@
 // reviews of them. Review starts one in the background, read-only; its draft (verdict, general comment, line comments)
 // waits here to be read, trimmed and posted (or is posted by itself where the repo says so). Its chat sits beside the
 // draft, to steer it: drop a comment, look again, be stricter.
-import { useEffect, useRef, useState } from "react";
-import { auditionCount, auditionKey, type AuditionPostpone, type AuditionRequest, type AuditionRun, type PostedAudition, POSTPONE_DAYS, postponedNow } from "../../shared/auditions.ts";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type AuditionAutopilot, auditionCount, auditionKey, type AuditionPostpone, type AuditionRequest, type AuditionRun, type PostedAudition, POSTPONE_DAYS, postponedNow } from "../../shared/auditions.ts";
 import type { Chat } from "../../shared/chat.ts";
 import { agoText } from "../../shared/slack.ts";
 import type { AuditionsOverview, Feature } from "../../shared/types.ts";
@@ -88,12 +88,15 @@ export function AuditionsScreen(props: {
   /** Every feature and chat, the hidden ones too: an audition's chat is shown beside its draft. */
   features: Feature[];
   chats: Chat[];
+  /** Opens a feature (✈ Autopilot jumps to the sketch it made). */
+  onOpenFeature: (id: string) => void;
 }) {
   const { view } = props;
   const [open, setOpen] = useState<string | null>(null);
   const [starting, setStarting] = useState<Set<string>>(new Set());
   const [news, setNews] = useState<string | null>(null);
   const [showPostponed, setShowPostponed] = useState(false);
+  const [flying, setFlying] = useState<Set<string>>(new Set());
   const now = Date.now();
 
   const runs = view?.runs ?? [];
@@ -126,6 +129,22 @@ export function AuditionsScreen(props: {
   const going = runs.filter((r) => r.stage === "auditioning");
   const count = auditionCount(view?.list ?? null, runs, view?.posted ?? [], view?.postponed ?? [], now);
 
+  const offers = view?.autopilot ?? {};
+  const takeOff = async (p: { slug: string; number: number }, repo: string) => {
+    const k = key(p);
+    setFlying((s) => new Set(s).add(k));
+    const res = await api.autopilotAudition(p.slug, p.number);
+    setFlying((s) => new Set([...s].filter((x) => x !== k)));
+    if (!res.ok) return setNews(res.error);
+    setNews(`On autopilot: #${p.number} in ${repo}`);
+    props.onOpenFeature(res.value.id);
+  };
+  const autopilotButton = (p: { slug: string; number: number }, repo: string) => {
+    const offer = offers[key(p)];
+    if (!offer) return null;
+    return <AutopilotButton offer={offer} busy={flying.has(key(p))} onClick={() => void takeOff(p, repo)} />;
+  };
+
   const start = async (r: AuditionRequest) => {
     setStarting((s) => new Set(s).add(key(r)));
     const res = await api.startAudition(r.repo, r.number);
@@ -153,6 +172,7 @@ export function AuditionsScreen(props: {
             {posted.verdict === "approve" ? "approved ✓" : "reviewed ✓"}
           </span>
         )}
+        {posted?.verdict === "approve" && !run && autopilotButton(r, repoLabel(r.repo))}
         {run ? (
           <button className="small" onClick={() => setOpen(run.id)}>
             {stageLabel(run)}
@@ -281,7 +301,7 @@ export function AuditionsScreen(props: {
         <section>
           <h2>Posted lately</h2>
           {view!.posted.slice(0, 10).map((p) => (
-            <PostedRow key={`${key(p)}@${p.headSha}`} p={p} now={now} />
+            <PostedRow key={`${key(p)}@${p.headSha}`} p={p} now={now} autopilot={p.verdict === "approve" ? autopilotButton(p, p.repo ? repoLabel(p.repo) : p.slug.split("/")[1]) : null} />
           ))}
         </section>
       )}
@@ -314,7 +334,17 @@ function RunRow({ r, onOpen }: { r: AuditionRun; onOpen: () => void }) {
   );
 }
 
-function PostedRow({ p, now }: { p: PostedAudition; now: number }) {
+/** ✈ Autopilot for an approved PR, its tooltip saying why it is offered. */
+function AutopilotButton({ offer, busy, onClick }: { offer: AuditionAutopilot; busy: boolean; onClick: () => void }) {
+  const why = offer.why === "customer" ? `${offer.author ?? "its author"} is an autopilot customer` : "the repo allows autopilot";
+  return (
+    <button className="small" disabled={busy} onClick={onClick} title={`Offered because ${why}. A sketch takes over the PR's branch and sees it through to merge on autopilot.`}>
+      {busy ? "Starting…" : "✈ Autopilot"}
+    </button>
+  );
+}
+
+function PostedRow({ p, now, autopilot }: { p: PostedAudition; now: number; autopilot: ReactNode }) {
   return (
     <div className="audition-row posted">
       <span className="chip audition-posted">{p.verdict === "approve" ? "approved" : `${p.comments} comment${p.comments === 1 ? "" : "s"}`}</span>
@@ -325,6 +355,7 @@ function PostedRow({ p, now }: { p: PostedAudition; now: number }) {
       <span className="muted small">
         {p.by === "itself" ? "posted by itself" : "posted"} {agoText(p.postedAt, now)}
       </span>
+      {autopilot}
     </div>
   );
 }

@@ -24,6 +24,7 @@ import { applyColorScheme, applyPsychedelic, applyTheme, getColorScheme, getThem
 import { FIRST_YEAR, LAST_YEAR, SONGS, SPREAD_YEARS } from "../../shared/songs.ts";
 import { linesOf } from "../../shared/lines.ts";
 import { DEFAULT_REVIEW_INSTRUCTIONS, postingOf } from "../../shared/auditions.ts";
+import { autopilotCustomers } from "../../shared/autopilot.ts";
 import { LinesTab } from "./Lines.tsx";
 import { forgetLocalModels, ProfilesEditor } from "./Profiles.tsx";
 import { LocalLlmsEditor } from "./LocalLlms.tsx";
@@ -414,6 +415,7 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                       stages={form.releaseStages}
                     lineStrategy={r.line ? form.lines?.[r.line]?.releaseStrategy : undefined}
                     lineAutopilot={r.line ? Boolean(form.lines?.[r.line]?.autopilot) : false}
+                    aboveCustomers={autopilotCustomers({ line: r.line }, form.lines, form.autopilotCustomers)}
                       onChange={(next) => setForm({ ...form, repos: repos.map((x) => (x.path === r.path ? next : x)) })}
                       onRemove={() => setForm({ ...form, repos: repos.filter((x) => x.path !== r.path) })}
                     />
@@ -516,6 +518,16 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                 for the last. Repos can override this (their "releases" link above).
               </p>
               <StagesEditor value={form.releaseStages} onChange={(releaseStages) => setForm({ ...form, releaseStages })} />
+            </section>
+
+            <section>
+              <h2>Autopilot customers</h2>
+              <p className="muted">
+                Optional. PR authors (GitHub logins, comma or newline separated; <code>renovate</code> and <code>renovate[bot]</code> are the same) whose PRs, once you
+                approve them in an audition, get ✈ Autopilot in Auditions, even in repos where autopilot is not allowed: a sketch takes over the PR's branch and sees it
+                through to merge. An orchestra or a repo can have its own list, or none.
+              </p>
+              <CustomersEditor value={form.autopilotCustomers} onChange={(autopilotCustomers) => setForm({ ...form, autopilotCustomers })} />
             </section>
         </>
       )}
@@ -927,6 +939,8 @@ function RepoItem(props: {
   lineStrategy?: RepoEntry["releaseStrategy"];
   /** Whether its orchestra lets features go on autopilot (what "as its orchestra" means). */
   lineAutopilot?: boolean;
+  /** The autopilot customers it has unless it has its own: its orchestra's list, else the global one. */
+  aboveCustomers: string[];
   onChange: (r: RepoEntry) => void;
   onRemove: () => void;
 }) {
@@ -935,7 +949,9 @@ function RepoItem(props: {
   const [scriptsOpen, setScriptsOpen] = useState(false);
   const [releasesOpen, setReleasesOpen] = useState(false);
   const [auditionsOpen, setAuditionsOpen] = useState(false);
+  const [customersOpen, setCustomersOpen] = useState(false);
   const own = repo.releaseStages;
+  const customers = repo.autopilotCustomers ?? props.aboveCustomers;
   const runCount = repo.scripts?.run?.length ?? 0;
   const patterns = repo.localFiles ?? defaults;
   const [text, setText] = useState(patterns.join("\n"));
@@ -1010,6 +1026,14 @@ function RepoItem(props: {
             <option value="off">never</option>
           </select>
         </label>
+        <button
+          className="link"
+          onClick={() => setCustomersOpen(!customersOpen)}
+          title="Autopilot customers: PR authors (GitHub logins) whose PRs you approve in an audition get ✈ Autopilot there, even where autopilot is not allowed"
+        >
+          {customersOpen ? "▾" : "▸"} ✈ customers: {repo.autopilotCustomers === undefined ? "as above · " : ""}
+          {customers.length ? customers.join(", ") : "none"}
+        </button>
         <button className="link" onClick={() => setAuditionsOpen(!auditionsOpen)} title="Auditions: agent reviews of this repo's PRs requested of you or your teams">
           {auditionsOpen ? "▾" : "▸"} auditions: {postingOf(repo) === "auto" ? "post by themselves" : "draft first"}
           {repo.auditions?.instructions?.trim() ? (repo.auditions.keepDefault ? " · own instructions + default" : " · own instructions") : ""}
@@ -1020,6 +1044,15 @@ function RepoItem(props: {
         </button>
       </div>
       {auditionsOpen && <RepoAuditionsEditor repo={repo} onChange={props.onChange} />}
+      {customersOpen && (
+        <div className="repo-customers">
+          <div className="muted small">
+            Autopilot customers: once you approve a PR by one of them in an audition, Auditions offers ✈ Autopilot for it, even where autopilot is not allowed. Own list
+            or None replaces the orchestra's (or the global) list.
+          </div>
+          <CustomersEditor value={repo.autopilotCustomers} above={{ label: repo.line ? "As its orchestra" : "As all repos", list: props.aboveCustomers }} onChange={(autopilotCustomers) => props.onChange({ ...repo, autopilotCustomers })} />
+        </div>
+      )}
       {open && (
         <div className="local-files">
           <div>
@@ -1340,6 +1373,71 @@ function Secrets({ info, onChanged }: { info: ConfigInfo; onChanged: () => void 
         ))}
       </ul>
     </section>
+  );
+}
+
+/** A list of logins as typed: comma or newline separated, trimmed, empty ones left out. */
+export const parseLogins = (text: string): string[] =>
+  text
+    .split(/[,\n]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/**
+ * Autopilot customers (GitHub logins whose PRs, once approved in an audition, may go on autopilot), comma or newline
+ * separated. With `above` (an orchestra's or a repo's): as above / own list / none, like release tags; without (the
+ * global list): just the list.
+ */
+export function CustomersEditor({ value, onChange, above }: { value?: string[]; onChange: (v: string[] | undefined) => void; above?: { label: string; list: string[] } }) {
+  const [text, setText] = useState((value ?? []).join(", "));
+  // "Own list" picked while still empty (an empty own list is saved as [], as None is).
+  const [ownPicked, setOwnPicked] = useState(false);
+  const mode = value === undefined ? "above" : value.length || ownPicked ? "own" : "none";
+  // The form loads (or is reset) after this mounts: follow the value unless it is what the text already says.
+  useEffect(() => {
+    if ((value ?? []).join("\n") !== parseLogins(text).join("\n")) setText((value ?? []).join(", "));
+  }, [value]);
+  const list = (
+    <textarea
+      className="customers-editor"
+      rows={2}
+      value={text}
+      spellCheck={false}
+      placeholder="e.g. renovate, dependabot"
+      onChange={(e) => {
+        setText(e.target.value);
+        setOwnPicked(true);
+        const logins = parseLogins(e.target.value);
+        // An orchestra's or repo's own list, even empty, replaces the one above; the global one empty is unset.
+        onChange(above ? logins : logins.length ? logins : undefined);
+      }}
+    />
+  );
+  if (!above) return list;
+  const inherited = above.list.length ? above.list.join(", ") : "none";
+  return (
+    <div className="customers-choice">
+      <div className="segmented small">
+        <button className={mode === "above" ? "active" : ""} onClick={() => (setOwnPicked(false), onChange(undefined))} title={`The list above: ${inherited}`}>
+          {above.label} ({inherited})
+        </button>
+        <button
+          className={mode === "own" ? "active" : ""}
+          onClick={() => {
+            const start = value?.length ? value : above.list;
+            setOwnPicked(true);
+            setText(start.join(", "));
+            onChange(start);
+          }}
+        >
+          Own list
+        </button>
+        <button className={mode === "none" ? "active" : ""} onClick={() => (setOwnPicked(false), setText(""), onChange([]))} title="Nobody here, whatever the list above says">
+          None
+        </button>
+      </div>
+      {mode === "own" && list}
+    </div>
   );
 }
 

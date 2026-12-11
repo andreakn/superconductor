@@ -23,7 +23,7 @@ import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
 import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
 import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
-import { autopilotAllowed, autopilotStage, fightOffered } from "../shared/autopilot.ts";
+import { auditionAutopilotAllowed, autopilotAllowed, autopilotOffer, autopilotStage, featureAutopilotAllowed, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
 import { normalize as normalizeSidebar, statusOf } from "../shared/sidebar.ts";
 import { agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProfileName, emptyView, localIdOf, type ModelChoice, profileModel } from "../shared/chat.ts";
@@ -42,7 +42,22 @@ import { TrustedLogin } from "./core/trust.ts";
 import { cleanWishAgents, Wishes, wishRepoChoices } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
 import { auditionReadRefusal, Auditions, readDraft, writeDraft } from "./core/auditions.ts";
-import { AUDITION_RESUME, type AuditionDraft, auditionMessage, type AuditionRun, type AuditionVerdict, type PostedAudition, postingOf, reviewInstructions } from "../shared/auditions.ts";
+import {
+  AUDITION_RESUME,
+  type AuditionAutopilot,
+  auditionAutopilotPrompt,
+  auditionAutopilotTitle,
+  type AuditionDraft,
+  auditionKey,
+  type AuditionList,
+  auditionMessage,
+  type AuditionRun,
+  type AuditionVerdict,
+  type PostedAudition,
+  postedOf,
+  postingOf,
+  reviewInstructions,
+} from "../shared/auditions.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
 import { identity } from "../shared/claims.ts";
 import { agentsFor, FROM_CHAT, isHeld, Supervisor } from "./core/supervisor.ts";
@@ -1526,9 +1541,82 @@ async function auditionsOverview(force: boolean): Promise<AuditionsOverview> {
   const before = auditions.last();
   const list = await auditions.list(await auditionRepoOf(), cwd, force);
   if (list !== before && !force) auditionsChanged();
-  return { list, runs: auditionHosts().map(auditionRun), posted: auditions.posted(), postponed: auditions.postponed() };
+  const posted = auditions.posted();
+  const autopilot = await auditionAutopilots(list, posted, cwd, force).catch(() => ({}));
+  return { list, runs: auditionHosts().map(auditionRun), posted, postponed: auditions.postponed(), autopilot };
 }
 handle("auditions:overview", (_e, force?: boolean) => attempt(() => auditionsOverview(Boolean(force))));
+/** Whether a live feature took over PR #number of the repo already (its branch is in that feature). */
+const prTakenOver = (repoName: string, number: number) => store.get().features.some((f) => !f.archived && f.repos.some((r) => r.name === repoName && r.adopted?.pr === number));
+/**
+ * The approved PRs ✈ Autopilot is offered for, by auditionKey, and why: the latest review posted of each is an
+ * approval, its repo allows autopilot or its author is an autopilot customer (shared/autopilot.ts), it is still open
+ * (requested PRs are; the others are asked of GitHub) and no live feature took it over.
+ */
+async function auditionAutopilots(list: AuditionList, posted: PostedAudition[], cwd: string, force: boolean): Promise<Record<string, AuditionAutopilot>> {
+  const requested = new Map(list.requests.map((r) => [auditionKey(r), r]));
+  const repoOf = await auditionRepoOf();
+  const latest = new Map<string, PostedAudition>();
+  for (const p of posted) if (!latest.has(auditionKey(p))) latest.set(auditionKey(p), p); // newest first
+  const offers: { k: string; slug: string; number: number; offer: AuditionAutopilot }[] = [];
+  for (const [k, p] of latest) {
+    if (p.verdict !== "approve") continue;
+    const repoName = p.repo ?? repoOf(p.slug);
+    const repo = repoName ? localConfig.repos.find((r) => r.name === repoName) : undefined;
+    if (!repo || prTakenOver(repo.name, p.number)) continue;
+    const author = p.author ?? requested.get(k)?.author;
+    const why = autopilotOffer(author, repo, localConfig.repos, localConfig.lines, localConfig.autopilotCustomers);
+    if (why) offers.push({ k, slug: p.slug, number: p.number, offer: { why, ...(author ? { author } : {}) } });
+  }
+  const ask = offers.filter((o) => !requested.has(o.k));
+  const states = await auditions.prStates(ask, cwd, force);
+  return Object.fromEntries(offers.filter((o) => requested.has(o.k) || states[o.k] === "OPEN").map((o) => [o.k, o.offer]));
+}
+/**
+ * ✈ Autopilot for a PR approved in an audition: a sketch in its repo that takes over the PR's branch (someone else's:
+ * never deleted from origin), on autopilot to merge. Refused unless the latest review posted of it is an approval and
+ * its repo allows autopilot or its author is an autopilot customer; also for forks (autopilot cannot push there), PRs
+ * no longer open, and PRs a live feature took over already.
+ */
+async function autopilotAudition(slug: string, number: number): Promise<Feature> {
+  if (typeof slug !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(slug)) throw new Error("Not a GitHub repo (owner/name).");
+  if (!Number.isInteger(number) || number <= 0) throw new Error("Not a PR number.");
+  const repoName = (await auditionRepoOf())(slug);
+  const repo = repoName ? localConfig.repos.find((r) => r.name === repoName) : undefined;
+  if (!repo) throw new Error(`${slug} is not a repo set up here.`);
+  const k = auditionKey({ slug, number });
+  const post = auditions.posted().find((p) => auditionKey(p) === k);
+  if (post?.verdict !== "approve") throw new Error(`#${number} in ${repo.name} has no approval posted from an audition.`);
+  if (prTakenOver(repo.name, number)) throw new Error(`#${number} in ${repo.name} is taken over by a feature already.`);
+  const pr = JSON.parse(await run("gh", ["pr", "view", String(number), "--repo", slug, "--json", "title,url,author,headRefName,baseRefName,state,isCrossRepository"], repo.path)) as {
+    title: string;
+    url: string;
+    author?: { login?: string };
+    headRefName: string;
+    baseRefName: string;
+    state: string;
+    isCrossRepository?: boolean;
+  };
+  if (pr.state !== "OPEN") throw new Error(`#${number} in ${repo.name} is ${pr.state.toLowerCase()}: nothing to take to merge.`);
+  if (pr.isCrossRepository) throw new Error(`#${number} in ${repo.name} comes from a fork: autopilot cannot push to its branch.`);
+  const author = pr.author?.login ?? "ghost";
+  if (!auditionAutopilotAllowed({ verdict: post.verdict, author }, repo, localConfig.repos, localConfig.lines, localConfig.autopilotCustomers))
+    throw new Error(`Autopilot is not allowed for #${number} in ${repo.name}: the repo does not allow autopilot and ${author} is not one of its autopilot customers (Configure).`);
+  const r = await createFeature({
+    repos: [repo.name],
+    ...(repo.line ? { line: repo.line } : {}),
+    size: "sketch",
+    title: auditionAutopilotTitle({ number, repo: repo.name, title: pr.title }),
+    text: auditionAutopilotPrompt({ repo: repo.name, number, title: pr.title, author, url: pr.url }),
+    from: { [repo.name]: { branch: pr.headRefName, pr: { number, title: pr.title, author, base: pr.baseRefName, fork: false, url: pr.url, mine: false } } },
+  });
+  if (!r.ok) throw new Error(`#${number} in ${repo.name}: ${r.error}`);
+  const on = startAutopilot(r.value.id);
+  if (!on.ok) appendLog(r.value.folder, { from: "superconductor", text: `Autopilot from an audition: ${on.error}` });
+  auditionsChanged();
+  return featureById(r.value.id) ?? r.value;
+}
+handle("auditions:autopilot", (_e, slug: string, number: number) => attempt(() => autopilotAudition(slug, Number(number))));
 /** Postpones a review request (owner/name#number): for `days` days, indefinitely (null), or brings it back ("off"). */
 function postponeAudition(slug: string, number: number, days: number | null | "off"): void {
   if (days !== null && days !== "off" && !(typeof days === "number" && days > 0)) throw new Error("Postpone for a number of days, indefinitely, or bring it back.");
@@ -1665,7 +1753,7 @@ async function postAudition(id: string, by: PostedAudition["by"]): Promise<Poste
     auditionsPosting.delete(id);
     auditionsChanged();
   }
-  const posted: PostedAudition = { slug: a.slug, number: a.number, title: a.title, url: a.url, headSha: a.headSha, verdict: draft.verdict, comments: draft.comments.length, postedAt: new Date().toISOString(), by };
+  const posted = postedOf(a, draft, by);
   auditions.notePosted(posted);
   auditions.stale();
   await endAudition(f, true);
@@ -2744,7 +2832,7 @@ function startAutopilot(featureId: string, message?: string, opts?: { fight?: bo
   if (!f) return { ok: false, error: "Unknown feature." };
   // 🥊 Fight never merges: allowed in every repo, whatever its autopilot setting.
   const fight = Boolean(opts?.fight);
-  if (!fight && !autopilotAllowed(f.repos, localConfig.repos, localConfig.lines, f.line))
+  if (!fight && !featureAutopilotAllowed(f.repos, localConfig.repos, localConfig.lines, f.line, localConfig.autopilotCustomers))
     return { ok: false, error: "Autopilot is not allowed for every repo in this feature (Configure → Orchestras, or the repo's own setting)." };
   const since = new Date().toISOString();
   const goal = fight ? { goal: "review" as const } : {};
@@ -3391,7 +3479,7 @@ const phoneFeatures: RemoteFeatureActions = {
       ...(f.autopilot
         ? { autopilot: { since: f.autopilot.since, ...(f.autopilot.waitingFor ? { waitingFor: f.autopilot.waitingFor + (f.autopilot.ci ? ` (${f.autopilot.ci.done}/${f.autopilot.ci.total} checks done)` : "") } : {}) } }
         : {}),
-      canAutopilot: autopilotAllowed(f.repos, localConfig.repos, localConfig.lines, f.line),
+      canAutopilot: featureAutopilotAllowed(f.repos, localConfig.repos, localConfig.lines, f.line, localConfig.autopilotCustomers),
       prs: ov.repos.flatMap((r) => {
         const pr = r.pr;
         if (!pr) return [];

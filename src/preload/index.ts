@@ -259,6 +259,7 @@ const api: SuperconductorApi = {
   postAudition: invoke("auditions:post"),
   discardAudition: invoke("auditions:discard"),
   postponeAudition: invoke("auditions:postpone"),
+  autopilotAudition: invoke("auditions:autopilot"),
   onAuditionsChanged: (listener) => {
     const handler = () => listener();
     ipcRenderer.on("auditions:changed", handler);

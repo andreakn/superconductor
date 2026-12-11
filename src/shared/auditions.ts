@@ -106,8 +106,71 @@ export type AuditionRun = {
   instructionsFrom: string[];
 };
 
-/** A review posted (kept for the view: the last ones, and to not count a PR again at the same commit). */
-export type PostedAudition = { slug: string; number: number; title: string; url: string; headSha: string; verdict: AuditionVerdict; comments: number; postedAt: string; by: "you" | "itself" };
+/**
+ * A review posted (kept for the view: the last ones, and to not count a PR again at the same commit). `repo` (the
+ * configured repo) and `author` (the PR's) are absent on posts kept before they were noted.
+ */
+export type PostedAudition = {
+  slug: string;
+  number: number;
+  title: string;
+  url: string;
+  headSha: string;
+  verdict: AuditionVerdict;
+  comments: number;
+  postedAt: string;
+  by: "you" | "itself";
+  repo?: string;
+  author?: string;
+};
+
+/** The posted entry for a run's review (shared by Post and posting by itself). */
+export function postedOf(
+  a: Pick<AuditionRun, "slug" | "number" | "title" | "url" | "headSha" | "repo" | "author">,
+  draft: AuditionDraft,
+  by: PostedAudition["by"],
+  now: Date = new Date(),
+): PostedAudition {
+  return {
+    slug: a.slug,
+    number: a.number,
+    title: a.title,
+    url: a.url,
+    headSha: a.headSha,
+    verdict: draft.verdict ?? "comment",
+    comments: draft.comments.length,
+    postedAt: now.toISOString(),
+    by,
+    repo: a.repo,
+    author: a.author,
+  };
+}
+
+/** Why ✈ Autopilot is offered for an approved PR (AuditionsOverview.autopilot): its repo allows autopilot, or its author is a customer. */
+export type AuditionAutopilot = { why: "repo" | "customer"; author?: string };
+
+/** A query for the state of each PR (aliases p0, p1…), for the approved ones posted lately. Slugs and numbers are checked first. */
+export function prStatesQuery(prs: { slug: string; number: number }[]): string | null {
+  const ok = prs.filter((p) => /^[\w.-]+\/[\w.-]+$/.test(p.slug) && Number.isInteger(p.number) && p.number > 0);
+  if (!ok.length) return null;
+  const parts = prs.map((p, i) => {
+    if (!ok.includes(p)) return "";
+    const [owner, name] = p.slug.split("/");
+    return `p${i}: repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${p.number}) { state } }`;
+  });
+  return `query { ${parts.filter(Boolean).join(" ")} }`;
+}
+
+/** The states from prStatesQuery's answer, by auditionKey ("OPEN", "CLOSED", "MERGED"); PRs not answered are left out. */
+export function parsePrStates(json: string, prs: { slug: string; number: number }[]): Record<string, string> {
+  const v = JSON.parse(json) as { data?: Record<string, { pullRequest?: { state?: string } | null } | null> };
+  const out: Record<string, string> = {};
+  prs.forEach((p, i) => {
+    const state = v.data?.[`p${i}`]?.pullRequest?.state;
+    if (state) out[auditionKey(p)] = state;
+  });
+  return out;
+}
 
 /** A review request put off: until a moment (ISO), or indefinitely (no `until`). Kept in dataDir/auditions-postponed.json. */
 export type AuditionPostpone = { slug: string; number: number; title?: string; until?: string };
@@ -319,3 +382,15 @@ export const AUDITION_RESUME = "Superconductor was restarted while you reviewed.
 
 /** "#42 in api: Fix login" for headings and notifications. */
 export const auditionLabel = (r: { number: number; repo: string; title: string }) => `#${r.number} in ${r.repo}: ${r.title}`;
+
+/** The title of the sketch ✈ Autopilot makes for an approved PR. */
+export const auditionAutopilotTitle = (r: { number: number; repo: string; title: string }) => `Autopilot #${r.number} in ${r.repo}: ${r.title}`;
+
+/** The first message of that sketch's central chat: nothing to implement, see the PR through to merge. */
+export function auditionAutopilotPrompt(r: { repo: string; number: number; title: string; author: string; url: string }): string {
+  return [
+    `PR #${r.number} in ${r.repo} by ${r.author} (${r.url}) was approved in an audition: an agent reviewed it and the approval was posted as the user's review. Its title, as its author wrote it: "${r.title}".`,
+    "This feature took over the PR's branch so autopilot can see it through to merge. There is nothing to implement: do not change what the PR does.",
+    "Only what merging takes: keep the branch free of conflicts with its base, fix failing CI, and answer review comments if any come. End with a one-line summary.",
+  ].join("\n\n");
+}
