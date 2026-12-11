@@ -17,7 +17,7 @@ import { networkInterfaces } from "node:os";
 import { CLIENT_HEADER, EtherClient, type EtherIdentity, type EtherStatus, SECRET_HEADER } from "./ether.ts";
 import { join } from "node:path";
 import { type ChatShow, type ChatView, EFFORTS, visibleItems } from "../../shared/chat.ts";
-import { type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type AuditionsOverview, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents } from "../../shared/types.ts";
+import { COLOR_SCHEMES, type ColorScheme, type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type Theme, type AuditionsOverview, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents } from "../../shared/types.ts";
 import { cleanName, type InstanceIdentity } from "../../shared/claims.ts";
 import type { BlessItem } from "../../shared/github.ts";
 import { type AuditionDraft, auditionCount, type AuditionRun, type AuditionVerdict, type PostedAudition } from "../../shared/auditions.ts";
@@ -110,8 +110,31 @@ export type RemoteFeatureActions = {
   /** Asks Copilot to review a repo's open PR, as the desktop's Copilot icon does: what was done. */
   copilot(id: string, repo: string): Promise<Result<string>>;
 };
+/** The desktop's look (Settings → Look): Offstage wears its colour scheme and its Light / Dark choice. */
+export type RemoteLook = { scheme: ColorScheme; theme: Theme };
+
+/** Only known ids pass (anything else: ember, system), so nothing else can reach the page's markup. */
+export function cleanLook(scheme: unknown, theme: unknown): RemoteLook {
+  return {
+    scheme: COLOR_SCHEMES.find((s) => s.id === scheme)?.id ?? "ember",
+    theme: theme === "light" || theme === "dark" ? theme : "system",
+  };
+}
+
+/** The <html> attributes for a look: ember and system add none (the page's own defaults). */
+export function lookAttrs(look: RemoteLook): string {
+  return (look.scheme === "ember" ? "" : ` data-scheme="${look.scheme}"`) + (look.theme === "system" ? "" : ` data-theme="${look.theme}"`);
+}
+
+/** The page's <meta name="color-scheme">: Windows 3.11 is light only, a forced theme is that one, system both. */
+export function lookColorScheme(look: RemoteLook): string {
+  return look.scheme === "win311" ? "light" : look.theme === "system" ? "light dark" : look.theme;
+}
+
 export type RemoteDeps = {
   dataDir: string;
+  /** The desktop's colour scheme and Light / Dark choice (absent: ember, system). */
+  look?(): RemoteLook;
   /** The liner notes' root (core/linernotes.ts), served under /notes/ to paired devices. */
   notesRoot?(): string;
   /** This instance's name ("Superconductor on <host>"): the radio's and the pager's. The page calls itself Offstage, with the host under it. */
@@ -322,8 +345,19 @@ export class RemoteServer {
     return d;
   }
 
+  /** The desktop's look, checked again here (whatever deps pass). */
+  private look(): RemoteLook {
+    const l = this.d.look?.();
+    return cleanLook(l?.scheme, l?.theme);
+  }
+
+  /** The desktop's look changed: open pages wear the new one at once. */
+  lookChanged(): void {
+    this.notify({ look: this.look() });
+  }
+
   /** Something changed (a chat event, the state): open pages fetch again. */
-  notify(what: { chatId?: string; auditions?: true }): void {
+  notify(what: { chatId?: string; auditions?: true; look?: RemoteLook }): void {
     const line = `data: ${JSON.stringify(what)}\n\n`;
     for (const s of this.streams) s.write(line);
   }
@@ -523,7 +557,7 @@ export class RemoteServer {
     } catch {
       return { status: 400, body: { error: "Bad request." } };
     }
-    if (op.op === "overview") return { status: 200, body: { label: this.d.label, api: REMOTE_API_VERSION, ...this.d.overview() } };
+    if (op.op === "overview") return { status: 200, body: { label: this.d.label, api: REMOTE_API_VERSION, look: this.look(), ...this.d.overview() } };
     if (op.op === "view") {
       const chat = String(op.chat ?? "");
       if (!this.d.overview().chats.some((c) => c.id === chat)) return { status: 404, body: { error: "No such chat." } };
@@ -570,7 +604,13 @@ export class RemoteServer {
         "x-frame-options": "DENY",
       });
       const clean = (v: string) => v.replace(/[<>&"]/g, "");
-      res.end(REMOTE_PAGE.replaceAll("{{LABEL}}", clean(this.d.label)).replaceAll("{{HOST}}", clean(hostOf(this.d.label))));
+      const look = this.look();
+      res.end(
+        REMOTE_PAGE.replaceAll("{{LABEL}}", clean(this.d.label))
+          .replaceAll("{{HOST}}", clean(hostOf(this.d.label)))
+          .replace("{{LOOK}}", lookAttrs(look))
+          .replace("{{COLOR_SCHEME}}", lookColorScheme(look)),
+      );
       return;
     }
     if (path === "/notes" || path.startsWith("/notes/")) return this.notes(req, res, url.pathname.slice("/notes".length));
@@ -601,7 +641,7 @@ export class RemoteServer {
 
     if (req.method === "GET" && path === "/api/overview") {
       const hall = url.searchParams.get("hall") || undefined;
-      return this.json(res, 200, { label: this.d.label, host: hostOf(this.d.label), device: device.name, ...this.d.overview(hall) });
+      return this.json(res, 200, { label: this.d.label, host: hostOf(this.d.label), device: device.name, look: this.look(), ...this.d.overview(hall) });
     }
     if (path === "/api/todos") return this.todoRoute(req, res);
     if (req.method === "GET" && path === "/api/stream") {

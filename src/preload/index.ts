@@ -354,6 +354,7 @@ const api: SuperconductorApi = {
     return () => ipcRenderer.removeListener("app:updateLog", handler);
   },
   setTheme: (theme) => ipcRenderer.send("app:theme", theme),
+  setColorScheme: (scheme) => ipcRenderer.send("app:color-scheme", scheme),
   logRendererError: (text) => ipcRenderer.send("app:rendererError", text),
   focusWindow: () => ipcRenderer.send("window:focus"),
   setBadge: (count) => ipcRenderer.send("app:badge", count),

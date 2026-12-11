@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { type ChatItem, emptyView } from "../src/shared/chat.ts";
-import { hostOf, remotePane, type RemoteOverview, RemoteServer } from "../src/main/core/remote.ts";
+import { cleanLook, hostOf, lookColorScheme, remotePane, type RemoteLook, type RemoteOverview, RemoteServer } from "../src/main/core/remote.ts";
 import { findNode, type TodoList } from "../src/shared/todolist.ts";
 import { REMOTE_PAGE } from "../src/main/core/remote-page.ts";
 import type { UpdateInfo, UpdateRun } from "../src/shared/types.ts";
@@ -781,4 +781,66 @@ test("a paired phone deletes a standalone chat through the feature retire route"
   const res = await fetch(base + "api/features/k/retire", { method: "POST", headers: h, body: JSON.stringify({ mode: "delete" }) });
   assert.equal(res.status, 200);
   assert.deepEqual(acted, [["retire", "k", "delete"]]);
+});
+
+test("Offstage wears the desktop's look: <html> carries its scheme and theme, the overview and a live event carry it too", async () => {
+  let look: { scheme: unknown; theme: unknown } = { scheme: "ocean", theme: "dark" };
+  const s = new RemoteServer({
+    dataDir: mkdtempSync(join(dir, "look-")),
+    label: "Superconductor on look",
+    look: () => look as RemoteLook,
+    overview: () => ({ features: [], chats: [], tree: { folders: [], children: {}, collapsed: [] }, wishesTab: false }),
+    view: () => null,
+    send: () => ({ ok: true, value: undefined }),
+    answerPermission: () => {},
+    answerQuestion: () => {},
+    interrupt: async () => {},
+    wishRepos: async () => [],
+    wishAgents: async () => ({ agents: [] }),
+    addWish: async () => ({ ok: false, error: "no" }),
+  });
+  after(() => s.stop());
+  const base = await s.start("lan", 0, "127.0.0.1");
+  const html = async () => /<html[^>]*>/.exec(await (await fetch(base)).text())![0];
+  const meta = async () => /<meta name="color-scheme" content="([^"]*)">/.exec(await (await fetch(base)).text())![1];
+  assert.equal(await html(), '<html lang="en" data-scheme="ocean" data-theme="dark">');
+  assert.equal(await meta(), "dark");
+  look = { scheme: "ember", theme: "system" };
+  assert.equal(await html(), '<html lang="en">', "ember and system add no attribute");
+  assert.equal(await meta(), "light dark");
+  look = { scheme: "win311", theme: "light" };
+  assert.equal(await html(), '<html lang="en" data-scheme="win311" data-theme="light">');
+  look = { scheme: 'x"><script>alert(1)</script>', theme: "dark\" onload=\"x" };
+  assert.equal(await html(), '<html lang="en">', "unknown ids never reach the markup");
+
+  const auth = { cookie: `sc_remote=${s.pair(s.newPairingCode().code, "phone")!}` };
+  look = { scheme: "rose", theme: "light" };
+  const ov = (await (await fetch(base + "api/overview", { headers: auth })).json()) as { look: RemoteLook };
+  assert.deepEqual(ov.look, { scheme: "rose", theme: "light" });
+
+  // An open page hears of a change on its stream.
+  const ctrl = new AbortController();
+  const res = await fetch(base + "api/stream", { headers: auth, signal: ctrl.signal });
+  const reader = res.body!.getReader();
+  await reader.read(); // ": hi"
+  look = { scheme: "slate", theme: "system" };
+  s.lookChanged();
+  const { value } = await reader.read();
+  assert.equal(new TextDecoder().decode(value), `data: ${JSON.stringify({ look: { scheme: "slate", theme: "system" } })}\n\n`);
+  ctrl.abort();
+});
+
+test("cleanLook and lookColorScheme: only known ids, ember / system otherwise; Windows 3.11 is light only", () => {
+  assert.deepEqual(cleanLook("forest", "dark"), { scheme: "forest", theme: "dark" });
+  assert.deepEqual(cleanLook("nope", "dim"), { scheme: "ember", theme: "system" });
+  assert.deepEqual(cleanLook(undefined, undefined), { scheme: "ember", theme: "system" });
+  assert.equal(lookColorScheme({ scheme: "win311", theme: "dark" }), "light");
+  assert.equal(lookColorScheme({ scheme: "ocean", theme: "system" }), "light dark");
+  assert.equal(lookColorScheme({ scheme: "ocean", theme: "light" }), "light");
+});
+
+test("the page applies a look from the overview and from the stream, without a reload", () => {
+  assert.ok(REMOTE_PAGE.includes("applyLook(overview.look)"));
+  assert.ok(REMOTE_PAGE.includes("if (d.look) return applyLook(d.look)"));
+  assert.ok(REMOTE_PAGE.includes('<html lang="en"{{LOOK}}>'));
 });

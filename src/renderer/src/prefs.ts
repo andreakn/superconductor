@@ -24,6 +24,7 @@ export function applyColorScheme(scheme: ColorScheme): void {
   localStorage.setItem("superconductor-color-scheme", scheme);
   if (scheme === "ember") delete document.documentElement.dataset.scheme;
   else document.documentElement.dataset.scheme = scheme;
+  window.superconductor.setColorScheme(scheme);
 }
 
 export function notificationsOn(): boolean {

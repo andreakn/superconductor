@@ -1,14 +1,66 @@
 // The remote page (see remote.ts): one self-contained HTML file, for a phone first. It builds every
 // element with textContent (never innerHTML), so nothing a chat says can become markup.
 // It calls itself Offstage (the host under it); the desktop app and the radio keep their names.
+import type { ColorScheme } from "../../shared/types.ts";
+
+/** One look's surfaces and accent: --soft is the desktop's --accent-soft. */
+type Palette = { bg: string; card: string; text: string; muted: string; border: string; accent: string; soft: string };
+
+/**
+ * The desktop's colour schemes (styles.css), light and dark: Offstage wears the one the desktop has (<html data-scheme>,
+ * data-theme), and changes with it. Copies of styles.css's values: test/colorschemes.test.ts keeps them equal.
+ */
+const PALETTES: Record<ColorScheme, { light: Palette; dark: Palette }> = {
+  ember: { light: { bg: "#f7f5f2", card: "#ffffff", text: "#22201d", muted: "#7a746c", border: "#ddd6cd", accent: "#b5452f", soft: "#f3dcd5" }, dark: { bg: "#1c1b1a", card: "#2b2926", text: "#ece8e2", muted: "#9b948a", border: "#3a3733", accent: "#e0674d", soft: "#4a2a22" } },
+  ocean: { light: { bg: "#f2f5f8", card: "#ffffff", text: "#1b2530", muted: "#5f6d7c", border: "#d0d9e2", accent: "#2b62b8", soft: "#dae5f5" }, dark: { bg: "#161b21", card: "#222a33", text: "#e3e9ef", muted: "#8d9aa8", border: "#333e4a", accent: "#3c73cc", soft: "#1f3350" } },
+  forest: { light: { bg: "#f3f6f2", card: "#ffffff", text: "#1d261f", muted: "#63705f", border: "#d3ddd0", accent: "#4a7020", soft: "#e0ebd3" }, dark: { bg: "#171c18", card: "#252c26", text: "#e4ebe4", muted: "#91a092", border: "#364036", accent: "#558125", soft: "#2b3a1e" } },
+  amber: { light: { bg: "#f8f4ec", card: "#fffdf8", text: "#2a2216", muted: "#766953", border: "#e0d4bd", accent: "#a35a00", soft: "#f5e3c4" }, dark: { bg: "#1d1a14", card: "#2c2720", text: "#efe8da", muted: "#a09580", border: "#3e372b", accent: "#ad620d", soft: "#4a3618" } },
+  rose: { light: { bg: "#faf4f5", card: "#ffffff", text: "#2a1f22", muted: "#7a666b", border: "#e6d3d8", accent: "#b0365f", soft: "#f6dbe4" }, dark: { bg: "#1e191b", card: "#2e2629", text: "#f0e6e9", muted: "#a3929a", border: "#40353a", accent: "#cb4171", soft: "#4a2633" } },
+  slate: { light: { bg: "#f4f5f6", card: "#ffffff", text: "#1f2326", muted: "#676d73", border: "#d6dade", accent: "#0f7474", soft: "#d3ecea" }, dark: { bg: "#18191b", card: "#26282b", text: "#e6e8ea", muted: "#969ba1", border: "#383b3f", accent: "#148282", soft: "#1d3b3b" } },
+  // light only: its dark palette is the light one
+  win311: { light: { bg: "#c0c0c0", card: "#ffffff", text: "#000000", muted: "#404040", border: "#808080", accent: "#000080", soft: "#b8b8f0" }, dark: { bg: "#c0c0c0", card: "#ffffff", text: "#000000", muted: "#404040", border: "#808080", accent: "#000080", soft: "#b8b8f0" } },
+};
+
+const vars = (p: Palette) => Object.entries(p).map(([k, v]) => `--${k}:${v};`).join(" ");
+// Offstage's own state colours, per light / dark (Windows 3.11 sets darker ones below).
+const STATE_LIGHT = "--ok:#2e8b57; --warn:#c08a1a; --danger:#c0392b;";
+const STATE_DARK = "--ok:#5cbf86; --warn:#e2b350; --danger:#e06c5d;";
+
+/**
+ * As styles.css: Ember is :root; data-theme="dark" / "light" force a mode, none follows the phone. A scheme's dark
+ * selectors carry one attribute more than its light one, so they beat it in forced and system dark.
+ */
+const PALETTE_CSS = [
+  `:root { ${vars(PALETTES.ember.light)} ${STATE_LIGHT} color-scheme: light dark; }`,
+  `:root[data-theme="dark"] { ${vars(PALETTES.ember.dark)} ${STATE_DARK} color-scheme: dark; }`,
+  `:root[data-theme="light"] { color-scheme: light; }`,
+  `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${vars(PALETTES.ember.dark)} ${STATE_DARK} } }`,
+  ...(Object.keys(PALETTES) as ColorScheme[])
+    .filter((id) => id !== "ember")
+    .flatMap((id) => [
+      `:root[data-scheme="${id}"] { ${vars(PALETTES[id].light)} }`,
+      `:root[data-scheme="${id}"][data-theme="dark"] { ${vars(PALETTES[id].dark)} }`,
+      `@media (prefers-color-scheme: dark) { :root[data-scheme="${id}"]:not([data-theme="light"]) { ${vars(PALETTES[id].dark)} } }`,
+    ]),
+].join("\n");
+
+/**
+ * Windows 3.11, as the desktop's but not its whole retro restyle: light only, its darker state colours, square
+ * corners, and the raised bevel on buttons (zero specificity, so the page's own button rules keep their colours).
+ */
+const WIN311_CSS = `html:root[data-scheme="win311"] { color-scheme: light; --ok:#004200; --warn:#463500; --danger:#700000; --raised: inset -1px -1px #000, inset 1px 1px #fff, inset -2px -2px #808080; }
+[data-scheme="win311"] *, [data-scheme="win311"] *::before, [data-scheme="win311"] *::after { border-radius:0 !important; }
+:where([data-scheme="win311"]) button { background:#c0c0c0; color:#000; border-color:#000; box-shadow:var(--raised); }
+:where([data-scheme="win311"]) button:active:not(:disabled) { box-shadow:inset 1px 1px #808080; }
+[data-scheme="win311"] :is(.tabs button, .folder-h, .feat, .del) { box-shadow:none; }`;
+
 export const REMOTE_PAGE = `<!doctype html>
-<html lang="en"><head>
+<html lang="en"{{LOOK}}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
-<meta name="color-scheme" content="light dark"><title>Offstage · {{HOST}}</title>
+<meta name="color-scheme" content="{{COLOR_SCHEME}}"><title>Offstage · {{HOST}}</title>
 <meta name="apple-mobile-web-app-title" content="Offstage"><meta name="application-name" content="Offstage">
 <style>
-:root { --bg:#faf8f5; --card:#fff; --text:#1d1b19; --muted:#7a736b; --border:#e5dfd7; --accent:#c85a3a; --soft:#f6e5de; --ok:#2e8b57; --warn:#c08a1a; --danger:#c0392b; }
-@media (prefers-color-scheme: dark) { :root { --bg:#1d1b19; --card:#272422; --text:#ece7e1; --muted:#9a9189; --border:#3a3531; --accent:#e0795a; --soft:#3b2a24; --ok:#5cbf86; --warn:#e2b350; --danger:#e06c5d; } }
+${PALETTE_CSS}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 code { font: 13px ui-monospace, Menlo, monospace; background: var(--soft); border-radius: 4px; padding: 0 3px; }
@@ -153,6 +205,7 @@ a { color:var(--accent); }
 .todo-row .edit { flex:1; }
 .todo-in { padding-left:12px; border-left:2px solid var(--border); margin-left:8px; }
 .update .log { white-space:pre-wrap; word-break:break-word; font:12px ui-monospace, Menlo, monospace; }
+${WIN311_CSS}
 </style></head>
 <body>
 <div class="top"><header><button id="back" hidden>‹</button><div class="hd"><h1 id="title">Offstage</h1><span id="sub" class="sub">{{HOST}}</span></div><select id="hall" aria-label="Concert hall" hidden></select><button id="stop" class="danger" hidden>Stop</button></header>
@@ -169,6 +222,15 @@ const api = async (path, body) => {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 };
+// The desktop's colour scheme and Light / Dark choice (ids the server checked): ember and system are the defaults.
+function applyLook(look) {
+  if (!look) return;
+  const root = document.documentElement;
+  if (look.scheme && look.scheme !== "ember") root.dataset.scheme = look.scheme; else delete root.dataset.scheme;
+  if (look.theme === "light" || look.theme === "dark") root.dataset.theme = look.theme; else delete root.dataset.theme;
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) meta.content = look.scheme === "win311" ? "light" : look.theme === "light" || look.theme === "dark" ? look.theme : "light dark";
+}
 let chatId = null, overview = null, stream = null, refreshing = false, again = false, wishing = false, answering = null, featureView = null;
 
 function showPair(msg) {
@@ -197,7 +259,7 @@ async function pairFromQr() {
   start();
 }
 async function start() {
-  if (!stream) { stream = new EventSource("api/stream"); stream.onmessage = (e) => { const d = JSON.parse(e.data); if (d.auditions) audsStale = true; if (!chatId || !d.chatId || d.chatId === chatId) refresh(); }; }
+  if (!stream) { stream = new EventSource("api/stream"); stream.onmessage = (e) => { const d = JSON.parse(e.data); if (d.look) return applyLook(d.look); if (d.auditions) audsStale = true; if (!chatId || !d.chatId || d.chatId === chatId) refresh(); }; }
   // As the desktop: the review requests are read again every 5 minutes.
   if (!audsTimer) audsTimer = setInterval(() => { audsStale = true; refresh(); }, 5 * 60000);
   refresh();
@@ -270,6 +332,7 @@ async function refresh() {
   // The wish forms are left alone while open (a refresh would wipe what is being typed).
   try {
     overview = await api("overview" + (hall ? "?hall=" + encodeURIComponent(hall) : ""));
+    applyLook(overview.look);
     // A hall that is gone: back to following the desktop's.
     if (hall && overview.hall && overview.hall !== hall) setHall(null);
     // While a todo is being typed (added or renamed), the Todo tab is not drawn again: that would wipe it. So with

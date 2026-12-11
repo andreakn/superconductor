@@ -1953,6 +1953,8 @@ export type SuperconductorApi = {
   onUpdateRun(listener: (run: UpdateRun | null) => void): () => void;
   onUpdateLog(listener: (line: string) => void): () => void;
   setTheme(theme: Theme): void;
+  /** Tells main the colour scheme (Offstage wears it too). */
+  setColorScheme(scheme: ColorScheme): void;
   /** Writes a renderer error to the main process's log (the window's own console never reaches it). */
   logRendererError(text: string): void;
   focusWindow(): void;
