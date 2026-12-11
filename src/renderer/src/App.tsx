@@ -89,6 +89,7 @@ import { repoLabel, setRepoLabels } from "./labels.ts";
 import { notifySound } from "./sounds.ts";
 import { RetireDialog } from "./Retire.tsx";
 import { hide, retireReport, unhide, withoutHidden } from "./hiding.ts";
+import { canQuickDrop } from "./quickDrop.ts";
 import { expireFailure } from "./failureBanner.ts";
 import { AutoStepsMenu } from "./AutoStepsMenu.tsx";
 import { featureOrder, normalize, placeInFolder } from "../../shared/sidebar.ts";
@@ -1679,6 +1680,17 @@ function FeatureView(props: {
   const reported: Record<string, LogEntry | undefined> = {};
   for (const e of docs?.log ?? []) if (e.status) reported[e.from] = e;
   const diff = useFeatureChanges(f);
+  // A repo's chats working or waiting hide its × (quick drop): re-render when they change.
+  useActivityVersion();
+  /** The × on a repo tab with no changes: after "are you sure?", the repo leaves the feature (its worktree and unchanged branch deleted). */
+  const quickDrop = async (r: FeatureRepo) => {
+    if (!(await askConfirm(`Remove ${repoLabel(r.name)} from this feature? It has no changes; its worktree and branch ${r.branch} are deleted.`, { danger: true }))) return;
+    const out = await api.dropRepo(f.id, r.name, "delete");
+    if (!out.ok) return void tell(out.error);
+    if (out.value.warnings.length) void tell(`Removed ${repoLabel(r.name)}, with warnings:\n${out.value.warnings.join("\n")}`);
+    if (scopeRepo?.name === r.name) goTo();
+    void overview.reload();
+  };
   const unsent = props.comments.filter((c) => c.author === "user" && !c.sentAt && !c.resolved).length;
   const own = lineConfig(config.config, f.line);
   const level = own.jira?.level ?? "off";
@@ -2208,6 +2220,29 @@ function FeatureView(props: {
               {n > 0 && rov?.pr?.state !== "MERGED" && (
                 <span className="badge" title={`${n} changed file(s)`}>
                   {n}
+                </span>
+              )}
+              {canQuickDrop({
+                changes: diff.byRepo[r.name],
+                error: diff.errors[r.name],
+                pr: rov?.pr,
+                archived: f.archived,
+                busyChat: (() => {
+                  const a = activityOf(props.chats.filter((c) => c.repo === r.name).map((c) => c.id));
+                  return a.running || a.waiting > 0;
+                })(),
+              }) && (
+                <span
+                  className="tab-x link"
+                  role="button"
+                  aria-label={`Remove ${repoLabel(r.name)}`}
+                  title={`Remove ${repoLabel(r.name)} from this feature (it has no changes)`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void quickDrop(r);
+                  }}
+                >
+                  ×
                 </span>
               )}
             </button>
