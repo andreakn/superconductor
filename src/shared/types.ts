@@ -707,6 +707,10 @@ export type JiraConcert = {
   labels?: string[];
   /** Field values by field id, as Jira takes them on create, e.g. { "customfield_11801": "<team id>" }. */
   fields?: Record<string, unknown>;
+  /** The Scrum board that shows the filter (its id is in …/boards/919). Only used to find the active sprint. */
+  boardId?: number;
+  /** Put a new task (and so its subtasks) in the board's active sprint, so it shows on the board and not only in its backlog. Needs `boardId`. */
+  addToSprint?: boolean;
 };
 
 /**
@@ -1139,6 +1143,8 @@ export type JiraAlignment = {
   movedPr: { repo: string; from: number; to: number; url?: string }[];
   /** Repos whose key did not change, and why (a human reviews its PR, its PR is merged or closed, or a PR move was not confirmed: `needsConfirm`). */
   refused: { repo: string; why: string; needsConfirm?: true }[];
+  /** A concert's new task that could not be put in its board's active sprint (the task was made all the same). */
+  warning?: string;
 };
 
 /**
@@ -1658,7 +1664,7 @@ export type SuperconductorApi = {
   /** A new task in the line's Jira project for the feature; its repos get subtasks (and their branches the keys). `link: false`: only made in Jira. */
   createFeatureTask(featureId: string, summary: string, link?: boolean): Promise<Result<JiraAlignment & { task: string }>>;
   /** A story under an epic (in its project, matching the concert), to link a feature to instead of the epic; its key. */
-  createJiraStory(epic: string, summary: string, line?: string, concert?: string): Promise<Result<string>>;
+  createJiraStory(epic: string, summary: string, line?: string, concert?: string): Promise<Result<{ key: string; warning?: string }>>;
   /** Picks the orchestra's Jira concert the feature's new tasks and subtasks match (null: none). */
   setFeatureConcert(featureId: string, name: string | null): Promise<Result<void>>;
   /** Subtasks for every repo without one, and their keys into unpushed branches. */

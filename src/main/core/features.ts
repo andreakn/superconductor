@@ -43,7 +43,7 @@ import { addPlatformToPlan, appendLog } from "./docs.ts";
 import * as g from "./git.ts";
 import { currentPlatform, endedPlatform, platformBlockers } from "./platforms.ts";
 import { branchFor, branchTag, namingRules } from "./naming.ts";
-import { type IssueExtra, type Jira, leadingKey, parseKey, readFeatureJira, writeFeatureJira } from "./jira.ts";
+import { addToConcertSprint, type IssueExtra, type Jira, leadingKey, parseKey, readFeatureJira, writeFeatureJira } from "./jira.ts";
 import { copyLocalFiles, DEFAULT_LOCAL_FILES, findLocalFiles } from "./localfiles.ts";
 import { servesLine } from "../../shared/lines.ts";
 import { prsGetSubtasks } from "../../shared/subtaskNeed.ts";
@@ -161,6 +161,7 @@ export class Features {
           taskSummary = input.jira.create.trim();
           if (!taskSummary) return fail("Give the new Jira task a summary.");
           task = await j.createTask(project, taskSummary, extraOf(concert));
+          await addToConcertSprint(j, concert, task);
         }
       }
 
@@ -709,13 +710,16 @@ export class Features {
    * links the key it gets, as it would have linked the epic's. `line`/`concert`: the feature's, or the new
    * feature's when there is none yet.
    */
-  async createStory(epic: string, summary: string, line?: string, concert?: string): Promise<Result<string>> {
+  async createStory(epic: string, summary: string, line?: string, concert?: string): Promise<Result<{ key: string; warning?: string }>> {
     const key = parseKey(epic);
     if (!key) return fail(`"${epic}" is not a Jira key.`);
     if (!summary.trim()) return fail("Give the new story a summary.");
     try {
       const c = concert ? this.concert(line, concert) : undefined;
-      return ok(await this.requireJira(line).createStory(key, summary.trim(), extraOf(c)));
+      const j = this.requireJira(line);
+      const story = await j.createStory(key, summary.trim(), extraOf(c));
+      const warning = await addToConcertSprint(j, c, story);
+      return ok({ key: story, ...(warning ? { warning } : {}) });
     } catch (e) {
       return fail(e);
     }
@@ -736,9 +740,10 @@ export class Features {
       const project = concert?.project ?? this.eff(f.line).jira.project;
       if (!project) return fail(`Set the Jira project in Configure${f.line ? ` (the ${f.line} orchestra)` : ""} to create tasks.`);
       const task = await j.createTask(project, summary.trim(), extraOf(concert));
-      if (!link) return ok({ ...noAlignment(), task });
+      const warning = await addToConcertSprint(j, concert, task);
+      if (!link) return ok({ ...noAlignment(), task, ...(warning ? { warning } : {}) });
       const r = await this.setTask(featureId, task);
-      return r.ok ? ok({ ...r.value, task }) : fail(`Created ${task}, but: ${r.error}`);
+      return r.ok ? ok({ ...r.value, task, ...(warning ? { warning } : {}) }) : fail(`Created ${task}, but: ${r.error}`);
     } catch (e) {
       return fail(e);
     }

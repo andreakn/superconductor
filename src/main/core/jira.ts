@@ -164,7 +164,26 @@ export class Jira {
     Object.assign(fields, withoutCore(extra.fields));
     Object.assign(fields, await this.requiredExtras(project, type, fields));
     const r = await this.call<{ key: string }>("POST", "/rest/api/3/issue", { fields });
+    await this.assignToMe(r.key, fields);
     return r.key;
+  }
+
+  /**
+   * Puts an issue in the active sprint of a Scrum board (looked up each time: the id changes with every
+   * sprint). Never throws: `warning` says why the issue stays where it is (no active sprint, a Kanban
+   * board, no access). Sub-tasks need no call: they follow their parent.
+   */
+  async addToActiveSprint(boardId: number, key: string): Promise<{ sprint?: string; warning?: string }> {
+    const stays = (why: string) => ({ warning: `${key} was not put in a sprint: ${why}.` });
+    try {
+      const r = await this.call<{ values?: { id: number; name?: string }[] }>("GET", `/rest/agile/1.0/board/${boardId}/sprint?state=active`);
+      const sprint = r.values?.[0];
+      if (!sprint) return stays(`board ${boardId} has no active sprint`);
+      await this.call("POST", `/rest/agile/1.0/sprint/${sprint.id}/issue`, { issues: [key] });
+      return { sprint: sprint.name ?? String(sprint.id) };
+    } catch (e) {
+      return stays(`board ${boardId}: ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -182,6 +201,7 @@ export class Jira {
     for (const [k, v] of Object.entries(withoutCore(extra.fields))) if (!meta.length || known.has(k)) fields[k] = v;
     Object.assign(fields, await this.requiredExtras(project, type, fields, epic, meta));
     const r = await this.call<{ key: string }>("POST", "/rest/api/3/issue", { fields });
+    await this.assignToMe(r.key, fields);
     return r.key;
   }
 
@@ -200,6 +220,19 @@ export class Jira {
     Object.assign(fields, await this.requiredExtras(project, type, fields, parent, meta));
     const r = await this.call<{ key: string }>("POST", "/rest/api/3/issue", { fields });
     return r.key;
+  }
+
+  /**
+   * Assigns a new task to the user, unless a concert's fields name an assignee. Best effort: Jira refusing
+   * (no permission to assign, say) leaves the task unassigned and never fails its creation.
+   */
+  private async assignToMe(key: string, given: Record<string, unknown>): Promise<void> {
+    if ("assignee" in given) return;
+    try {
+      await this.call("PUT", `/rest/api/3/issue/${encodeURIComponent(key)}/assignee`, { accountId: await this.accountId() });
+    } catch {
+      // stays unassigned
+    }
   }
 
   /** The fields a new issue of this type can have (empty when Jira does not say). */
@@ -350,6 +383,16 @@ export function testerClause(field: string | undefined): string | null {
   if (!f) return null;
   const id = /^(?:customfield_|cf\[)(\d+)\]?$/i.exec(f)?.[1];
   return `${id ? `cf[${id}]` : quote(f)} = currentUser()`;
+}
+
+/** Puts a new issue in its concert's active sprint when the concert says so; the warning when it could not (never throws). */
+export async function addToConcertSprint(
+  j: Pick<Jira, "addToActiveSprint">,
+  concert: Pick<JiraConcert, "boardId" | "addToSprint"> | undefined,
+  key: string,
+): Promise<string | undefined> {
+  if (!concert?.addToSprint || !concert.boardId) return undefined;
+  return (await j.addToActiveSprint(concert.boardId, key)).warning;
 }
 
 /** What a concert adds to a new issue. */

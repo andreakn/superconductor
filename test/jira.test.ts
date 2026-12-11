@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { isEpicType, Jira, pickStoryType, pickSubtaskType, pickTaskType, parseKey, readFeatureJira, writeFeatureJira } from "../src/main/core/jira.ts";
+import { concertsOf } from "../src/main/core/config.ts";
+import { addToConcertSprint, isEpicType, Jira, pickStoryType, pickSubtaskType, pickTaskType, parseKey, readFeatureJira, writeFeatureJira } from "../src/main/core/jira.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-jira-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -183,7 +184,8 @@ test("a concert's project, labels and fields go on a new task, and count as give
     labels: ["storefront"],
     customfield_11801: team,
   });
-  assert.ok(!f.calls.some((c) => c.path.includes("/myself")), "the required Team was not filled in by guessing");
+  const made = f.calls.findIndex((c) => c.method === "POST");
+  assert.ok(!f.calls.slice(0, made).some((c) => c.path.includes("/myself")), "the required Team was not filled in by guessing");
 });
 
 test("a concert's fields go on a subtask only where the sub-task type has them; its labels always do", async () => {
@@ -280,4 +282,63 @@ test("a story under an epic: Story (else Task), in the epic's project, with the 
     issuetype: { id: "10001" },
     labels: ["storefront"],
   });
+});
+
+test("a new task goes into the board's active sprint, looked up each time", async () => {
+  const f = fakeFetch({
+    "GET /rest/agile/1.0/board/919/sprint?state=active": () => [200, { values: [{ id: 7883, name: "NWP Commerce - Sprint 24" }] }],
+    "POST /rest/agile/1.0/sprint/7883/issue": () => [200, ""],
+  });
+  const warning = await addToConcertSprint(new Jira(auth, f.fn), { boardId: 919, addToSprint: true }, "NWP-9059");
+  assert.equal(warning, undefined);
+  assert.deepEqual(f.calls.find((c) => c.method === "POST")!.body, { issues: ["NWP-9059"] });
+});
+
+test("no active sprint (or a Kanban board): the task stays, with a warning, and nothing throws", async () => {
+  const none = fakeFetch({ "GET /rest/agile/1.0/board/919/sprint?state=active": () => [200, { values: [] }] });
+  const w1 = await addToConcertSprint(new Jira(auth, none.fn), { boardId: 919, addToSprint: true }, "NWP-1");
+  assert.match(w1!, /NWP-1 was not put in a sprint: board 919 has no active sprint/);
+  assert.equal(none.calls.some((c) => c.method === "POST"), false);
+  const kanban = fakeFetch({ "GET /rest/agile/1.0/board/5/sprint": () => [400, { errorMessages: ["The board does not support sprints"] }] });
+  const w2 = await addToConcertSprint(new Jira(auth, kanban.fn), { boardId: 5, addToSprint: true }, "NWP-2");
+  assert.match(w2!, /does not support sprints/);
+});
+
+test("without a board id or the switch, Jira is not called", async () => {
+  const f = fakeFetch({});
+  const j = new Jira(auth, f.fn);
+  assert.equal(await addToConcertSprint(j, { addToSprint: true }, "NWP-1"), undefined);
+  assert.equal(await addToConcertSprint(j, { boardId: 919 }, "NWP-1"), undefined);
+  assert.equal(await addToConcertSprint(j, undefined, "NWP-1"), undefined);
+  assert.equal(f.calls.length, 0);
+});
+
+test("a concert keeps its board id and sprint switch only when they make sense", () => {
+  const [a, b, c] = concertsOf([
+    { name: "A", boardId: 919, addToSprint: true },
+    { name: "B", addToSprint: true },
+    { name: "C", boardId: "x" as unknown as number },
+  ]);
+  assert.deepEqual([a.boardId, a.addToSprint], [919, true]);
+  assert.deepEqual([b.boardId, b.addToSprint], [undefined, undefined]);
+  assert.equal(c.boardId, undefined);
+});
+
+test("a new task is assigned to the user, unless the concert names an assignee or Jira refuses", async () => {
+  const routes = {
+    "GET /rest/api/3/issue/createmeta/ABC/issuetypes": () => [200, { issueTypes: [{ id: "1", name: "Task" }] }] as [number, unknown],
+    "POST /rest/api/3/issue": () => [201, { key: "ABC-10" }] as [number, unknown],
+    "GET /rest/api/3/myself": () => [200, { accountId: "me-1" }] as [number, unknown],
+    "PUT /rest/api/3/issue/ABC-10/assignee": () => [200, ""] as [number, unknown],
+  };
+  const f = fakeFetch(routes);
+  assert.equal(await new Jira(auth, f.fn).createTask("ABC", "Do it"), "ABC-10");
+  assert.deepEqual(f.calls.find((c) => c.method === "PUT")!.body, { accountId: "me-1" });
+
+  const named = fakeFetch(routes);
+  await new Jira(auth, named.fn).createTask("ABC", "Do it", { fields: { assignee: { accountId: "other" } } });
+  assert.equal(named.calls.some((c) => c.method === "PUT"), false);
+
+  const refused = fakeFetch({ ...routes, "PUT /rest/api/3/issue/ABC-10/assignee": () => [403, { errorMessages: ["no"] }] });
+  assert.equal(await new Jira(auth, refused.fn).createTask("ABC", "Do it"), "ABC-10");
 });

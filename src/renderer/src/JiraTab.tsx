@@ -21,6 +21,7 @@ export function alignmentLines(a: JiraAlignment): string[] {
     ...a.movedPr.map((x) => `${repoLabel(x.repo)}: PR #${x.from} moved to #${x.to} on the renamed branch; #${x.from} closed with a link.`),
     ...a.skipped.map((r) => `${repoLabel(r)}: a taken-over branch, so its name stays.`),
     ...a.refused.map((x) => `${repoLabel(x.repo)}: key not changed, because ${x.why}.`),
+    a.warning ?? "",
   ].filter(Boolean);
 }
 
@@ -141,6 +142,7 @@ export function JiraTab(props: {
                   const r = await api.createFeatureTask(f.id, summary, false);
                   setBusy(null);
                   if (!r.ok) return void tell(r.error);
+                  if (r.value.warning) void tell(r.value.warning);
                   void changeTask(r.value.task);
                 }}
               >
