@@ -1325,6 +1325,75 @@ test("an orchestra that allows medium risk merges it; high still waits", async (
   assert.deepEqual(h.merged, []);
 });
 
+test("a wish marked OK at medium risk merges at medium, keeps the mark through a re-verification, and still holds at high", async () => {
+  const w = world({ enabled: true }); // the orchestra merges only low by itself
+  await toOpenPrWith(w, { ...GOOD, risk: "medium", riskReason: "shared code" });
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, []);
+  assert.equal(w.runs()[0].riskNoted, "medium", "held for the user");
+  // The user reads the warning and marks it OK: it merges at the next tick.
+  const said = await w.s.acceptRisk("web#1", "you");
+  assert.equal(said.ok, true);
+  assert.equal(w.runs()[0].acceptedRisk?.risk, "medium");
+  assert.equal(w.runs()[0].riskNoted, undefined);
+  assert.match(w.comments.at(-1)!, /Marked OK at 🟠 Medium risk by you/);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+  assert.equal(w.runs()[0].stage, "merged");
+
+  // A second wish: marked, then the PR moves on and the re-verification says medium again: still merges without asking.
+  const m = world({ enabled: true });
+  await toOpenPrWith(m, { ...GOOD, risk: "medium", riskReason: "shared code" });
+  m.setPr(pr());
+  await m.s.tick();
+  m.tick(20_000);
+  await m.s.tick();
+  await m.s.acceptRisk("web#1");
+  m.setPr(pr({ headOid: "def456" }));
+  await m.s.tick();
+  m.s.verdict("f1", m.chats.find((c) => c.title === "Re-verify 1")!.id, { kind: "verification", approved: true, ...GOOD, risk: "medium", riskReason: "shared code", summary: "fine" });
+  m.finish("Re-verify 1");
+  await m.s.tick();
+  assert.equal(m.runs()[0].acceptedRisk?.risk, "medium", "the mark survives the round");
+  await m.s.tick();
+  assert.deepEqual(m.merged, [12]);
+
+  // A third: marked at medium, but a later round says high: it pauses again, and says why.
+  const h = world({ enabled: true });
+  await toOpenPrWith(h, { ...GOOD, risk: "medium", riskReason: "shared code" });
+  h.setPr(pr());
+  await h.s.tick();
+  h.tick(20_000);
+  await h.s.tick();
+  await h.s.acceptRisk("web#1");
+  h.setPr(pr({ headOid: "def456" }));
+  await h.s.tick();
+  h.s.verdict("f1", h.chats.find((c) => c.title === "Re-verify 1")!.id, { kind: "verification", approved: true, ...GOOD, risk: "high", riskReason: "now drops a table", summary: "hmm" });
+  h.finish("Re-verify 1");
+  await h.s.tick();
+  await h.s.tick();
+  assert.deepEqual(h.merged, []);
+  assert.equal(h.runs()[0].riskNoted, "high");
+  assert.match(h.comments.at(-1)!, /marked OK at 🟠 Medium but this round is 🔴 High/);
+});
+
+test("only a wish held at medium can be marked OK", async () => {
+  const w = world({ enabled: true });
+  assert.equal((await w.s.acceptRisk("web#9")).ok, false, "no such wish");
+  const h = world({ enabled: true });
+  await toOpenPrWith(h, { ...GOOD, risk: "high", riskReason: "migrates data" });
+  h.setPr(pr());
+  await h.s.tick();
+  h.tick(20_000);
+  await h.s.tick();
+  const r = await h.s.acceptRisk("web#1");
+  assert.equal(r.ok, false);
+  assert.equal(h.runs()[0].acceptedRisk, undefined);
+});
+
 /** A world driven to an open PR whose verification was approved with `verdict` (the PR is the verifier's commit, abc123). */
 async function toOpenPrWith(w: ReturnType<typeof world>, verdict: { rubric: unknown; risk: "low" | "medium" | "high"; riskReason: string }) {
   await w.s.tick();

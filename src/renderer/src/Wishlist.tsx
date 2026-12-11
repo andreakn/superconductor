@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { type InstanceIdentity, isStale, missingTags, needsOf, notByOf } from "../../shared/claims.ts";
 import { PersonIcon } from "./OsLogos.tsx";
 import type { RepoEntry, Wish, WishRun, WishStage } from "../../shared/types.ts";
-import { WishFacts } from "./WishFacts.tsx";
+import { AcceptRisk, WishFacts } from "./WishFacts.tsx";
 import { linesOf } from "../../shared/lines.ts";
 import { agentNameNow } from "./agents.ts";
 import { repoLabel } from "./labels.ts";
@@ -164,6 +164,7 @@ export function WishlistView({
                 )}
                 {w.agents && <span className="muted small" title="The agents this wish names of its own">{pickText(w)}</span>}
                 {run && <WishFacts run={run} />}
+                {run && <AcceptRisk run={run} />}
                 {needs.length > 0 && (
                   <span className={`small ${lacks.length ? "del" : "muted"}`} title={lacks.length ? `This instance lacks ${lacks.join(", ")}: it does not take this wish` : "Only an instance with these tags takes it"}>
                     needs {needs.join(", ")}

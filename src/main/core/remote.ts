@@ -69,7 +69,7 @@ export function remotePane(f: Pick<Feature, "kind" | "wish">, wishesTab: boolean
 }
 /** One repo's PR in a line: its state and CI, as a feature's last overview saw them. */
 export type RemotePrSummary = { repo: string; state: "OPEN" | "DRAFT" | "MERGED" | "CLOSED"; checks: "none" | "passing" | "pending" | "failing" };
-export type RemoteWaitingWish = { key: string; repo: string; number: number; title: string; url: string; featureId?: string; note?: string; questions?: string[]; /** Waits for you to merge its PR: why (the verifier's risk is above what this orchestra merges by itself). */ holds?: string; /** The verifier's risk and rubric in one line, and what its chats used. */ risk?: string; cost?: string };
+export type RemoteWaitingWish = { key: string; repo: string; number: number; title: string; url: string; featureId?: string; note?: string; questions?: string[]; /** Waits for you to merge its PR: why (the verifier's risk is above what this orchestra merges by itself). */ holds?: string; /** The verifier's risk and rubric in one line, and what its chats used. */ risk?: string; /** Why the verifier gave that risk. */ riskReason?: string; /** The hold is for 🟠 Medium risk and the user may mark it OK (acceptWish). */ canAcceptRisk?: boolean; cost?: string };
 /** A feature's PRs and what its header offers now, decided as on the desktop (shared/github.ts). */
 export type RemoteFeature = {
   id: string;
@@ -152,6 +152,8 @@ export type RemoteDeps = {
   waitingWish?(key: string): Promise<{ wish: RemoteWaitingWish; answers: { author: string; body: string; at?: string }[] } | undefined>;
   /** The user's answers to a waiting wish (one per question); fully answered: sc:needs-human removed, so it carries on. */
   answerWish?(key: string, answers: string[], fullyAnswered: boolean): Promise<Result<string>>;
+  /** Marks a wish held for 🟠 Medium merge risk OK at that risk ("<repo>#<n>"): it merges, and carries on in later rounds unless one is 🔴 High. */
+  acceptWishRisk?(key: string): Promise<Result<string>>;
   /**
    * The app's own update, for the page: its version against its checkout (and, fetch, GitHub), starting an update
    * (or joining the one under way; it restarts the app when done), and the update under way, if any.
@@ -678,6 +680,14 @@ export class RemoteServer {
       const w = this.d.waitingWish && (await this.d.waitingWish(key).catch((e: Error) => ({ error: e.message.split("\n")[0] })));
       if (w && "error" in w) return this.json(res, 502, { error: w.error });
       return w ? this.json(res, 200, w) : this.json(res, 404, { error: "This wish is not waiting for you." });
+    }
+    if (path === "/api/wish/accept-risk") {
+      if (req.method !== "POST") return this.json(res, 405, { error: "Method not allowed." });
+      if (!this.d.acceptWishRisk) return this.json(res, 404, { error: "Not found." });
+      const b = await this.body(req);
+      if (typeof b.key !== "string" || !b.key) return this.json(res, 400, { error: "Bad request." });
+      const r = await this.d.acceptWishRisk(b.key);
+      return r.ok ? this.json(res, 200, { ok: true, message: r.value }) : this.json(res, 400, { error: r.error });
     }
     if (path === "/api/wish/answer") {
       if (req.method !== "POST") return this.json(res, 405, { error: "Method not allowed." });

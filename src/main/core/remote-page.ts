@@ -324,7 +324,19 @@ function wishRow(w, inTree) {
   t.append(el("b", "", inTree ? "Wish #" + w.number + (w.holds ? " waits for your merge" : " needs your answers") : "#" + w.number + " " + w.title + " · " + w.repo), el("span", "muted small", "wish · " + what));
   const facts = [w.risk, w.cost].filter(Boolean).join(" · ");
   if (facts) t.append(el("span", "muted small", facts));
+  if (w.holds && w.riskReason) t.append(el("span", "muted small", "Verifier: " + w.riskReason));
   r.append(t);
+  // Held for 🟠 Medium risk: after reading the verifier's warning above, mark it OK, so only 🔴 High pauses it from now on.
+  if (w.canAcceptRisk) {
+    const ok = el("button", "", "OK at medium risk");
+    ok.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (!confirm("Mark #" + w.number + " OK at medium risk?\\n\\nThe verifier's warning: " + (w.riskReason || "(no reason given)") + "\\n\\nIts PR merges by itself now, and in later rounds too unless one comes back high risk.")) return;
+      ok.disabled = true;
+      try { await api("wish/accept-risk", { key: w.key }); ok.textContent = "Marked OK"; refresh(); } catch (e) { ok.disabled = false; alert(e.message); }
+    };
+    r.append(ok);
+  }
   // A PR waiting to be merged has no form: the issue (and its PR) open in the browser.
   r.onclick = w.holds ? () => { if (/^https:[/][/]/.test(w.url)) window.open(w.url, "_blank", "noopener"); } : () => { history.pushState({ answer: w.key }, ""); showAnswer(w.key); };
   return r;

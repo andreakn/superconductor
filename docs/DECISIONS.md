@@ -3700,3 +3700,13 @@ unless one below says otherwise.
      unsupervised. `POST /api/wishes` checks the same list, so a hidden repo is
      refused (400). The internal `wishRepos(line)` helper (used by the Wishlist
      listing) is unchanged.
+345. **A held wish can be marked "OK at medium risk".** A wish whose PR waits for
+     its 🟠 Medium merge risk gets a button (🔁 list, Wishlist, Offstage's
+     "Needs you" row; the verifier's reason is read in the confirm first). It
+     sets `WishRun.acceptedRisk` (risk, who, when) through
+     `Supervisor.acceptRisk`, comments on the issue, and the merge gate uses
+     `allowedRisk(maxMergeRisk, acceptedRisk)`: only a higher verdict (🔴 High)
+     pauses it, in every later round and re-verification too (the mark is never
+     cleared by them), and the hold text says it was marked OK. Only 🟠 can be
+     marked; the orchestra's `maxMergeRisk` is untouched. Offstage:
+     `POST /api/wish/accept-risk`. Nothing Linux-specific.

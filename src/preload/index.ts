@@ -78,6 +78,7 @@ const api: SuperconductorApi = {
   releaseWish: invoke("supervisor:release"),
   answerWish: invoke("supervisor:answer"),
   answerWishFromChat: invoke("supervisor:answerFromChat"),
+  acceptWishRisk: invoke("supervisor:acceptRisk"),
   pauseUnsupervised: invoke("supervisor:pauseAll"),
   setUnsupervised: invoke("supervisor:setEnabled"),
   onSupervisorNews: (listener) => {

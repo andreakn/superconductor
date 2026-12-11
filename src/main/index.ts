@@ -1949,6 +1949,11 @@ handle("supervisor:release", (_e, key: string) => releaseWish(key));
 handle("supervisor:answer", (_e, key: string, answers: string[], fullyAnswered: boolean) =>
   supervisor.answer(String(key), Array.isArray(answers) ? answers.map(String) : [], Boolean(fullyAnswered), "Superconductor").catch((e: Error) => ({ ok: false as const, error: e.message })),
 );
+handle("supervisor:acceptRisk", async (_e, key: string) => {
+  const r = await supervisor.acceptRisk(String(key), "you (Superconductor)").catch((e: Error) => ({ ok: false as const, error: e.message }));
+  void supervisor.tick();
+  return r;
+});
 handle("supervisor:pauseAll", async () => {
   // Off in every orchestra (saved), and every wish in flight paused.
   const c = readLocalConfig(configDir);
@@ -3443,6 +3448,8 @@ function waitingWishOf(r: WishRun): RemoteWaitingWish {
     ...(r.note ? { note: r.note } : {}),
     ...(r.questions?.length ? { questions: r.questions } : {}),
     ...(r.stage === "pr" && r.riskNoted && r.waitingFor ? { holds: r.waitingFor } : {}),
+    ...(r.stage === "pr" && r.riskNoted === "medium" && r.verified?.risk === "medium" && !r.acceptedRisk ? { canAcceptRisk: true } : {}),
+    ...(r.verified?.riskReason ? { riskReason: r.verified.riskReason } : {}),
     ...(r.verified ? { risk: rubricLine(r.verified.rubric, r.verified.risk) } : {}),
     ...(usageText(r.usage) ? { cost: usageText(r.usage) } : {}),
   };
@@ -3682,6 +3689,11 @@ const remote = new RemoteServer({
     return w && { wish: waitingWishOf(w.run), answers: w.answers };
   },
   answerWish: (key, answers, fullyAnswered) => supervisor.answer(key, answers, fullyAnswered, "the remote page"),
+  acceptWishRisk: async (key) => {
+    const r = await supervisor.acceptRisk(key, "you (Offstage)");
+    void supervisor.tick();
+    return r;
+  },
   view: (chatId) => chats.events(chatId).reduce(applyEvent, emptyView()),
   send: (chatId, text) => chats.send(chatId, text, "you"),
   answerPermission: (chatId, id, answer) => answerPermission(chatId, id, answer),
