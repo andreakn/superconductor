@@ -1,7 +1,7 @@
 // Claims on a wish's issue, shared by the instances working one wishlist: who holds it, and what an instance can do.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Claim, claimBody, cleanName, commentIdOf, holderOf, identity, isStale, missingTags, needsOf, parseClaim } from "../src/shared/claims.ts";
+import { avoids, type Claim, claimBody, cleanName, commentIdOf, holderOf, identity, isStale, missingTags, needsOf, notByLabel, notByOf, parseClaim } from "../src/shared/claims.ts";
 import { claimsIn } from "../src/main/core/wishes.ts";
 
 const c = (id: number, by: string, over?: string): Claim => ({ id, by, at: "2026-11-14T10:00:00Z", beat: "2026-11-14T10:00:00Z", ...(over ? { over } : {}) });
@@ -45,4 +45,13 @@ test("an instance: its name (the host's by default) and tags (its OS always), as
   assert.equal(cleanName("Blåbær Ål!"), "blabaer-al");
   assert.deepEqual(needsOf(["wish", "sc:on:mac", "sc:by:pc"], ["Xcode"]), ["mac", "xcode"]);
   assert.deepEqual(missingTags(["mac", "xcode"], ["mac"]), ["xcode"]);
+});
+
+test("not by: a label naming an instance (cleaned); only that instance avoids the wish", () => {
+  assert.equal(notByLabel("Kontor PC"), "sc:not-by:kontor-pc");
+  assert.equal(avoids(["wish", "sc:not-by:kontor-pc"], "Kontor PC"), true);
+  assert.equal(avoids(["wish", "sc:not-by:kontor-pc"], "mac"), false, "another instance's label");
+  assert.equal(avoids(["wish", "sc:by:mac"], "mac"), false);
+  assert.equal(avoids(["sc:not-by:"], ""), false, "no name, nothing avoided");
+  assert.deepEqual(notByOf(["wish", "sc:not-by:pc", "sc:on:mac", "sc:not-by:"]), ["pc"]);
 });

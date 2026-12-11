@@ -1,7 +1,7 @@
 // Add a wish: which repo the dialog picks, and which orchestra it shows (src/shared/wishpick.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALL_LINES, initialWishPick, repickWish, splitWish, toggleOs, visibleWishRepos, wishChoices, wishLinesWith } from "../src/shared/wishpick.ts";
+import { activeTarget, ALL_LINES, initialWishPick, pickTarget, repickWish, splitWish, toggleOs, WISH_TARGETS, visibleWishRepos, wishChoices, wishLinesWith } from "../src/shared/wishpick.ts";
 
 const repos = [
   { name: "web", line: "Acme" },
@@ -92,4 +92,26 @@ test("the OS logos leave other needs alone", () => {
   assert.deepEqual(toggleOs(["linux", "gpu"], "mac"), ["linux", "gpu", "mac"]);
   assert.deepEqual(toggleOs(["linux", "mac", "gpu"], "windows"), ["linux", "gpu", "windows"]);
   assert.deepEqual(toggleOs(["linux", "mac"], "mac"), ["linux"]);
+});
+
+test("Handled by: each pick clears the other three; picking it again clears it", () => {
+  for (const t of WISH_TARGETS) {
+    for (const from of WISH_TARGETS) {
+      const start = pickTarget([], undefined, from);
+      const next = pickTarget(start.needs, start.by, t);
+      assert.equal(activeTarget(next.needs, next.by), t === from ? undefined : t, `${from} then ${t}`);
+    }
+  }
+  assert.deepEqual(pickTarget(["mac"], undefined, "mac"), { needs: [], by: undefined });
+  assert.deepEqual(pickTarget([], "me", "me"), { needs: [], by: undefined });
+  assert.deepEqual(pickTarget([], "others", "not-me"), { needs: [], by: undefined });
+});
+
+test("Handled by: an OS pick clears who, a who pick takes the OS out; custom tags stay", () => {
+  assert.deepEqual(pickTarget(["gpu"], "me", "windows"), { needs: ["gpu", "windows"], by: undefined });
+  assert.deepEqual(pickTarget(["mac", "gpu"], undefined, "me"), { needs: ["gpu"], by: "me" });
+  assert.deepEqual(pickTarget(["windows", "linux"], undefined, "not-me"), { needs: ["linux"], by: "others" });
+  assert.deepEqual(pickTarget(["gpu"], "me", "not-me"), { needs: ["gpu"], by: "others" });
+  assert.equal(activeTarget(["mac", "windows"], undefined), undefined, "two OSes (typed by hand): none shown");
+  assert.equal(activeTarget(["gpu"], undefined), undefined);
 });

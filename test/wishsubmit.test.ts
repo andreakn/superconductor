@@ -17,6 +17,12 @@ test("a wish gh refused reopens with the whole form, the error and the Todo item
   assert.deepEqual(r, { kind: "failed", failed: { form, error: "gh: repository not found", from: "todo-1" } });
 });
 
+test("a failed wish keeps who handles it", () => {
+  const mine = { ...form, by: "me" as const };
+  const r = afterWish(mine, null, { ok: false, error: "nope" });
+  assert.equal(r.kind === "failed" && r.failed.form.by, "me");
+});
+
 test("a thrown error reopens too, with its message", () => {
   const r = afterWish(form, null, { thrown: new Error("IPC gone") });
   assert.deepEqual(r, { kind: "failed", failed: { form, error: "IPC gone", from: null } });

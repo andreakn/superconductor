@@ -101,6 +101,17 @@ test("adding a wish makes sure the label exists, then creates the issue with it"
   await assert.rejects(w.create("/w", "wish", "  ", ""), /needs a title/);
 });
 
+test("a wish not by this instance carries sc:not-by:<it>, the label made first", async () => {
+  const { w, calls } = fake({ "issue create": "https://github.com/me/web/issues/42\n" });
+  await w.create("/w", "wish", "Dark mode", "", undefined, ["mac"], "Kontor PC");
+  assert.ok(calls.some((c) => c[0] === "label" && c[2] === "sc:not-by:kontor-pc"));
+  const create = calls.find((c) => c[0] === "issue" && c[1] === "create")!;
+  assert.ok(create.join(" ").includes("--label sc:not-by:kontor-pc"));
+  assert.ok(create.join(" ").includes("--label sc:on:mac"));
+  await w.create("/w", "wish", "Plain", "");
+  assert.ok(!calls.filter((c) => c[0] === "issue" && c[1] === "create").at(-1)!.some((a) => a.startsWith("sc:not-by:")), "none asked: no label");
+});
+
 test("moving a stage swaps the sc:* label and leaves the others", async () => {
   const { w, calls } = fake();
   await w.setStage("/w", 5, "implementing", ["wish", "sc:planned", "bug"]);

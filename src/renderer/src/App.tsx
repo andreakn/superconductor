@@ -572,7 +572,7 @@ export function App() {
       setNotice(after.notice);
       setTimeout(() => setNotice((n) => (n === after.notice ? null : n)), 10_000);
     };
-    api.createWish(w.repo, w.title, w.body, w.agents, w.needs).then(done, (thrown) => done({ thrown }));
+    api.createWish(w.repo, w.title, w.body, w.agents, w.needs, w.by).then(done, (thrown) => done({ thrown }));
   };
   /** The × on a row in the Chats tab: one dialog to archive or delete the chat. */
   const closeChat = async (f: Feature) => {

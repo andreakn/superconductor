@@ -3,7 +3,9 @@
 // Two filters stack: first, only the repos whose orchestra works its wishlist unsupervised (where a
 // wish gets done by itself) are listed, unless "Show all repos" is ticked; then the orchestra picker
 // narrows that list to one orchestra. "Needs" adds sc:on:<tag> labels: only a Superconductor with those
-// tags (Configure → System → This instance) takes the wish.
+// tags (Configure → System → This instance) takes the wish. "Handled by" picks one at most of: a Mac or
+// Windows (sc:on:mac / sc:on:windows), this instance (claimed for it at once) or not this instance
+// (sc:not-by:<this instance>: it takes the wish only if no other has within its Take over after).
 // Adding doesn't block: Add wish hands the form to the app (`onSubmit`) and closes at once; the issue is
 // created in the background (src/shared/wishsubmit.ts). If that fails, the app opens the dialog again with
 // the form as it was (`initial`) and the error (`initialError`), to fix and retry or cancel.
@@ -14,8 +16,22 @@ import type { WishForm } from "../../shared/wishsubmit.ts";
 import { AgentModel } from "./AgentModel.tsx";
 import { repoLabel } from "./labels.ts";
 import { linesOf } from "../../shared/lines.ts";
-import { ALL_LINES, initialWishPick, repickWish, toggleOs, visibleWishRepos, wishChoices, wishLinesWith, type WishOs, WISH_OSES } from "../../shared/wishpick.ts";
-import { OsLogo } from "./OsLogos.tsx";
+import {
+  activeTarget,
+  ALL_LINES,
+  initialWishPick,
+  pickTarget,
+  repickWish,
+  visibleWishRepos,
+  type WishBy,
+  wishChoices,
+  wishLinesWith,
+  type WishOs,
+  WISH_OSES,
+  WISH_TARGETS,
+  type WishTarget,
+} from "../../shared/wishpick.ts";
+import { WishTargetButton } from "./OsLogos.tsx";
 import { DialogTitle } from "./Dialog.tsx";
 
 const api = window.superconductor;
@@ -63,6 +79,10 @@ export function AddWish({
   const [body, setBody] = useState(initial?.body ?? "");
   const [agents, setAgents] = useState<WishAgents>(initial?.agents ?? {});
   const [needs, setNeeds] = useState<string[]>(initial?.needs ?? []);
+  /** Who works it: this instance ("me") or preferably another ("others"); none: whoever takes it first. */
+  const [by, setBy] = useState<WishBy | undefined>(initial?.by);
+  /** This instance's name and Take over after, for the tooltips. */
+  const [self, setSelf] = useState<{ name: string; staleAfterMs: number } | null>(null);
   const [newTag, setNewTag] = useState("");
   /** The tags known here (this instance's, the repos' defaults, the OSes), offered as chips. */
   const [known, setKnown] = useState<string[]>(["mac", "windows", "linux"]);
@@ -70,10 +90,24 @@ export function AddWish({
   useEffect(() => {
     void api.wishMe().then((me) => {
       setRepoNeeds(me.repoNeeds);
+      setSelf({ name: me.name, staleAfterMs: me.staleAfterMs });
       setKnown((k) => [...new Set([...k, ...me.tags, ...Object.values(me.repoNeeds).flat()])]);
     });
   }, []);
-  const pickOs = (os: WishOs) => setNeeds((n) => toggleOs(n, os));
+  const pick = (t: WishTarget) => {
+    const next = pickTarget(needs, by, t);
+    setNeeds(next.needs);
+    setBy(next.by);
+  };
+  const active = activeTarget(needs, by);
+  const name = self?.name ?? "this instance";
+  const minutes = self ? Math.round(self.staleAfterMs / 60_000) : undefined;
+  const targetTitle: Record<WishTarget, string> = {
+    mac: "Needs a Mac (label sc:on:mac)",
+    windows: "Needs Windows (label sc:on:windows)",
+    me: `Handled by this instance (${name}): claimed for it at once; another takes it only if the claim goes quiet (Take over after)`,
+    "not-me": `Preferably handled by another instance: ${name} takes it only if no other has after ${minutes ? `${minutes} min` : "its Take over after"} (label sc:not-by:${self ? cleanName(self.name) : "<this instance>"})`,
+  };
   const toggleNeed = (t: string) => setNeeds(needs.includes(t) ? needs.filter((x) => x !== t) : [...needs, t]);
   const [error, setError] = useState<string | null>(initialError ?? null);
   const titleRef = useRef<HTMLInputElement>(null);
@@ -103,7 +137,7 @@ export function AddWish({
     localStorage.setItem(LAST_REPO, repo);
     localStorage.setItem(LAST_LINE, line ?? ALL_LINES);
     const picked = agents.triage || agents.verifier ? agents : undefined;
-    onSubmit({ repo, line, title, body, agents: picked, needs: needs.length ? needs : undefined });
+    onSubmit({ repo, line, title, body, agents: picked, needs: needs.length ? needs : undefined, ...(by ? { by } : {}) });
     onClose();
   };
   const filter = (l: string | undefined) => {
@@ -188,11 +222,14 @@ export function AddWish({
           onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && add()}
         />
         <div className="add-wish-os">
-          <span className="muted small" title="The wish needs a Mac or Windows machine (labels sc:on:mac, sc:on:windows); none: any OS. Pick one.">
-            Runs on
+          <span
+            className="muted small"
+            title={`One at most. Mac or Windows: the wish needs that OS (labels sc:on:mac, sc:on:windows). By me: claimed for ${name} at once, so the others leave it unless the claim goes quiet. Not by me: the others take it as usual; ${name} only if none has after its Take over after. None: any instance.`}
+          >
+            Handled by
           </span>
-          {WISH_OSES.map((os) => (
-            <OsLogo key={os} os={os} active={needs.includes(os)} onPick={() => pickOs(os)} />
+          {WISH_TARGETS.map((t) => (
+            <WishTargetButton key={t} target={t} active={active === t} title={targetTitle[t]} onPick={() => pick(t)} />
           ))}
         </div>
         <div className="add-wish-needs">

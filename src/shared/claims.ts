@@ -8,6 +8,9 @@
 //   earlier comment wins, and the loser deletes its own.
 // - Where a wish can run: labels `sc:on:<tag>` on the issue (and the repo's own default); an instance
 //   takes a wish only if it has every tag. An instance's tags default to its OS.
+// - Who should rather not work a wish: a label `sc:not-by:<instance>` (the Add-a-wish dialog's "Not by me").
+//   Other instances ignore it; the instance it names takes the wish only once nobody has claimed it within
+//   its staleAfter of the issue being made.
 
 export type Claim = {
   /** The comment's id (GitHub's number for it): the order claims were made in. */
@@ -26,6 +29,7 @@ export type InstanceIdentity = { name: string; tags: string[]; staleAfterMs: num
 
 export const CLAIM_LABEL_PREFIX = "sc:by:";
 export const NEEDS_LABEL_PREFIX = "sc:on:";
+export const NOT_BY_LABEL_PREFIX = "sc:not-by:";
 /** How often a holder says it is alive. */
 export const BEAT_MS = 5 * 60_000;
 /** A holder quiet for longer than this may be taken over (Configure → System → This instance). */
@@ -44,6 +48,19 @@ export const cleanName = (s: string): string =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
+
+/** The label saying an instance should rather not work a wish. */
+export const notByLabel = (name: string): string => `${NOT_BY_LABEL_PREFIX}${cleanName(name)}`;
+
+/** Whether a wish's labels ask the instance `name` not to work it (sc:not-by:<name>). */
+export const avoids = (labels: readonly string[], name: string): boolean => {
+  const n = cleanName(name);
+  return !!n && labels.includes(`${NOT_BY_LABEL_PREFIX}${n}`);
+};
+
+/** The instances a wish's labels ask not to work it. */
+export const notByOf = (labels: readonly string[]): string[] =>
+  labels.filter((l) => l.startsWith(NOT_BY_LABEL_PREFIX)).map((l) => l.slice(NOT_BY_LABEL_PREFIX.length)).filter(Boolean);
 
 /** The tag an OS gives an instance. */
 export const osTag = (platform: string): string => (platform === "darwin" ? "mac" : platform === "win32" ? "windows" : "linux");

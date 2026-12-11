@@ -15,7 +15,10 @@
 // Several instances (on other machines) may work the same wishlists: an instance claims a wish on its issue
 // before it starts (shared/claims.ts), says it is alive every 5 minutes, and checks every tick that the wish
 // is still its own; one that lost it (taken over, by hand or because it went quiet) stops and keeps its
-// feature, paused. It takes only wishes whose sc:on:* tags (and its repo's) it has.
+// feature, paused. It takes only wishes whose sc:on:* tags (and its repo's) it has. A wish labelled
+// sc:not-by:<this instance> ("Not by me" when it was added) it leaves to the others: it takes it only once
+// nobody has claimed it within its staleAfter of the issue being made. One added "By me" is claimed for
+// this instance at once, so it starts it as its own.
 //
 // The feature's 🧞 menu turns single steps off (Feature.autoSteps, read afresh every tick): opening the PR,
 // bringing it up to date with its base, CI and PR feedback (the revisions), merging. A step that is off is
@@ -23,7 +26,7 @@
 // again, it carries on.
 import type { Ask } from "../../shared/asks.ts";
 import type { Agent, Chat } from "../../shared/chat.ts";
-import { BEAT_MS, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, missingTags, needsOf } from "../../shared/claims.ts";
+import { avoids, BEAT_MS, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, missingTags, needsOf } from "../../shared/claims.ts";
 import { type PrDetails, unansweredCopilotThreads } from "../../shared/github.ts";
 import { isHeld } from "../../shared/wishchat.ts";
 import { money, type TurnUsage } from "../../shared/linernotes.ts";
@@ -169,7 +172,7 @@ export function mayTake(w: Wish, me: InstanceIdentity, now: number, repoNeeds: s
   if (!w.trusted) return false;
   if (missingTags(needsOf(w.labels, repoNeeds), me.tags).length) return false;
   const c = w.claim;
-  if (!c) return w.stage === "new";
+  if (!c) return w.stage === "new" && !(avoids(w.labels, me.name) && now - (Date.parse(w.createdAt) || 0) <= me.staleAfterMs);
   if (c.by === me.name) return true;
   // Waiting for a person: nobody gets further by taking it over (by hand still can).
   return isStale(c, now, me.staleAfterMs) && w.stage !== "needs-human";

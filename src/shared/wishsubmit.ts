@@ -13,6 +13,8 @@ export type WishForm = {
   body: string;
   agents?: WishAgents;
   needs?: string[];
+  /** Who works it: "me" (claimed for this instance at once), "others" (labelled sc:not-by:<this instance>). */
+  by?: "me" | "others";
 };
 
 /** A failed wish, to reopen: its form, the error, and the Todo item it came from (if any). */

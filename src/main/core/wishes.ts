@@ -3,7 +3,7 @@
 // decided (its plan, its questions, a verification) as comments, so it is all visible on GitHub and
 // survives restarts. Everything goes through `gh` in the repo's checkout.
 import { EFFORTS } from "../../shared/chat.ts";
-import { CLAIM_LABEL_PREFIX, type Claim, claimBody, cleanName, commentIdOf, holderOf, NEEDS_LABEL_PREFIX, parseClaim } from "../../shared/claims.ts";
+import { CLAIM_LABEL_PREFIX, type Claim, claimBody, cleanName, commentIdOf, holderOf, NEEDS_LABEL_PREFIX, notByLabel, parseClaim } from "../../shared/claims.ts";
 import { type AgentPick, type LineSettings, type RepoEntry, type Wish, WISH_AGENT_ROLES, WISH_STAGE_LABELS, type WishAgents, type WishStage } from "../../shared/types.ts";
 import { visibleWishRepos } from "../../shared/wishpick.ts";
 import { run as runCommand } from "./run.ts";
@@ -209,13 +209,16 @@ export class Wishes {
     this.ensured.add(key);
   }
 
-  /** A new wish: an issue with the wish label (the agents it names, and sc:on:* for the tags it needs, if any). Its number and URL. */
-  async create(cwd: string, label: string, title: string, body: string, agents?: WishAgents, needs: string[] = []): Promise<{ number: number; url: string }> {
+  /** A new wish: an issue with the wish label (the agents it names, sc:on:* for the tags it needs, and
+   *  sc:not-by:<notBy> for an instance that should rather not work it, if any). Its number and URL. */
+  async create(cwd: string, label: string, title: string, body: string, agents?: WishAgents, needs: string[] = [], notBy?: string): Promise<{ number: number; url: string }> {
     if (!title.trim()) throw new Error("A wish needs a title.");
     await this.ensureLabel(cwd, label, "0e8a16", "A wish for Superconductor to work on");
     const tags = [...new Set(needs.map(cleanName).filter(Boolean))];
     await this.ensureNeedsLabels(cwd, tags);
-    const labels = [label, ...tags.map((t) => `${NEEDS_LABEL_PREFIX}${t}`)].flatMap((l) => ["--label", l]);
+    const avoid = notBy && cleanName(notBy) ? notByLabel(notBy) : undefined;
+    if (avoid) await this.ensureLabel(cwd, avoid, "d4d4d4", `Preferably not handled by Superconductor on ${cleanName(notBy!)}`);
+    const labels = [label, ...tags.map((t) => `${NEEDS_LABEL_PREFIX}${t}`), ...(avoid ? [avoid] : [])].flatMap((l) => ["--label", l]);
     const url = (await this.run("gh", ["issue", "create", "--title", title.trim(), "--body", encodeWishAgents(body.trim() || "(no description)", agents), ...labels], cwd)).trim().split("\n").at(-1)!;
     const number = Number(/\/issues\/(\d+)/.exec(url)?.[1]);
     if (!number) throw new Error(`gh did not say which issue it made: ${url}`);
