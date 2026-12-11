@@ -7,7 +7,7 @@
 //   <run>/audition.json     the draft: verdict, general comment, line comments
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { type AuditionDraft, type AuditionList, type AuditionPostpone, auditionKey, postponedNow, postponeFor, type DiffLines, diffLines, emptyDraft, parseRequests, type PostedAudition, REQUESTS_QUERY, REQUESTS_SEARCH, reviewPayload } from "../../shared/auditions.ts";
+import { type AuditionDraft, type AuditionList, type AuditionPostpone, auditionKey, postponedNow, postponeFor, type DiffLines, diffLines, emptyDraft, parsePrStates, parseRequests, type PostedAudition, prStatesQuery, REQUESTS_QUERY, REQUESTS_SEARCH, reviewPayload } from "../../shared/auditions.ts";
 import { run as runCommand } from "./run.ts";
 
 export type Runner = (file: string, args: string[], cwd: string) => Promise<string>;
@@ -28,6 +28,8 @@ export class Auditions {
   private postponedFile: string;
   private kept?: AuditionList;
   private reading?: Promise<AuditionList>;
+  /** PR states (by auditionKey) of approved PRs no longer requested, and when they were read. */
+  private states: { at: number; map: Record<string, string> } = { at: 0, map: {} };
 
   constructor(
     postedFile: string,
@@ -69,6 +71,30 @@ export class Auditions {
   /** Reads the list again next time (a review was posted, a run started). */
   stale(): void {
     if (this.kept) this.kept = { ...this.kept, checkedAt: new Date(0).toISOString() };
+    this.states = { ...this.states, at: 0 };
+  }
+
+  /**
+   * Whether each PR is open ("OPEN", "CLOSED", "MERGED" by auditionKey), kept as long as the list unless `force` or a
+   * PR not read yet. One query for all; when it fails (a repo gone), each on its own. PRs that cannot be read are left out.
+   */
+  async prStates(prs: { slug: string; number: number }[], cwd: string, force = false): Promise<Record<string, string>> {
+    if (!prs.length) return {};
+    const fresh = this.now() - this.states.at < AUDITIONS_FRESH_MS;
+    if (!force && fresh && prs.every((p) => auditionKey(p) in this.states.map)) return this.states.map;
+    const ask = async (list: { slug: string; number: number }[]) => {
+      const q = prStatesQuery(list);
+      return q ? parsePrStates(await this.run("gh", ["api", "graphql", "-f", `query=${q}`], cwd), list) : {};
+    };
+    let map: Record<string, string>;
+    try {
+      map = await ask(prs);
+    } catch {
+      const each = await Promise.all(prs.map((p) => ask([p]).catch(() => ({}))));
+      map = Object.assign({}, ...each) as Record<string, string>;
+    }
+    this.states = { at: this.now(), map };
+    return map;
   }
 
   /**

@@ -1,7 +1,7 @@
 // Shapes shared by the main process, the preload bridge and the renderer.
 import type { CodaOverview, Lesson } from "./coda.ts";
 import type { TuningMute, TuningOverview } from "./tuning.ts";
-import type { AuditionDraft, AuditionList, AuditionPostpone, AuditionPosting, AuditionRun, AuditionVerdict, PostedAudition, RepoAuditions } from "./auditions.ts";
+import type { AuditionAutopilot, AuditionDraft, AuditionList, AuditionPostpone, AuditionPosting, AuditionRun, AuditionVerdict, PostedAudition, RepoAuditions } from "./auditions.ts";
 import type { Agent, AgentProfile, BuiltinAgent, Chat, ChatCommand, ChatEvent, Effort, Mode, Model, ModelChoice, ModelOption } from "./chat.ts";
 import type { CommitList, DiffComment, FileChange, WorkspaceChanges } from "./diff.ts";
 import type { GitHubStatus, MergeMethod, MergeOutcome, PrDetails, ReviewerEntity, SyncWay } from "./github.ts";
@@ -99,6 +99,12 @@ export type RepoEntry = {
   autoCi?: boolean;
   /** Features using it may go on autopilot (core/autopilot.ts): true or false; absent: as its orchestra says. */
   autopilot?: boolean;
+  /**
+   * PR authors (GitHub logins) whose PRs, once approved in an audition, may go on autopilot even where `autopilot`
+   * is off (shared/autopilot.ts autopilotCustomers). Overrides the orchestra's and the global list: [] = none here;
+   * absent = as its orchestra (else the global setting) says. Lists are not merged.
+   */
+  autopilotCustomers?: string[];
   /** Its wishlist (its own GitHub issues with the orchestra's wish label): left out, or how many of its wishes run at once unsupervised. */
   /** `on`: the instance tags every wish in this repo needs (e.g. ["mac"] for an iOS app), as if each had sc:on:<tag>. */
   wishes?: { off?: boolean; parallel?: number; on?: string[] } & WishAgents;
@@ -734,6 +740,8 @@ export type LineSettings = {
   unsupervised?: UnsupervisedSettings;
   /** Its features may go on autopilot (core/autopilot.ts), unless a repo says otherwise. */
   autopilot?: boolean;
+  /** Autopilot customers for its repos (see RepoEntry.autopilotCustomers): [] = none; absent = the global list. A repo's own list wins. */
+  autopilotCustomers?: string[];
   /** Its Slack workspace, to tell reviewers when they are asked (see shared/slack.ts). */
   slack?: SlackConfig;
 };
@@ -874,6 +882,11 @@ export type LocalConfig = {
   defaultProfile?: string;
   /** Release tag stages for every repo (optional): which tag marks a release, a test deploy, a prod deploy… */
   releaseStages?: ReleaseStage[];
+  /**
+   * Autopilot customers everywhere (see RepoEntry.autopilotCustomers): PR authors whose approved auditions may go on
+   * autopilot. An orchestra's or a repo's own list (even []) replaces this one.
+   */
+  autopilotCustomers?: string[];
   /** A moniker file (moniker, path, description per line) that names and describes repos and their run_<moniker>.sh scripts. */
   monikersFile?: string;
   /** How PRs should be written (title, description style); added to Create PR requests to the agent. */
@@ -1020,8 +1033,11 @@ export type JiraInput = Omit<JiraConfig, "token"> & { token?: string | null; has
 export type LineView = Omit<LineSettings, "jira" | "slack"> & { jira?: JiraView; slack?: SlackView };
 /** `renamedFrom`: the line's name when it was loaded, so its saved token follows a rename. */
 export type LineInput = Omit<LineSettings, "jira" | "slack"> & { jira?: JiraInput; slack?: SlackInput; renamedFrom?: string };
-/** The Auditions view: what is requested of you, the auditions under way or ready, what was posted lately, and what is postponed. */
-export type AuditionsOverview = { list: AuditionList; runs: AuditionRun[]; posted: PostedAudition[]; postponed: AuditionPostpone[] };
+/**
+ * The Auditions view: what is requested of you, the auditions under way or ready, what was posted lately, and what is postponed.
+ * `autopilot`: by auditionKey, the approved PRs ✈ Autopilot is offered for (open, not taken over, allowed) and why.
+ */
+export type AuditionsOverview = { list: AuditionList; runs: AuditionRun[]; posted: PostedAudition[]; postponed: AuditionPostpone[]; autopilot?: Record<string, AuditionAutopilot> };
 
 export type ConfigView = Omit<LocalConfig, "jira" | "lines" | "localLlms" | "spotify"> & { jira?: JiraView; lines?: Record<string, LineView>; localLlms?: LocalLlmView[]; spotify?: SpotifyView };
 export type ConfigInput = Omit<LocalConfig, "jira" | "lines" | "localLlms" | "spotify"> & { jira?: JiraInput; lines?: Record<string, LineInput>; localLlms?: LocalLlmInput[] };
@@ -1820,6 +1836,12 @@ export type SuperconductorApi = {
   discardAudition(id: string): Promise<Result<void>>;
   /** Postpones a PR's review request (`slug` owner/name) for `days` days, indefinitely (null), or brings it back ("off"). */
   postponeAudition(slug: string, number: number, days: number | null | "off"): Promise<Result<void>>;
+  /**
+   * ✈ Autopilot for a PR approved in an audition (`slug` owner/name): a sketch that takes over its branch, on autopilot
+   * to merge. Refused unless its repo allows autopilot or its author is an autopilot customer, and for forks, PRs no
+   * longer open or taken over already.
+   */
+  autopilotAudition(slug: string, number: number): Promise<Result<Feature>>;
   onAuditionsChanged(listener: () => void): () => void;
   /** Learns a proposal: told to every new chat in the repo from now on. */
   learnLesson(repo: string, id: string): Promise<Result<void>>;

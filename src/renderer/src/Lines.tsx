@@ -8,7 +8,7 @@ import { type AzureTenant, type ConfigInfo, type ConfigInput, JIRA_LEVELS, type 
 import { repoLabel } from "./labels.ts";
 import { AddRepo } from "./RepoPicker.tsx";
 import { UnsupervisedSection } from "./Unsupervised.tsx";
-import { StagesEditor } from "./Configure.tsx";
+import { CustomersEditor, StagesEditor } from "./Configure.tsx";
 import { askText, tell } from "./Dialog.tsx";
 import { ConcertsEditor } from "./Concerts.tsx";
 
@@ -386,6 +386,20 @@ function LineSection(props: {
           Clicking a feature's ✈️ (or a wish's 🧞) chooses which of those steps it takes by itself; a step turned off is left to you, and it waits for you there.
           🥊 Fight (beside a PR's 🤖, or Create PRs ▾ → Create draft PRs and fight) does the same only until a human can review the PRs, and never merges: it is allowed in every repo, whatever this setting.
         </small>
+        <div className="customers-line">
+          <b>Autopilot customers</b>
+          <div>
+            <CustomersEditor
+              key={`${name}-customers`}
+              value={line.autopilotCustomers}
+              above={{ label: "As in general", list: form.autopilotCustomers ?? [] }}
+              onChange={(autopilotCustomers) => props.onChange({ autopilotCustomers })}
+            />
+            <small className="muted">
+              PR authors whose PRs, once approved in an audition, get ✈ Autopilot in Auditions, even where autopilot is not allowed. A repo can have its own list.
+            </small>
+          </div>
+        </div>
       </div>
       <div className="unsupervised-block">
         <h3>Unsupervised</h3>

@@ -3668,3 +3668,29 @@ unless one below says otherwise.
      - Approve stays pickable with line comments, as in the desktop view (the
        agent's tool is what refuses that). Nothing Linux-specific: plain HTTP
        routes and page code.
+343. **✈ Autopilot for approved auditions, and autopilot customers.** Once you
+     approve a PR in an audition (posted by you or by itself), Auditions offers
+     ✈ Autopilot for it: a sketch in its repo takes over the PR's branch
+     (adopted, `byOther`, so its branch is never deleted from origin) and goes
+     on autopilot to merge (`autopilotAudition` in main, IPC
+     `auditions:autopilot`).
+     - **Who may.** The repo allows autopilot (its setting, else its
+       orchestra's), or the PR's author is an *autopilot customer*
+       (`autopilotCustomers` in `shared/autopilot.ts`). A customer gets
+       autopilot even where the repo has not opted in; that is the point of
+       the list (Renovate, Dependabot). The list is set globally
+       (`LocalConfig`), per orchestra (`LineSettings`) and per repo
+       (`RepoEntry`) and resolves like `releaseStages`: the most specific
+       list set wins, `[]` means none, absent falls through; lists are not
+       merged. Logins match without case, a trailing `[bot]` or a leading
+       `app/` (GraphQL, REST and `gh pr view` spell bots three ways).
+     - **Once taken over.** `featureAutopilotAllowed` lets a feature whose
+       every repo adopted a customer's PR go on autopilot, so `startAutopilot`
+       and the feature's ✈ menu agree with the button.
+     - **Only when it makes sense.** The latest review posted of the PR is an
+       approval, the PR is open (requested PRs are; for the rest one GraphQL
+       query of their states, kept as long as the request list), and no live
+       feature has `adopted.pr` for it. Forks are refused: autopilot cannot
+       push to them. `PostedAudition` now keeps `repo` and `author`; older
+       entries qualify through the repo setting, or the author on the request
+       list. Offstage does not show the button yet. Nothing Linux-specific.

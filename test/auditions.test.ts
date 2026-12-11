@@ -12,8 +12,13 @@ import { Comments } from "../src/main/core/comments.ts";
 import { superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
 import { Store } from "../src/main/core/store.ts";
 import {
+  auditionAutopilotPrompt,
+  auditionAutopilotTitle,
   auditionCount,
   type AuditionRun,
+  parsePrStates,
+  postedOf,
+  prStatesQuery,
   DEFAULT_REVIEW_INSTRUCTIONS,
   diffLines,
   emptyDraft,
@@ -458,4 +463,57 @@ test("an audition reads only inside its run folder, symlinks followed", () => {
   no("Glob", { pattern: "../../**/*" });
   no("LS", { path: "/" });
   no("NotebookRead", { notebook_path: join(tmp, "n.ipynb") });
+});
+
+test("postedOf: the posted entry carries the PR's repo and author", () => {
+  const run = { slug: "acme/api", number: 7, title: "Bump x", url: "https://github.com/acme/api/pull/7", headSha: "abc", repo: "api", author: "renovate" };
+  const p = postedOf(run, { verdict: "approve", body: "", comments: [] }, "itself", new Date("2026-12-01T10:00:00Z"));
+  assert.deepEqual(p, { ...run, verdict: "approve", comments: 0, postedAt: "2026-12-01T10:00:00.000Z", by: "itself" });
+  assert.equal(postedOf(run, { verdict: "comment", body: "", comments: [{ id: "c", path: "a", line: 1, side: "RIGHT", body: "x" }] }, "you").comments, 1);
+});
+
+test("PR states: one aliased query, odd slugs left out; the answer by key", () => {
+  const prs = [{ slug: "acme/api", number: 7 }, { slug: 'evil"/x', number: 1 }, { slug: "acme/web.js", number: 3 }];
+  const q = prStatesQuery(prs)!;
+  assert.match(q, /p0: repository\(owner: "acme", name: "api"\) \{ pullRequest\(number: 7\)/);
+  assert.match(q, /p2: repository\(owner: "acme", name: "web.js"\)/);
+  assert.doesNotMatch(q, /evil/);
+  assert.equal(prStatesQuery([{ slug: "x", number: 1 }]), null);
+  const states = parsePrStates(JSON.stringify({ data: { p0: { pullRequest: { state: "OPEN" } }, p2: { pullRequest: null } } }), prs);
+  assert.deepEqual(states, { "acme/api#7": "OPEN" });
+});
+
+test("Auditions.prStates: read once and kept, read again when a PR is new or forced; each on its own when the batch fails", async () => {
+  let calls: string[] = [];
+  let fail = false;
+  const now = Date.parse("2026-12-01T10:00:00Z");
+  const a = new Auditions(join(tmp, "posted-states.json"), async (_f, args) => {
+    const q = args.find((x) => x.startsWith("query="))!;
+    calls.push(q);
+    if (fail && q.includes("p1")) throw new Error("Could not resolve to a Repository");
+    const data: Record<string, unknown> = {};
+    for (const m of q.matchAll(/(p\d+): repository\(owner: "\w+", name: "(\w+)"\)/g)) data[m[1]] = m[2] === "gone" ? null : { pullRequest: { state: m[2] === "done" ? "MERGED" : "OPEN" } };
+    return JSON.stringify({ data });
+  }, () => now);
+  const one = [{ slug: "acme/api", number: 1 }];
+  assert.deepEqual(await a.prStates(one, tmp), { "acme/api#1": "OPEN" });
+  assert.deepEqual(await a.prStates(one, tmp), { "acme/api#1": "OPEN" });
+  assert.equal(calls.length, 1);
+  await a.prStates(one, tmp, true);
+  assert.equal(calls.length, 2);
+  calls = [];
+  fail = true;
+  const three = [{ slug: "acme/api", number: 1 }, { slug: "acme/gone", number: 2 }, { slug: "acme/done", number: 3 }];
+  assert.deepEqual(await a.prStates(three, tmp), { "acme/api#1": "OPEN", "acme/done#3": "MERGED" });
+  assert.equal(calls.length, 4); // the batch, then each
+  assert.deepEqual(await a.prStates([], tmp), {});
+});
+
+test("the autopilot sketch's title and prompt: nothing to implement, merge", () => {
+  const r = { repo: "api", number: 7, title: "Bump x", author: "renovate", url: "https://github.com/acme/api/pull/7" };
+  assert.equal(auditionAutopilotTitle(r), "Autopilot #7 in api: Bump x");
+  const text = auditionAutopilotPrompt(r);
+  assert.match(text, /approved in an audition/);
+  assert.match(text, /nothing to implement/i);
+  assert.match(text, /merge/);
 });

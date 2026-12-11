@@ -3,7 +3,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AutopilotInput, autopilotStep, changesMessage, ciProgress, MAX_CONFLICTS, needsFreshLook } from "../src/main/core/autopilot.ts";
 import { shape } from "../src/main/core/prdetails.ts";
-import { autopilotAllowed, autopilotStage, autoStepsPassed, fightOffered } from "../src/shared/autopilot.ts";
+import {
+  auditionAutopilotAllowed,
+  autopilotAllowed,
+  autopilotCustomers,
+  autopilotOffer,
+  autopilotStage,
+  autoStepsPassed,
+  featureAutopilotAllowed,
+  fightOffered,
+  isAutopilotCustomer,
+} from "../src/shared/autopilot.ts";
 import type { PrDetails, PrNote, PrThread } from "../src/shared/github.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState } from "../src/shared/types.ts";
 
@@ -124,6 +134,60 @@ test("allowed when every repo allows it: its own setting, else its orchestra's",
   assert.equal(autopilotAllowed([{ name: "web" }], entries, lines, "mine"), false);
   assert.equal(autopilotAllowed([{ name: "tool" }], entries, lines, "mine"), true);
   assert.equal(autopilotAllowed([], entries, lines, "acme"), false);
+});
+
+test("autopilot customers: the repo's list wins over its orchestra's over the global one; [] is none, absent falls through", () => {
+  const lines = { acme: { autopilotCustomers: ["dependabot"] }, empty: { autopilotCustomers: [] }, plain: {} };
+  const global = ["renovate"];
+  assert.deepEqual(autopilotCustomers({ line: "acme", autopilotCustomers: ["alice"] }, lines, global), ["alice"]);
+  assert.deepEqual(autopilotCustomers({ line: "acme" }, lines, global), ["dependabot"]);
+  assert.deepEqual(autopilotCustomers({ line: "plain" }, lines, global), ["renovate"]);
+  assert.deepEqual(autopilotCustomers({}, lines, global), ["renovate"]);
+  assert.deepEqual(autopilotCustomers({ line: "empty" }, lines, global), []);
+  assert.deepEqual(autopilotCustomers({ line: "acme", autopilotCustomers: [] }, lines, global), []);
+  assert.deepEqual(autopilotCustomers({ line: "gone" }, lines, undefined), []);
+  assert.deepEqual(autopilotCustomers(undefined, lines, global), ["renovate"]);
+});
+
+test("isAutopilotCustomer: case, [bot] and app/ do not matter; others do not match", () => {
+  assert.equal(isAutopilotCustomer("renovate", ["Renovate"]), true);
+  assert.equal(isAutopilotCustomer("renovate[bot]", ["renovate"]), true);
+  assert.equal(isAutopilotCustomer("renovate", ["renovate[bot]"]), true);
+  assert.equal(isAutopilotCustomer("app/renovate", ["renovate"]), true);
+  assert.equal(isAutopilotCustomer(" RENOVATE ", ["renovate"]), true);
+  assert.equal(isAutopilotCustomer("renovate-fork", ["renovate"]), false);
+  assert.equal(isAutopilotCustomer("alice", ["renovate"]), false);
+  assert.equal(isAutopilotCustomer(undefined, ["renovate"]), false);
+  assert.equal(isAutopilotCustomer("", [""]), false);
+  assert.equal(isAutopilotCustomer("[bot]", ["[bot]"]), false);
+});
+
+test("auditionAutopilotAllowed: through the repo's autopilot, or a customer where the repo disallows it; never for a comment", () => {
+  const entries = [{ name: "web", autopilot: true }, { name: "api", autopilot: false, autopilotCustomers: ["renovate"] }, { name: "tool", line: "acme" }];
+  const lines = { acme: { autopilot: false } };
+  const [web, api, tool] = entries;
+  assert.equal(auditionAutopilotAllowed({ verdict: "approve", author: "alice" }, web, entries, lines, undefined), true);
+  assert.equal(autopilotOffer("alice", web, entries, lines, undefined), "repo");
+  assert.equal(auditionAutopilotAllowed({ verdict: "approve", author: "renovate[bot]" }, api, entries, lines, undefined), true);
+  assert.equal(autopilotOffer("renovate", api, entries, lines, undefined), "customer");
+  assert.equal(auditionAutopilotAllowed({ verdict: "approve", author: "alice" }, api, entries, lines, undefined), false);
+  assert.equal(auditionAutopilotAllowed({ verdict: "approve" }, api, entries, lines, undefined), false); // an old post without its author
+  assert.equal(auditionAutopilotAllowed({ verdict: "approve" }, web, entries, lines, undefined), true);
+  assert.equal(auditionAutopilotAllowed({ verdict: "comment", author: "renovate" }, api, entries, lines, undefined), false);
+  assert.equal(auditionAutopilotAllowed({ verdict: "comment", author: "alice" }, web, entries, lines, undefined), false);
+  // The global list reaches a repo whose orchestra has none of its own.
+  assert.equal(auditionAutopilotAllowed({ verdict: "approve", author: "dependabot" }, tool, entries, lines, ["dependabot"]), true);
+  assert.equal(autopilotOffer("alice", tool, entries, lines, ["dependabot"]), null);
+});
+
+test("featureAutopilotAllowed: the repos allow it, or every repo took over a customer's PR", () => {
+  const entries = [{ name: "api", autopilot: false, autopilotCustomers: ["renovate"] }, { name: "web", autopilot: false }, { name: "tool", autopilot: true }];
+  assert.equal(featureAutopilotAllowed([{ name: "tool" }], entries, {}, undefined, undefined), true);
+  assert.equal(featureAutopilotAllowed([{ name: "api", adopted: { author: "app/renovate" } }], entries, {}, undefined, undefined), true);
+  assert.equal(featureAutopilotAllowed([{ name: "api", adopted: { author: "alice" } }], entries, {}, undefined, undefined), false);
+  assert.equal(featureAutopilotAllowed([{ name: "api" }], entries, {}, undefined, undefined), false);
+  assert.equal(featureAutopilotAllowed([{ name: "api", adopted: { author: "renovate" } }, { name: "web", adopted: { author: "renovate" } }], entries, {}, undefined, undefined), false);
+  assert.equal(featureAutopilotAllowed([], entries, {}, undefined, ["renovate"]), false);
 });
 
 test("autoOn: a step absent (or no setting at all) is on; only false turns it off", () => {
