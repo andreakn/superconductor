@@ -50,3 +50,29 @@ export function filterByQuery(groups: PlanningGroup[], query: string): PlanningG
 export function uniqueCount(groups: PlanningGroup[]): number {
   return new Set(groups.flatMap((g) => g.issues.map((i) => i.url))).size;
 }
+
+/** The fold id of an orchestra's heading in a section ("" the general Jira). */
+export function lineFoldId(section: string, line: string | undefined): string {
+  return `${section}|${line ?? ""}`;
+}
+
+/** The fold id of a concert's heading under an orchestra (no concert: the "Other" group). */
+export function concertFoldId(section: string, line: string | undefined, concert: string | undefined): string {
+  return `${lineFoldId(section, line)}|${concert ?? ""}`;
+}
+
+/**
+ * Every heading id that folds in a section, as the screen shows it before the status filter: the section,
+ * each orchestra (only when there is more than one) and each concert. Nothing but the section when the
+ * section holds no issue at all (the screen then shows no groups).
+ */
+export function foldIds(section: string, all: PlanningGroup[]): string[] {
+  const ids = [section];
+  if (!all.some((g) => g.issues.length)) return ids;
+  const lines = [...new Set(all.map((g) => g.line ?? ""))];
+  for (const line of lines) {
+    if (lines.length > 1) ids.push(lineFoldId(section, line));
+    for (const g of all) if ((g.line ?? "") === line) ids.push(concertFoldId(section, line, g.concert));
+  }
+  return [...new Set(ids)];
+}
