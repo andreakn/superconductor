@@ -99,7 +99,8 @@ function world(
   const comments: string[] = [];
   const stages: WishStage[] = [];
   const sent: { chat: string; text: string }[] = [];
-  const chats: (Chat & { turns: number; running: boolean; waiting?: string | Ask })[] = [];
+  const chats: (Chat & { turns: number; running: boolean; waiting?: string | Ask; lastText?: string })[] = [];
+  let baseMerged = true;
   let feature: Feature | undefined;
   let thePr: PrDetails | null = null;
   const merged: number[] = [];
@@ -168,7 +169,7 @@ function world(
       rename: (id, title) => void (chats.find((x) => x.id === id)!.title = title),
       state: (id) => {
         const c = chats.find((x) => x.id === id)!;
-        return { running: c.running, waiting: Boolean(c.waiting), turns: c.turns };
+        return { running: c.running, waiting: Boolean(c.waiting), turns: c.turns, ...(c.lastText ? { lastText: c.lastText } : {}) };
       },
       waitingOn: (id) => {
         const c = chats.find((x) => x.id === id);
@@ -181,6 +182,7 @@ function world(
     },
     pr: async () => thePr,
     head: async () => "abc123",
+    isAncestor: async () => baseMerged,
     merge: async (_p, n) => void merged.push(n),
     prMessage: () => "Open the PR. Closes #1",
     pause: (id) => void paused.push(id),
@@ -208,6 +210,8 @@ function world(
     merged,
     tick: (ms = 1000) => ((clock.now += ms), undefined),
     setPr: (p: PrDetails | null) => void (thePr = p),
+    /** Whether the implementer's worktree has origin/<base> in its history (false: it aborted the merge). */
+    setBaseMerged: (v: boolean) => void (baseMerged = v),
     setLabels: (l: string[]) => void (issue.labels = l),
     issue,
     paused,
@@ -419,10 +423,10 @@ test("a PR that conflicts with its base is resolved by the implementer, verified
 
   w.finish("New chat");
   await w.s.tick();
-  const verify2 = w.chats.find((c) => c.title === "Verify 2")!;
-  assert.match(w.sent.at(-1)!.text, /resolve conflicts/, "the verifier looks at the resolution");
+  const verify2 = w.chats.find((c) => c.title === "Verify merge 1")!;
+  assert.match(w.sent.at(-1)!.text, /show --cc/, "the verifier looks at the resolution");
   w.s.verdict("f1", verify2.id, { kind: "verification", approved: true, ...GOOD, summary: "resolution keeps both" });
-  w.finish("Verify 2");
+  w.finish("Verify merge 1");
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "pr");
   assert.match(w.sent.at(-1)!.text, /Push your commits to PR #12/, "pushed to the PR that is open, not a new one");
@@ -453,8 +457,8 @@ test("conflicts that keep coming back go to the user after 3 attempts", async ()
     await w.s.tick(); // asks to resolve
     w.finish("New chat");
     await w.s.tick(); // verifies
-    w.s.verdict("f1", w.chats.find((c) => c.title === `Verify ${round}`)!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
-    w.finish(`Verify ${round}`);
+    w.s.verdict("f1", w.chats.find((c) => c.title === `Verify merge ${round - 1}`)!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
+    w.finish(`Verify merge ${round - 1}`);
     await w.s.tick(); // asks to push
     w.finish("New chat");
   }
@@ -476,13 +480,13 @@ const toOpenPr = async (w: ReturnType<typeof world>) => {
   await w.s.tick();
   w.finish("New chat"); // opened the PR
 };
-// One successful resolution: the implementer merges, it is verified (round n), pushed.
-const resolve = async (w: ReturnType<typeof world>, round: number) => {
+// One successful resolution: the implementer merges, it is verified (the merge's own short round), pushed.
+const resolve = async (w: ReturnType<typeof world>, attempt = 1) => {
   await w.s.tick(); // asks to resolve
   w.finish("New chat");
   await w.s.tick(); // verifies
-  w.s.verdict("f1", w.chats.find((c) => c.title === `Verify ${round}`)!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
-  w.finish(`Verify ${round}`);
+  w.s.verdict("f1", w.chats.filter((c) => c.title === `Verify merge ${attempt}`).at(-1)!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
+  w.finish(`Verify merge ${attempt}`);
   await w.s.tick(); // asks to push
   w.finish("New chat");
 };
@@ -496,7 +500,7 @@ test("a resolution that cleared the conflict resets the count: later conflicts g
     assert.equal(w.runs()[0].stage, "implementing", `conflict ${i} is resolved, not escalated`);
     assert.equal(w.runs()[0].conflicts, 1, "attempt 1 of 3 each time");
     assert.match(w.comments.at(-1)!, /attempt 1 of 3/);
-    await resolve(w, i + 1);
+    await resolve(w);
     w.setPr(pr()); // the push cleared it
     await w.s.tick();
     assert.equal(w.runs()[0].conflicts, 0, "seen clean after the push");
@@ -519,8 +523,8 @@ test("a PR that is behind its base is brought up to date like a conflict, then m
 
   w.finish("New chat");
   await w.s.tick();
-  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 2")!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
-  w.finish("Verify 2");
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify merge 1")!.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
+  w.finish("Verify merge 1");
   await w.s.tick();
   assert.match(w.sent.at(-1)!.text, /Push your commits to PR #12/);
   w.setPr(pr());
@@ -529,6 +533,144 @@ test("a PR that is behind its base is brought up to date like a conflict, then m
   w.tick(20_000);
   await w.s.tick();
   assert.deepEqual(w.merged, [12]);
+});
+
+test("after a conflict, the verifier checks only the merge: show --cc against the PR's earlier head, the build and the tests", async () => {
+  const w = world();
+  await toOpenPr(w);
+  w.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY", headOid: "old111" }));
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.match(w.sent.at(-1)!.text, /ask the user only for a product decision[^;]*; otherwise resolve, build, test and commit the merge/);
+  assert.equal(w.runs()[0].conflictFrom, "old111", "the head before the merge is kept");
+  assert.equal(w.runs()[0].conflictBase, "main");
+
+  w.finish("New chat");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "verifying");
+  const v = w.chats.find((c) => c.title === "Verify merge 1")!;
+  const msg = w.sent.at(-1)!;
+  assert.equal(msg.chat, v.id);
+  assert.match(msg.text, /show --cc/);
+  assert.match(msg.text, /diff old111\.\.HEAD/, "the merge is diffed against the earlier head");
+  assert.match(msg.text, /PR #12 is open/);
+  assert.match(msg.text, /build and the tests/);
+  assert.match(msg.text, /VerificationVerdict/);
+  assert.doesNotMatch(msg.text, /not pushed/);
+  assert.doesNotMatch(msg.text, /GetWorkspaceDiff/, "not the whole wish again");
+
+  w.s.verdict("f1", v.id, { kind: "verification", approved: true, ...GOOD, summary: "both sides kept" });
+  w.finish("Verify merge 1");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "pr");
+  assert.match(w.comments.at(-1)!, /Verified\*\* \(the merge of `main`/);
+  assert.equal(w.runs()[0].afterConflicts, false);
+  assert.equal(w.runs()[0].conflictFrom, undefined, "cleared once the merge is approved");
+});
+
+test("rounds on a conflict resolution never use up maxRounds; 3 failed ones go to the user", async () => {
+  const w = world({ enabled: true, maxRounds: 2 });
+  await toOpenPr(w);
+  assert.equal(w.runs()[0].rounds, 1, "one round left of the wish's own");
+  w.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" }));
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify merge 1")!.id, { kind: "verification", approved: false, summary: "The merge dropped the new flag", fixes: ["Bring back the flag from main"] });
+  w.finish("Verify merge 1");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing", "back to the implementer, not escalated");
+  assert.equal(w.runs()[0].rounds, 1, "rounds unchanged");
+  assert.equal(w.runs()[0].afterConflicts, true, "still a conflict round");
+  assert.equal(w.runs()[0].conflicts, 2, "one more of the 3 attempts");
+  assert.match(w.sent.at(-1)!.text, /Bring back the flag from main/);
+  assert.match(w.comments.at(-1)!, /Not yet\*\* \(the merge of `main`, attempt 1 of 3/);
+
+  w.finish("New chat");
+  await w.s.tick();
+  const v2 = w.chats.find((c) => c.title === "Verify merge 2")!;
+  assert.match(w.sent.at(-1)!.text, /show --cc/, "the fix is checked as a merge again");
+  w.s.verdict("f1", v2.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" });
+  w.finish("Verify merge 2");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "pr");
+  assert.equal(w.runs()[0].rounds, 1, "approval of the merge does not count either");
+  assert.match(w.sent.at(-1)!.text, /Push your commits to PR #12/);
+
+  // A resolution that keeps failing verification: the conflict's 3 attempts bound it.
+  const w2 = world({ enabled: true, maxRounds: 2 });
+  await toOpenPr(w2);
+  w2.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" }));
+  await w2.s.tick();
+  for (let n = 1; n <= 3; n++) {
+    w2.finish("New chat");
+    await w2.s.tick();
+    w2.s.verdict("f1", w2.chats.find((c) => c.title === `Verify merge ${n}`)!.id, { kind: "verification", approved: false, summary: "still wrong" });
+    w2.finish(`Verify merge ${n}`);
+    await w2.s.tick();
+    assert.equal(w2.runs()[0].stage, n < 3 ? "implementing" : "needs-human");
+  }
+  assert.match(w2.comments.at(-1)!, /merge of `main` into PR #12 still did not pass verification after 3 consecutive attempts/);
+  assert.doesNotMatch(w2.comments.join("\n"), /Not verified after/);
+});
+
+test("a verifier chat that ends twice without a verdict is started afresh once; the fresh one failing too goes to the user", async () => {
+  const toVerify = async () => {
+    const w = world();
+    await w.s.tick();
+    w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+    w.finish("Triage");
+    await w.s.tick();
+    w.finish("New chat");
+    await w.s.tick();
+    w.finish("Verify 1");
+    await w.s.tick();
+    assert.match(w.sent.at(-1)!.text, /Give your verdict/, "nudged once");
+    w.finish("Verify 1");
+    await w.s.tick();
+    return w;
+  };
+  const w = await toVerify();
+  assert.equal(w.runs()[0].stage, "verifying", "not escalated");
+  const fresh = w.chats.find((c) => c.title === "Verify 1 (fresh)")!;
+  assert.ok(fresh, "a fresh verification chat");
+  assert.equal(w.runs()[0].verifyChatId, fresh.id);
+  assert.equal(w.runs()[0].verifyRestarts, 1);
+  assert.match(w.sent.at(-1)!.text, /^Verify the work on wish #1[\s\S]*GetWorkspaceDiff/, "the same verification, in full");
+  assert.notEqual(w.d.chat.main("f1")?.id, fresh.id, "it is not taken for the implementer");
+  w.finish("Verify 1 (fresh)");
+  await w.s.tick();
+  assert.match(w.sent.at(-1)!.text, /Give your verdict/, "the fresh one is nudged too");
+  w.finish("Verify 1 (fresh)");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.match(w.comments.at(-1)!, /ended twice without a verdict, and so did a fresh verification chat/);
+
+  // The fresh one gives its verdict: the wish carries on.
+  const w2 = await toVerify();
+  const fresh2 = w2.chats.find((c) => c.title === "Verify 1 (fresh)")!;
+  assert.match(w2.s.verdict("f1", fresh2.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" }), /Recorded/);
+  w2.finish("Verify 1 (fresh)");
+  await w2.s.tick();
+  assert.equal(w2.runs()[0].stage, "pr");
+});
+
+test("an implementer that gave up on merging the base goes to the user at once, with its reason, without verifying", async () => {
+  const w = world();
+  await toOpenPr(w);
+  w.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" }));
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  const chatsBefore = w.chats.length;
+  w.setBaseMerged(false);
+  const main = w.finish("New chat");
+  main.lastText = "I ran git merge --abort: main rewrote the claims format\nthat this PR also changes, and which one wins is a product call.";
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.equal(w.chats.length, chatsBefore, "no verifier started");
+  assert.match(w.comments.at(-1)!, /could not merge `main`/);
+  assert.match(w.comments.at(-1)!, /main rewrote the claims format that this PR also changes/, "its reason, on one line");
+  assert.equal(w.runs()[0].conflicts, 1, "the other attempts are not burnt");
 });
 
 // Several instances on one wishlist: claims on the issue (shared/claims.ts), the same fake issue and clock for both.

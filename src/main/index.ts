@@ -133,7 +133,7 @@ import { ReleaseWatch, visitReleases } from "./core/releasewatch.ts";
 import { PlanningWatch, type PlanningSetup } from "./core/planning.ts";
 import { retire, retirePlan, transcriptMarkdown } from "./core/retire.ts";
 import { git, run } from "./core/run.ts";
-import { branchesLike, defaultBaseRef, fetchOrigin, fetchTags, repoRoot, tagsLike, worktrees } from "./core/git.ts";
+import { branchesLike, defaultBaseRef, fetchOrigin, fetchTags, isAncestor, repoRoot, tagsLike, worktrees } from "./core/git.ts";
 import { Runner } from "./core/runner.ts";
 import { AzureSignIns, azureEnv } from "./core/azure.ts";
 import { countedPlatforms } from "./core/platforms.ts";
@@ -1870,6 +1870,12 @@ const supervisor = new Supervisor({
     return res.prs[r.name] ?? null;
   },
   head: (featureId) => git(featureOrThrow(featureId).repos[0].path, "rev-parse", "HEAD"),
+  // An unknown ref rejects (git cannot tell), rather than reading as "not merged".
+  isAncestor: async (featureId, ref) => {
+    const root = featureOrThrow(featureId).repos[0].path;
+    await git(root, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
+    return isAncestor(root, ref, "HEAD");
+  },
   usage: featureUsage,
   qaSkill: qaSkillOf,
   merge: (path, pr, method) => github.merge(path, pr, method),
