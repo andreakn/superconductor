@@ -39,7 +39,7 @@ import { Pager, pagerInstanceId, parsePagerUrl } from "./core/pager.ts";
 import { normalizeStation } from "../shared/radio.ts";
 import { remoteDenied, runsHere } from "../shared/remote-api.ts";
 import { TrustedLogin } from "./core/trust.ts";
-import { cleanWishAgents, Wishes, wishRepoChoices, listedWishRepos } from "./core/wishes.ts";
+import { cleanWishAgents, listedWishRepos, Wishes, wishRepoChoices } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
 import { auditionReadRefusal, Auditions, readDraft, writeDraft } from "./core/auditions.ts";
 import {
