@@ -1,5 +1,5 @@
-// The Planning screen's view helpers: the statuses to filter by, the filter itself, and the counts in the
-// headings. An issue is told apart by its url (its site and key): one issue can sit in several concerts.
+// The Planning screen's view helpers: the statuses to filter by, the filters themselves (status and search), and
+// the counts in the headings. An issue is told apart by its url (its site and key): one issue can sit in several concerts.
 import type { PlanningGroup, PlanningIssue } from "./types.ts";
 
 const ORDER: Record<PlanningIssue["category"], number> = { new: 0, indeterminate: 1, done: 2 };
@@ -22,6 +22,28 @@ export function statusesOf(lists: PlanningGroup[][]): { status: string; category
 export function filterByStatus(groups: PlanningGroup[], hidden: Set<string>): PlanningGroup[] {
   if (!hidden.size) return groups;
   return groups.map((g) => ({ ...g, issues: g.issues.filter((i) => !hidden.has(i.status)) }));
+}
+
+/** The search's terms: the query trimmed, lowercased and split on whitespace (none: no search). */
+function termsOf(query: string): string[] {
+  return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/**
+ * Whether the issue matches the search: every term is found (case-insensitively, as a substring) in its key,
+ * summary, status or type, or in its concert or orchestra (`ctx`, the group's). An empty query matches all.
+ */
+export function matchesQuery(issue: PlanningIssue, query: string, ctx: { line?: string; concert?: string } = {}): boolean {
+  const terms = termsOf(query);
+  if (!terms.length) return true;
+  const text = [issue.key, issue.summary, issue.status, issue.type, ctx.concert, ctx.line].filter(Boolean).join("\n").toLowerCase();
+  return terms.every((t) => text.includes(t));
+}
+
+/** The groups with only the issues matching the search (every group stays, maybe empty). */
+export function filterByQuery(groups: PlanningGroup[], query: string): PlanningGroup[] {
+  if (!termsOf(query).length) return groups;
+  return groups.map((g) => ({ ...g, issues: g.issues.filter((i) => matchesQuery(i, query, g)) }));
 }
 
 /** How many distinct issues these groups hold (one in two concerts counts once). */

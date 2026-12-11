@@ -1,7 +1,7 @@
-// The Planning screen's status filter and heading counts (src/shared/planning.ts).
+// The Planning screen's status filter, search and heading counts (src/shared/planning.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterByStatus, statusesOf, uniqueCount } from "../src/shared/planning.ts";
+import { filterByQuery, filterByStatus, matchesQuery, statusesOf, uniqueCount } from "../src/shared/planning.ts";
 import type { PlanningGroup, PlanningIssue } from "../src/shared/types.ts";
 
 const issue = (key: string, status: string, category: PlanningIssue["category"] = "indeterminate"): PlanningIssue => ({
@@ -54,4 +54,47 @@ test("uniqueCount: an issue in two concerts counts once", () => {
   assert.equal(uniqueCount(assigned), 4);
   assert.equal(uniqueCount(filterByStatus(assigned, new Set(["To Do"]))), 3);
   assert.equal(uniqueCount([]), 0);
+});
+
+const keys = (groups: PlanningGroup[]) => groups.map((g) => g.issues.map((i) => i.key));
+const searched: PlanningGroup[] = [
+  { line: "shop", concert: "Checkout", issues: [{ ...issue("PROJ-12", "In Progress"), summary: "Fix the Basket total", type: "Bug" }, { ...issue("PROJ-123", "To Do", "new"), summary: "Basket badge" }] },
+  { line: "shop", concert: "Search", issues: [{ ...issue("PROJ-7", "Code Review"), summary: "Faster results" }] },
+  { issues: [{ ...issue("GEN-1", "To Do", "new"), summary: "Tidy the README" }] },
+];
+
+test("filterByQuery: part of a key matches as a substring, case-insensitively", () => {
+  assert.deepEqual(keys(filterByQuery(searched, "PROJ-12")), [["PROJ-12", "PROJ-123"], [], []]);
+  assert.deepEqual(keys(filterByQuery(searched, "proj-7")), [[], ["PROJ-7"], []]);
+  assert.deepEqual(keys(filterByQuery(searched, "proj12")), [[], [], []], "the dash is not skipped");
+});
+
+test("filterByQuery: summary words, case-insensitive, every term needed", () => {
+  assert.deepEqual(keys(filterByQuery(searched, "basket")), [["PROJ-12", "PROJ-123"], [], []]);
+  assert.deepEqual(keys(filterByQuery(searched, "  TOTAL basket ")), [["PROJ-12"], [], []]);
+  assert.deepEqual(keys(filterByQuery(searched, "basket readme")), [[], [], []]);
+});
+
+test("filterByQuery: status and type match", () => {
+  assert.deepEqual(keys(filterByQuery(searched, "code review")), [[], ["PROJ-7"], []]);
+  assert.deepEqual(keys(filterByQuery(searched, "bug")), [["PROJ-12"], [], []]);
+  assert.deepEqual(keys(filterByQuery(searched, "to do")), [["PROJ-123"], [], ["GEN-1"]]);
+});
+
+test("filterByQuery: the group's concert and orchestra match", () => {
+  assert.deepEqual(keys(filterByQuery(searched, "checkout")), [["PROJ-12", "PROJ-123"], [], []]);
+  assert.deepEqual(keys(filterByQuery(searched, "shop faster")), [[], ["PROJ-7"], []]);
+  assert.equal(matchesQuery(searched[1].issues[0], "search"), false, "without the group, no concert to match");
+  assert.equal(matchesQuery(searched[1].issues[0], "search", searched[1]), true);
+});
+
+test("filterByQuery: an empty or blank query gives the same groups; empty groups stay, so indices line up", () => {
+  assert.equal(filterByQuery(searched, ""), searched);
+  assert.equal(filterByQuery(searched, "   \t "), searched);
+  assert.equal(matchesQuery(searched[0].issues[0], " "), true);
+  const f = filterByQuery(searched, "readme");
+  assert.equal(f.length, searched.length);
+  assert.deepEqual(f.map((g) => [g.line, g.concert]), searched.map((g) => [g.line, g.concert]));
+  assert.equal(searched[0].issues.length, 2, "the groups given are not changed");
+  assert.equal(uniqueCount(filterByQuery(filterByStatus(searched, new Set(["To Do"])), "basket")), 1, "after the status filter");
 });
