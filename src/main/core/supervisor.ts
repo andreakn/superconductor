@@ -104,7 +104,8 @@ export type SupervisorDeps = {
     configure(chatId: string, patch: { model?: string; effort?: string }): Promise<void>;
     send(chatId: string, text: string): Result<void>;
     rename(chatId: string, title: string): void;
-    state(chatId: string): { running: boolean; waiting: boolean; turns: number };
+    /** `lastText`: the chat's latest message, if it is text. */
+    state(chatId: string): { running: boolean; waiting: boolean; turns: number; lastText?: string };
     /** The question or permission request it waits on, in words (in one line and in full), and the chat's title. */
     waitingOn(chatId: string): (Ask & { title?: string }) | undefined;
     /** The feature's main chat (the implementer). */
@@ -115,6 +116,8 @@ export type SupervisorDeps = {
   pr(featureId: string): Promise<PrDetails | null>;
   /** The commit checked out in the wish's worktree. */
   head(featureId: string): Promise<string>;
+  /** Whether `ref` (e.g. origin/main) is in the history of the wish's worktree's HEAD. Rejects when git cannot tell (an unknown ref). */
+  isAncestor(featureId: string, ref: string): Promise<boolean>;
   /** What all of a feature's chats used so far (cost, tokens, models). */
   usage?(featureId: string): TurnUsage;
   /** Where the repo's QA review skill (qa-code-review) is, for the verifier to apply: in the wish's worktree, else the user's. */
@@ -129,6 +132,15 @@ export type SupervisorDeps = {
   resume(featureId: string): void;
   log(featureId: string, text: string): void;
   notify(text: string): void;
+};
+
+/** The conflict round is over (its merge approved): nothing of it stays on the run. */
+const CONFLICT_DONE = { afterConflicts: false, conflictFrom: undefined, conflictBase: undefined } satisfies Partial<WishRun>;
+
+/** A chat's message in one short line (for an escalation that quotes it). */
+const oneLine = (s: string, max = 300) => {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 
 /** What a wish waits for while opening its PR is left to the user. */
@@ -583,24 +595,40 @@ export class Supervisor {
         const st = this.d.chat.state(main.id);
         if (st.waiting) return this.chatAsks(r, main.id, "The implementer");
         if (st.running || st.turns <= (r.waitTurns ?? 0)) return this.waiting(r, "the implementer");
+        // It was to merge the base in: if the base is not in its history, it gave up on the merge (git merge
+        // --abort, as it is told to when it cannot resolve it). Something major: the user, at once, with its reason.
+        // When git cannot tell (the ref is missing), the verifier looks.
+        if (r.afterConflicts && r.conflictBase) {
+          const merged = await this.d.isAncestor(f.id, `origin/${r.conflictBase}`).catch(() => true);
+          if (!merged) {
+            const why = oneLine(st.lastText ?? "") || "it gave no reason";
+            return this.escalate(r, `The implementer could not merge \`${r.conflictBase}\` into the branch of PR #${r.pr ?? "?"}: ${why}`, { short: `could not merge ${r.conflictBase}` });
+          }
+        }
         return this.verify(r, f);
       }
       case "verifying": {
         const v = r.verdict;
         if (v?.kind === "verification") {
+          // A round on a conflict resolution is not a round of the wish's own work: it never counts toward maxRounds
+          // (the 3 consecutive attempts at the conflict bound it instead).
+          const conflictRound = Boolean(r.afterConflicts);
           const round = r.rounds + 1;
+          const rounds = conflictRound ? r.rounds : round;
           if (v.approved) {
             const delta = r.reverifying;
             // What was checked is the commit the PR is at (a delta round says which); else this worktree's.
             const head = delta?.to ?? (await this.d.head(f.id).catch(() => undefined));
             // The rubric and risk this approval was given with: what lets the PR be merged by itself (or not). A round on what
             // was pushed after an approval sees only that: it never lowers the risk the whole was graded at.
-            const risk = delta && r.verified ? maxRisk(r.verified.risk, v.risk) : (v.risk ?? "high");
+            // Nor does a round on a conflict resolution, which sees only the merge.
+            const risk = (delta || conflictRound) && r.verified ? maxRisk(r.verified.risk, v.risk) : (v.risk ?? "high");
             const riskReason = risk === v.risk || !r.verified?.riskReason ? v.riskReason : r.verified.riskReason;
             const verified: VerifiedWork = { risk, ...(riskReason ? { riskReason } : {}), ...(v.rubric ? { rubric: v.rubric } : {}), ...(head ? { head } : {}), round, at: new Date(this.d.now()).toISOString() };
             this.update(r.key, { verified, riskNoted: undefined, ...(head ? { verifiedHead: head } : {}) });
             const graded = rubricMarkdown(v.rubric, verified.risk, verified.riskReason);
-            await this.d.issue.comment(path, r.number, `✅ **${delta ? "Re-verified" : "Verified"}** (${delta ? "what was pushed after the first approval" : `round ${round}`}${head ? `, commit ${head.slice(0, 8)}` : ""}):\n\n${v.summary}${graded ? `\n\n${graded}` : ""}`);
+            const what = delta ? "what was pushed after the first approval" : conflictRound ? `the merge of \`${r.conflictBase ?? "the base"}\`` : `round ${round}`;
+            await this.d.issue.comment(path, r.number, `✅ **${delta ? "Re-verified" : "Verified"}** (${what}${head ? `, commit ${head.slice(0, 8)}` : ""}):\n\n${v.summary}${graded ? `\n\n${graded}` : ""}`);
             await this.d.issue.setStage(path, r.number, "pr");
             // What was pushed after an approval is already on the PR: back to waiting for it to merge, nothing to push.
             if (delta) {
@@ -612,7 +640,7 @@ export class Supervisor {
             const at = this.d.chat.state(main.id).turns;
             // Opening the PR left to the user (the 🧞 menu): it waits for one to appear.
             if (!r.pr && !autoOn(f, "createPr")) {
-              this.update(r.key, { stage: "pr", rounds: round, verdict: undefined, waitTurns: at, afterConflicts: false, prLeft: true });
+              this.update(r.key, { stage: "pr", rounds, verdict: undefined, waitTurns: at, ...CONFLICT_DONE, prLeft: true });
               return this.waiting(r, PR_LEFT);
             }
             // A PR already open (conflicts were resolved, or fixes made after it): push to it, no second PR.
@@ -622,11 +650,20 @@ export class Supervisor {
             const sent = this.d.chat.send(main.id, message);
             if (!sent.ok) return this.escalate(r, `Could not ask for the PR: ${sent.error}`);
             // The CI start window (and the merge wait) count from this push.
-            this.update(r.key, { stage: "pr", rounds: round, verdict: undefined, waitTurns: at, afterConflicts: false, ...(r.pr ? { prSeenAt: new Date(this.d.now()).toISOString() } : {}) });
+            this.update(r.key, { stage: "pr", rounds, verdict: undefined, waitTurns: at, ...CONFLICT_DONE, ...(r.pr ? { prSeenAt: new Date(this.d.now()).toISOString() } : {}) });
             return;
           }
           const fixes = (v.fixes ?? []).map((x) => `- ${x}`).join("\n");
           const graded = rubricMarkdown(v.rubric, v.risk, v.riskReason);
+          if (conflictRound) {
+            // The resolution is not right yet: back to the implementer, still a conflict round (one more of the 3 attempts).
+            const n = (r.conflicts ?? 0) + 1;
+            const base = r.conflictBase ?? "the base";
+            await this.d.issue.comment(path, r.number, `🔁 **Not yet** (the merge of \`${base}\`, attempt ${r.conflicts ?? 1} of 3):\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}${graded ? `\n\n${graded}` : ""}`);
+            if (n > 3) return this.escalate(this.update(r.key, { conflicts: n, reverifying: undefined }), `The merge of \`${base}\` into PR #${r.pr ?? "?"} still did not pass verification after 3 consecutive attempts. Merge it by hand, or tell the implementer what to do.`);
+            await this.d.issue.setStage(path, r.number, "implementing");
+            return this.implement(this.update(r.key, { conflicts: n, verdict: undefined, reverifying: undefined }), f, `The verification of your merge of origin/${base} found problems. Fix them (the merge stays; do not abort it), run the build and the tests, and commit:\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}`);
+          }
           await this.d.issue.comment(path, r.number, `🔁 **Not yet** (round ${round} of ${s.maxRounds}${r.reverifying ? ", checking what was pushed after the first approval" : ""}):\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}${graded ? `\n\n${graded}` : ""}`);
           if (round >= s.maxRounds) return this.escalate(this.update(r.key, { rounds: round, reverifying: undefined }), `Not verified after ${round} round(s).`);
           await this.d.issue.setStage(path, r.number, "implementing");
@@ -674,14 +711,14 @@ export class Supervisor {
           await this.d.issue.comment(path, r.number, `🔀 **PR #${pr.number} ${what}** (other work was merged meanwhile): bringing it up to date (attempt ${n} of 3), then verifying again.`).catch(() => {});
           await this.d.issue.setStage(path, r.number, "implementing");
           return this.implement(
-            this.update(r.key, { conflicts: n, afterConflicts: true, verdict: undefined }),
+            this.update(r.key, { conflicts: n, afterConflicts: true, conflictBase: pr.base, verdict: undefined, ...(pr.headOid ? { conflictFrom: pr.headOid } : {}) }),
             f,
             [
               behind
                 ? `PR #${pr.number} is behind ${pr.base} (the repo requires up-to-date branches): other work was merged there meanwhile.`
                 : `PR #${pr.number} conflicts with ${pr.base}: other work was merged there meanwhile.`,
               `Fetch, and merge origin/${pr.base} into your branch (git fetch origin && git merge origin/${pr.base}). Resolve every conflict so that both sides' changes keep doing what they were meant to: read what the other change did before choosing. Run the build and the tests and make them pass. Commit the merge.`,
-              `Resolving this is your job: do not ask the user for it. Ask only if the right resolution depends on a product decision you cannot infer from either side's changes. If the merge cannot be completed, run git merge --abort and say why.`,
+              `Resolving this is your job: ask the user only for a product decision (the right resolution depends on one you cannot infer from either side's changes); otherwise resolve, build, test and commit the merge. If the merge cannot be completed, run git merge --abort and say why.`,
             ].join("\n"),
           );
         }
@@ -735,29 +772,32 @@ export class Supervisor {
     this.update(r.key, { stage: "implementing", waitTurns: at, verdict: undefined, nudged: false });
   }
 
-  /** A fresh chat (the verifier's model) that has not seen the implementer's checks the work. */
-  private async verify(r: WishRun, f: Feature, delta?: { from?: string; to?: string }): Promise<void> {
+  /**
+   * A fresh chat (the verifier's model) that has not seen the implementer's checks the work. After a conflict
+   * resolution (afterConflicts), it checks only the merge; `delta`: only what was pushed after an approval.
+   * `restart`: the last verification chat of this round died without a verdict, and this is its one fresh try.
+   */
+  private async verify(r: WishRun, f: Feature, delta?: { from?: string; to?: string }, restart = false): Promise<void> {
     const s = settingsWith(this.d.settingsOf(r.line));
     const path = this.d.repoPath(r.repo)!;
     await this.d.issue.setStage(path, r.number, "verifying");
     const issue: IssueView = await this.d.issue.view(path, r.number).catch(() => ({ title: r.title, body: "", comments: [], trusted: true }));
     if (!issue.trusted) return this.escalate(this.run(r.key) ?? r, untrustedIssue(issue.untrustedWhy));
+    const now = this.run(r.key) ?? r;
+    const conflicts = !delta && now.afterConflicts;
     const pick = agentsFor(s, this.d.repoAgents(r.repo), issue.agents).verifier;
     const c = this.d.chat.create(f.id, pick?.agent);
     if (!c.ok) return this.escalate(r, `Could not start the verification chat: ${c.error}`);
-    this.d.chat.rename(c.value.id, `${delta ? "Re-verify" : "Verify"} ${delta ? (r.reverifies ?? 1) : r.rounds + 1}`);
+    const title = delta ? `Re-verify ${r.reverifies ?? 1}` : conflicts ? `Verify merge ${now.conflicts ?? 1}` : `Verify ${r.rounds + 1}`;
+    this.d.chat.rename(c.value.id, restart ? `${title} (fresh)` : title);
     if (pick?.model) await this.d.chat.configure(c.value.id, { model: pick.model, ...(pick.effort ? { effort: pick.effort } : {}) });
     const skill = this.d.qaSkill?.(f, r.repo);
-    const message = [
+    const message = conflicts ? await this.mergeCheckMessage(now, f, issue, skill) : [
       `Verify the work on wish #${r.number} in ${r.repo} (${r.url}), independently: you have not seen how it was done, and should not take anyone's word for it.`,
       "",
       "The wish (the issue, with its comments):",
       issueText(issue, issue.comments),
       ...(r.plan ? ["", "The plan:", r.plan] : []),
-      "",
-      ...(this.run(r.key)?.afterConflicts
-        ? ["", `This round follows merging the base into the branch to resolve conflicts with work merged meanwhile: check the resolution above all (both sides' changes still do what they were meant to; nothing dropped or doubled).`]
-        : []),
       "",
       ...(delta
         ? [
@@ -768,7 +808,35 @@ export class Supervisor {
     ].join("\n");
     const sent = this.d.chat.send(c.value.id, message);
     if (!sent.ok) return this.escalate(r, `Could not ask the verifier: ${sent.error}`);
-    this.update(r.key, { stage: "verifying", verifyChatId: c.value.id, verdict: undefined, nudged: false, waitTurns: 0, reverifying: delta });
+    this.update(r.key, { stage: "verifying", verifyChatId: c.value.id, verdict: undefined, nudged: false, waitTurns: 0, reverifying: delta, verifyRestarts: restart ? (now.verifyRestarts ?? 0) + 1 : 0 });
+  }
+
+  /**
+   * The short verification of a conflict resolution: the PR is open and its base was merged into the branch;
+   * only the merge is checked (both sides still do what they were meant to), not the whole wish again.
+   */
+  private async mergeCheckMessage(r: WishRun, f: Feature, issue: IssueView, skill: string | undefined): Promise<string> {
+    const repo = r.repo;
+    const base = r.conflictBase ?? "the base branch";
+    const head = await this.d.head(f.id).catch(() => undefined);
+    const from = r.conflictFrom;
+    return [
+      `Verify the work on wish #${r.number} in ${repo} (${r.url}) after its base was merged in, independently: you have not seen how it was done, and should not take anyone's word for it.`,
+      "",
+      `The wish's work was verified already, and its PR${r.pr ? ` #${r.pr}` : ""} is open. Other work was merged into ${base} meanwhile, so origin/${base} was merged into the PR's branch in ${repo}/ and its conflicts resolved. Check only that merge, not the whole wish again.`,
+      "",
+      `- The branch is now at ${head ?? "HEAD"}${from ? `; before the merge it was at ${from}` : ""}. Find the merge commit (git -C ${repo} log --merges -1 --format=%H; commits after it are fixes made on top) and read how it was resolved: git -C ${repo} show --cc <the merge commit>.`,
+      from
+        ? `- See everything the merge brought onto the branch: git -C ${repo} diff ${from}..HEAD (and git -C ${repo} log --oneline ${from}..HEAD).`
+        : `- See everything the branch has on top of ${base}: git -C ${repo} diff origin/${base}...HEAD.`,
+      `- Check that both sides' changes still do what they were meant to: nothing of the wish's work or of the work merged into ${base} dropped, undone or doubled; no leftover conflict markers.`,
+      `- Run the build and the tests yourself, and make sure they pass.`,
+      `- Do not change code. If the worktree is not at ${head ?? "the commit above"} (git -C ${repo} rev-parse HEAD), say so in your verdict.`,
+      "",
+      `For what the work was for, the wish (the issue, with its comments):`,
+      issueText(issue, issue.comments),
+      ...verifierRubricLines(skill),
+    ].join("\n");
   }
 
   /**
@@ -809,6 +877,14 @@ export class Supervisor {
     const st = this.d.chat.state(chatId);
     if (st.waiting) return this.chatAsks(r, chatId, r.stage === "triaging" ? "Triage" : "The verifier");
     if (st.running || st.turns <= (r.waitTurns ?? 0)) return this.waiting(r, r.stage === "triaging" ? "triage" : "the verifier");
+    if (r.nudged && r.stage === "verifying") {
+      // A verifier that ended twice without a verdict most likely crashed or was cut off: a fresh chat, once, before the user.
+      if ((r.verifyRestarts ?? 0) >= 1) return this.escalate(r, "The verifier's chat ended twice without a verdict, and so did a fresh verification chat.");
+      const f = r.featureId ? this.d.feature(r.featureId) : undefined;
+      if (!f) return this.escalate(r, "Its feature is gone.");
+      if (r.featureId) this.d.log(r.featureId, `Unsupervised: ${r.key}: the verifier's chat ended twice without a verdict; starting a fresh one.`);
+      return this.verify(r, f, r.reverifying, true);
+    }
     if (r.nudged) return this.escalate(r, "Its chat ended twice without a verdict.");
     this.update(r.key, { nudged: true, waitTurns: st.turns });
     this.d.chat.send(chatId, ask);
@@ -966,7 +1042,7 @@ export class Supervisor {
     const labels = await this.d.issue.labels(path, r.number);
     if (labels.includes("sc:needs-human")) return;
     await this.d.issue.setStage(path, r.number, "triaging");
-    this.update(r.key, { stage: "triaging", note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0, reverifies: 0, reverifying: undefined });
+    this.update(r.key, { stage: "triaging", note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0, reverifies: 0, reverifying: undefined, verifyRestarts: 0, ...CONFLICT_DONE });
     this.d.resume(f.id);
     await this.triage(r.key, f, { number: r.number, repo: r.repo }, "The user has answered (see the issue's comments). Work done so far is in the repo; plan the rest.");
   }

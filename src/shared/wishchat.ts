@@ -3,8 +3,12 @@
 // the window uses it for the banner and the composer, the main process to decide where a message goes.
 import type { Feature, WishRun } from "./types.ts";
 
-/** The titles of a wish's own step chats (triage, each verification, a re-verification of what was pushed after one): none of them is the implementer. */
-export const WISH_CHAT_TITLE = /^(Triage|Verify \d+|Re-verify \d+)$/;
+/**
+ * The titles of a wish's own step chats (triage, each verification, the verification of a conflict resolution,
+ * a re-verification of what was pushed after one; "(fresh)": started again after one ended without a verdict):
+ * none of them is the implementer.
+ */
+export const WISH_CHAT_TITLE = /^(Triage|Verify \d+|Verify merge \d+|Re-verify \d+)( \(fresh\))?$/;
 
 /** A run this instance still holds the wish for (in flight, or waiting for the user). */
 export const isHeld = (r: WishRun) => !r.handedOff && r.stage !== "merged";

@@ -621,6 +621,12 @@ export type WishRun = {
   conflicts?: number;
   /** The current round follows resolving conflicts (the verifier is told to look at the resolution). */
   afterConflicts?: boolean;
+  /** While resolving conflicts: the PR's head before the base was merged in (what the verifier diffs the merge against). */
+  conflictFrom?: string;
+  /** While resolving conflicts: the base branch being merged in (e.g. "main"); the implementer's turn must end with origin/<it> in HEAD. */
+  conflictBase?: string;
+  /** Fresh verification chats started this round because the last one ended twice without a verdict (one at most, then the user). */
+  verifyRestarts?: number;
   /** Verified, but opening the PR was left to the user (auto-create off in its 🧞 menu): asked for once it is on again. */
   prLeft?: boolean;
   /** Why it stopped, when it did. */
