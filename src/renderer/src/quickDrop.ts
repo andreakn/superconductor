@@ -10,15 +10,17 @@ export type QuickDropFacts = {
   /** Its PR, if it has one (a PR is a piece of work even with an empty diff). */
   pr?: unknown;
   archived?: boolean;
+  /** The repo's overview, and so its PR, has loaded at least once (until then `pr` is unknown, not absent). */
+  overviewLoaded: boolean;
   /** One of its chats is working or waiting for the user (the backend refuses the drop then). */
   busyChat: boolean;
 };
 
 /**
  * True when the repo has no changes: its diff has loaded without error and has no file (any commit on
- * the branch, uncommitted edit or untracked file counts), it has no PR, the feature is not archived
- * and none of its chats is busy.
+ * the branch, uncommitted edit or untracked file counts), its PR state has loaded and it has no PR, the
+ * feature is not archived and none of its chats is busy.
  */
 export function canQuickDrop(x: QuickDropFacts): boolean {
-  return Boolean(x.changes) && !x.error && x.changes!.files.length === 0 && !x.pr && !x.archived && !x.busyChat;
+  return Boolean(x.changes) && !x.error && x.changes!.files.length === 0 && x.overviewLoaded && !x.pr && !x.archived && !x.busyChat;
 }

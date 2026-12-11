@@ -1685,6 +1685,9 @@ function FeatureView(props: {
   /** The × on a repo tab with no changes: after "are you sure?", the repo leaves the feature (its worktree and unchanged branch deleted). */
   const quickDrop = async (r: FeatureRepo) => {
     if (!(await askConfirm(`Remove ${repoLabel(r.name)} from this feature? It has no changes; its worktree and branch ${r.branch} are deleted.`, { danger: true }))) return;
+    // It may have changed while the dialog was open (an agent, an editor): check again before deleting.
+    const now = await api.changes(f.id, r.name);
+    if (!now.ok || now.value.files.length > 0) return void tell(`${repoLabel(r.name)} has changes now: use Drop from this feature… instead.`);
     const out = await api.dropRepo(f.id, r.name, "delete");
     if (!out.ok) return void tell(out.error);
     if (out.value.warnings.length) void tell(`Removed ${repoLabel(r.name)}, with warnings:\n${out.value.warnings.join("\n")}`);
@@ -2226,6 +2229,7 @@ function FeatureView(props: {
                 changes: diff.byRepo[r.name],
                 error: diff.errors[r.name],
                 pr: rov?.pr,
+                overviewLoaded: Boolean(rov),
                 archived: f.archived,
                 busyChat: (() => {
                   const a = activityOf(props.chats.filter((c) => c.repo === r.name).map((c) => c.id));

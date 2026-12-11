@@ -6,7 +6,7 @@ import { canQuickDrop } from "../src/renderer/src/quickDrop.ts";
 
 const changes = (files: FileChange[] = []): WorkspaceChanges => ({ base: "abc", baseRef: "origin/main", files });
 const file = (status: FileChange["status"]): FileChange => ({ path: "a.txt", status, additions: 1, deletions: 0, binary: false });
-const clean = { changes: changes(), busyChat: false };
+const clean = { changes: changes(), busyChat: false, overviewLoaded: true };
 
 test("a loaded, empty diff with no PR, not archived and no busy chat: the × shows", () => {
   assert.equal(canQuickDrop(clean), true);
@@ -22,6 +22,9 @@ test("any changed file, an untracked one too: no ×", () => {
   assert.equal(canQuickDrop({ ...clean, changes: changes([file("modified")]) }), false);
   assert.equal(canQuickDrop({ ...clean, changes: changes([file("untracked")]) }), false);
   assert.equal(canQuickDrop({ ...clean, changes: changes([file("added"), file("deleted")]) }), false);
+});
+test("the overview (and so the PR state) not loaded yet: no ×", () => {
+  assert.equal(canQuickDrop({ ...clean, overviewLoaded: false }), false);
 });
 test("a PR: no ×", () => {
   assert.equal(canQuickDrop({ ...clean, pr: { number: 1, state: "OPEN" } }), false);
