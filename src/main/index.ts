@@ -31,7 +31,7 @@ import { type Ask, describeAsk, openAsk } from "../shared/asks.ts";
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
-import { addresses as remoteAddresses, type RemoteFeatureActions, remotePane, type RemotePrSummary, RemoteServer, type RemoteWaitingWish } from "./core/remote.ts";
+import { addresses as remoteAddresses, cleanLook, type RemoteFeatureActions, remotePane, type RemotePrSummary, RemoteServer, type RemoteWaitingWish } from "./core/remote.ts";
 import { parsePeerAddress, RadioPeers } from "./core/radio-peers.ts";
 import { type EtherIdentity, etherKeyFile, etherUrl, loadIdentity, parseEtherAddress, parseRelayUrl } from "./core/ether.ts";
 import { stationScalars } from "./core/radio.ts";
@@ -3294,9 +3294,19 @@ async function updatePeer(peer: string): Promise<{ ok: true; value: undefined } 
   }
   return { ok: false, error: "The peer's update has run for 20 minutes: look at the peer itself." };
 }
+/** The window's look (Settings → Look), as the renderer reports it at start and on every change: Offstage wears it too. */
+let look = cleanLook("ember", "system");
+function setLook(scheme: unknown, theme: unknown): void {
+  const next = cleanLook(scheme, theme);
+  if (next.scheme === look.scheme && next.theme === look.theme) return;
+  look = next;
+  remote.lookChanged();
+}
 ipcMain.on("app:theme", (_e, theme: Theme) => {
   nativeTheme.themeSource = theme;
+  setLook(look.scheme, theme);
 });
+ipcMain.on("app:color-scheme", (_e, scheme: unknown) => setLook(scheme, look.theme));
 ipcMain.on("app:rendererError", (_e, text: string) => console.error(`[renderer] ${String(text).slice(0, 4000)}`));
 ipcMain.on("window:focus", () => {
   if (win?.isMinimized()) win.restore();
@@ -3621,6 +3631,7 @@ const phoneFeatures: RemoteFeatureActions = {
 const instanceLabel = `Superconductor on ${hostname().replace(/\.local$/, "")}`;
 const remote = new RemoteServer({
   dataDir,
+  look: () => look,
   notesRoot: () => linerNotesRoot(),
   label: instanceLabel,
   features: phoneFeatures,

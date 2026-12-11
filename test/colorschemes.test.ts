@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { COLOR_SCHEMES } from "../src/shared/types.ts";
+import { REMOTE_PAGE } from "../src/main/core/remote-page.ts";
 
 const css = readFileSync(new URL("../src/renderer/src/styles.css", import.meta.url), "utf8");
 const VARS = ["--bg", "--sidebar", "--card", "--text", "--muted", "--border", "--accent", "--accent-soft"];
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The declarations of the first rule whose selector is exactly `selector` (optionally inside a prefers-color-scheme: dark media query). */
-function block(selector: string, inDarkMedia = false): Record<string, string> | null {
+function block(selector: string, inDarkMedia = false, text = css): Record<string, string> | null {
   const head = inDarkMedia ? `@media \\(prefers-color-scheme: dark\\) \\{\\s*${esc(selector)}` : `(?:^|\\n)${esc(selector)}`;
-  const m = new RegExp(`${head}\\s*\\{([^}]*)\\}`).exec(css);
+  const m = new RegExp(`${head}\\s*\\{([^}]*)\\}`).exec(text);
   if (!m) return null;
   const vars: Record<string, string> = {};
   for (const d of m[1].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) vars[d[1]] = d[2].trim();
@@ -207,5 +208,24 @@ test("win311: the toolbar counters (chats bell, Agents, Tuning and their variant
     assert.match(fg, /^#[0-9a-f]{6}$/, `${selector}: color ${fg}`);
     assert.match(bg, /^#[0-9a-f]{6}$/, `${selector}: background ${bg}`);
     assert.ok(contrast(fg, bg) >= 4.5, `${selector}: ${fg} on ${bg} is ${contrast(fg, bg).toFixed(2)}:1`);
+  }
+});
+
+test("Offstage (the phone page) wears the same palettes: its surfaces and accent equal styles.css's, light and dark, every scheme", () => {
+  const page = /<style>([\s\S]*?)<\/style>/.exec(REMOTE_PAGE)![1];
+  const pageBlock = (selector: string, inDarkMedia = false) => block(selector, inDarkMedia, page);
+  const PAGE_VARS: [string, string][] = [["--bg", "--bg"], ["--card", "--card"], ["--text", "--text"], ["--muted", "--muted"], ["--border", "--border"], ["--accent", "--accent"], ["--soft", "--accent-soft"]];
+  for (const { id } of COLOR_SCHEMES) {
+    const sel = id === "ember" ? ":root" : `:root[data-scheme="${id}"]`;
+    const darkSel = id === "ember" ? ':root[data-theme="dark"]' : `:root[data-scheme="${id}"][data-theme="dark"]`;
+    const systemSel = id === "ember" ? ':root:not([data-theme="light"])' : `:root[data-scheme="${id}"]:not([data-theme="light"])`;
+    for (const [mode, desktop, offstage] of [
+      ["light", block(sel), pageBlock(sel)],
+      ["dark", block(darkSel), pageBlock(darkSel)],
+      ["system dark", block(systemSel, true), pageBlock(systemSel, true)],
+    ] as const) {
+      assert.ok(desktop && offstage, `${id} ${mode}: a block on both`);
+      for (const [mine, theirs] of PAGE_VARS) assert.equal(offstage[mine], desktop[theirs], `${id} ${mode}: Offstage's ${mine} is the desktop's ${theirs}`);
+    }
   }
 });

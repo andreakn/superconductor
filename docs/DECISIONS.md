@@ -3710,3 +3710,18 @@ unless one below says otherwise.
      cleared by them), and the hold text says it was marked OK. Only 🟠 can be
      marked; the orchestra's `maxMergeRisk` is untouched. Offstage:
      `POST /api/wish/accept-risk`. Nothing Linux-specific.
+346. **Offstage wears the desktop's look.** The colour scheme lives in the
+     window's localStorage, so `applyColorScheme` now tells main
+     (`setColorScheme`, `app:color-scheme`) as `applyTheme` already did; main
+     keeps `{ scheme, theme }` (`cleanLook`: known ids only, ember / system
+     otherwise) and gives it to the remote server (`RemoteDeps.look`). GET `/`
+     puts `data-scheme` / `data-theme` on `<html>` (none for ember / system)
+     and the matching `<meta name="color-scheme">`; `/api/overview` and the
+     radio's overview carry `look`, and a change goes out on the page's event
+     stream (`{ look }`), so open pages change without a reload. The page's
+     palettes are copies of styles.css's surfaces and accent (`--soft` is
+     `--accent-soft`); `test/colorschemes.test.ts` keeps them equal. Its
+     --ok / --warn / --danger stay its own (darker under Windows 3.11, which
+     gets square corners and bevelled buttons, not the whole retro restyle). The
+     psychedelic skin is not mirrored, and the wish purple is untouched.
+     Nothing Linux-specific.
