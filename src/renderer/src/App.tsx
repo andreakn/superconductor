@@ -306,11 +306,12 @@ export function App() {
   useEffect(
     () =>
       onActivityNotice(({ chatId, kind, what, body }) => {
-        notifySound(kind);
-        if (!notificationsOn() || document.hasFocus()) return;
         const s = stateRef.current;
         const chat = s.chats.find((c) => c.id === chatId);
         const f = chat && s.features.find((x) => x.id === chat.featureId);
+        // A wish worked unsupervised finishes a step now and then: that is progress, not a call for you.
+        notifySound(kind === "done" && f?.wish ? "progress" : kind);
+        if (!notificationsOn() || document.hasFocus()) return;
         if (!chat || !f) return;
         const who = agentNameNow(chat.agent);
         // "Torup · shop: Claude asks", and in the body what it is about, not the chat's first message.
