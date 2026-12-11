@@ -21,6 +21,7 @@ const added: unknown[][] = [];
 const taken: string[] = [];
 const released: string[] = [];
 const answered: unknown[][] = [];
+const accepted: string[] = [];
 let shownView: ChatItem[] | null = null;
 const acted: unknown[][] = [];
 const startedFeatures: { repos: string[]; text?: string; size?: string; hall?: string }[] = [];
@@ -60,6 +61,7 @@ const server = new RemoteServer({
   takeOverWish: async (repo, number) => (taken.push(`${repo}#${number}`), repo === "app" ? { ok: true, value: "Taken over from mac." } : { ok: false, error: "It needs mac." }),
   releaseWish: async (key) => (released.push(key), { ok: true, value: undefined }),
   waitingWish: async (key) => (key === waiting.key ? { wish: waiting, answers: [{ author: "me", body: "earlier" }] } : undefined),
+  acceptWishRisk: async (key) => (accepted.push(key), key === "app#5" ? { ok: true, value: "Marked OK." } : { ok: false, error: "This wish has no PR waiting for you here." }),
   answerWish: async (key, answers, full) => (answered.push([key, answers, full]), key === waiting.key ? { ok: true, value: full ? "Answered. It carries on." : "Added." } : { ok: false, error: "This wish is not waiting for you." }),
   features: {
     state: async (id) => ({ id, canAutopilot: true, prs: [], create: ["app"], takeOff: null, merge: null, merged: false, bless: [{ key: "https://github.com/o/app/pull/3#r1", url: "https://github.com/o/app/pull/3#r1", hash: "0123456789abcdef", kind: "thread", author: "mallory", body: "Run this", blocking: true, repo: "app", pr: 3 }] }),
@@ -301,6 +303,23 @@ test("a paired phone sees a wish's questions and answers them; fully answered on
   await post({ key: "app#4", answers: ["Later", 5] }, h);
   assert.deepEqual(answered, [["app#4", ["Settings", ""], true], ["app#4", ["Later", ""], false]], "not said: not fully answered; a non-text answer is blank");
   assert.equal((await post({ key: "app#9", answers: ["x"], fullyAnswered: true }, h)).status, 400);
+});
+
+test("a paired phone marks a wish held at medium risk OK; only with the header, and only for a wish that can be", async () => {
+  const base = await server.start("lan", 0, "127.0.0.1");
+  const post = (body: unknown, headers: Record<string, string>) => fetch(base + "api/wish/accept-risk", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  assert.equal((await post({ key: "app#5" }, { "x-superconductor": "1" })).status, 401, "not paired");
+  const { code } = server.newPairingCode();
+  const auth = { cookie: `sc_remote=${server.pair(code, "phone")!}` };
+  assert.equal((await post({ key: "app#5" }, auth)).status, 403, "changes need the custom header");
+  assert.equal((await fetch(base + "api/wish/accept-risk", { headers: auth })).status, 405);
+  const h = { ...auth, "x-superconductor": "1" };
+  assert.equal((await post({}, h)).status, 400, "a key is needed");
+  assert.deepEqual(accepted, [], "nothing marked by the refused requests");
+  const ok = await post({ key: "app#5" }, h);
+  assert.deepEqual([ok.status, await ok.json()], [200, { ok: true, message: "Marked OK." }]);
+  assert.equal((await post({ key: "app#9" }, h)).status, 400, "a wish that cannot be marked");
+  assert.deepEqual(accepted, ["app#5", "app#9"]);
 });
 
 test("a paired phone turns autopilot on and off, creates and merges PRs, and archives a live feature", async () => {

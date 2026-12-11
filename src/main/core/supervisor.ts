@@ -27,7 +27,7 @@ import { BEAT_MS, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type I
 import { type PrDetails, unansweredCopilotThreads } from "../../shared/github.ts";
 import { isHeld } from "../../shared/wishchat.ts";
 import { money, type TurnUsage } from "../../shared/linernotes.ts";
-import { enforceRubric, maxRisk, RISK_MARK, riskWithin, rubricMarkdown, verifierRubricLines } from "../../shared/verdict.ts";
+import { allowedRisk, enforceRubric, maxRisk, RISK_MARK, riskWithin, rubricMarkdown, verifierRubricLines } from "../../shared/verdict.ts";
 import {
   type AgentPick,
   autoOn,
@@ -226,7 +226,7 @@ export function mergeReadiness(
   now: number,
   verifiedHead?: string,
   auto: { ci?: boolean; feedback?: boolean } = {},
-  gate?: { risk?: Risk; max?: Risk; reason?: string },
+  gate?: { risk?: Risk; max?: Risk; reason?: string; accepted?: Risk },
 ): { merge: true; how?: string } | { merge: false; wait?: string; human?: string; reverify?: { from?: string }; hold?: string } {
   if (pr.state === "MERGED") return { merge: false, wait: "merged already" };
   if (pr.state !== "OPEN") return { merge: false, human: `The PR is ${pr.state.toLowerCase()}.` };
@@ -243,11 +243,15 @@ export function mergeReadiness(
   // Everything else is settled: what is merged must be what was verified.
   if (!pr.headOid) return { merge: false, wait: "GitHub to say which commit the PR is at" };
   if (pr.headOid !== verifiedHead) return { merge: false, reverify: { ...(verifiedHead ? { from: verifiedHead } : {}) } };
-  if (gate && !riskWithin(gate.risk, gate.max)) {
+  // The orchestra's highest risk, or the one the user marked this wish OK at.
+  const allowed = allowedRisk(gate?.max, gate?.accepted);
+  if (gate && !riskWithin(gate.risk, allowed)) {
     const level = gate.risk ? `${RISK_MARK[gate.risk]} merge risk${gate.reason ? ` (${gate.reason})` : ""}` : "no merge risk was given when it was verified";
-    return { merge: false, hold: `${level}: only ${RISK_MARK[gate.max ?? "low"]} or below is merged without you` };
+    const marked = gate.accepted ? `, marked OK at ${RISK_MARK[gate.accepted]} but this round is ${gate.risk ? RISK_MARK[gate.risk] : "ungraded"}` : "";
+    return { merge: false, hold: `${level}${marked}: only ${RISK_MARK[allowed]} or below is merged without you` };
   }
-  return noCi ? { merge: true, how: "no CI on PRs here: merged on the verifier's build and tests of this very commit" } : { merge: true, how: "CI passed" };
+  const by = gate && gate.risk && !riskWithin(gate.risk, gate.max) ? `, ${RISK_MARK[gate.risk]} risk marked OK by you` : "";
+  return noCi ? { merge: true, how: `no CI on PRs here: merged on the verifier's build and tests of this very commit${by}` } : { merge: true, how: `CI passed${by}` };
 }
 
 type IssueView = Awaited<ReturnType<SupervisorDeps["issue"]["view"]>>;
@@ -727,7 +731,7 @@ export class Supervisor {
         if (!autoOn(f, "merge")) return this.waiting(r, `you to merge PR #${pr.number} (auto-merge is off)`);
         if (s.merge === false) return this.waiting(r, `you to merge PR #${pr.number} (merging is off for this orchestra)`);
         const now = this.run(r.key);
-        const ready = mergeReadiness(pr, seen, this.d.now(), now?.verifiedHead, { ci: autoOn(f, "ci"), feedback: autoOn(f, "feedback") }, { risk: now?.verified?.risk, max: s.maxMergeRisk, reason: now?.verified?.riskReason });
+        const ready = mergeReadiness(pr, seen, this.d.now(), now?.verifiedHead, { ci: autoOn(f, "ci"), feedback: autoOn(f, "feedback") }, { risk: now?.verified?.risk, max: s.maxMergeRisk, reason: now?.verified?.riskReason, accepted: now?.acceptedRisk?.risk });
         if (now?.riskNoted && (ready.merge || !ready.hold)) this.update(r.key, { riskNoted: undefined }); // no longer held for the user
         if (!ready.merge && ready.reverify) return this.reverify(now ?? r, f, pr, ready.reverify.from);
         if (!ready.merge && ready.hold) return this.holdForUser(now ?? r, path, pr.number, ready.hold);
@@ -850,6 +854,25 @@ export class Supervisor {
     const path = this.d.repoPath(r.repo)!;
     await this.d.issue.comment(path, r.number, `🔎 **Re-verifying** PR #${pr.number}: it moved on after it was verified${from ? ` (${from.slice(0, 8)} → ${pr.headOid?.slice(0, 8) ?? "now"})` : ""}, so what was pushed since is checked before it is merged.`).catch(() => {});
     return this.verify(this.update(r.key, { reverifies: n }), f, { ...(from ? { from } : {}), ...(pr.headOid ? { to: pr.headOid } : {}) });
+  }
+
+  /**
+   * The user read the verifier's warning on a wish whose PR is held for its 🟠 Medium merge risk and says it is fine:
+   * only 🔴 High pauses it from now on, in later rounds too. The next tick merges it. What happened, in words.
+   */
+  async acceptRisk(key: string, by = "you"): Promise<Result<string>> {
+    const r = this.run(key);
+    if (!r || !isHeld(r) || r.stage !== "pr") return { ok: false, error: "This wish has no PR waiting for you here." };
+    if (r.acceptedRisk) return { ok: true, value: `Already marked OK at ${RISK_MARK[r.acceptedRisk.risk]} risk.` };
+    if (r.verified?.risk !== "medium") return { ok: false, error: r.verified ? `Its verified risk is ${RISK_MARK[r.verified.risk]}: only 🟠 Medium can be marked OK.` : "It has not been verified yet." };
+    const path = this.d.repoPath(r.repo);
+    if (!path) return { ok: false, error: `${r.repo} is not configured here.` };
+    const settings = settingsWith(this.d.settingsOf(r.line));
+    if (riskWithin("medium", settings.maxMergeRisk)) return { ok: true, value: "This orchestra already merges 🟠 Medium risk by itself." };
+    await this.d.issue.comment(path, r.number, `👍 **Marked OK at ${RISK_MARK.medium} risk by ${by}**: only 🔴 High merge risk pauses it now; 🟢 Low and 🟠 Medium merge by themselves, in later rounds too.`).catch(() => {});
+    this.update(r.key, { acceptedRisk: { risk: "medium", by, at: new Date(this.d.now()).toISOString() }, riskNoted: undefined });
+    if (r.featureId) this.d.log(r.featureId, `Unsupervised: ${r.key} marked OK at 🟠 Medium risk by ${by}.`);
+    return { ok: true, value: "Marked OK at 🟠 Medium risk. It merges within half a minute." };
   }
 
   /** A PR that waits for the user to merge: said on the issue once per risk, and in the wish's waiting text. */

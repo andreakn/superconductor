@@ -28,6 +28,12 @@ export const maxRisk = (a: Risk | undefined, b: Risk | undefined): Risk => RISKS
 /** Whether `risk` is no higher than `max`. An unknown risk (none given) is never within. */
 export const riskWithin = (risk: Risk | undefined, max: Risk | undefined): boolean => isRisk(risk) && RISKS.indexOf(risk) <= RISKS.indexOf(isRisk(max) ? max : "low");
 
+/** The highest risk a wish is merged at without the user: the orchestra's `max` (default low), or the risk the user marked it OK at, if higher. */
+export const allowedRisk = (max: Risk | undefined, accepted: Risk | undefined): Risk => {
+  const base = isRisk(max) ? max : "low";
+  return isRisk(accepted) && RISKS.indexOf(accepted) > RISKS.indexOf(base) ? accepted : base;
+};
+
 /** The criteria that failed, as "Builds: note" lines. */
 export function failedCriteria(rubric: Rubric | undefined): string[] {
   if (!rubric) return [];

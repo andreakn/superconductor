@@ -1,7 +1,7 @@
 // The verifier's rubric and risk (shared/verdict.ts): what counts, and how it reads on the issue and the wish card.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { enforceRubric, riskWithin, rubricLine, rubricMarkdown } from "../src/shared/verdict.ts";
+import { allowedRisk, enforceRubric, riskWithin, rubricLine, rubricMarkdown } from "../src/shared/verdict.ts";
 import type { Rubric, WishVerdict } from "../src/shared/types.ts";
 
 const g = (grade: "pass" | "fail" | "n/a", note = "ok") => ({ grade, note });
@@ -59,4 +59,11 @@ test("rubricMarkdown and rubricLine: a table, the risk under it, one line for th
   assert.equal(rubricMarkdown(undefined, undefined), "");
   assert.equal(rubricLine(rubric({ coverage: g("n/a"), tests: g("fail") }), "high"), "🔴 High risk · 5 pass, 1 fail, 1 n/a");
   assert.equal(rubricLine(undefined, "low"), "🟢 Low risk");
+});
+
+test("allowedRisk: the orchestra's highest, or what the user marked the wish OK at if higher (never lower)", () => {
+  assert.equal(allowedRisk(undefined, undefined), "low");
+  assert.equal(allowedRisk("low", "medium"), "medium");
+  assert.equal(allowedRisk("high", "medium"), "high");
+  assert.equal(allowedRisk("medium", undefined), "medium");
 });

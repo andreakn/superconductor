@@ -617,6 +617,8 @@ export type WishRun = {
   reverifies?: number;
   /** The risk the issue was told is waiting for the user (said once per level). */
   riskNoted?: Risk;
+  /** The user marked this wish OK at this risk after reading the verifier's warning: it merges by itself up to it, in every later round too (a higher verdict still pauses it). */
+  acceptedRisk?: { risk: Risk; by: string; at: string };
   /** The cost already spent when the user last let it carry on: the budget counts from there. */
   budgetBase?: number;
   /** What its chats used so far (kept fresh every tick; stays after its chats are gone). */
@@ -1520,6 +1522,8 @@ export type SuperconductorApi = {
    * issue; fully answered, sc:needs-human removed and it carries on. What happened, in words.
    */
   answerWish(key: string, answers: string[], fullyAnswered: boolean): Promise<Result<string>>;
+  /** Marks a wish held for its 🟠 Medium merge risk as OK at that risk: it merges now, and in later rounds unless one is 🔴 High. */
+  acceptWishRisk(key: string): Promise<Result<string>>;
   /** Posts a reply on a waiting wish's issue as given in its chat, Fully answered (the chat already has it). */
   answerWishFromChat(key: string, text: string): Promise<Result<string>>;
   /** The stop switch: unsupervised off everywhere, and every wish in flight paused. */

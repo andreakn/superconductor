@@ -8,7 +8,7 @@ import { AgentModel } from "./AgentModel.tsx";
 import { repoLabel } from "./labels.ts";
 import { tagsFrom } from "./Instance.tsx";
 import { askConfirm } from "./Dialog.tsx";
-import { WishFacts } from "./WishFacts.tsx";
+import { AcceptRisk, WishFacts } from "./WishFacts.tsx";
 
 /** Tags typed as a list, kept when the field is left. */
 function TagsInput({ value, onChange }: { value: string[]; onChange: (tags: string[]) => void }) {
@@ -287,6 +287,7 @@ export function UnsupervisedIndicator({
                   {r.repo}#{r.number} {r.title}
                 </button>
                 <WishFacts run={r} />
+                <AcceptRisk run={r} />
                 {r.waitingFor && (
                   <span className={r.waitingFor.startsWith("trouble:") ? "del small" : "muted small"}>
                     {r.waitingFor.startsWith("trouble:") ? r.waitingFor : `waiting for ${r.waitingFor}`}
