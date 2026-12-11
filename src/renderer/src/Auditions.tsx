@@ -88,13 +88,15 @@ export function AuditionsScreen(props: {
   /** Every feature and chat, the hidden ones too: an audition's chat is shown beside its draft. */
   features: Feature[];
   chats: Chat[];
-  /** Opens a feature (✈ Autopilot jumps to the sketch it made). */
+  /** Opens a feature: the Open link on ✈ Autopilot's news line goes to the sketch it made (taking off itself stays on Auditions). */
   onOpenFeature: (id: string) => void;
 }) {
   const { view } = props;
   const [open, setOpen] = useState<string | null>(null);
   const [starting, setStarting] = useState<Set<string>>(new Set());
-  const [news, setNews] = useState<string | null>(null);
+  // The news line; featureId (only after ✈ Autopilot took off) offers an Open link to the sketch it made.
+  const [news, setNews] = useState<{ text: string; featureId?: string } | null>(null);
+  const say = (text: string | null) => setNews(text === null ? null : { text });
   const [showPostponed, setShowPostponed] = useState(false);
   const [flying, setFlying] = useState<Set<string>>(new Set());
   const now = Date.now();
@@ -108,7 +110,7 @@ export function AuditionsScreen(props: {
   if (shown) {
     const host = props.features.find((f) => f.id === shown.id);
     const chat = props.chats.find((c) => c.id === shown.chatId);
-    return <AuditionDetail run={shown} host={host} chat={chat} onBack={() => setOpen(null)} onNews={setNews} />;
+    return <AuditionDetail run={shown} host={host} chat={chat} onBack={() => setOpen(null)} onNews={say} />;
   }
 
   const live = new Map(runs.map((r) => [key(r), r]));
@@ -135,9 +137,9 @@ export function AuditionsScreen(props: {
     setFlying((s) => new Set(s).add(k));
     const res = await api.autopilotAudition(p.slug, p.number);
     setFlying((s) => new Set([...s].filter((x) => x !== k)));
-    if (!res.ok) return setNews(res.error);
-    setNews(`On autopilot: #${p.number} in ${repo}`);
-    props.onOpenFeature(res.value.id);
+    if (!res.ok) return say(res.error);
+    // Stay on Auditions: the news line's Open link goes to the sketch when wanted.
+    setNews({ text: `On autopilot: #${p.number} in ${repo}`, featureId: res.value.id });
   };
   const autopilotButton = (p: { slug: string; number: number }, repo: string) => {
     const offer = offers[key(p)];
@@ -150,7 +152,7 @@ export function AuditionsScreen(props: {
     const res = await api.startAudition(r.repo, r.number);
     setStarting((s) => new Set([...s].filter((k) => k !== key(r))));
     if (res.ok) setOpen(res.value.id);
-    else setNews(res.error);
+    else say(res.error);
   };
 
   const row = (r: AuditionRequest) => {
@@ -179,7 +181,7 @@ export function AuditionsScreen(props: {
           </button>
         ) : (
           <>
-            <PostponeControl r={r} onError={setNews} />
+            <PostponeControl r={r} onError={say} />
             <button className="primary small" disabled={starting.has(key(r))} onClick={() => void start(r)} title="An agent reviews it in the background, read-only: line comments and a verdict, for you to post">
               {starting.has(key(r)) ? "Starting…" : "Review"}
             </button>
@@ -191,8 +193,22 @@ export function AuditionsScreen(props: {
 
   const bringBack = async (r: AuditionRequest) => {
     const res = await api.postponeAudition(r.slug, r.number, "off");
-    if (!res.ok) setNews(res.error);
+    if (!res.ok) say(res.error);
   };
+
+  const newsLine = news && (
+    <p className="tuning-news small">
+      {news.text}{" "}
+      {news.featureId && (
+        <button className="link small" onClick={() => props.onOpenFeature(news.featureId!)} title="Open the sketch on autopilot">
+          Open
+        </button>
+      )}{" "}
+      <button className="link small" onClick={() => setNews(null)}>
+        Dismiss
+      </button>
+    </p>
+  );
 
   if (showPostponed)
     return (
@@ -204,14 +220,7 @@ export function AuditionsScreen(props: {
           <button onClick={() => setShowPostponed(false)}>Back to auditions</button>
         </header>
         <p className="muted small">Review requests you put off. Each comes back to Auditions by itself when its time runs out; Bring back returns it now.</p>
-        {news && (
-          <p className="tuning-news small">
-            {news}{" "}
-            <button className="link small" onClick={() => setNews(null)}>
-              Dismiss
-            </button>
-          </p>
-        )}
+        {newsLine}
         <section>
           {later.map((r) => (
             <div key={key(r)} className="audition-row is-postponed">
@@ -253,14 +262,7 @@ export function AuditionsScreen(props: {
         review waits here for you to read, trim and post, unless the repo posts by itself (Configure → Repositories → auditions).
       </p>
       {(props.error || view?.list.error) && <p className="del">{props.error ?? view?.list.error}</p>}
-      {news && (
-        <p className="tuning-news small">
-          {news}{" "}
-          <button className="link small" onClick={() => setNews(null)}>
-            Dismiss
-          </button>
-        </p>
-      )}
+      {newsLine}
       {ready.length > 0 && (
         <section>
           <h2>Ready for you</h2>
