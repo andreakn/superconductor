@@ -2197,6 +2197,8 @@ a.small-btn:hover { border-color: var(--accent); }
 .planning-marker { display: inline-block; width: 1.1em; color: var(--muted); font-size: 0.85em; }
 /* The status filter: a chip per status, coloured by its category; those turned off are faded and struck through. */
 .planning-filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.planning-search { width: 240px; min-width: 0; flex: 0 1 240px; font: inherit; font-size: 12.5px; color: var(--text); background: var(--input-bg, var(--card)); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+.planning-search:focus { outline: none; border-color: var(--accent); }
 button.planning-chip { font: inherit; background: var(--card); padding: 1px 2px; cursor: pointer; }
 .planning-chip .jira-state { font-size: 12px; }
 .planning-chip.off { opacity: 0.45; }
