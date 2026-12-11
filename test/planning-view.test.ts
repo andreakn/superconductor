@@ -1,7 +1,7 @@
 // The Planning screen's status filter, search and heading counts (src/shared/planning.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterByQuery, filterByStatus, matchesQuery, statusesOf, uniqueCount } from "../src/shared/planning.ts";
+import { concertFoldId, filterByQuery, filterByStatus, foldIds, lineFoldId, matchesQuery, statusesOf, uniqueCount } from "../src/shared/planning.ts";
 import type { PlanningGroup, PlanningIssue } from "../src/shared/types.ts";
 
 const issue = (key: string, status: string, category: PlanningIssue["category"] = "indeterminate"): PlanningIssue => ({
@@ -97,4 +97,32 @@ test("filterByQuery: an empty or blank query gives the same groups; empty groups
   assert.deepEqual(f.map((g) => [g.line, g.concert]), searched.map((g) => [g.line, g.concert]));
   assert.equal(searched[0].issues.length, 2, "the groups given are not changed");
   assert.equal(uniqueCount(filterByQuery(filterByStatus(searched, new Set(["To Do"])), "basket")), 1, "after the status filter");
+});
+
+test("foldIds: one orchestra, so no orchestra headings: the section and each concert (the empty Other ends in |)", () => {
+  assert.deepEqual(foldIds("assigned", assigned), ["assigned", "assigned||Web", "assigned||App", "assigned||"]);
+});
+
+test("foldIds: several orchestras: each orchestra, then its concerts", () => {
+  const groups: PlanningGroup[] = [
+    { concert: "Web", issues: [a1] },
+    { line: "shop", concert: "Checkout", issues: [a2] },
+    { line: "shop", issues: [] },
+    { concert: "App", issues: [] },
+  ];
+  assert.deepEqual(foldIds("testing", groups), ["testing", "testing|", "testing||Web", "testing||App", "testing|shop", "testing|shop|Checkout", "testing|shop|"]);
+});
+
+test("foldIds: a section without any issue folds only itself", () => {
+  assert.deepEqual(foldIds("testing", []), ["testing"]);
+  assert.deepEqual(foldIds("testing", [{ concert: "Web", issues: [] }]), ["testing"]);
+});
+
+test("fold ids: the ids the screen's headings use (and the ones kept in localStorage before)", () => {
+  assert.equal(lineFoldId("assigned", "shop"), "assigned|shop");
+  assert.equal(lineFoldId("assigned", undefined), "assigned|");
+  assert.equal(lineFoldId("assigned", ""), "assigned|");
+  assert.equal(concertFoldId("assigned", "shop", "Web"), "assigned|shop|Web");
+  assert.equal(concertFoldId("assigned", "", undefined), "assigned||");
+  for (const id of foldIds("testing", testing)) assert.ok(id === "testing" || id === concertFoldId("testing", testing[0]?.line, testing[0]?.concert));
 });

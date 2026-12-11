@@ -2182,9 +2182,15 @@ a.small-btn:hover { border-color: var(--accent); }
 
 /* Planning: the user's open Jira tasks, per orchestra and concert (rows as on the board). */
 .planning section { margin-top: 18px; }
-.planning h3 { margin: 14px 0 4px; font-size: 14px; }
-.planning h4 { margin: 10px 0 0; font-size: 13px; font-weight: 600; }
+/* Three levels: section (h2), orchestra (h3, only with more than one Jira), concert (h4). What a heading folds
+   sits indented under it, along a faint guide line from its marker. */
+.planning h3 { margin: 16px 0 4px; font-size: 14.5px; font-weight: 700; }
+.planning h4 { margin: 8px 0 0; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.planning h4 .planning-marker { width: 1.3em; }
+.planning-nest { margin-left: 5px; padding-left: 11px; border-left: 1px solid var(--border); }
+.planning-nest > .planning-line:first-child > h3, .planning-nest > .planning-group:first-child > h4 { margin-top: 6px; }
 .planning-group .board-rows { margin-top: 6px; }
+.planning-group > .planning-nest { padding-bottom: 2px; }
 .planning-row { cursor: pointer; }
 .planning-row.fresh { border-color: var(--accent); }
 .planning-star { font-size: 15px; line-height: 1; padding: 0 6px 0 0; cursor: pointer; }
