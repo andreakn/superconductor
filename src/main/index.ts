@@ -1390,11 +1390,26 @@ async function listWishes(line?: string): Promise<{ wishes: Wish[]; errors: { re
 }
 handle("wishes:list", (_e, line?: string) => attempt(() => listWishes(line)));
 /** A new wish in a repo: an issue with its orchestra's wish label (the Wishlist, the Add-a-wish dialog, the remote page). */
-async function addWish(repo: string, title: string, body: string, agents?: WishAgents, needs?: string[]): Promise<{ number: number; url: string }> {
+// `by`: "me" claims it for this instance at once (it then starts it as its own; the others leave it until the
+// claim goes quiet), "others" labels it sc:not-by:<this instance> (shared/claims.ts).
+async function addWish(repo: string, title: string, body: string, agents?: WishAgents, needs?: string[], by?: unknown): Promise<{ number: number; url: string }> {
   const r = localConfig.repos.find((x) => x.name === repo);
   if (!r) throw new Error(`No repository called "${repo}".`);
+  if (by !== undefined && by !== "me" && by !== "others") throw new Error(`Unknown pick for who handles the wish: ${String(by)}.`);
   if (!(await repoOnGitHub(r.path))) throw new Error(`${repo} is not on GitHub: its wishlist is its GitHub issues.`);
-  return wishes.create(r.path, wishLabel(r), title, body, agents, Array.isArray(needs) ? needs.filter((t) => typeof t === "string") : []);
+  const name = me().name;
+  const made = await wishes.create(r.path, wishLabel(r), title, body, agents, Array.isArray(needs) ? needs.filter((t) => typeof t === "string") : [], by === "others" ? name : undefined);
+  if (by === "me") {
+    // Best effort: the wish is added either way (reopening the dialog would add it twice).
+    const at = new Date().toISOString();
+    try {
+      await wishes.claim(r.path, made.number, { by: name, at, beat: at });
+      await wishes.setHolder(r.path, made.number, name, []);
+    } catch (e) {
+      console.error(`wish ${repo}#${made.number}: could not claim it for ${name}: ${(e as Error).message}`);
+    }
+  }
+  return made;
 }
 /** This instance as other Superconductors working the same wishlists see it (shared/claims.ts). */
 const me = () => identity(localConfig.instance, hostname(), process.platform);
@@ -1405,7 +1420,9 @@ handle("wishes:me", () => wishMe());
 handle("wishes:repos", () =>
   attempt(async () => wishRepoChoices(localConfig.repos, localConfig.lines, await Promise.all(localConfig.repos.map((r) => (r.wishes?.off ? false : repoOnGitHub(r.path)))))),
 );
-handle("wishes:create", (_e, repo: string, title: string, body: string, agents?: WishAgents, needs?: string[]) => attempt(() => addWish(repo, title, body, cleanWishAgents(agents), needs)));
+handle("wishes:create", (_e, repo: string, title: string, body: string, agents?: WishAgents, needs?: string[], by?: unknown) =>
+  attempt(() => addWish(repo, title, body, cleanWishAgents(agents), needs, by)),
+);
 // Tuning: the repos' open Dependabot alerts (core/tuning.ts), and tuning a repo up (a sketch on autopilot).
 const tuning = new Tuning();
 /** The repos' alerts (an orchestra's, "" for those in none, undefined for all), a few repos at a time. */

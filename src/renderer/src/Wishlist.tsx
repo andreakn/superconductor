@@ -2,7 +2,8 @@
 // each stands (sc:* labels) is shown, and unsupervised orchestras pick them by themselves. With several
 // instances on one wishlist: who holds each (its claim), what it needs (sc:on:*), Take over and Let go.
 import { useEffect, useState } from "react";
-import { type InstanceIdentity, isStale, missingTags, needsOf } from "../../shared/claims.ts";
+import { type InstanceIdentity, isStale, missingTags, needsOf, notByOf } from "../../shared/claims.ts";
+import { PersonIcon } from "./OsLogos.tsx";
 import type { RepoEntry, Wish, WishRun, WishStage } from "../../shared/types.ts";
 import { WishFacts } from "./WishFacts.tsx";
 import { linesOf } from "../../shared/lines.ts";
@@ -143,6 +144,7 @@ export function WishlistView({
             const key = `${w.repo}#${w.number}`;
             const needs = needsOf(w.labels, me?.repoNeeds[w.repo]);
             const lacks = me ? missingTags(needs, me.tags) : [];
+            const notBy = notByOf(w.labels);
             const mine = Boolean(me && w.claim?.by === me.name);
             const quiet = Boolean(me && w.claim && !mine && isStale(w.claim, now, me.staleAfterMs));
             const run = runOf?.(w);
@@ -165,6 +167,11 @@ export function WishlistView({
                 {needs.length > 0 && (
                   <span className={`small ${lacks.length ? "del" : "muted"}`} title={lacks.length ? `This instance lacks ${lacks.join(", ")}: it does not take this wish` : "Only an instance with these tags takes it"}>
                     needs {needs.join(", ")}
+                  </span>
+                )}
+                {notBy.length > 0 && (
+                  <span className="muted small wish-not-by" title={`Preferably not handled by ${notBy.join(", ")}: it takes the wish only if no other instance has within its Take over after (label sc:not-by:…)`}>
+                    <PersonIcon slashed size={12} /> not by {notBy.join(", ")}
                   </span>
                 )}
                 {w.claim && (

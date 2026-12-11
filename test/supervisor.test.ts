@@ -680,6 +680,31 @@ test("mayTake: tags, claims, quiet holders", () => {
   assert.equal(mayTake({ ...wish(1, "web", "implementing"), claim: claim("pc", "2026-11-14T11:30:00Z") }, me, now), true, "its own (no run for it any more)");
 });
 
+test("mayTake: a wish not by me waits its Take over after from when it was made; the others take it at once", () => {
+  const me = { name: "pc", tags: ["windows"], staleAfterMs: 3_600_000 };
+  const other = { name: "mac", tags: ["windows"], staleAfterMs: 3_600_000 };
+  const made = "2026-11-14T12:00:00Z";
+  const w = { ...wish(1, "web", "new", made), labels: ["sc:not-by:pc"] };
+  assert.equal(mayTake(w, me, Date.parse("2026-11-14T12:30:00Z")), false, "half an hour: left to the others");
+  assert.equal(mayTake(w, me, Date.parse("2026-11-14T13:00:00Z")), false, "exactly the timeout: still waiting");
+  assert.equal(mayTake(w, me, Date.parse("2026-11-14T13:01:00Z")), true, "nobody took it: it does");
+  assert.equal(mayTake(w, other, Date.parse("2026-11-14T12:00:01Z")), true, "another instance takes it at once");
+  assert.equal(mayTake({ ...w, labels: ["sc:not-by:mac"] }, me, Date.parse("2026-11-14T12:00:01Z")), true, "another's label is not this one's");
+  const o = { line: "chn", settings: { enabled: true, parallel: 2 }, repos: [{ name: "web", path: "/w" }] };
+  assert.deepEqual(pickWishes(o, [w], [], me, Date.parse("2026-11-14T12:30:00Z")), []);
+  assert.deepEqual(pickWishes(o, [w], [], other, Date.parse("2026-11-14T12:30:00Z")).map((x) => x.number), [1]);
+});
+
+test("mayTake: a wish claimed by me when it was added is mine; another takes it only once the claim goes quiet", () => {
+  const me = { name: "pc", tags: ["windows"], staleAfterMs: 3_600_000 };
+  const other = { name: "mac", tags: ["windows"], staleAfterMs: 3_600_000 };
+  const at = "2026-11-14T12:00:00Z";
+  const w = { ...wish(1, "web", "new", at), labels: ["sc:by:pc"], claim: { id: 9, by: "pc", at, beat: at } };
+  assert.equal(mayTake(w, me, Date.parse("2026-11-14T12:00:01Z")), true);
+  assert.equal(mayTake(w, other, Date.parse("2026-11-14T12:30:00Z")), false, "held");
+  assert.equal(mayTake(w, other, Date.parse("2026-11-14T13:01:00Z")), true, "quiet for longer than its Take over after");
+});
+
 test("triage finds the wish needs a mac: the label goes on the issue, and an instance without one lets it go for one that has it", async () => {
   const { a, b, issue } = two();
   await a.s.tick();

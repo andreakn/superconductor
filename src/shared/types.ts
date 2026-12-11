@@ -1496,7 +1496,7 @@ export type SuperconductorApi = {
   /** The open wishes of the repos (in an orchestra, "" for none, or all): their own GitHub issues with the wish label. */
   wishes(line?: string): Promise<Result<{ wishes: Wish[]; errors: { repo: string; error: string }[]; repos: string[] }>>;
   /** A new wish: an issue with the wish label in the repo's GitHub. */
-  createWish(repo: string, title: string, body: string, agents?: WishAgents, needs?: string[]): Promise<Result<{ number: number; url: string }>>;
+  createWish(repo: string, title: string, body: string, agents?: WishAgents, needs?: string[], by?: "me" | "others"): Promise<Result<{ number: number; url: string }>>;
   /** The repos a wish can be added to (on GitHub, wishes not turned off), each with whether its orchestra works its wishlist unsupervised. */
   wishRepos(): Promise<Result<{ name: string; unsupervised: boolean }[]>>;
   /** The wishes worked (or paused) unsupervised. */
