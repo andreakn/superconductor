@@ -10,6 +10,9 @@ import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, m
 import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
 import { WISH_CHAT_TITLE } from "../src/shared/wishchat.ts";
+import { parseCard, tsToNumber } from "../src/shared/commissions.ts";
+import { Commissions } from "../src/main/core/commissions.ts";
+import { fakeSlack } from "./fakeslack.ts";
 import type { TakeoverEvidence } from "../src/main/core/wishes.ts";
 import { type Claim, holderOf, type InstanceIdentity } from "../src/shared/claims.ts";
 
@@ -1702,4 +1705,47 @@ test("a Commission's feature without a run is restored with its carrier and titl
     (({ key, carrier, title }) => ({ key, carrier, title }))(w.runs()[0]),
     { key: "web~1734000000123456", carrier: "slack", title: "Dark mode" },
   );
+});
+
+test("a Commission from Slack end to end: claimed and staged in its thread, triage asks there, your reply carries it on, the plan is posted there", async () => {
+  const slack = fakeSlack(clock.now);
+  const c = new Commissions({ slack: slack.api, channelOf: () => "C1", people: () => ["U1"], run: async () => "[]", now: () => clock.now });
+  const w = world();
+  w.d.carriers = { slack: c };
+  w.d.listWishes = (r) => c.list(r);
+  const ts = slack.say("C1", "U1", "Add a dark mode toggle");
+  const n = tsToNumber(ts)!;
+  const card = () => parseCard(slack.thread("C1", ts).find((m) => parseCard(m.metadata as never))?.metadata as never);
+  const emoji = () => slack.message("C1", ts)?.reactions?.filter((r) => r.users?.includes("UBOT")).map((r) => r.name);
+
+  await w.s.tick();
+  assert.equal(w.runs()[0].key, `web~${n}`);
+  assert.equal(card()?.stage, "triaging");
+  assert.deepEqual(emoji(), ["mag"]);
+  assert.equal(holderOf(await c.claims("/w", n))?.by, "pc", "claimed in the thread");
+  assert.match(w.sent.at(-1)!.text, /Add a dark mode toggle/, "triage reads your message");
+
+  const triage = w.chats.find((x) => x.title === "Triage")!;
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: false, questions: ["Which pages?"] });
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.equal(card()?.stage, "needs-human");
+  assert.deepEqual(emoji(), ["raised_hand"]);
+  assert.match(slack.thread("C1", ts).at(-1)?.text ?? "", /needs more[\s\S]*Which pages\?/, "the question is asked in the thread");
+
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human", "waits for you");
+  slack.say("C1", "U1", "Only the settings page", ts);
+  w.tick(30_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging", "your reply carried it on");
+  assert.equal(card()?.stage, "triaging");
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add a theme switch to settings" });
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.match(slack.thread("C1", ts).at(-1)?.text ?? "", /Superconductor's plan[\s\S]*theme switch/);
+  assert.deepEqual(emoji(), ["hammer_and_wrench"]);
+  assert.deepEqual([w.comments, w.stages, w.issue.claims], [[], [], []], "GitHub is never touched");
 });

@@ -3811,3 +3811,33 @@ unless one below says otherwise.
        of "Closes #n" (`wishFeatureTitle`, `wishPrLine`).
      - PRs, CI and the merge stay on GitHub: a Commission moves the conversation to
        Slack, not the code.
+
+350. **The Slack carrier (Commissions, part II).** `core/commissions.ts` is a `WishIssue`
+     over a Slack thread, `core/slackbot.ts` the bot's Web API (bot token `xoxb-…`),
+     `core/slacksocket.ts` Socket Mode (app-level token `xapp-…`: one outbound
+     WebSocket, no public URL, nothing native). Not wired into the app yet (part IV).
+     - **The thread is the issue.** Your top-level message in the repo's channel is the
+       request; the bot's first reply is the **status card**, whose stage, needs, not-by
+       and agents are in the message's metadata (one JSON string, so nothing depends on
+       how Slack types nested values); claims are bot replies of their own (metadata
+       too), edited for each heartbeat and deleted when let go. Two cards made at once:
+       the first stays, later ones are deleted. The Supervisor reads it all as labels
+       (`commissionLabels`), so its rules are the issue's rules.
+     - **Trust** is an allowlist of Slack member ids: only their messages are
+       Commissions, answers and cancels; anyone else's (and other apps' lookalike
+       metadata: only our bot's id counts) is hidden from the agents, as untrusted
+       comments are on GitHub.
+     - **Answering** is one reply after the question: it drops `sc:needs-human` as
+       removing the label does on GitHub (Fully answered is the default, as in the
+       wish's chat). **Cancelling** is your ❌ on your message (as closing the issue).
+     - **Fresh reads:** a thread read is reused for 20 s at most, and anything that
+       decides (labels, claims, the card before a change) reads it afresh, far inside
+       a claim's 2 h staleness, so no takeover rests on an old read.
+     - **Text:** the bot posts Markdown in a `markdown` block (with the text alone
+       where a workspace refuses the block) and keeps the text as posted, so the
+       Supervisor's own markers (the plan, its questions) read back as written.
+     - **The takeover audit** finds a Commission's PR by the thread link the PR
+       description carries (`wishPrLine`), and its branches with git, as for issues.
+     - **Events only nudge.** Slack hands each event to one connected instance; what a
+       Commission is stays in its thread, and every instance reads the channels on its
+       own timer.
