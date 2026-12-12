@@ -75,7 +75,7 @@ export class Commissions implements WishIssue {
 
   private channel(path: string): string {
     const c = this.d.channelOf(path);
-    if (!c) throw new Error("This repo has no Commissions channel (Configure → Orchestras → Unsupervised → Slack channel).");
+    if (!c) throw new Error("This repo has no Commissions channel (Configure → Slack).");
     return c;
   }
 
