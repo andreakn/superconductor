@@ -31,7 +31,7 @@ import { auditTakeover } from "../../shared/takeover-audit.ts";
 import type { TakeoverEvidence } from "./wishes.ts";
 import { type PrDetails, unansweredCopilotThreads } from "../../shared/github.ts";
 import { isHeld } from "../../shared/wishchat.ts";
-import { wishFeatureTitle, wishKey } from "../../shared/wishes.ts";
+import { wishFeatureTitle, wishHome, wishKey } from "../../shared/wishes.ts";
 import { money, type TurnUsage } from "../../shared/linernotes.ts";
 import { allowedRisk, enforceRubric, maxRisk, RISK_MARK, riskWithin, rubricMarkdown, verifierRubricLines } from "../../shared/verdict.ts";
 import {
@@ -285,6 +285,11 @@ const issueText = (w: { title: string; body: string }, comments: { author: strin
 // How the comments that pause a wish for the user begin (triage's questions; anything else it asks).
 const ASKED_QUESTIONS = "🎼 **Superconductor needs more before it can do this:**";
 const ASKED_NEEDS_YOU = "⏸ **Superconductor needs you:**";
+// The takeover cap's comment (an ASKED_NEEDS_YOU one): once the user has answered it, the next takeover goes ahead.
+const CAPPED = `${ASKED_NEEDS_YOU} this wish has been taken over`;
+
+/** How the user answers a wish that waits: on an issue, a comment and the label removed; in a Commission's Slack thread, a reply (it clears the pause by itself). */
+const answerHow = (w: { carrier?: WishCarrier }): string => (w.carrier === "slack" ? "Reply in this thread" : "Answer in a comment, then remove the `sc:needs-human` label");
 
 /** The issue's comments since Superconductor last asked the user something: the answers given so far. */
 export function answersSince<C extends { body: string }>(comments: C[]): C[] {
@@ -419,6 +424,14 @@ export class Supervisor {
     return { lost: holder };
   }
 
+  /** Whether the user has answered the takeover cap for the wish's current holder: its cap comment is newer than the holder's claim (and the wish no longer waits, which the caller checked). */
+  private async capAnswered(w: Wish, path: string): Promise<boolean> {
+    const since = Date.parse(w.claim?.at ?? "");
+    const issue = await this.io(w).view(path, w.number).catch(() => undefined);
+    const cap = issue?.comments.findLast((c) => c.body.startsWith(CAPPED));
+    return Boolean(cap && Number.isFinite(since) && Date.parse(cap.at ?? "") >= since);
+  }
+
   /** Starts a wish: claimed first (taken over if another holds it), then a feature of its own, from triage. */
   private async start(o: Orchestra, w: Wish): Promise<boolean | "capped"> {
     const path = this.d.repoPath(w.repo);
@@ -429,15 +442,20 @@ export class Supervisor {
     let claimId = w.claim?.by === me.name ? w.claim.id : undefined;
     let beatAt = w.claim?.by === me.name ? w.claim.beat : undefined;
     // Every takeover counts on the issue (the claim's n); past MAX_TAKEOVERS it is a person's to look at.
+    // Answered (the label removed, or a reply in a Commission's thread), the cap is lifted: the takeovers count afresh.
+    let lifted = false;
     if (!claimId && over && !canTakeOver(w.claim)) {
-      if (!w.labels.includes(WISH_STAGE_LABELS["needs-human"].label)) {
-        await this.io(w).comment(path, w.number, `🎵 This wish has been taken over ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${MAX_TAKEOVERS}); remove \`sc:needs-human\` to let it go on.`).catch(() => {});
+      if (w.labels.includes(WISH_STAGE_LABELS["needs-human"].label)) return "capped";
+      lifted = await this.capAnswered(w, path);
+      if (!lifted) {
+        const how = w.carrier === "slack" ? "reply in this thread" : "remove `sc:needs-human`";
+        await this.io(w).comment(path, w.number, `${CAPPED} ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${MAX_TAKEOVERS}); ${how} to let it go on (its takeovers then count afresh).`).catch(() => {});
         await this.io(w).setStage(path, w.number, "needs-human").catch(() => {});
+        return "capped";
       }
-      return "capped";
     }
     if (!claimId) {
-      const c = await this.claim(w, path, w.number, over, over ? (w.claim?.n ?? 0) + 1 : 0);
+      const c = await this.claim(w, path, w.number, over, over ? (lifted ? 1 : (w.claim?.n ?? 0) + 1) : 0);
       if ("lost" in c) return false; // another instance was first: it is theirs
       claimId = c.id;
       beatAt = c.at;
@@ -574,10 +592,11 @@ ${note}`);
   private async backOff(r: WishRun, path: string, v: { ready: boolean; plan?: string; questions?: string[] }, needs: string[], lacks: string[]): Promise<void> {
     const me = this.d.me();
     const intro = `🎵 **Triage found this wish needs ${needs.join(", ")}.** ${me.name} (${me.tags.join(", ")}) lacks ${lacks.join(", ")}, so it lets the wish go for a Superconductor that has ${lacks.length > 1 ? "them" : "it"}.`;
-    const rest = v.ready
-      ? `Its plan, for whoever takes it:\n\n${v.plan}`
-      : `It needs more first:\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\nAnswer in a comment, then remove the \`sc:needs-human\` label: a Superconductor with ${needs.join(", ")} takes it from there.`;
-    await this.io(r).comment(path, r.number, `${intro}\n\n${rest}`).catch(() => {});
+    // With questions it waits for the user: it starts as such a comment does (answersSince), so a reply in a Commission's thread answers it.
+    const body = v.ready
+      ? `${intro}\n\nIts plan, for whoever takes it:\n\n${v.plan}`
+      : `${ASKED_QUESTIONS}\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\n${intro}\n\n${answerHow(r)}: a Superconductor with ${needs.join(", ")} takes it from there.`;
+    await this.io(r).comment(path, r.number, body).catch(() => {});
     if (r.claimId) await this.io(r).unclaim(path, r.claimId).catch(() => {});
     await this.io(r).setHolder(path, r.number, undefined).catch(() => {});
     await this.io(r).setStage(path, r.number, v.ready ? "new" : "needs-human").catch(() => {});
@@ -661,8 +680,8 @@ ${note}`);
             if (lacks.length) return this.backOff(r, path, v, needs, lacks);
           }
           if (!v.ready) {
-            await this.io(r).comment(path, r.number, `${ASKED_QUESTIONS}\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\nAnswer in a comment, then remove the \`sc:needs-human\` label: it carries on from there.`);
-            return this.pauseFor(r, "Questions on the issue.", v.questions);
+            await this.io(r).comment(path, r.number, `${ASKED_QUESTIONS}\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\n${answerHow(r)}: it carries on from there.`);
+            return this.pauseFor(r, `Questions ${wishHome(r)}.`, v.questions);
           }
           await this.io(r).comment(path, r.number, `🎼 **Superconductor's plan:**\n\n${v.plan}`);
           await this.io(r).setStage(path, r.number, "implementing");
@@ -1027,9 +1046,12 @@ ${note}`);
 
   async escalate(r: WishRun, why: string, opts: { chatId?: string; short?: string; questions?: string[] } = {}): Promise<void> {
     const path = this.d.repoPath(r.repo);
+    const slack = r.carrier === "slack";
     const how = opts.chatId
-      ? "To carry on, either answer it in that chat in Superconductor (it carries on where it was by itself), or answer here in a comment and remove the `sc:needs-human` label: it carries on from triage."
-      : "Answer in a comment (or fix it), then remove the `sc:needs-human` label: it carries on from there.";
+      ? `To carry on, either answer it in that chat in Superconductor (it carries on where it was by itself), or ${slack ? "reply in this thread" : "answer here in a comment and remove the `sc:needs-human` label"}: it carries on from triage.`
+      : slack
+        ? "Reply in this thread (or fix it first): it carries on from there."
+        : "Answer in a comment (or fix it), then remove the `sc:needs-human` label: it carries on from there.";
     if (path) await this.io(r).comment(path, r.number, `${ASKED_NEEDS_YOU} ${why}\n\n${how}`).catch(() => {});
     return this.pauseFor(r, why, opts.questions, opts);
   }
@@ -1175,7 +1197,7 @@ ${note}`);
           startedAt: at,
           updatedAt: at,
           ...(triageChatId ? { triageChatId } : {}),
-          note: "Restored after a restart: remove sc:needs-human on the issue to carry on.",
+          note: f.wish!.carrier === "slack" ? "Restored after a restart: reply in its Slack thread to carry on." : "Restored after a restart: remove sc:needs-human on the issue to carry on.",
         };
       }),
     ]);

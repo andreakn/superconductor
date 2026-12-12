@@ -58,7 +58,7 @@ const server = new RemoteServer({
     wishes: [{ repo: "app", number: 3, title: "Dark mode", body: "", url: "u3", labels: ["wish", "sc:by:mac"], createdAt: "2026-11-14T10:00:00Z", author: "me", stage: "implementing", trusted: true, claim: { id: 9, by: "mac", at: "2026-11-14T10:00:00Z", beat: "2026-11-14T10:00:00Z" } }],
     errors: [],
   }),
-  takeOverWish: async (repo, number) => (taken.push(`${repo}#${number}`), repo === "app" ? { ok: true, value: "Taken over from mac." } : { ok: false, error: "It needs mac." }),
+  takeOverWish: async (repo, number, carrier) => (taken.push(`${repo}${carrier === "slack" ? "~" : "#"}${number}`), repo === "app" ? { ok: true, value: "Taken over from mac." } : { ok: false, error: "It needs mac." }),
   releaseWish: async (key) => (released.push(key), { ok: true, value: undefined }),
   waitingWish: async (key) => (key === waiting.key ? { wish: waiting, answers: [{ author: "me", body: "earlier" }] } : undefined),
   acceptWishRisk: async (key) => (accepted.push(key), key === "app#5" ? { ok: true, value: "Marked OK." } : { ok: false, error: "This wish has no PR waiting for you here." }),
@@ -183,6 +183,8 @@ test("a paired device sees who holds each wish, takes one over or lets one go, a
   assert.deepEqual(taken, [], "nothing taken by those");
   const ok = await post("api/wishes/take", { repo: "app", number: 3 });
   assert.deepEqual([ok.status, await ok.json()], [200, { ok: true, message: "Taken over from mac." }]);
+  assert.equal((await post("api/wishes/take", { repo: "app", number: 1734000000123456, carrier: "slack" })).status, 200);
+  assert.deepEqual(taken, ["app#3", "app~1734000000123456"], "a Commission is taken by its carrier");
   const refused = await post("api/wishes/take", { repo: "ios", number: 1 });
   assert.deepEqual([refused.status, await refused.json()], [409, { error: "It needs mac." }]);
   assert.equal((await post("api/wishes/release", { key: "app#3" })).status, 200);

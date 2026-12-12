@@ -3829,7 +3829,7 @@ const remote = new RemoteServer({
   },
   wishMe,
   wishList: () => listWishes(),
-  takeOverWish: (repo, number) => takeOverWish(repo, number),
+  takeOverWish: (repo, number, carrier) => takeOverWish(repo, number, carrier),
   releaseWish: (key) => releaseWish(key),
   addWish: (repo, title, body, agents, needs) =>
     addWish(repo, title, body, agents, needs).then(

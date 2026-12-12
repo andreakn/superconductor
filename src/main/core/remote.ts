@@ -18,7 +18,7 @@ import { networkInterfaces } from "node:os";
 import { CLIENT_HEADER, EtherClient, type EtherIdentity, type EtherStatus, SECRET_HEADER } from "./ether.ts";
 import { extname, join, relative, resolve, sep } from "node:path";
 import { type ChatShow, type ChatView, EFFORTS, visibleItems } from "../../shared/chat.ts";
-import { COLOR_SCHEMES, type ColorScheme, type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type Theme, type AuditionsOverview, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents } from "../../shared/types.ts";
+import { COLOR_SCHEMES, type ColorScheme, type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type Theme, type AuditionsOverview, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents, type WishCarrier } from "../../shared/types.ts";
 import { cleanName, type InstanceIdentity } from "../../shared/claims.ts";
 import type { BlessItem } from "../../shared/github.ts";
 import { type AuditionDraft, auditionCount, type AuditionRun, type AuditionVerdict, type PostedAudition } from "../../shared/auditions.ts";
@@ -231,7 +231,8 @@ export type RemoteDeps = {
   newFeature?(input: { repos: string[]; text?: string; size?: FeatureSize; hall?: string }): Promise<Result<{ featureId: string }>>;
   wishMe?(): InstanceIdentity & { repoNeeds: Record<string, string[]> };
   wishList?(): Promise<{ wishes: Wish[]; errors: { repo: string; error: string }[] }>;
-  takeOverWish?(repo: string, number: number): Promise<Result<string>>;
+  /** `carrier`: where the wish lives (a Commission is "slack"; none: a GitHub issue). */
+  takeOverWish?(repo: string, number: number, carrier?: WishCarrier): Promise<Result<string>>;
   releaseWish?(key: string): Promise<Result<void>>;
   /** A wish waiting for the user ("<repo>#<number>"), with the answers given on its issue since it asked; undefined when it does not wait. */
   waitingWish?(key: string): Promise<{ wish: RemoteWaitingWish; answers: { author: string; body: string; at?: string }[] } | undefined>;
@@ -824,7 +825,7 @@ export class RemoteServer {
       const r =
         path === "/api/wishes/take"
           ? this.d.takeOverWish && typeof b.repo === "string" && Number.isInteger(b.number)
-            ? await this.d.takeOverWish(b.repo, b.number as number)
+            ? await this.d.takeOverWish(b.repo, b.number as number, b.carrier === "slack" ? "slack" : undefined)
             : undefined
           : this.d.releaseWish && typeof b.key === "string"
             ? await this.d.releaseWish(b.key)

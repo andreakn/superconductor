@@ -10,7 +10,7 @@ import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, m
 import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
 import { WISH_CHAT_TITLE } from "../src/shared/wishchat.ts";
-import { parseCard, tsToNumber } from "../src/shared/commissions.ts";
+import { parseCard, parseClaimMetadata, tsToNumber } from "../src/shared/commissions.ts";
 import { Commissions } from "../src/main/core/commissions.ts";
 import { fakeSlack } from "./fakeslack.ts";
 import type { TakeoverEvidence } from "../src/main/core/wishes.ts";
@@ -1748,4 +1748,68 @@ test("a Commission from Slack end to end: claimed and staged in its thread, tria
   assert.match(slack.thread("C1", ts).at(-1)?.text ?? "", /Superconductor's plan[\s\S]*theme switch/);
   assert.deepEqual(emoji(), ["hammer_and_wrench"]);
   assert.deepEqual([w.comments, w.stages, w.issue.claims], [[], [], []], "GitHub is never touched");
+});
+
+/** Two instances on one Slack channel, each with its own Commissions carrier (as two machines would be). */
+function twoOnSlack(b: Partial<InstanceIdentity>) {
+  const slack = fakeSlack(clock.now);
+  const on = (w: ReturnType<typeof world>) => {
+    const c = new Commissions({ slack: slack.api, channelOf: () => "C1", people: () => ["U1"], run: async () => "[]", now: () => clock.now });
+    w.d.carriers = { slack: c };
+    w.d.listWishes = (r) => c.list(r);
+    return c;
+  };
+  const a = world(undefined, undefined, { me: { name: "pc", tags: ["windows"] } });
+  const bw = world(undefined, undefined, { me: { name: "mac", ...b }, shared: true });
+  return { slack, a, b: bw, ca: on(a), cb: on(bw) };
+}
+
+test("a Commission backed off with questions is asked in its thread, and your reply there lets an instance with the tags take it", async () => {
+  const { slack, a, b } = twoOnSlack({ tags: ["mac"] });
+  const ts = slack.say("C1", "U1", "Fix the iOS share sheet");
+  const card = () => parseCard(slack.thread("C1", ts).find((m) => parseCard(m.metadata as never))?.metadata as never);
+
+  await a.s.tick();
+  const triage = a.chats.find((x) => x.title === "Triage")!;
+  a.s.verdict("f1", triage.id, { kind: "triage", ready: false, needs: ["mac"], questions: ["Which iOS versions?"] });
+  a.finish("Triage");
+  await a.s.tick();
+  const asked = slack.thread("C1", ts).at(-1)?.text ?? "";
+  assert.match(asked, /Which iOS versions\?[\s\S]*lacks mac[\s\S]*Reply in this thread/, "the questions and how to answer them, in Slack's words");
+  assert.doesNotMatch(asked, /sc:needs-human/, "no label to remove in Slack");
+  assert.equal(card()?.stage, "needs-human");
+
+  await b.s.tick();
+  assert.deepEqual(b.runs(), [], "it waits for you");
+  slack.say("C1", "U1", "iOS 17 and up", ts);
+  b.tick(30_000);
+  await b.s.tick();
+  assert.equal(b.runs()[0]?.stage, "triaging", "your reply in the thread answered it: the Mac took it");
+  assert.match(b.sent.at(-1)!.text, /iOS 17 and up/, "triage reads your answer");
+  assert.deepEqual([a.comments, b.comments], [[], []], "GitHub is never touched");
+});
+
+test("a Commission at the takeover cap is asked about in its thread; your reply there lets it be taken over, counting afresh", async () => {
+  const { slack, a, b, ca } = twoOnSlack({ tags: ["windows"] });
+  const ts = slack.say("C1", "U1", "Add a dark mode toggle");
+  const n = tsToNumber(ts)!;
+  await b.s.tick();
+  // The Mac's claim has had 3 takeovers already, and the Mac goes quiet.
+  const claim = slack.thread("C1", ts).find((m) => parseClaimMetadata(1, m.metadata as never))!;
+  const json = JSON.parse((claim.metadata as { event_payload: { json: string } }).event_payload.json) as Record<string, unknown>;
+  (claim.metadata as { event_payload: { json: string } }).event_payload.json = JSON.stringify({ ...json, n: 3 });
+  a.tick(3 * 3_600_000);
+  await a.s.tick();
+  await a.s.tick();
+  const capped = slack.thread("C1", ts).filter((m) => /taken over 3 times/.test(m.text ?? ""));
+  assert.equal(capped.length, 1, "said once");
+  assert.match(capped[0].text ?? "", /reply in this thread to let it go on/);
+  assert.doesNotMatch(capped[0].text ?? "", /sc:needs-human/);
+  assert.deepEqual(a.runs(), [], "not taken over");
+
+  slack.say("C1", "U1", "Go ahead, the Mac is gone for good", ts);
+  a.tick(30_000);
+  await a.s.tick();
+  assert.equal(a.runs()[0]?.stage, "triaging", "your reply lifted the cap");
+  assert.deepEqual((({ by, n: k }) => ({ by, n: k }))(holderOf(await ca.claims("/w", n))!), { by: "pc", n: 1 }, "its takeovers count afresh");
 });
