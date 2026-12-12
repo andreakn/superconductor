@@ -6,7 +6,7 @@ import { type Ask, describeAsk } from "../src/shared/asks.ts";
 import type { Chat } from "../src/shared/chat.ts";
 import type { PrDetails } from "../src/shared/github.ts";
 import type { Feature, UnsupervisedSettings, Wish, WishAgents, WishRun, WishStage } from "../src/shared/types.ts";
-import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, Supervisor, type SupervisorDeps } from "../src/main/core/supervisor.ts";
+import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, Supervisor, type SupervisorDeps, type WishIssue } from "../src/main/core/supervisor.ts";
 import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
 import { WISH_CHAT_TITLE } from "../src/shared/wishchat.ts";
@@ -1618,4 +1618,88 @@ test("a takeover where the evidence matches changes no stage and comments nothin
   assert.equal((await b.s.takeOver("web", 1)).ok, true);
   assert.equal(b.comments.filter((c) => /Audit on takeover/.test(c)).length, 0);
   assert.equal(b.runs()[0].stage, "implementing");
+});
+
+/** A carrier other than GitHub (a Commission's Slack thread), on its own fake: what reaches it, and only it. */
+function fakeCarrier(issue: FakeIssue = fakeIssue()) {
+  const comments: string[] = [];
+  const stages: WishStage[] = [];
+  const carrier: WishIssue = {
+    comment: async (_p, _n, body) => void comments.push(body),
+    setStage: async (_p, _n, s) => {
+      stages.push(s);
+      issue.labels = [...issue.labels.filter((l) => !l.startsWith("sc:") || l.startsWith("sc:by:")), ...(s === "new" ? [] : [WISH_STAGE_LABELS[s].label])];
+    },
+    labels: async () => issue.labels,
+    claims: async () => [...issue.claims],
+    audit: async () => ({ stage: stageOf(issue.labels), hasPlanComment: false, hasBranch: false, prState: "none" as const }),
+    claim: async (_p, _n, c) => {
+      const id = issue.nextId++;
+      issue.claims.push({ id, ...c });
+      return id;
+    },
+    beat: async (_p, id, c) => void (issue.claims = issue.claims.map((x) => (x.id === id ? { id, ...c } : x))),
+    unclaim: async (_p, id) => void (issue.claims = issue.claims.filter((x) => x.id !== id)),
+    setHolder: async (_p, _n, by) => void (issue.labels = [...issue.labels.filter((l) => !l.startsWith("sc:by:")), ...(by ? [`sc:by:${by}`] : [])]),
+    addNeeds: async () => {},
+    open: async () => true,
+    view: async () => ({ title: "Dark mode", body: "Make it dark", comments: comments.map((body) => ({ author: "sc", body })), trusted: true }),
+  };
+  return { carrier, issue, comments, stages };
+}
+
+/** A Commission: a Slack thread whose first message's ts (1734000000.123456) is its number. */
+const commission = (): Wish => ({ ...wish(5), number: 1734000000123456, title: "Dark mode", url: "https://acme.slack.com/archives/C1/p1734000000123456", carrier: "slack" });
+
+test("a Commission is worked through its own carrier: claimed, staged and commented there, never on GitHub", async () => {
+  const slack = fakeCarrier();
+  const w = world(undefined, undefined, { list: () => [commission()] });
+  w.d.carriers = { slack: slack.carrier };
+  const titles: string[] = [];
+  const create = w.d.createFeature;
+  w.d.createFeature = (input) => (titles.push(input.title ?? ""), create(input));
+  await w.s.tick();
+  const run = w.runs()[0];
+  assert.equal(run.key, "web~1734000000123456", "its own key: it never meets issue #1734000000123456");
+  assert.equal(run.carrier, "slack");
+  assert.equal(run.stage, "triaging");
+  assert.equal(slack.issue.claims.length, 1, "claimed in its thread");
+  assert.ok(slack.issue.labels.includes("sc:by:pc"));
+  assert.deepEqual(slack.stages, ["triaging"]);
+  assert.deepEqual(titles, ["Dark mode"], "no #number in its feature's title");
+  assert.equal(w.d.feature("f1")?.wish?.carrier, "slack");
+  assert.deepEqual([w.comments, w.stages, w.issue.claims], [[], [], []], "GitHub is never touched");
+
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add a dark theme" });
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.match(slack.comments.at(-1)!, /1\. Add a dark theme/, "the plan is posted in its thread");
+  assert.deepEqual(w.comments, []);
+});
+
+test("a Commission is left alone by an instance without its carrier; Take over finds it by carrier and number", async () => {
+  const none = world(undefined, undefined, { list: () => [commission()] });
+  await none.s.tick();
+  assert.deepEqual(none.runs(), [], "no Slack here: not started");
+  assert.deepEqual(none.issue.claims, []);
+
+  const slack = fakeCarrier();
+  const w = world(undefined, undefined, { list: () => [commission()] });
+  w.d.carriers = { slack: slack.carrier };
+  assert.equal((await w.s.takeOver("web", 1734000000123456)).ok, false, "not an issue with that number");
+  assert.equal((await w.s.takeOver("web", 1734000000123456, "slack")).ok, true);
+  assert.equal(w.runs()[0].key, "web~1734000000123456");
+  assert.equal(slack.issue.claims.length, 1);
+});
+
+test("a Commission's feature without a run is restored with its carrier and title", () => {
+  const w = world();
+  const f = { id: "f9", title: "Dark mode", archived: false, line: "chn", wish: { repo: "web", number: 1734000000123456, url: "u", carrier: "slack" } } as Feature;
+  assert.equal(w.s.restore([f], () => undefined), 1);
+  assert.deepEqual(
+    (({ key, carrier, title }) => ({ key, carrier, title }))(w.runs()[0]),
+    { key: "web~1734000000123456", carrier: "slack", title: "Dark mode" },
+  );
 });

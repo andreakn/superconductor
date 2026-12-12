@@ -20,6 +20,7 @@ import type { AppId, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoi
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
+import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
 import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
 import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
@@ -1903,7 +1904,7 @@ const supervisor = new Supervisor({
   merge: (path, pr, method) => github.merge(path, pr, method),
   prMessage: (f) => {
     const r = f.repos[0];
-    return `${createPrsMessage([{ repo: r.name, branch: r.branch, baseRef: r.baseRef }], false, forLine(localConfig, f.line).prInstructions)}\n\nThis is wish #${f.wish?.number}: put "Closes #${f.wish?.number}" in the PR description.`;
+    return `${createPrsMessage([{ repo: r.name, branch: r.branch, baseRef: r.baseRef }], false, forLine(localConfig, f.line).prInstructions)}${f.wish ? `\n\n${wishPrLine(f.wish)}` : ""}`;
   },
   pause: (featureId) => void features.setStatus(featureId, "paused"),
   resume: (featureId) => {

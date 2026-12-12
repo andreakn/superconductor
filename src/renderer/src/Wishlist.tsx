@@ -10,6 +10,7 @@ import { linesOf } from "../../shared/lines.ts";
 import { agentNameNow } from "./agents.ts";
 import { repoLabel } from "./labels.ts";
 import { askConfirm, tell } from "./Dialog.tsx";
+import { wishKey } from "../../shared/wishes.ts";
 
 const api = window.superconductor;
 
@@ -141,7 +142,7 @@ export function WishlistView({
           {list.map((w) => {
             const f = featureOf(w);
             const now = Date.now();
-            const key = `${w.repo}#${w.number}`;
+            const key = wishKey(w);
             const needs = needsOf(w.labels, me?.repoNeeds[w.repo]);
             const lacks = me ? missingTags(needs, me.tags) : [];
             const notBy = notByOf(w.labels);

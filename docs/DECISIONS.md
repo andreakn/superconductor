@@ -3790,3 +3790,24 @@ unless one below says otherwise.
      - Not yet: terminals and the Run tab's output (term:* stay local), switching
        halls (the desktop's shown hall is shown), live look changes (read on load).
        Nothing Linux-specific.
+
+349. **A wish has a carrier: GitHub issues, and next a Commission's Slack thread.** A
+     Commission is a wish whose request, stage, comments and claims live in a thread
+     in its repo's Slack channel instead of a GitHub issue; it is worked by the same
+     Supervisor, so triage, verification, the merge-risk gate and the takeover rules
+     cannot drift apart (design: one channel per repo; the thread shows the steps
+     only). This first step changes nothing visible:
+     - **`WishIssue`** (core/supervisor.ts) is what the Supervisor reads and writes a
+       wish through; `issue` is GitHub's, `carriers.slack` the Slack one (still to
+       come). Every call goes through the wish's own carrier (`io(w)`); a wish whose
+       carrier this instance lacks is never started here.
+     - **`Wish.carrier`** (absent: github) is kept on the run and on the feature. A
+       Commission's `number` is its first message's ts as an integer (seconds × 10⁶ +
+       microseconds: exact, ordered, and far below 2⁵³), so claims keep their order
+       and nothing else in the pipeline changes type.
+     - **Keys stay as they were for issues** (`repo#n`); a Commission's is `repo~n`
+       (shared/wishes.ts `wishKey`), so no state is migrated and the two never meet.
+       Its feature is titled without the number, and its PR links the thread instead
+       of "Closes #n" (`wishFeatureTitle`, `wishPrLine`).
+     - PRs, CI and the merge stay on GitHub: a Commission moves the conversation to
+       Slack, not the code.

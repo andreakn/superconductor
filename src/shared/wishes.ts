@@ -1,6 +1,6 @@
 // The sidebar's wish tally: how many open wishes are not handled, in triage, underway and in QA
 // (plus those that need the user). Pure, shared by the window and the tests.
-import type { Wish, WishStage } from "./types.ts";
+import type { Wish, WishCarrier, WishStage } from "./types.ts";
 
 export type WishTally = { new: number; triage: number; underway: number; qa: number; needsHuman: number };
 
@@ -38,4 +38,17 @@ export function tallyText(t: WishTally): string {
   const parts = TALLY_BUCKETS.map(([k, words]) => `${t[k]} ${words}`);
   if (t.needsHuman > 0) parts.push(`${t.needsHuman} need${t.needsHuman === 1 ? "s" : ""} you`);
   return parts.join(" · ");
+}
+
+type WishPlace = { repo: string; number: number; carrier?: WishCarrier };
+
+/** A wish's key (WishRun.key): "<repo>#<number>" for an issue, "<repo>~<number>" for a Commission, so the two never meet. */
+export const wishKey = (w: WishPlace): string => (w.carrier === "slack" ? `${w.repo}~${w.number}` : `${w.repo}#${w.number}`);
+
+/** The title of a wish's feature: "#12 Title" for an issue; a Commission's number means nothing to a person, so its title alone. */
+export const wishFeatureTitle = (w: WishPlace & { title: string }): string => (w.carrier === "slack" ? w.title : `#${w.number} ${w.title}`);
+
+/** What the PR message adds about the wish it works: an issue is closed by the PR; a Commission's thread is linked from it. */
+export function wishPrLine(w: WishPlace & { url: string }): string {
+  return w.carrier === "slack" ? `This is a Commission from Slack (${w.url}): link its thread in the PR description.` : `This is wish #${w.number}: put "Closes #${w.number}" in the PR description.`;
 }

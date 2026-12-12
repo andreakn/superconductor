@@ -262,7 +262,7 @@ export type Feature = {
   /** The name of its orchestra's Jira concert its new tasks and subtasks are made to match (absent: none). */
   jiraConcert?: string;
   /** The wish it works unsupervised (see core/supervisor.ts). */
-  wish?: { repo: string; number: number; url: string };
+  wish?: { repo: string; number: number; url: string; carrier?: WishCarrier };
   /** Tuning a repo up: the Dependabot alerts it fixes (the Tuning view, core/tuning.ts). */
   tuneUp?: { repo: string; alerts: number[] };
   /** On autopilot: its PRs taken to merge by Superconductor (see core/autopilot.ts). */
@@ -572,10 +572,11 @@ export type State = {
 
 /** A wish being worked unsupervised: where it stands, kept so a restart carries on. */
 export type WishRun = {
-  /** "<repo>#<number>" */
+  /** wishKey: "<repo>#<number>" (a Commission: "<repo>~<number>") */
   key: string;
   repo: string;
   number: number;
+  carrier?: WishCarrier;
   title: string;
   url: string;
   line: string;
@@ -827,10 +828,17 @@ export const RISKS = ["low", "medium", "high"] as const;
 export type Risk = (typeof RISKS)[number];
 /** The verifier's approval, kept on the run: the rubric and risk, the commit and round it was given for. */
 export type VerifiedWork = { risk: Risk; riskReason?: string; rubric?: Rubric; head?: string; round: number; at: string };
-/** A wish: an open issue with the wish label in a repo's own GitHub issues. */
+/**
+ * Where a wish lives (absent: "github"). github: an open issue with the wish label in the repo's own GitHub
+ * issues, `number` its issue number. slack: a Commission, a thread in the repo's Slack channel, `number` its
+ * first message's ts as an integer (seconds × 10⁶ + microseconds, exact below 2⁵³).
+ */
+export type WishCarrier = "github" | "slack";
+/** A wish: an open issue with the wish label in a repo's own GitHub issues, or a Commission (a Slack thread, `carrier`). */
 export type Wish = {
   repo: string;
   number: number;
+  carrier?: WishCarrier;
   title: string;
   body: string;
   url: string;
