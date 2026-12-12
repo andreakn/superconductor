@@ -313,7 +313,7 @@ const codaOf = (hall: string): Coda => {
       () => configOf(hall).codaRoot ?? defaultCodaRoot(),
       undefined,
       (repo) => {
-        if (hall === store.active) win?.webContents.send("lessons:changed", repo);
+        if (hall === store.active) toWindow("lessons:changed", repo);
       },
     );
     codas.set(hall, c);
@@ -328,7 +328,7 @@ const codaOfFeature = (f: Feature) => codaOf(store.hallOf(f.id));
 const laws = new Coda(
   () => join(dataDir, "laws"),
   undefined,
-  () => win?.webContents.send("lessons:changed", LAWS_KEY),
+  () => toWindow("lessons:changed", LAWS_KEY),
 );
 const lawsInForce = () => activeLessons(laws.lessons(LAWS_KEY));
 /** The configured repos a feature can have: those on its line, and those on none. */
@@ -611,10 +611,14 @@ const shownState = () => store.of(store.active);
 handle("state:get", () => shownState());
 handle("sidebar:save", (_e, sidebar: Sidebar) => store.update((s) => ({ ...s, sidebar })));
 handle("todolist:get", () => todoList.get());
-handle("todolist:save", (_e, list: TodoList) => {
+handle("todolist:save", (e, list: TodoList) => {
   todoList.update(() => normalizeTodoList(list));
   // Open phone pages (Offstage's Todo tab) fetch it again.
   notifyRemote();
+  // Saved from a browser (Offstage's desktop layout) or a peer (no sender): the window loads it again. Followers
+  // hear of every save.
+  if (!e) win?.webContents.send("todolist:changed");
+  publishRemote({ kind: "window", channel: "todolist:changed", args: [] });
 });
 handle("worklog:get", (_e, from: string, to: string) => {
   const [a, b] = from <= to ? [from, to] : [to, from];
@@ -1449,7 +1453,7 @@ async function tuningOverview(line?: string, force = false): Promise<TuningOverv
       )),
     );
   }
-  if (read) win?.webContents.send("tuning:changed");
+  if (read) toWindow("tuning:changed");
   return out;
 }
 handle("tuning:overview", (_e, line?: string, force?: boolean) => attempt(() => tuningOverview(line, Boolean(force))));
@@ -1461,7 +1465,7 @@ async function tuneUp(repoName: string, packages?: string[]): Promise<{ feature:
   const repo = localConfig.repos.find((r) => r.name === repoName);
   if (!repo) throw new Error(`No repository called "${repoName}".`);
   const t = await tuning.repo(repo, true);
-  win?.webContents.send("tuning:changed");
+  toWindow("tuning:changed");
   if (t.error) throw new Error(`${repoName}: ${t.error}`);
   const busy = new Set(store.get().features.filter((f) => !f.archived && f.tuneUp?.repo === repoName).flatMap((f) => f.tuneUp!.alerts));
   const free = t.alerts.filter((a) => !busy.has(a.number));
@@ -1497,7 +1501,7 @@ handle("tuning:mute", (_e, repo: string, days: number | null | "off") =>
     saveLocalConfig(configDir, stored);
     reloadConfig();
     features.setConfig(localConfig);
-    win?.webContents.send("tuning:changed");
+    toWindow("tuning:changed");
   }),
 );
 // --- Auditions (core/auditions.ts): agent reviews of the PRs requested of the user or their teams. A hidden
@@ -1510,7 +1514,7 @@ const auditions = new Auditions(join(dataDir, "auditions-posted.json"));
 const auditionsPosting = new Set<string>();
 /** The Auditions view changed: the window reads it again, and so do open Offstage pages (see remote: the stream). */
 const auditionsChanged = () => {
-  win?.webContents.send("auditions:changed");
+  toWindow("auditions:changed");
   remoteAuditionsChanged();
 };
 /** Each configured repo's GitHub slug, by its main checkout (kept: origins rarely move). */
@@ -1914,7 +1918,7 @@ const supervisor = new Supervisor({
     const f = featureById(featureId);
     if (f) appendLog(f.folder, { from: "superconductor", text });
   },
-  notify: (text) => win?.webContents.send("supervisor:news", text),
+  notify: (text) => toWindow("supervisor:news", text),
 });
 // Wish features whose runs were lost (kept across restarts only since decision 243): paused for the user.
 supervisor.restore(store.get().features, (featureId) => store.get().chats.find((c) => c.featureId === featureId && c.title === "Triage")?.id);
@@ -2113,7 +2117,7 @@ const notesLog = (msg: string) => console.error(`liner notes: ${msg}`);
 async function archiveNote(folder: string, root: string): Promise<void> {
   try {
     await notesForArchive(root, folder, { github: notesGitHub, log: notesLog });
-    win?.webContents.send("linernotes:changed");
+    toWindow("linernotes:changed");
   } catch (e) {
     notesLog(`${folder}: ${(e as Error).message}`);
   }
@@ -2137,7 +2141,7 @@ async function movementNote(featureId: string): Promise<void> {
     const root = linerNotesRootOf(configOfFeature(f));
     await writeLinerNote(root, src, { github: notesGitHub, movement: m, log: notesLog });
     writeIndexes(root);
-    win?.webContents.send("linernotes:changed");
+    toWindow("linernotes:changed");
   } catch (e) {
     notesLog(`${f.name}, movement ${m.n}: ${(e as Error).message}`);
   }
@@ -2152,7 +2156,7 @@ handle("linernotes:rebuild", () => {
     }),
   ).finally(() => {
     rebuilding = null;
-    win?.webContents.send("linernotes:changed");
+    toWindow("linernotes:changed");
   });
   return rebuilding;
 });
@@ -2187,7 +2191,7 @@ async function archiveIfDone(f: Feature, ov: FeatureOverview): Promise<void> {
   if (!reason) return;
   appendLog(f.folder, { from: "superconductor", text: `Archived by itself: the ${sizeOf(f)} is ${reason}.` });
   const r = await attempt(() => retireFeature(f.id, "archive"));
-  if (r.ok && store.hallOf(f.id) === store.active) win?.webContents.send("feature:autoArchived", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), size: sizeOf(f), reason, folder: r.value?.archivedTo });
+  if (r.ok && store.hallOf(f.id) === store.active) toWindow("feature:autoArchived", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), size: sizeOf(f), reason, folder: r.value?.archivedTo });
 }
 handle("feature:copyLocalFiles", (_e, featureId: string, repo: string) => features.copyLocalFilesAgain(featureId, repo));
 // Local files out of step with the main checkouts, both ways: offered in the feature (core/localsync.ts).
@@ -2312,7 +2316,7 @@ function finishCoda(hostId: string): void {
   const hall = store.hallOf(host.id);
   chats.forgetFeature(host.id);
   features.forget(host.id);
-  if (hall === store.active) win?.webContents.send("lessons:changed", "");
+  if (hall === store.active) toWindow("lessons:changed", "");
   if (!c.startedAt) return;
   const from = store.of(hall).features.find((f) => f.name === c.name && !f.archived && !isChat(f));
   if (from) {
@@ -2322,7 +2326,7 @@ function finishCoda(hostId: string): void {
     });
     appendLog(from.folder, { from: "superconductor", text: per.length ? `Coda: proposed ${per.join(", ")}; learn or forget them in the Coda view.` : "Coda: nothing worth keeping as a lesson." });
   }
-  if (proposals.length && hall === store.active) win?.webContents.send("coda:finished", { station: c.name, ...(c.title ? { title: c.title } : {}), proposed: proposals.length });
+  if (proposals.length && hall === store.active) toWindow("coda:finished", { station: c.name, ...(c.title ? { title: c.title } : {}), proposed: proposals.length });
 }
 /** Runs under way when Superconductor last quit carry on; ended ones (and the old visible Coda chats) are finished. */
 function resumeCodaRuns(): void {
@@ -2567,7 +2571,7 @@ const releaseWatch = new ReleaseWatch({
   stagesFor,
   // Each hall's news is told while it is on screen (the others' features are not in the window).
   announce: (news) => {
-    if (store.hallOf(news.featureId) === store.active) win?.webContents.send("release:news", news);
+    if (store.hallOf(news.featureId) === store.active) toWindow("release:news", news);
   },
   // Ended features too: running.sh, else the newest successful GitHub deployments.
   running: async (source) => {
@@ -2591,7 +2595,7 @@ function planningSetups(): PlanningSetup[] {
     return { id: `${line ?? ""}|${j.site ?? ""}`, ...(line ? { line } : {}), jira: client, concerts: j.concerts, testerField: j.testerField };
   });
 }
-const planningWatch = new PlanningWatch({ store, setups: planningSetups, notify: (news) => win?.webContents.send("planning:new", news) });
+const planningWatch = new PlanningWatch({ store, setups: planningSetups, notify: (news) => toWindow("planning:new", news) });
 planningWatch.start();
 handle("jira:planning", () => planningWatch.load());
 handle("jira:planningCurrent", (_e, url: string, on: boolean) => planningWatch.setCurrent(url, on));
@@ -2677,7 +2681,7 @@ async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: st
       }
     }
     appendLog(f.folder, { from: "superconductor", text: `Revision: ${text}` });
-    win?.webContents.send("feature:revision", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), repo: s.repo, kind: s.kind, text });
+    toWindow("feature:revision", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), repo: s.repo, kind: s.kind, text });
   }
 }
 setTimeout(() => void revise(), 45_000);
@@ -2699,7 +2703,7 @@ const pilotName = (a: AutopilotState | undefined) => (a?.goal === "review" ? "Fi
 const autopilotNews = (f: Feature, text: string, landed: boolean) => {
   const fight = f.autopilot?.goal === "review";
   appendLog(f.folder, { from: "superconductor", text: `${pilotName(f.autopilot)}: ${text}` });
-  win?.webContents.send("autopilot:news", { featureId: f.id, text, landed, ...(fight ? { fight } : {}) });
+  toWindow("autopilot:news", { featureId: f.id, text, landed, ...(fight ? { fight } : {}) });
 };
 async function autopilot(featureId: string, ov: FeatureOverview, fresh = false): Promise<void> {
   const f = featureById(featureId);
@@ -3169,7 +3173,7 @@ let updateDone: Promise<void> | undefined;
 /** How long no agent must have been working before an update "when idle" goes on (the next turn may follow one). */
 const IDLE_QUIET_MS = 10_000;
 function announceUpdate(run: UpdateRun | null): void {
-  win?.webContents.send("app:updateRun", run);
+  toWindow("app:updateRun", run);
   if (run) publishRemote({ kind: "update", run });
 }
 /** True once no agent has worked for quietMs, or the run no longer waits for that; false: it was cancelled. */
@@ -3634,6 +3638,11 @@ const remote = new RemoteServer({
   dataDir,
   look: () => look,
   notesRoot: () => linerNotesRoot(),
+  // The window's own built UI, served to a tablet as Offstage's desktop layout (absent until built).
+  deskRoot: () => {
+    const dir = join(import.meta.dirname, "../renderer");
+    return existsSync(join(dir, "index.html")) ? dir : undefined;
+  },
   label: instanceLabel,
   features: phoneFeatures,
   station: () => radioStation(),
@@ -3691,7 +3700,7 @@ const remote = new RemoteServer({
     update: (fn) => {
       const l = todoList.update(fn);
       // The window's Todo view loads it again, as it does nothing else on its own.
-      win?.webContents.send("todolist:changed");
+      toWindow("todolist:changed");
       notifyRemote();
       return l;
     },
@@ -3795,6 +3804,14 @@ function remoteAuditionsChanged(): void {
 /** An event for the peers that follow this instance (see RemoteServer.publish). */
 function publishRemote(ev: unknown): void {
   remote.publish(ev);
+}
+/**
+ * A notice for the window (the Todo list changed, autopilot's news…) that the desktop layout in a browser (Offstage
+ * on a tablet, renderer/src/webapi.ts) hears too, through the same feed, so its views refresh as the window's do.
+ */
+function toWindow(channel: string, ...args: unknown[]): void {
+  win?.webContents.send(channel, ...args);
+  publishRemote({ kind: "window", channel, args });
 }
 // Ether (core/ether.ts): this instance's key, made the first time it is needed; the relay is the one set in
 // `remote.etherUrl` (your own deploy of ether/: https, or http on this machine under `wrangler dev`). There is no default.
