@@ -1471,6 +1471,8 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /** What the preload script exposes as `window.superconductor`. */
 export type SuperconductorApi = {
+  /** Set only in a browser: the desktop UI as Offstage serves it to a tablet (renderer/src/webapi.ts), not a window. */
+  browser?: true;
   getState(): Promise<State>;
   onStateChanged(listener: (state: State) => void): () => void;
 

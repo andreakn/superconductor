@@ -73,6 +73,7 @@ header .sub { font-size:12px; color:var(--muted); overflow:hidden; text-overflow
 header select { flex:0 1 40%; }
 button { font:inherit; border:1px solid var(--border); background:var(--card); color:var(--text); border-radius:10px; padding:8px 12px; min-height:44px; }
 header button { min-width:44px; }
+header #desk { flex:none; white-space:nowrap; }
 .tabs { display:flex; background:var(--card); border-bottom:1px solid var(--border); }
 .tabs button { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:6px; border:none; border-bottom:3px solid transparent; border-radius:0; background:none; padding:6px 4px; color:var(--muted); }
 .tabs button.on { border-bottom-color:var(--accent); color:var(--text); font-weight:600; }
@@ -208,7 +209,7 @@ a { color:var(--accent); }
 ${WIN311_CSS}
 </style></head>
 <body>
-<div class="top"><header><button id="back" hidden>‹</button><div class="hd"><h1 id="title">Offstage</h1><span id="sub" class="sub">{{HOST}}</span></div><select id="hall" aria-label="Concert hall" hidden></select><button id="stop" class="danger" hidden>Stop</button></header>
+<div class="top"><header><button id="back" hidden>‹</button><div class="hd"><h1 id="title">Offstage</h1><span id="sub" class="sub">{{HOST}}</span></div><select id="hall" aria-label="Concert hall" hidden></select><button id="desk" hidden title="The desktop's own layout, for a tablet: every view of the desktop">🖥 Desktop layout</button><button id="stop" class="danger" hidden>Stop</button></header>
 <nav id="tabs" class="tabs" role="tablist" hidden></nav></div>
 <main id="main"></main>
 <div class="composer" id="composer" hidden><textarea id="text" rows="1" placeholder="Message…"></textarea><button class="primary" id="sendBtn">Send</button></div>
@@ -234,7 +235,7 @@ function applyLook(look) {
 let chatId = null, overview = null, stream = null, refreshing = false, again = false, wishing = false, answering = null, featureView = null;
 
 function showPair(msg) {
-  chatId = null; featureView = null; audView = null; wishing = false; answering = null; $("tabs").hidden = true; $("hall").hidden = true; $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
+  chatId = null; featureView = null; audView = null; wishing = false; answering = null; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true; $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
   const m = $("main"); m.replaceChildren();
   const box = el("div", "pair");
   box.append(el("b", "", "Pair this device"), el("span", "muted small", "In Superconductor: Configure → System → Remote access → Pair a device. Type the code it shows."));
@@ -691,7 +692,7 @@ function showFeature(fid) {
   const f = overview.features.find((x) => x.id === fid);
   if (!f) { featureView = null; retireFor = null; return showHome(); }
   document.title = featureLabel(f); $("title").textContent = featureLabel(f);
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren();
   m.append(featureBar(f, true));
   waitingWishes().filter((w) => w.featureId === f.id).forEach((w) => m.append(wishRow(w, true)));
@@ -823,6 +824,7 @@ function showHome() {
   if (homeSeen) homeSeen.disconnect();
   $("title").textContent = "Offstage";
   $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
+  $("desk").hidden = !wide.matches;
   drawTabs(); drawHalls();
   const m = $("main"); m.replaceChildren();
   const ub = updateBox(); if (ub) m.append(ub);
@@ -1011,7 +1013,7 @@ function showAudition(id) {
   if (!r) { audView = null; audError = null; return showHome(); }
   const d = r.draft, auditioning = r.stage === "auditioning";
   document.title = "Audition #" + r.number; $("title").textContent = "Audition #" + r.number + " · " + r.repo;
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren();
   const box = el("div", "aud-detail");
   const h = el("h2"); h.append(ghLink(r.url, "#" + r.number + " " + r.title)); box.append(h);
@@ -1167,7 +1169,7 @@ const FEATURE_SIZE = "sc-remote-feature-size";
 async function showNewFeature() {
   wishing = true; answering = null; chatId = null; featureView = null;
   document.title = "New feature"; $("title").textContent = "New feature";
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren(el("p", "muted", "Loading repos…"));
   let repos;
   try { repos = (await api("features/repos")).repos; } catch (e) { m.replaceChildren(el("p", "err", e.message)); return; }
@@ -1222,7 +1224,7 @@ const WISH_REPO = "sc-remote-wish-repo";
 function showWish() {
   wishing = true; answering = null; chatId = null;
   document.title = "Add a wish"; $("title").textContent = "Add a wish";
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren();
   const box = el("div", "wish");
   const repo = el("select"); repo.append(el("option", "", "Loading repos…")); repo.disabled = true;
@@ -1324,7 +1326,7 @@ const closedRepos = new Set();
 async function showWishes() {
   wishing = true; answering = null; chatId = null;
   document.title = "Wishlist"; $("title").textContent = "Wishlist";
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren(el("p", "muted", "Looking…"));
   let j;
   try { j = await api("wishes/list"); } catch (e) { m.replaceChildren(el("p", "err", e.message)); return; }
@@ -1398,7 +1400,7 @@ async function showAnswer(key) {
   const w0 = waitingWishes().find((x) => x.key === key);
   const name = w0 ? "#" + w0.number + " " + w0.title : key;
   document.title = name; $("title").textContent = name;
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren(el("p", "muted small", "Loading the issue…"));
   let j;
   try { j = await api("wish?key=" + encodeURIComponent(key)); } catch (e) { if (answering === key) m.replaceChildren(el("p", "err", e.message)); return; }
@@ -1493,7 +1495,7 @@ function showBar() {
 async function showChat(id) {
   const c = overview.chats.find((x) => x.id === id) || auditionChatOf(id);
   if (!c) { chatId = null; return showHome(); }
-  $("tabs").hidden = true; $("hall").hidden = true;
+  $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const v = await api("chats/" + id + showQuery());
   const f = overview.features.find((x) => x.id === c.featureId);
   $("title").textContent = (c.repo ? c.repo + " · " : "") + c.title;
@@ -1551,6 +1553,12 @@ async function showChat(id) {
 }
 
 $("back").onclick = () => history.back();
+// The desktop layout (the desktop's own UI, served under desk/): offered on a wide screen, and remembered on this
+// device, so Offstage opens in it from then on (its 📱 Phone layout comes back here with ?layout=phone).
+const LAYOUT = "sc-remote-layout";
+const wide = matchMedia("(min-width: 700px)");
+wide.addEventListener("change", () => { if (onHome()) showHome(); });
+$("desk").onclick = () => { try { localStorage.setItem(LAYOUT, "desk"); } catch (e) {} location.href = "desk/"; };
 window.onpopstate = (e) => {
   chatId = (e.state && e.state.chatId) || null;
   if (e.state && PANES.includes(e.state.tab)) { tab = e.state.tab; try { localStorage.setItem(TAB, tab); } catch (x) {} }
@@ -1568,5 +1576,7 @@ $("sendBtn").onclick = async () => {
   try { await api("chats/" + chatId + "/send", { text: t }); $("text").value = ""; $("text").rows = 1; refresh(); } catch (e) { alert(e.message); }
 };
 $("text").oninput = () => { $("text").rows = Math.min(8, $("text").value.split("\\n").length); };
-fetch("api/overview").then((r) => (r.status === 401 && fromQr ? pairFromQr() : start()));
+if (/[?&]layout=phone/.test(location.search)) { try { localStorage.setItem(LAYOUT, "phone"); } catch (e) {} history.replaceState(null, "", location.pathname); }
+const wantsDesk = () => { try { return localStorage.getItem(LAYOUT) === "desk"; } catch (e) { return false; } };
+fetch("api/overview").then((r) => (r.status === 401 && fromQr ? pairFromQr() : r.ok && wantsDesk() && !fromLink ? location.replace("desk/") : start()));
 </script></body></html>`;

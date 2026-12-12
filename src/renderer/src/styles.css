@@ -2928,3 +2928,22 @@ html:root[data-scheme="win311"] {
 @media (prefers-reduced-motion: reduce) {
   [data-skin="psychedelic"] *, [data-skin="psychedelic"] *::before, [data-skin="psychedelic"] *::after { animation: none !important; }
 }
+
+/*
+ * A touch screen (Offstage's desktop layout on a tablet, renderer/src/webapi.ts): what shows on hover shows always,
+ * and a long press opens the context menus (webapi.ts) without the system's callout. A window has hover: unchanged.
+ */
+@media (hover: none) {
+  .row-close, .diff tr.line .add-comment, .scope-tabs button .tab-x, .copyable .copy-button, .todolist-row .todolist-icon:not(:disabled) { opacity: 1; }
+  .folder-row .folder-menu { visibility: visible; }
+  html .ws-header:not(:hover) .feature-title.empty, html .standalone-chat .ws-header:not(:hover) .standalone-sub.no-title { visibility: visible; }
+  button, a, .sidebar { -webkit-touch-callout: none; }
+  button { -webkit-user-select: none; user-select: none; }
+}
+html.browser { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+/* A tablet held upright: the sidebar gives the views more room. */
+@media (hover: none) and (max-width: 900px) {
+  .sidebar { width: 220px; }
+  .composer-bar { flex-wrap: wrap; row-gap: 6px; }
+}
+html.browser body { overscroll-behavior: none; }

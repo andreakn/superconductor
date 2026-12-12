@@ -3743,3 +3743,50 @@ unless one below says otherwise.
      the chat as its note. Comments are never deleted: they stay as history.
      Note: "verifying" with a branch but no PR rolls back to implementing, the
      stage a run can resume at.
+
+348. **Offstage has a desktop layout for a tablet: the desktop's own UI.** On an
+     iPad there is room for the real layout, and rebuilding each desktop view in
+     Offstage's hand-made page would never catch up. The window can already show
+     another instance (a radio peer: every channel routed, `remoteDenied`
+     filtering what may not go), so a browser gets the same:
+     - **Served:** `GET desk/` is the built renderer (`out/renderer`,
+       `RemoteDeps.deskRoot`), to paired devices only (unpaired: sent to `../` to
+       pair). Its index.html loses the window's CSP meta (it allows `linernotes:`
+       frames), gains a viewport, the home-screen name and the desktop's look
+       (`<meta name="superconductor-look">`, known ids only, read once by the page);
+       the server's CSP allows scripts from itself only. The hashed bundle is
+       gzipped once per build and cached by the browser.
+     - **Calls:** `POST api/invoke {channel, args}` runs the window's own handler
+       (`dispatchRemote`), as a radio peer's call does, refusing the same channels
+       (`remoteDenied`: terminals, pickers, opening things on the machine, the
+       radio, remote access, halls, Spotify). Bytes travel as `{$bytes}` (radio's
+       `packBytes`), so attachments picked on the tablet arrive as their bytes.
+       A paired device could already drive agents that run commands on the
+       machine; this gives it every window channel a peer has, not more.
+     - **Events:** `GET api/events?since=n` is the radio's feed (`eventsSince`) as
+       a long poll: state, chat events, the update's log, and now window notices
+       (`toWindow`: Todo list, auditions, tuning, lessons, autopilot and supervisor
+       news, Coda, release, planning, liner notes, update run) as
+       `{kind: "window", channel, args}`. A peer's follow loop ignores that kind.
+       A Todo list saved from a browser or peer now reaches the window too.
+     - **One table:** the preload's invoke methods are `shared/api-channels.ts`;
+       `renderer/src/webapi.ts` (imported first by main.tsx, installed only when
+       there is no preload) builds `window.superconductor` from the same table,
+       with the window-only parts stubbed (terminals empty, no halls/menu events,
+       look and badge never set on the machine; Update goes through Offstage's
+       `api/update`, then the page reloads into the new version). A test checks
+       every API member is in the table or both APIs.
+     - **Browser mode** (`api.browser`): like peer mode, no radio switcher, halls,
+       remote-access indicator or VS Code buttons; Configure shows the
+       machine-only sections as "set on the machine itself"; the update hint
+       restarts at once, as for a peer. "📱 Phone layout" goes back.
+     - **Touch:** a long press sends a `contextmenu` where the finger is (Safari
+       sends none), so every right-click menu works; `@media (hover: none)` shows
+       what only showed on hover; a narrow (upright) tablet gets a 220px sidebar
+       and a wrapping composer bar. A window has hover: unchanged.
+     - **Offstage:** on a screen at least 700px wide its home offers
+       "🖥 Desktop layout"; the choice is kept on the device (`sc-remote-layout`),
+       so Offstage opens in it from then on (a `#chat=` link stays on Offstage).
+     - Not yet: terminals and the Run tab's output (term:* stay local), switching
+       halls (the desktop's shown hall is shown), live look changes (read on load).
+       Nothing Linux-specific.

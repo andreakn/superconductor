@@ -11,11 +11,12 @@
 //   instance's own outbound connection (core/ether.ts): then only requests carrying that client's per-process
 //   secret get in, and the caller is the IP the relay saw (so per-caller limits stay per caller).
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { networkInterfaces } from "node:os";
 import { CLIENT_HEADER, EtherClient, type EtherIdentity, type EtherStatus, SECRET_HEADER } from "./ether.ts";
-import { join } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
 import { type ChatShow, type ChatView, EFFORTS, visibleItems } from "../../shared/chat.ts";
 import { COLOR_SCHEMES, type ColorScheme, type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type Theme, type AuditionsOverview, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents } from "../../shared/types.ts";
 import { cleanName, type InstanceIdentity } from "../../shared/claims.ts";
@@ -131,12 +132,73 @@ export function lookColorScheme(look: RemoteLook): string {
   return look.scheme === "win311" ? "light" : look.theme === "system" ? "light dark" : look.theme;
 }
 
+/** Where the desktop layout may play song previews from (as the window's own CSP). */
+const DESK_MEDIA = "https://*.itunes.apple.com https://*.mzstatic.com https://*.dzcdn.net";
+const DESK_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+};
+/** A file of the built renderer under its root, or null: no "..", absolute or encoded escapes, known types only. */
+export function deskFile(root: string, urlPath: string): { file: string; type: string } | null {
+  let p: string;
+  try {
+    p = decodeURIComponent(urlPath);
+  } catch {
+    return null;
+  }
+  if (p.includes("\0") || p.includes("\\") || /(^|\/)\.\.(\/|$)/.test(p) || /^[a-z]:/i.test(p.replace(/^\/+/, ""))) return null;
+  p = p.replace(/^\/+/, "");
+  if (!p || p.endsWith("/")) p += "index.html";
+  const base = resolve(root);
+  const file = resolve(base, ...p.split("/"));
+  if (!file.startsWith(base + sep) || relative(base, file).startsWith("..")) return null;
+  const type = DESK_TYPES[extname(file).toLowerCase()];
+  if (!type) return null;
+  try {
+    if (!statSync(file).isFile()) return null;
+  } catch {
+    return null;
+  }
+  return { file, type };
+}
+/**
+ * The renderer's index.html for a browser: its own CSP meta goes (the server's header rules; the window's allows
+ * linernotes: frames, which a browser has not), a viewport for a tablet, its name on the home screen, and the
+ * desktop's look for the page to start in (renderer/src/webapi.ts), as Offstage wears it. Only known ids (cleanLook).
+ * After the charset, which stays first.
+ */
+export function deskIndex(html: string, look: RemoteLook): string {
+  const head = [
+    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+    '<meta name="apple-mobile-web-app-capable" content="yes">',
+    '<meta name="apple-mobile-web-app-title" content="Offstage">',
+    `<meta name="superconductor-look" content="${look.scheme} ${look.theme}">`,
+  ].join("\n    ");
+  const out = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\s*/i, "").replace(/<title>[^<]*<\/title>/i, "<title>Offstage</title>");
+  const at = /<meta charset="[^"]*"\s*\/?>/i.test(out) ? /<meta charset="[^"]*"\s*\/?>/i : /<head>/i;
+  return out.replace(at, (m) => `${m}\n    ${head}`);
+}
+
 export type RemoteDeps = {
   dataDir: string;
   /** The desktop's colour scheme and Light / Dark choice (absent: ember, system). */
   look?(): RemoteLook;
   /** The liner notes' root (core/linernotes.ts), served under /notes/ to paired devices. */
   notesRoot?(): string;
+  /**
+   * The desktop's own UI (the built renderer, out/renderer), served under /desk/ to paired devices: Offstage's
+   * desktop layout, for a tablet. Its calls come back as /api/invoke (as a radio peer's), its events as /api/events.
+   */
+  deskRoot?(): string | undefined;
   /** This instance's name ("Superconductor on <host>"): the radio's and the pager's. The page calls itself Offstage, with the host under it. */
   label: string;
   /** The overview of one hall (unknown or none: the hall the desktop shows). */
@@ -486,6 +548,52 @@ export class RemoteServer {
     res.end(readFileSync(hit.file));
   }
 
+  /**
+   * The desktop layout: the built renderer's files, to paired devices only (an unpaired one is sent to Offstage to
+   * pair). Its index.html gets a viewport for a tablet and the desktop's look; scripts only from here.
+   */
+  private desk(req: IncomingMessage, res: ServerResponse, rest: string): void {
+    if (req.method !== "GET") return this.json(res, 405, { error: "Method not allowed." });
+    const page = rest === "/" || rest === "/index.html";
+    if (!this.device(this.token(req))) {
+      if (!page) return this.json(res, 401, { error: "Not paired." });
+      res.writeHead(302, { location: "../", "cache-control": "no-store" });
+      return void res.end();
+    }
+    const root = this.d.deskRoot?.();
+    const hit = root ? deskFile(root, rest) : null;
+    if (!hit) return this.json(res, 404, { error: root ? "Not found." : "The desktop layout needs a built app (npm run build)." });
+    const index = hit.file.endsWith("index.html");
+    const headers: Record<string, string> = {
+      "content-type": hit.type,
+      // Its scripts and styles have hashed names: kept; the page itself is read again each time.
+      "cache-control": index ? "no-store" : "private, max-age=31536000, immutable",
+    };
+    let body: Buffer = readFileSync(hit.file);
+    if (index) {
+      headers["content-security-policy"] = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; media-src ${DESK_MEDIA}; frame-ancestors 'none'`;
+      headers["x-frame-options"] = "DENY";
+      body = Buffer.from(deskIndex(body.toString("utf8"), this.look()));
+    }
+    if (/\bgzip\b/.test(String(req.headers["accept-encoding"] ?? "")) && body.length > 1024) {
+      body = index ? gzipSync(body) : this.gzipped(hit.file, body);
+      headers["content-encoding"] = "gzip";
+      headers.vary = "accept-encoding";
+    }
+    res.writeHead(200, headers);
+    res.end(body);
+  }
+  /** The renderer's bundle is a few MB: gzipped once per build. */
+  private gzipCache = new Map<string, { mtime: number; gz: Buffer }>();
+  private gzipped(file: string, body: Buffer): Buffer {
+    const mtime = statSync(file).mtimeMs;
+    const hit = this.gzipCache.get(file);
+    if (hit && hit.mtime === mtime) return hit.gz;
+    const gz = gzipSync(body);
+    this.gzipCache.set(file, { mtime, gz });
+    return gz;
+  }
+
   /** The radio station's routes: probe, confirmation, then sealed requests (read-only). No pairing: the handshake is the proof. */
   private async radioRoute(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     if (req.method !== "POST") return this.json(res, 405, { error: "Method not allowed." });
@@ -614,6 +722,12 @@ export class RemoteServer {
       return;
     }
     if (path === "/notes" || path.startsWith("/notes/")) return this.notes(req, res, url.pathname.slice("/notes".length));
+    // Relative, so it works under the ether's channel path too.
+    if (path === "/desk") {
+      res.writeHead(302, { location: "desk/", "cache-control": "no-store" });
+      return void res.end();
+    }
+    if (path.startsWith("/desk/")) return this.desk(req, res, url.pathname.slice("/desk".length));
     if (!path.startsWith("/api/")) return this.json(res, 404, { error: "Not found." });
     // Changes need a header a plain cross-site form or image cannot send.
     if (req.method !== "GET" && req.headers["x-superconductor"] !== "1") return this.json(res, 403, { error: "Forbidden." });
@@ -644,6 +758,26 @@ export class RemoteServer {
       return this.json(res, 200, { label: this.d.label, host: hostOf(this.d.label), device: device.name, look: this.look(), ...this.d.overview(hall) });
     }
     if (path === "/api/todos") return this.todoRoute(req, res);
+    // The desktop layout's calls: a window channel, run by the window's own handler, as a radio peer's call is
+    // (the same channels are refused: terminals, pickers, opening things on this machine, its own switches).
+    if (path === "/api/invoke") {
+      if (req.method !== "POST") return this.json(res, 405, { error: "Method not allowed." });
+      if (!this.d.invoke) return this.json(res, 404, { error: "Not found." });
+      const b = await this.body(req, RADIO_CALL_MAX);
+      const channel = String(b.channel ?? "");
+      if (!channel || remoteDenied(channel)) return this.json(res, 403, { error: "That only works on the machine Superconductor runs on." });
+      try {
+        const args = unpackBytes(Array.isArray(b.args) ? b.args : []) as unknown[];
+        return this.json(res, 200, { value: packBytes(await this.d.invoke(channel, args)) });
+      } catch (e) {
+        return this.json(res, 500, { error: (e as Error).message || "Failed." });
+      }
+    }
+    // The desktop layout's events: the radio's feed (state, chat events, update log, window notices), as a long poll.
+    if (req.method === "GET" && path === "/api/events") {
+      const since = Number(url.searchParams.get("since") ?? "-1");
+      return this.json(res, 200, await this.eventsSince(Number.isFinite(since) ? since : -1));
+    }
     if (req.method === "GET" && path === "/api/stream") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
       res.write(": hi\n\n");

@@ -212,7 +212,9 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
             {first
               ? "Set up this machine. Everything here is saved in a file that is not in git, so each machine has its own."
               : peer
-                ? "The setup of the peer shown (top left), on that machine."
+                ? window.superconductor.browser
+                  ? "The setup of the machine Superconductor runs on."
+                  : "The setup of the peer shown (top left), on that machine."
                 : "This machine's setup."}{" "}
             <code>{info.file}</code>
           </p>
@@ -853,8 +855,9 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
             <section>
               <h2>Remote access, radio station and updates</h2>
               <p className="muted">
-                These belong to each machine and are set there: switch back to this instance (top left) for this one's. Changing the peer's
-                from here could cut off the very link you are using.
+                {window.superconductor.browser
+                  ? "These are set on the machine itself: changing them from here could cut off the very link you are using."
+                  : "These belong to each machine and are set there: switch back to this instance (top left) for this one's. Changing the peer's from here could cut off the very link you are using."}
               </p>
             </section>
           ) : (
