@@ -93,6 +93,13 @@ export type WishIssue = {
   setHolder(path: string, n: number, by: string | undefined): Promise<void>;
   /** Adds sc:on:* labels: the wish needs these tags. */
   addNeeds(path: string, n: number, tags: string[]): Promise<void>;
+  /**
+   * Whether you have marked it OK at 🟠 Medium where it lives (a Commission: 👍 on its latest "waits for you"
+   * message). A carrier without it: only the app's OK at Medium does.
+   */
+  riskApproved?(path: string, n: number): Promise<boolean>;
+  /** What its "waits for you" message adds at 🟠 Medium: how to mark it OK there. */
+  riskOkHint?: string;
 };
 
 export type SupervisorDeps = {
@@ -830,6 +837,11 @@ ${note}`);
         const ready = mergeReadiness(pr, seen, this.d.now(), now?.verifiedHead, { ci: autoOn(f, "ci"), feedback: autoOn(f, "feedback") }, { risk: now?.verified?.risk, max: s.maxMergeRisk, reason: now?.verified?.riskReason, accepted: now?.acceptedRisk?.risk });
         if (now?.riskNoted && (ready.merge || !ready.hold)) this.update(r.key, { riskNoted: undefined }); // no longer held for the user
         if (!ready.merge && ready.reverify) return this.reverify(now ?? r, f, pr, ready.reverify.from);
+        // Marked OK at 🟠 Medium where it lives (a Commission: 👍 in its thread), as OK at Medium in the app: it merges at the next tick.
+        if (!ready.merge && ready.hold && now?.riskNoted === "medium" && now.verified?.risk === "medium" && !now.acceptedRisk && (await this.io(r).riskApproved?.(path, r.number).catch(() => false))) {
+          const ok = await this.acceptRisk(r.key, "you (👍 in Slack)");
+          if (ok.ok) return;
+        }
         if (!ready.merge && ready.hold) return this.holdForUser(now ?? r, path, pr.number, ready.hold);
         if (!ready.merge) return ready.human ? this.escalate(r, ready.human) : this.waiting(r, `PR #${pr.number}: ${ready.wait}`);
         const method = pr.mergeMethods?.includes("squash") || !pr.mergeMethods?.length ? "squash" : pr.mergeMethods[0];
@@ -975,7 +987,8 @@ ${note}`);
   private async holdForUser(r: WishRun, path: string, pr: number, why: string): Promise<void> {
     const risk = r.verified?.risk ?? "high";
     if (r.riskNoted !== risk) {
-      await this.io(r).comment(path, r.number, `⏸ **PR #${pr} waits for you to merge it**: ${why}.`).catch(() => {});
+      const hint = risk === "medium" ? this.io(r).riskOkHint : undefined;
+      await this.io(r).comment(path, r.number, `⏸ **PR #${pr} waits for you to merge it**: ${why}.${hint ? `\n\n${hint}` : ""}`).catch(() => {});
       this.update(r.key, { riskNoted: risk });
       if (r.featureId) this.d.log(r.featureId, `Unsupervised: PR #${pr} waits for you: ${why}.`);
       this.d.notify(`${r.key}: PR #${pr} waits for you to merge: ${why}`);
