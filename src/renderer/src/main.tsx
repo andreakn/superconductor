@@ -1,3 +1,5 @@
+// First: in a browser (Offstage's desktop layout) it installs window.superconductor, which every module reads as it loads.
+import "./webapi.ts";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { ErrorBoundary, listenForErrors } from "./ErrorBoundary.tsx";

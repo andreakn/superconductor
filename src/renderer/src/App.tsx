@@ -120,6 +120,11 @@ import { lastMovementReleases, movementName, roman } from "../../shared/movement
 import { defaultRepoChat, repoChatTabs } from "../../shared/repochat.ts";
 
 const api = window.superconductor;
+/**
+ * In a browser: Offstage's desktop layout on a tablet (webapi.ts). Like a peer shown over the radio, the machine
+ * is elsewhere: its terminals, halls, radio and remote access stay there.
+ */
+const inBrowser = Boolean(api.browser);
 
 type Screen = "feature" | "configure" | "board" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents";
 
@@ -701,8 +706,8 @@ export function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <RadioSwitcher selected={peerId} switchingTo={switchingTo} onSelect={showInstance} />
-        {!peerId && <HallSwitcher />}
+        {!inBrowser && <RadioSwitcher selected={peerId} switchingTo={switchingTo} onSelect={showInstance} />}
+        {!peerId && !inBrowser && <HallSwitcher />}
         <div className="brand">
           <span className="spacer" />
           <button className={`brand-icon${screen === "timeline" ? " active" : ""}`} onClick={() => setScreen("timeline")} title="Timeline: every feature at the year of its song, and your favourite year">
@@ -875,7 +880,7 @@ export function App() {
         <NowPlaying />
         <div className="sidebar-foot">
           {/* Keyed by the instance shown: switching checks that instance's version. */}
-          <UpdateHint key={peerId ?? "here"} peer={Boolean(peerId)} onOpen={(w) => (w.lessons ? select(w.featureId) : openChatAnywhere(w.featureId, w.chatId))} />
+          <UpdateHint key={peerId ?? "here"} peer={Boolean(peerId) || inBrowser} onOpen={(w) => (w.lessons ? select(w.featureId) : openChatAnywhere(w.featureId, w.chatId))} />
           <div className="row sidebar-foot-row">
             <button
               className={`link${screen === "configure" ? " active" : ""}`}
@@ -885,13 +890,20 @@ export function App() {
             </button>
             <span className="spacer" />
             <UnsupervisedIndicator runs={state.wishRuns ?? []} onOpenFeature={select} onOpenChat={openChatAnywhere} />
-            <RemoteIndicator
-              onSettings={() => {
-                localStorage.setItem("superconductor-config-tab", "system");
-                setScreen("feature");
-                setTimeout(() => setScreen("configure"));
-              }}
-            />
+            {inBrowser ? (
+              // Back to Offstage's phone layout (remembered on this device: see remote-page.ts).
+              <button className="link" title="Offstage's phone layout" onClick={() => location.assign("../?layout=phone")}>
+                📱 Phone layout
+              </button>
+            ) : (
+              <RemoteIndicator
+                onSettings={() => {
+                  localStorage.setItem("superconductor-config-tab", "system");
+                  setScreen("feature");
+                  setTimeout(() => setScreen("configure"));
+                }}
+              />
+            )}
           </div>
         </div>
       </aside>
@@ -1004,7 +1016,7 @@ export function App() {
           <Configure
             // A different instance's config: the form is loaded again from it.
             key={peerId ?? "here"}
-            peer={Boolean(peerId)}
+            peer={Boolean(peerId) || inBrowser}
             onSaved={() => void loadConfig()}
             onDone={() => {
               void loadConfig();
@@ -2657,7 +2669,9 @@ function UpdateHint({ peer, onOpen }: { peer: boolean; onOpen: (w: WorkingChat) 
       </div>
     );
   if (n === 0) return null;
-  const what = peer ? "the peer shown" : "Superconductor";
+  // In a browser (Offstage's desktop layout) it is the instance itself, updated as a peer is: restarted at once.
+  const away = peer && !inBrowser;
+  const what = away ? "the peer shown" : "Superconductor";
   const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
   const now = async () => {
     if (!(await askConfirm(`Update ${what} and restart it into the new version (${commits(n)})? Its running chats and programs are stopped.`))) return;
@@ -2667,11 +2681,11 @@ function UpdateHint({ peer, onOpen }: { peer: boolean; onOpen: (w: WorkingChat) 
     if (!r.ok) void tell(r.error);
     else if (peer) check(false);
   };
-  const title = [...(peer ? ["On the peer shown:"] : []), ...[...info.commits, ...info.newer].slice(0, 15)].join("\n");
+  const title = [...(away ? ["On the peer shown:"] : []), ...[...info.commits, ...info.newer].slice(0, 15)].join("\n");
   if (peer || busy || run?.state === "running" || run?.state === "restarting")
     return (
       <button className="update-hint" disabled={busy || Boolean(run)} title={title} onClick={now}>
-        {run?.state === "restarting" ? "Restarting…" : busy || run ? (peer ? "Updating the peer…" : "Updating…") : `⬆ New version (${n}) · restart${peer ? " the peer" : ""}`}
+        {run?.state === "restarting" ? "Restarting…" : busy || run ? (away ? "Updating the peer…" : "Updating…") : `⬆ New version (${n}) · restart${away ? " the peer" : ""}`}
       </button>
     );
   const mode = updateHintMode(run, agents);
