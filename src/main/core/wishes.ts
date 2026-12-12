@@ -5,6 +5,7 @@
 import { EFFORTS } from "../../shared/chat.ts";
 import { CLAIM_LABEL_PREFIX, type Claim, claimBody, cleanName, commentIdOf, holderOf, NEEDS_LABEL_PREFIX, notByLabel, parseClaim } from "../../shared/claims.ts";
 import { type AgentPick, type LineSettings, type RepoEntry, type Wish, WISH_AGENT_ROLES, WISH_STAGE_LABELS, type WishAgents, type WishStage } from "../../shared/types.ts";
+import type { PrState } from "../../shared/takeover-audit.ts";
 import { visibleWishRepos } from "../../shared/wishpick.ts";
 import { run as runCommand } from "./run.ts";
 import { isMine, sameLogin, TrustedLogin } from "./trust.ts";
@@ -120,6 +121,21 @@ export function claimsIn(comments: RawComment[] | undefined, me?: string): Claim
   return out;
 }
 
+/** The start of the plan comment Superconductor makes on an issue (core/supervisor.ts). */
+export const PLAN_HEADING = "🎼 **Superconductor's plan:**";
+
+/** What the issue and GitHub/git say about a wish, for the takeover audit (shared/takeover-audit.ts). */
+export type TakeoverEvidence = { stage: WishStage; hasPlanComment: boolean; plan?: string; hasBranch: boolean; prState: PrState };
+
+/** The PR state among `gh pr list --json number,state,body,headRefName` that closes issue n (merged beats open beats closed). */
+export function prStateFor(n: number, prs: { state?: string; body?: string }[]): PrState {
+  const closes = new RegExp(String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#${n}\b`, "i");
+  const mine = prs.filter((p) => closes.test(p.body ?? ""));
+  if (mine.some((p) => p.state === "MERGED")) return "merged";
+  if (mine.some((p) => p.state === "OPEN")) return "open";
+  return mine.length ? "closed" : "none";
+}
+
 export type WishView = {
   title: string;
   body: string;
@@ -199,6 +215,31 @@ export class Wishes {
     if (why) return { title: "", body: "", comments, hiddenComments: all.length - mine.length, trusted: false, untrustedWhy: why };
     const { agents, body } = parseWishAgents(i.body ?? "");
     return { title: i.title, body, ...(agents ? { agents } : {}), comments, hiddenComments: all.length - mine.length, trusted: true };
+  }
+
+  /**
+   * Gathers the evidence for the takeover audit: the stage label, the plan comment (the trusted login's own),
+   * whether one of `branches` exists locally or on origin (or a PR's branch does), and the PR linked to the issue.
+   */
+  async evidence(cwd: string, n: number, branches: string[] = []): Promise<TakeoverEvidence> {
+    const [data, me, labels] = await Promise.all([this.graphql(cwd, ONE_QUERY, ["-F", `number=${n}`]), this.me(), this.labels(cwd, n)]);
+    const plans = (data.repository?.issue?.comments?.nodes ?? []).filter((c) => !untrustedWhy(me, c.author?.login, c.editor?.login) && (c.body ?? "").startsWith(PLAN_HEADING));
+    const plan = plans.at(-1)?.body?.slice(PLAN_HEADING.length).trim();
+    let prs: { state?: string; body?: string; headRefName?: string }[] = [];
+    try {
+      prs = JSON.parse(await this.run("gh", ["pr", "list", "--state", "all", "--search", `${n}`, "--json", "number,state,body,headRefName", "--limit", "30"], cwd)) as typeof prs;
+    } catch {
+      prs = [];
+    }
+    const prState = prStateFor(n, prs);
+    const closes = prs.filter((p) => prStateFor(n, [p]) !== "none").map((p) => p.headRefName ?? "").filter(Boolean);
+    let hasBranch = false;
+    for (const b of [...new Set([...branches, ...closes])]) {
+      const local = await this.run("git", ["branch", "--list", b], cwd).catch(() => "");
+      const remote = await this.run("git", ["ls-remote", "--heads", "origin", b], cwd).catch(() => "");
+      if (local.trim() || remote.trim()) hasBranch = true;
+    }
+    return { stage: stageOf(labels), hasPlanComment: plans.length > 0, ...(plan ? { plan } : {}), hasBranch, prState };
   }
 
   /** Makes sure the repo has a label (created once per run of the app). */

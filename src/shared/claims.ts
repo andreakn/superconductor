@@ -22,7 +22,18 @@ export type Claim = {
   beat: string;
   /** The holder this claim takes the wish over from. */
   over?: string;
+  /** How many takeovers the wish has had so far (0 for the first claim; a takeover is its holder's n + 1). Old claims have none: 0. */
+  n?: number;
 };
+
+/** How many times a wish may be taken over (by hand or because its holder went quiet); then it needs a person. */
+export const MAX_TAKEOVERS = 3;
+
+/** The takeovers a wish has had: its holder's n. */
+export const takeoversOf = (claims: readonly Claim[]): number => holderOf(claims)?.n ?? 0;
+
+/** Whether the wish held by `holder` may be taken over once more (no holder: it is a first claim, not a takeover). */
+export const canTakeOver = (holder: Claim | undefined): boolean => !holder || (holder.n ?? 0) < MAX_TAKEOVERS;
 
 /** This instance as wishes see it: its name (in labels and claims) and what it can do. */
 export type InstanceIdentity = { name: string; tags: string[]; staleAfterMs: number };
@@ -85,7 +96,7 @@ const MARKER = /<!-- superconductor:claim (\{.*?\}) -->/;
 /** A claim comment: a line for people and the hidden marker. */
 export function claimBody(c: Omit<Claim, "id">): string {
   const line = c.over ? `🎵 **${c.by}** has taken this wish over from **${c.over}** and is working on it.` : `🎵 **${c.by}** is working on this wish.`;
-  const marker = JSON.stringify({ by: c.by, at: c.at, beat: c.beat, ...(c.over ? { over: c.over } : {}) }).replace(/-->/g, "--\\u003e");
+  const marker = JSON.stringify({ by: c.by, at: c.at, beat: c.beat, ...(c.over ? { over: c.over } : {}), ...(c.n ? { n: c.n } : {}) }).replace(/-->/g, "--\\u003e");
   return `${line}\n\n<!-- superconductor:claim ${marker} -->`;
 }
 
@@ -97,7 +108,8 @@ export function parseClaim(id: number, body: string): Claim | undefined {
     const v = JSON.parse(m[1]) as Record<string, unknown>;
     if (typeof v.by !== "string" || !v.by || typeof v.at !== "string") return undefined;
     const beat = typeof v.beat === "string" ? v.beat : v.at;
-    return { id, by: v.by, at: v.at, beat, ...(typeof v.over === "string" && v.over ? { over: v.over } : {}) };
+    const n = typeof v.n === "number" && Number.isInteger(v.n) && v.n > 0 ? v.n : 0;
+    return { id, by: v.by, at: v.at, beat, ...(typeof v.over === "string" && v.over ? { over: v.over } : {}), n };
   } catch {
     return undefined;
   }

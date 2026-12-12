@@ -3725,3 +3725,21 @@ unless one below says otherwise.
      gets square corners and bevelled buttons, not the whole retro restyle). The
      psychedelic skin is not mirrored, and the wish purple is untouched.
      Nothing Linux-specific.
+
+347. **Takeovers are counted on the issue, and audited (wish #59).** The claim
+     marker carries `n`, the takeovers so far (first claim 0; a takeover is its
+     holder's n + 1; old claims read as 0), so the count is shared by every
+     instance. `MAX_TAKEOVERS = 3` (`shared/claims.ts`, a constant for now): a
+     fourth is refused by hand ("Take over" returns an error, the Wishlist button
+     is disabled with a tooltip) and automatically (a quiet holder: no claim, the
+     wish goes to `sc:needs-human` with one comment). After a takeover wins its
+     claim, `auditTakeover` (`shared/takeover-audit.ts`, pure; evidence gathered
+     with `gh`/`git` through `execFile` in `Wishes.evidence`) compares the issue's
+     stage label with the plan comment, branch (the earlier feature's, or a
+     closing PR's, locally or on origin) and PR. A stage that claims progress
+     (implementing and on) ahead of the evidence is rolled back to the latest
+     backed stage: one issue comment says so, the new run starts there (a plan
+     comment is reused, not re-asked; a merged PR ends it), the audit is handed to
+     the chat as its note. Comments are never deleted: they stay as history.
+     Note: "verifying" with a branch but no PR rolls back to implementing, the
+     stage a run can resume at.

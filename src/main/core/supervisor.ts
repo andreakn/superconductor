@@ -26,7 +26,9 @@
 // again, it carries on.
 import type { Ask } from "../../shared/asks.ts";
 import type { Agent, Chat } from "../../shared/chat.ts";
-import { avoids, BEAT_MS, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, missingTags, needsOf } from "../../shared/claims.ts";
+import { avoids, BEAT_MS, canTakeOver, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, MAX_TAKEOVERS, missingTags, needsOf } from "../../shared/claims.ts";
+import { auditTakeover } from "../../shared/takeover-audit.ts";
+import type { TakeoverEvidence } from "./wishes.ts";
 import { type PrDetails, unansweredCopilotThreads } from "../../shared/github.ts";
 import { isHeld } from "../../shared/wishchat.ts";
 import { money, type TurnUsage } from "../../shared/linernotes.ts";
@@ -43,6 +45,7 @@ import {
   type UnsupervisedSettings,
   type Wish,
   WISH_AGENT_ROLES,
+  WISH_STAGE_LABELS,
   type WishAgents,
   type WishRun,
   type VerifiedWork,
@@ -91,6 +94,8 @@ export type SupervisorDeps = {
     view(path: string, n: number): Promise<{ title: string; body: string; agents?: WishAgents; comments: { author: string; body: string; at?: string }[]; hiddenComments?: number; trusted: boolean; untrustedWhy?: string }>;
     /** The claims on the issue now. */
     claims(path: string, n: number): Promise<Claim[]>;
+    /** What the issue, GitHub and git say about the wish (stage, plan comment, branch, PR), for the takeover audit. `branches`: ones the wish's earlier feature had. */
+    audit(path: string, n: number, branches: string[]): Promise<TakeoverEvidence>;
     /** Claims it: the claim comment's id. */
     claim(path: string, n: number, c: Omit<Claim, "id">): Promise<number>;
     beat(path: string, id: number, c: Omit<Claim, "id">): Promise<void>;
@@ -380,10 +385,10 @@ export class Supervisor {
   }
 
   /** Claims a wish on its issue: the claim, or who was first (this instance's own claim taken back). */
-  private async claim(path: string, n: number, over?: string): Promise<{ id: number; at: string } | { lost: Claim | undefined }> {
+  private async claim(path: string, n: number, over?: string, takeovers = 0): Promise<{ id: number; at: string } | { lost: Claim | undefined }> {
     const me = this.d.me();
     const at = new Date(this.d.now()).toISOString();
-    const id = await this.d.issue.claim(path, n, { by: me.name, at, beat: at, ...(over ? { over } : {}) });
+    const id = await this.d.issue.claim(path, n, { by: me.name, at, beat: at, ...(over ? { over } : {}), ...(takeovers ? { n: takeovers } : {}) });
     const holder = holderOf(await this.d.issue.claims(path, n));
     if (holder?.id === id) return { id, at };
     await this.d.issue.unclaim(path, id).catch(() => {});
@@ -391,7 +396,7 @@ export class Supervisor {
   }
 
   /** Starts a wish: claimed first (taken over if another holds it), then a feature of its own, from triage. */
-  private async start(o: Orchestra, w: Wish): Promise<boolean> {
+  private async start(o: Orchestra, w: Wish): Promise<boolean | "capped"> {
     const path = this.d.repoPath(w.repo);
     if (!path || !w.trusted) return false;
     const me = this.d.me();
@@ -399,8 +404,16 @@ export class Supervisor {
     const over = w.claim && w.claim.by !== me.name ? w.claim.by : undefined;
     let claimId = w.claim?.by === me.name ? w.claim.id : undefined;
     let beatAt = w.claim?.by === me.name ? w.claim.beat : undefined;
+    // Every takeover counts on the issue (the claim's n); past MAX_TAKEOVERS it is a person's to look at.
+    if (!claimId && over && !canTakeOver(w.claim)) {
+      if (!w.labels.includes(WISH_STAGE_LABELS["needs-human"].label)) {
+        await this.d.issue.comment(path, w.number, `🎵 This wish has been taken over ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${MAX_TAKEOVERS}); remove \`sc:needs-human\` to let it go on.`).catch(() => {});
+        await this.d.issue.setStage(path, w.number, "needs-human").catch(() => {});
+      }
+      return "capped";
+    }
     if (!claimId) {
-      const c = await this.claim(path, w.number, over);
+      const c = await this.claim(path, w.number, over, over ? (w.claim?.n ?? 0) + 1 : 0);
       if ("lost" in c) return false; // another instance was first: it is theirs
       claimId = c.id;
       beatAt = c.at;
@@ -418,13 +431,48 @@ export class Supervisor {
       { key, repo: w.repo, number: w.number, title: w.title, url: w.url, line: o.line, stage: "triaging", featureId: f.value.id, rounds: 0, startedAt: at, updatedAt: at, claimId, beatAt },
     ]);
     if (over) this.d.log(f.value.id, `Unsupervised: took ${key} over from ${over}.`);
-    await this.d.issue.setStage(path, w.number, "triaging");
+    // A takeover audits the issue's record against what exists, and starts at the latest stage that is backed.
+    let resumeAt: "triaging" | "implementing" | "merged" = "triaging";
+    let plan: string | undefined;
+    let audit = "";
+    if (over) {
+      const prev = this.d.runs().find((r) => r.key === key);
+      const prevFeature = prev?.featureId ? this.d.feature(prev.featureId) : undefined;
+      const branches = prevFeature ? prevFeature.repos.filter((x) => x.name === w.repo).map((x) => x.branch) : [];
+      const ev = await this.d.issue.audit(path, w.number, branches).catch(() => undefined);
+      if (ev) {
+        const a = auditTakeover({ stage: ev.stage, hasPlanComment: ev.hasPlanComment, hasBranch: ev.hasBranch, prState: ev.prState, localFeature: Boolean(prevFeature) });
+        audit = a.summary;
+        plan = ev.plan;
+        resumeAt = a.resumeStage === "merged" ? "merged" : a.resumeStage === "triaging" || !plan ? "triaging" : "implementing";
+        this.d.log(f.value.id, `Unsupervised: ${a.summary}`);
+        if (a.rolledBackFrom) {
+          await this.d.issue.setStage(path, w.number, a.resumeStage).catch(() => {});
+          await this.d.issue.comment(path, w.number, `🎵 ${a.summary}`).catch(() => {});
+        }
+      }
+    }
+    if (resumeAt === "merged") {
+      await this.d.issue.setStage(path, w.number, "merged").catch(() => {});
+      this.update(key, { stage: "merged", note: "Its PR is merged already." });
+      return true;
+    }
+    await this.d.issue.setStage(path, w.number, resumeAt);
     const note = over
       ? [
+          audit,
           `${over} (another Superconductor) was working on this wish before and has stopped (it went quiet, or it was taken over by hand): this is a fresh start.`,
           `Its comments on the issue say how far it got. Look for a branch or PR of its own for this issue (gh pr list --state all --search "${w.number}", and the issue's linked PRs): build on it in your plan if it is good, or say that you start over; an open PR of its own is to be closed or replaced by yours.`,
         ].join(" ")
       : undefined;
+    if (resumeAt === "implementing" && plan) {
+      await this.implement(this.update(key, { plan }), f.value, `Implement it by this plan (it was made earlier and is on the issue):
+
+${plan}
+
+${note}`);
+      return true;
+    }
     await this.triage(key, f.value, w, note);
     return true;
   }
@@ -453,7 +501,7 @@ export class Supervisor {
     }
     if (this.d.now() - (Date.parse(r.beatAt ?? "") || 0) >= BEAT_MS) {
       const beat = new Date(this.d.now()).toISOString();
-      await this.d.issue.beat(path, r.claimId, { by: holder.by, at: holder.at, beat, ...(holder.over ? { over: holder.over } : {}) });
+      await this.d.issue.beat(path, r.claimId, { by: holder.by, at: holder.at, beat, ...(holder.over ? { over: holder.over } : {}), ...(holder.n ? { n: holder.n } : {}) });
       this.update(r.key, { beatAt: beat });
     }
     return true;
@@ -488,7 +536,9 @@ export class Supervisor {
     const mine = this.d.runs().find((x) => x.key === `${repo}#${number}` && isHeld(x));
     if (mine && w.claim && w.claim.id === mine.claimId) return { ok: false, error: "This instance is working on it already." };
     const from = w.claim && w.claim.by !== me.name ? w.claim.by : undefined;
-    if (!(await this.start(o, w))) return { ok: false, error: "Another instance claimed it at the same moment." };
+    const started = await this.start(o, w);
+    if (started === "capped") return { ok: false, error: `It has been taken over ${w.claim?.n ?? 0} times already (the limit is ${MAX_TAKEOVERS}): repeated takeovers point to a larger problem. It needs a person to look.` };
+    if (!started) return { ok: false, error: "Another instance claimed it at the same moment." };
     return { ok: true, value: from ? `Taken over from ${from}.` : "Taken." };
   }
 
