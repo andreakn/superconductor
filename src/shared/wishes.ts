@@ -52,3 +52,9 @@ export const wishFeatureTitle = (w: WishPlace & { title: string }): string => (w
 export function wishPrLine(w: WishPlace & { url: string }): string {
   return w.carrier === "slack" ? `This is a Commission from Slack (${w.url}): link its thread in the PR description.` : `This is wish #${w.number}: put "Closes #${w.number}" in the PR description.`;
 }
+
+/** A wish as people read it: "web#12" for an issue, "web 💬" for a Commission (its ts means nothing to a person). */
+export const wishName = (w: WishPlace): string => (w.carrier === "slack" ? `${w.repo} 💬` : `${w.repo}#${w.number}`);
+
+/** Where an answer to a waiting wish is posted, in words. */
+export const wishHome = (w: { carrier?: WishCarrier }): string => (w.carrier === "slack" ? "in its Slack thread" : "on the issue");

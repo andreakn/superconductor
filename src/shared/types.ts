@@ -107,7 +107,7 @@ export type RepoEntry = {
   autopilotCustomers?: string[];
   /** Its wishlist (its own GitHub issues with the orchestra's wish label): left out, or how many of its wishes run at once unsupervised. */
   /** `on`: the instance tags every wish in this repo needs (e.g. ["mac"] for an iOS app), as if each had sc:on:<tag>. */
-  wishes?: { off?: boolean; parallel?: number; on?: string[] } & WishAgents;
+  wishes?: { off?: boolean; parallel?: number; on?: string[]; channel?: string } & WishAgents;
   /**
    * Gitignored files to copy from the main checkout into each new worktree
    * (.env, *.local.*, …), as gitignore-style patterns. Absent: the defaults.
@@ -944,6 +944,8 @@ export type LocalConfig = {
    * Saved only by its own controls (spotify:*), never by the form.
    */
   spotify?: SpotifyConfig;
+  /** Commissions: wishes carried by Slack (core/commissions.ts); each repo's channel is its `wishes.channel`. */
+  commissions?: CommissionsConfig;
 };
 export type SpotifyConfig = { clientId?: string; refreshToken?: Secret; playlistId?: string };
 /** Spotify as the window sees it: never the token, only whether there is one. */
@@ -1055,8 +1057,20 @@ export type LineInput = Omit<LineSettings, "jira" | "slack"> & { jira?: JiraInpu
  */
 export type AuditionsOverview = { list: AuditionList; runs: AuditionRun[]; posted: PostedAudition[]; postponed: AuditionPostpone[]; autopilot?: Record<string, AuditionAutopilot> };
 
-export type ConfigView = Omit<LocalConfig, "jira" | "lines" | "localLlms" | "spotify"> & { jira?: JiraView; lines?: Record<string, LineView>; localLlms?: LocalLlmView[]; spotify?: SpotifyView };
-export type ConfigInput = Omit<LocalConfig, "jira" | "lines" | "localLlms" | "spotify"> & { jira?: JiraInput; lines?: Record<string, LineInput>; localLlms?: LocalLlmInput[] };
+export type ConfigView = Omit<LocalConfig, "jira" | "lines" | "localLlms" | "spotify" | "commissions"> & { jira?: JiraView; lines?: Record<string, LineView>; localLlms?: LocalLlmView[]; spotify?: SpotifyView; commissions?: CommissionsView };
+export type ConfigInput = Omit<LocalConfig, "jira" | "lines" | "localLlms" | "spotify" | "commissions"> & { jira?: JiraInput; lines?: Record<string, LineInput>; localLlms?: LocalLlmInput[]; commissions?: CommissionsInput };
+
+/**
+ * Commissions (wishes carried by Slack): the Commissions app's bot token (xoxb-…) and app-level token (xapp-…,
+ * for Socket Mode), sealed like the Jira token, and the Slack member ids whose messages count.
+ */
+export type CommissionsConfig = { botToken?: Secret; appToken?: Secret; people?: string[] };
+/** Commissions as the window sees them: never the tokens, only whether there are. */
+export type CommissionsView = Omit<CommissionsConfig, "botToken" | "appToken"> & { hasBotToken: boolean; hasAppToken: boolean };
+/** Commissions as the window saves them: a token is a new one to store, null to remove it, absent to keep it. */
+export type CommissionsInput = Omit<CommissionsConfig, "botToken" | "appToken"> & { botToken?: string | null; appToken?: string | null; hasBotToken?: boolean; hasAppToken?: boolean };
+/** Whether Commissions are reaching Slack on this machine (Configure shows it). */
+export type CommissionsStatus = { configured: boolean; connected: boolean; error?: string; team?: string };
 
 export type ConfigInfo = {
   config: ConfigView;
@@ -1524,7 +1538,9 @@ export type SuperconductorApi = {
   /** This instance as the other instances see it (its name, tags, how long a holder may be quiet), and the tags each repo's wishes need. */
   wishMe(): Promise<InstanceIdentity & { repoNeeds: Record<string, string[]> }>;
   /** Takes a wish over by hand (whoever holds it) and starts it here, from triage. */
-  takeOverWish(repo: string, number: number): Promise<Result<string>>;
+  takeOverWish(repo: string, number: number, carrier?: WishCarrier): Promise<Result<string>>;
+  /** Whether Commissions reach Slack on this machine (configured, connected, why not). */
+  commissionsStatus(): Promise<CommissionsStatus>;
   /** Lets go of a wish worked here ("<repo>#<n>"): another instance may take it. */
   releaseWish(key: string): Promise<Result<void>>;
   /**

@@ -8,7 +8,7 @@ import { favouriteYear } from "../../shared/songs.ts";
 import type { HallPaths } from "./halls.ts";
 import { mainLineFile } from "./mainline.ts";
 import { slackDomain } from "../../shared/slack.ts";
-import type { AzureTenant, ConfigInput, ConfigView, JiraConcert, JiraConfig, JiraInput, JiraView, LineSettings, LineView, LocalConfig, LocalLlm, LocalLlmInput, RepoConfig, RepoEntry, Secret, SlackConfig, SlackInput, SpotifyConfig, SpotifyView } from "../../shared/types.ts";
+import type { AzureTenant, CommissionsConfig, CommissionsInput, CommissionsView, ConfigInput, ConfigView, JiraConcert, JiraConfig, JiraInput, JiraView, LineSettings, LineView, LocalConfig, LocalLlm, LocalLlmInput, RepoConfig, RepoEntry, Secret, SlackConfig, SlackInput, SpotifyConfig, SpotifyView } from "../../shared/types.ts";
 
 /**
  * Encrypts secrets for the config file (the OS keychain in the app: core/keychain.ts). `prepare` makes
@@ -90,6 +90,7 @@ export type ResolvedLocalConfig = {
   radio?: LocalConfig["radio"];
   instance?: LocalConfig["instance"];
   spotify?: LocalConfig["spotify"];
+  commissions?: LocalConfig["commissions"];
 };
 
 /** The settings a feature on `line` works with: the line's own where it has them, else the general ones. */
@@ -168,6 +169,7 @@ export function loadLocalConfig(superconductorDir: string): ResolvedLocalConfig 
     radio: c.radio,
     instance: c.instance,
     spotify: c.spotify,
+    commissions: c.commissions,
     lines: Object.fromEntries(
       Object.entries(c.lines ?? {}).map(([name, l]) => [
         name,
@@ -195,9 +197,10 @@ export function applyHall(c: ResolvedLocalConfig, p: HallPaths): ResolvedLocalCo
 
 /** What the window may see: never the token itself, and nothing of the radio (it has its own status, without the name). */
 export function configView(c: LocalConfig, codec?: SecretCodec): ConfigView {
-  const { jira, lines, localLlms, radio: _radio, spotify, ...rest } = c;
+  const { jira, lines, localLlms, radio: _radio, spotify, commissions, ...rest } = c;
   return {
     ...rest,
+    ...(commissions ? { commissions: commissionsView(commissions) } : {}),
     ...(spotify ? { spotify: spotifyView(spotify) } : {}),
     ...(jira ? { jira: jiraView(jira, codec) } : {}),
     ...(lines ? { lines: Object.fromEntries(Object.entries(lines).map(([n, l]) => [n, lineView(l, codec)])) } : {}),
@@ -220,6 +223,41 @@ function lineView(l: LineSettings, codec?: SecretCodec): LineView {
     out.slack = { ...v, hasToken: Boolean(token) };
   }
   return out;
+}
+
+/** Commissions as the window sees them: who may commission, and only whether there are tokens. */
+export function commissionsView(c: CommissionsConfig): CommissionsView {
+  const { botToken, appToken, ...v } = c;
+  return { ...v, hasBotToken: Boolean(botToken), hasAppToken: Boolean(appToken) };
+}
+
+/**
+ * Commissions as saved: a new token sealed, an absent one kept, null or "" removes it; member ids trimmed,
+ * each once. Nothing left: none.
+ */
+export function commissionsOf(input: CommissionsInput, stored: CommissionsConfig | undefined, codec: SecretCodec): CommissionsConfig | undefined {
+  const token = (t: string | null | undefined, kept: Secret | undefined) => (t === undefined ? kept : t === null || !t.trim() ? undefined : seal(t.trim(), codec));
+  const botToken = token(input.botToken, stored?.botToken);
+  const appToken = token(input.appToken, stored?.appToken);
+  const people = [...new Set((input.people ?? []).map((p) => p.trim()).filter(Boolean))];
+  const out: CommissionsConfig = { ...(botToken ? { botToken } : {}), ...(appToken ? { appToken } : {}), ...(people.length ? { people } : {}) };
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** The Commissions tokens, unsealed; one sealed with another app's key reads as missing, with why. */
+export function commissionsTokens(c: CommissionsConfig | undefined, codec: SecretCodec): { bot?: string; app?: string; error?: string } {
+  const open = (s: Secret | undefined) => {
+    if (!s) return undefined;
+    try {
+      return unseal(s, codec);
+    } catch {
+      return null;
+    }
+  };
+  const bot = open(c?.botToken);
+  const app = open(c?.appToken);
+  const unreadable = bot === null || app === null;
+  return { ...(bot ? { bot } : {}), ...(app ? { app } : {}), ...(unreadable ? { error: "A saved Commissions token cannot be read here: paste it again in Configure → Music & Jira → Commissions." } : {}) };
 }
 
 /** Spotify as the window sees it: the Client ID and playlist, and only whether there is a login. */
@@ -348,9 +386,12 @@ export function concertsOf(input: JiraConcert[] | undefined): JiraConcert[] {
 /** Merges what the window saved into the stored config, encrypting a new token. */
 export function applyConfigInput(stored: LocalConfig, input: ConfigInput, codec: SecretCodec): LocalConfig {
   // Spotify is saved by its own controls (spotify:*), never by the form.
-  const { jira, lines, localLlms, spotify: _spotify, ...rest } = input as ConfigInput & { spotify?: unknown };
+  const { jira, lines, localLlms, spotify: _spotify, commissions, ...rest } = input as ConfigInput & { spotify?: unknown };
   const out: LocalConfig = cleanStrings(rest);
   if (jira) out.jira = jiraOf(jira, stored.jira, codec);
+  // A form without Commissions (an older one) keeps them as stored.
+  const saved = commissions ? commissionsOf(commissions, stored.commissions, codec) : stored.commissions;
+  if (saved) out.commissions = saved;
   if (localLlms) {
     const saved = localLlmsOf(localLlms, stored.localLlms, codec);
     if (saved.length) out.localLlms = saved;

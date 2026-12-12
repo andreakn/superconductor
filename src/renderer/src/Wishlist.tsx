@@ -12,6 +12,9 @@ import { repoLabel } from "./labels.ts";
 import { askConfirm, tell } from "./Dialog.tsx";
 import { wishKey } from "../../shared/wishes.ts";
 
+/** How a wish is named in the list: an issue by its number, a Commission (a Slack thread) by 💬. */
+const wishRef = (w: Wish) => (w.carrier === "slack" ? "💬" : `#${w.number}`);
+
 const api = window.superconductor;
 
 /** "triage: Copilot · verifier: Claude (opus)": the agents a wish names of its own. */
@@ -150,10 +153,10 @@ export function WishlistView({
             const quiet = Boolean(me && w.claim && !mine && isStale(w.claim, now, me.staleAfterMs));
             const run = runOf?.(w);
             return (
-              <div key={w.number} className={`wish-row${w.trusted ? "" : " wish-foreign"}`}>
+              <div key={key} className={`wish-row${w.trusted ? "" : " wish-foreign"}`}>
                 <span className={`wish-stage stage-${w.stage}`}>{STAGE_TEXT[w.stage]}</span>
                 <button className="link wish-title" onClick={() => void api.openUrl(w.url)} title={w.body.slice(0, 400)}>
-                  #{w.number} {w.title}
+                  {wishRef(w)} {w.title}
                 </button>
                 <span className="muted small">
                   {w.author} · {w.createdAt.slice(0, 10)}
@@ -192,8 +195,8 @@ export function WishlistView({
                     disabled={busy === key || !canTakeOver(w.claim)}
                     title={!canTakeOver(w.claim) ? `Taken over ${w.claim?.n} times already (the limit is ${MAX_TAKEOVERS}): repeated takeovers point to a larger problem, so it needs a person to look` : w.claim ? `Work on it here instead of ${w.claim.by} (it stops there), from triage` : "Work on it here now, from triage, whatever the orchestra's limits"}
                     onClick={async () => {
-                      if (w.claim && !(await askConfirm(`Take #${w.number} over from ${w.claim.by}? It stops there (its feature is kept) and starts here again from triage.`))) return;
-                      void act(key, () => api.takeOverWish(w.repo, w.number));
+                      if (w.claim && !(await askConfirm(`Take ${wishRef(w)} ${w.title} over from ${w.claim.by}? It stops there (its feature is kept) and starts here again from triage.`))) return;
+                      void act(key, () => api.takeOverWish(w.repo, w.number, w.carrier));
                     }}
                   >
                     {busy === key ? "taking…" : w.claim ? "take over" : "take"}
@@ -204,7 +207,7 @@ export function WishlistView({
                     className="link small"
                     disabled={busy === key}
                     title="Stop working on it here and give it back: another Superconductor may take it"
-                    onClick={() => void askConfirm(`Let go of #${w.number}? Its chats stop here, its feature is kept, and it is new again for the other instances.`).then((ok) => void (ok && act(key, () => api.releaseWish(key))))}
+                    onClick={() => void askConfirm(`Let go of ${wishRef(w)} ${w.title}? Its chats stop here, its feature is kept, and it is new again for the other instances.`).then((ok) => void (ok && act(key, () => api.releaseWish(key))))}
                   >
                     let go
                   </button>

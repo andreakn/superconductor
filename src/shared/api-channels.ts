@@ -34,6 +34,7 @@ export const INVOKE_CHANNELS = {
   featureUsage: "features:usage",
   wishMe: "wishes:me",
   takeOverWish: "supervisor:takeOver",
+  commissionsStatus: "commissions:status",
   releaseWish: "supervisor:release",
   answerWish: "supervisor:answer",
   answerWishFromChat: "supervisor:answerFromChat",

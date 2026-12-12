@@ -16,7 +16,7 @@ import { hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsIn
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
-import type { AppId, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
+import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
@@ -106,7 +106,11 @@ import {
   type SecretCodec,
   unseal,
   DEFAULT_BRANCH_PREFIX,
+  commissionsTokens,
 } from "./core/config.ts";
+import { Commissions } from "./core/commissions.ts";
+import { SlackBot } from "./core/slackbot.ts";
+import { SlackSocket, type SlackSocketEvent } from "./core/slacksocket.ts";
 import { KeychainCodec } from "./core/keychain.ts";
 import { appIconPath, availableApps, openIn, openVsCodeAt, realMachine } from "./core/apps.ts";
 import { conductorImport, conductorRules } from "./core/conductor.ts";
@@ -656,6 +660,7 @@ handle("config:save", (_e, input: ConfigInput) =>
     const remoteBefore = JSON.stringify(localConfig.remote ?? {});
     reloadConfig();
     if (JSON.stringify(localConfig.remote ?? {}) !== remoteBefore) void applyRemote();
+    applyCommissions();
     features.setConfig(localConfig);
     terminals.setPaths(localConfig.bashPath, localConfig.shellPath);
   }),
@@ -1386,10 +1391,17 @@ async function listWishes(line?: string): Promise<{ wishes: Wish[]; errors: { re
   for (let i = 0; i < repos.length; i += 6) {
     await Promise.all(
       repos.slice(i, i + 6).map((r) =>
-        wishes.list(r.name, r.path, wishLabel(r)).then(
-          (w) => void out.wishes.push(...w),
-          (e: Error) => void out.errors.push({ repo: r.name, error: e.message.split("\n")[0] }),
-        ),
+        Promise.all([
+          wishes.list(r.name, r.path, wishLabel(r)).then(
+            (w) => void out.wishes.push(...w),
+            (e: Error) => void out.errors.push({ repo: r.name, error: e.message.split("\n")[0] }),
+          ),
+          // Its Commissions (core/commissions.ts), beside its issues.
+          commissions?.list(r).then(
+            (w) => void out.wishes.push(...w),
+            (e: Error) => void out.errors.push({ repo: r.name, error: `Slack: ${e.message.split("\n")[0]}` }),
+          ),
+        ]),
       ),
     );
   }
@@ -1823,6 +1835,71 @@ const qaSkillOf = (f: Feature, repo: string): string | undefined =>
     .filter((d): d is string => Boolean(d))
     .map((d) => join(d, ".claude", "skills", "qa-code-review", "SKILL.md"))
     .find((p) => existsSync(p));
+// Commissions: wishes carried by Slack (core/commissions.ts, decisions 349-350). Built from the config (the
+// Commissions app's tokens and who may commission) once the keychain is open, and again whenever the config
+// changes. Socket Mode only nudges: the Supervisor reads the channels every 30 s either way.
+let commissions: Commissions | undefined;
+let slackSocket: SlackSocket | undefined;
+let commissionsKey: string | undefined;
+/** What Configure is told, pieced together: the setup, Slack's word on the bot token, the socket. */
+const commissionsNow: { generation: number; configured: boolean; connected: boolean; team?: string; setupError?: string; botError?: string; socketError?: string; noApp?: boolean } = { generation: 0, configured: false, connected: false };
+const commissionsStatus = (): CommissionsStatus => {
+  const s = commissionsNow;
+  const error = s.setupError ?? s.botError ?? s.socketError ?? (s.noApp ? "No app-level token: Commissions are read every 30 s, without Slack's nudges." : undefined);
+  return { configured: s.configured && !s.botError, connected: s.connected, ...(error ? { error } : {}), ...(s.team ? { team: s.team } : {}) };
+};
+/** Slack saying who the bot token is (or that it does not take it): what a check waits for. */
+let commissionsAuth: Promise<unknown> = Promise.resolve();
+const commissionPeople = () => localConfig.commissions?.people ?? [];
+/** What is worth a nudge: something one of your people wrote or reacted with (not the bot's own posts). */
+const nudges = (e: SlackSocketEvent): boolean =>
+  e.kind !== "event" || (!e.payload.bot_id && commissionPeople().includes(String(e.payload.user ?? "")));
+function applyCommissions(): void {
+  const c = localConfig.commissions;
+  const t = commissionsTokens(c, codec);
+  const key = JSON.stringify([t.bot ?? "", t.app ?? "", c?.people ?? []]);
+  if (key === commissionsKey) return;
+  commissionsKey = key;
+  slackSocket?.stop();
+  slackSocket = undefined;
+  commissions = undefined;
+  // A newer setup: what the old one's bot and socket say later is not news.
+  const generation = ++commissionsNow.generation;
+  const now = (patch: Partial<typeof commissionsNow>) => void (generation === commissionsNow.generation && Object.assign(commissionsNow, patch));
+  Object.assign(commissionsNow, { configured: false, connected: false, team: undefined, setupError: undefined, botError: undefined, socketError: undefined, noApp: false });
+  if (!t.bot || !c?.people?.length) {
+    now({ setupError: t.error ?? (t.bot ? "Add at least one Slack member id under Who may commission." : "Paste the bot token (xoxb-…).") });
+    commissionsAuth = Promise.resolve();
+    return;
+  }
+  const bot = new SlackBot(t.bot);
+  commissions = new Commissions({
+    slack: bot,
+    channelOf: (path) => localConfig.repos.find((r) => r.path === path)?.wishes?.channel?.trim() || undefined,
+    people: commissionPeople,
+    run,
+    now: () => Date.now(),
+  });
+  now({ configured: true, noApp: !t.app, ...(t.error ? { setupError: t.error } : {}) });
+  commissionsAuth = bot.whoAmI().then(
+    (me) => now({ team: me.domain }),
+    (e: Error) => now({ botError: e.message }),
+  );
+  if (t.app) {
+    slackSocket = new SlackSocket({
+      appToken: t.app,
+      onEvent: (e) => void (nudges(e) && supervisor.tick()),
+      onState: (s) => now({ connected: s.connected, socketError: s.error }),
+    });
+    slackSocket.start();
+  }
+}
+void keychainReady.then(applyCommissions);
+handle("commissions:status", async () => {
+  await Promise.race([commissionsAuth, new Promise((r) => setTimeout(r, 5_000))]);
+  return commissionsStatus();
+});
+
 // Unsupervised work on the wishlists (core/supervisor.ts): every 30 s, for the orchestras that have it on.
 const wishChatTitle = WISH_CHAT_TITLE;
 const supervisor = new Supervisor({
@@ -1846,7 +1923,16 @@ const supervisor = new Supervisor({
     return w ? { ...(w.triage ? { triage: w.triage } : {}), ...(w.verifier ? { verifier: w.verifier } : {}) } : undefined;
   },
   // Only the trusted login's own wishes ever reach the Supervisor (others' stay in the Wishlist, marked).
-  listWishes: async (r, label) => ((await repoOnGitHub(r.path)) ? (await wishes.list(r.name, r.path, label)).filter((w) => w.trusted) : []),
+  // The repo's issues and its Commissions (PRs are on GitHub either way): each listed on its own, so one failing keeps the other.
+  listWishes: async (r, label) => {
+    if (!(await repoOnGitHub(r.path))) return [];
+    const [issues, slack] = await Promise.allSettled([wishes.list(r.name, r.path, label), commissions ? commissions.list(r) : Promise.resolve([])]);
+    if (issues.status === "rejected" && (slack.status === "rejected" || !commissions)) throw issues.reason;
+    return [...(issues.status === "fulfilled" ? issues.value : []), ...(slack.status === "fulfilled" ? slack.value : [])].filter((w) => w.trusted);
+  },
+  get carriers() {
+    return commissions ? { slack: commissions } : undefined;
+  },
   issue: {
     comment: (path, n, body) => wishes.comment(path, n, body),
     setStage: async (path, n, stage) => wishes.setStage(path, n, stage, await wishes.labels(path, n)),
@@ -1943,13 +2029,13 @@ function answerQuestion(chatId: string, id: string, answers: Record<string, stri
   void supervisor.chatAnswered(chatId).catch(() => {});
 }
 // Another instance's wish (or one nobody is on) taken by this one, by hand; one of this instance's let go.
-async function takeOverWish(repo: string, number: number): Promise<Result<string>> {
-  const r = await supervisor.takeOver(repo, number).catch((e: Error) => ({ ok: false as const, error: e.message }));
+async function takeOverWish(repo: string, number: number, carrier?: WishCarrier): Promise<Result<string>> {
+  const r = await supervisor.takeOver(repo, number, carrier === "slack" ? "slack" : undefined).catch((e: Error) => ({ ok: false as const, error: e.message }));
   void supervisor.tick();
   return r;
 }
 const releaseWish = (key: string): Promise<Result<void>> => supervisor.release(key).catch((e: Error) => ({ ok: false as const, error: e.message }));
-handle("supervisor:takeOver", (_e, repo: string, number: number) => takeOverWish(repo, number));
+handle("supervisor:takeOver", (_e, repo: string, number: number, carrier?: WishCarrier) => takeOverWish(repo, number, carrier));
 handle("supervisor:release", (_e, key: string) => releaseWish(key));
 // A paused wish answered (or carried on) from the desktop, as the remote page does.
 handle("supervisor:answer", (_e, key: string, answers: string[], fullyAnswered: boolean) =>

@@ -91,6 +91,11 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
   const [form, setForm] = useState<ConfigInput>({});
   /** A new token typed in; undefined = keep the stored one. */
   const [token, setToken] = useState<string | undefined>(undefined);
+  // Commissions: new tokens typed (absent: keep the saved ones), the member ids as typed, the last check.
+  const [botToken, setBotToken] = useState<string | undefined>(undefined);
+  const [appToken, setAppToken] = useState<string | undefined>(undefined);
+  const [peopleText, setPeopleText] = useState("");
+  const [commissionsCheck, setCommissionsCheck] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(getTheme);
   const [scheme, setScheme] = useState<ColorScheme>(getColorScheme);
@@ -129,6 +134,9 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
         localLlms: (localLlms ?? []).map((l) => ({ ...l, renamedFrom: l.id })),
       });
       setToken(undefined);
+      setBotToken(undefined);
+      setAppToken(undefined);
+      setPeopleText((c.config.commissions?.people ?? []).join(", "));
     });
   useEffect(() => void load(), []);
   if (!info) return null;
@@ -184,7 +192,14 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
       setMessage(done.error);
       return false;
     }
-    const r = await api.saveConfig({ ...done.form, jira: { ...done.form.jira!, ...(token !== undefined ? { token } : {}) } });
+    const people = peopleText.split(/[\s,;]+/).filter(Boolean);
+    const bad = people.find((p) => !/^[UW][A-Z0-9]{6,}$/.test(p));
+    if (bad) {
+      setMessage(`"${bad}" is not a Slack member id (they look like U0123ABCD: your profile → ⋮ → Copy member ID).`);
+      return false;
+    }
+    const commissions = { ...form.commissions, people, ...(botToken?.trim() ? { botToken } : {}), ...(appToken?.trim() ? { appToken } : {}) };
+    const r = await api.saveConfig({ ...done.form, jira: { ...done.form.jira!, ...(token !== undefined ? { token } : {}) }, commissions });
     if (!r.ok) {
       setMessage(r.error);
       return false;
@@ -739,6 +754,65 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                 </div>
               </div>
             )}
+          </section>
+
+          <section>
+            <h2>Commissions (Slack)</h2>
+            <p className="muted">
+              Wishes carried by Slack: a message in a repo's Commissions channel is triaged, built, verified and merged as a wish is, and everything about it is said in its
+              thread (answer a question there with a reply; ❌ on your message cancels it). Set each repo's channel in Orchestras → Unsupervised. Making the Slack app:{" "}
+              <code>docs/slack-commissions.md</code>.
+            </p>
+            <div className="form">
+              <label>
+                <span>Bot token</span>
+                <input
+                  type="password"
+                  value={botToken ?? ""}
+                  placeholder={info.config.commissions?.hasBotToken ? "•••••••• (saved; type to replace)" : "xoxb-…"}
+                  onChange={(e) => setBotToken(e.target.value)}
+                />
+                <small className="muted">The app's OAuth & Permissions → Bot User OAuth Token.</small>
+              </label>
+              <label>
+                <span>App-level token</span>
+                <input
+                  type="password"
+                  value={appToken ?? ""}
+                  placeholder={info.config.commissions?.hasAppToken ? "•••••••• (saved; type to replace)" : "xapp-…"}
+                  onChange={(e) => setAppToken(e.target.value)}
+                />
+                <small className="muted">
+                  Basic Information → App-Level Tokens (scope connections:write): Slack tells this machine at once when you write (Socket Mode), instead of within half a minute.{" "}
+                  {info.canEncrypt ? "Both are stored encrypted with this machine's keychain." : "This machine has no keychain Superconductor can use, so they are stored in plain text in the config file."}
+                </small>
+              </label>
+              <label>
+                <span>Who may commission</span>
+                <input value={peopleText} placeholder="U0123ABCD, U0456EFGH" onChange={(e) => setPeopleText(e.target.value)} />
+                <small className="muted">Slack member ids (your profile → ⋮ → Copy member ID). Only their messages are Commissions, answers or cancels; anyone else's are ignored.</small>
+              </label>
+              <div className="row">
+                <button
+                  onClick={async () => {
+                    if (!(await save())) return;
+                    setCommissionsCheck("Connecting…");
+                    // Socket Mode needs a moment to say hello.
+                    for (let i = 0; i < 10; i++) {
+                      const s = await api.commissionsStatus();
+                      if (!s.configured) return setCommissionsCheck(`✗ ${s.error ?? "Needs the bot token and at least one member id."}`);
+                      if (s.connected) return setCommissionsCheck(`✓ Connected${s.team ? ` to ${s.team}.slack.com` : ""}`);
+                      if (s.error && /No app-level token/.test(s.error)) return setCommissionsCheck(`✓ ${s.error}`);
+                      if (s.error || i === 9) return setCommissionsCheck(`✗ ${s.error ?? "Not connected yet."}`);
+                      await new Promise((r) => setTimeout(r, 1000));
+                    }
+                  }}
+                >
+                  Save and check
+                </button>
+                {commissionsCheck && <span className={commissionsCheck.startsWith("✓") ? "add" : commissionsCheck.startsWith("✗") ? "del" : "muted"}>{commissionsCheck}</span>}
+              </div>
+            </div>
           </section>
         </>
       )}

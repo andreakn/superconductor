@@ -3841,3 +3841,23 @@ unless one below says otherwise.
      - **Events only nudge.** Slack hands each event to one connected instance; what a
        Commission is stays in its thread, and every instance reads the channels on its
        own timer.
+
+351. **Commissions are set up in Configure and worked by the running app.** Machine-wide
+     (one Slack app for every repo): Configure → Music & Jira → **Commissions (Slack)**
+     holds the bot token and the app-level token (sealed like the Jira token; a field
+     typed and cleared keeps the saved one) and the member ids that count; per repo,
+     Orchestras → Unsupervised has its **Slack channel** (`RepoEntry.wishes.channel`).
+     A repo's Commissions are worked only where its orchestra works its wishlist
+     unsupervised, and only for repos on GitHub (PRs and merges are there).
+     - The app builds the carrier once the keychain is open and again when the
+       config changes (`applyCommissions`); the Supervisor gets it as
+       `carriers.slack`, and `listWishes` lists a repo's issues and Commissions each
+       on its own, so one failing keeps the other. The Wishlist shows Commissions
+       beside the issues, named 💬 (`wishName`), with Take over by carrier.
+     - Socket Mode nudges the Supervisor only for what your people write or react
+       with, never for the bot's own posts (which would wake it for its own writes).
+     - **Save and check** waits for Slack's word on the bot token (auth.test) and
+       for the socket's hello; the status keeps the setup's, the token's and the
+       socket's errors apart, and a newer setup ignores what an older one says late.
+     - Not yet: `/commission` and the buttons (Fully answered, OK at Medium, Take
+       over, Let go) in the thread; meanwhile OK at Medium is given in the app.

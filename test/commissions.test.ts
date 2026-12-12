@@ -9,6 +9,7 @@ import type { Runner } from "../src/main/core/wishes.ts";
 import { SlackBot, SlackError } from "../src/main/core/slackbot.ts";
 import { backoffMs, SlackSocket, type SlackSocketEvent } from "../src/main/core/slacksocket.ts";
 import { BOT_ID, fakeSlack } from "./fakeslack.ts";
+import { applyConfigInput, commissionsTokens, configView, type SecretCodec } from "../src/main/core/config.ts";
 
 test("a Slack ts is an exact, ordered integer and back", () => {
   assert.equal(tsToNumber("1734000000.123456"), 1734000000123456);
@@ -279,4 +280,19 @@ test("a Commission older than Slack's 90 days is gone from the list", async () =
   assert.equal((await c.list({ name: "web", path: "/w" })).length, 1);
   now += 91 * 24 * 3_600_000;
   assert.equal((await c.list({ name: "web", path: "/w" })).length, 0);
+});
+
+test("the Commissions tokens are sealed, never shown, kept when not retyped or when an older form leaves them out, and removed with null", () => {
+  const ours: SecretCodec = { canEncrypt: true, encrypt: (s) => `E(${s})`, decrypt: (s) => s.slice(2, -1) };
+  const saved = applyConfigInput({}, { commissions: { botToken: " xoxb-1 ", appToken: "xapp-1", people: [" U0123ABCD ", "U0123ABCD", ""] } }, ours);
+  assert.deepEqual(saved.commissions, { botToken: { enc: "E(xoxb-1)" }, appToken: { enc: "E(xapp-1)" }, people: ["U0123ABCD"] });
+  assert.deepEqual(configView(saved, ours).commissions, { people: ["U0123ABCD"], hasBotToken: true, hasAppToken: true }, "never the tokens");
+  assert.deepEqual(commissionsTokens(saved.commissions, ours), { bot: "xoxb-1", app: "xapp-1" });
+  const kept = applyConfigInput(saved, { commissions: { hasBotToken: true, hasAppToken: true, people: ["U0123ABCD", "U0456EFGH"] } }, ours);
+  assert.deepEqual(kept.commissions?.botToken, { enc: "E(xoxb-1)" });
+  assert.deepEqual(kept.commissions?.people, ["U0123ABCD", "U0456EFGH"]);
+  assert.deepEqual(applyConfigInput(saved, { repos: [] }, ours).commissions, saved.commissions, "a form without them keeps them");
+  assert.equal(applyConfigInput(saved, { commissions: { botToken: null, appToken: null, people: [] } }, ours).commissions, undefined);
+  const elsewhere: SecretCodec = { ...ours, decrypt: () => { throw new Error("other key"); } };
+  assert.match(commissionsTokens(saved.commissions, elsewhere).error ?? "", /cannot be read here/);
 });
