@@ -1849,6 +1849,7 @@ const supervisor = new Supervisor({
     open: (path, n) => wishes.isOpen(path, n),
     view: (path, n) => wishes.view(path, n),
     claims: (path, n) => wishes.claims(path, n),
+    audit: (path, n, branches) => wishes.evidence(path, n, branches),
     claim: (path, n, c) => wishes.claim(path, n, c),
     beat: (path, id, c) => wishes.beat(path, id, c),
     unclaim: (path, id) => wishes.unclaim(path, id),

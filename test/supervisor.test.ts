@@ -10,6 +10,7 @@ import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, m
 import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
 import { WISH_CHAT_TITLE } from "../src/shared/wishchat.ts";
+import type { TakeoverEvidence } from "../src/main/core/wishes.ts";
 import { type Claim, holderOf, type InstanceIdentity } from "../src/shared/claims.ts";
 
 const wish = (number: number, repo = "web", stage: WishStage = "new", createdAt = `2026-11-0${number}T00:00:00Z`) => ({ repo, number, title: `Wish ${number}`, body: "Do it", url: `u${number}`, labels: [], createdAt, author: "me", stage, trusted: true });
@@ -90,7 +91,7 @@ const clock = { now: Date.parse("2026-11-14T10:00:00Z") };
 function world(
   settings: UnsupervisedSettings = { enabled: true, maxRounds: 2 },
   agents: { repo?: WishAgents; wish?: WishAgents } = {},
-  as: { me?: Partial<InstanceIdentity>; issue?: FakeIssue; repoNeeds?: string[]; shared?: boolean; list?: () => Wish[]; untrustedIssue?: boolean } = {},
+  as: { me?: Partial<InstanceIdentity>; issue?: FakeIssue; repoNeeds?: string[]; shared?: boolean; list?: () => Wish[]; untrustedIssue?: boolean; evidence?: Partial<TakeoverEvidence> } = {},
 ) {
   if (!as.shared) clock.now = Date.parse("2026-11-14T10:00:00Z");
   const issue = as.issue ?? fakeIssue();
@@ -132,6 +133,7 @@ function world(
       },
       labels: async () => issue.labels,
       claims: async () => [...issue.claims],
+      audit: async () => ({ stage: stageOf(issue.labels), hasPlanComment: false, hasBranch: false, prState: "none" as const, ...as.evidence }),
       claim: async (_p, _n, c) => {
         const id = issue.nextId++;
         issue.claims.push({ id, ...c });
@@ -674,10 +676,10 @@ test("an implementer that gave up on merging the base goes to the user at once, 
 });
 
 // Several instances on one wishlist: claims on the issue (shared/claims.ts), the same fake issue and clock for both.
-const two = (opts: { a?: Partial<InstanceIdentity>; b?: Partial<InstanceIdentity>; repoNeeds?: string[] } = {}) => {
+const two = (opts: { a?: Partial<InstanceIdentity>; b?: Partial<InstanceIdentity>; repoNeeds?: string[]; evidenceB?: Partial<TakeoverEvidence> } = {}) => {
   const issue = fakeIssue();
   const a = world(undefined, undefined, { issue, me: { name: "pc", tags: ["windows"], ...opts.a }, repoNeeds: opts.repoNeeds });
-  const b = world(undefined, undefined, { issue, me: { name: "mac", tags: ["mac"], ...opts.b }, repoNeeds: opts.repoNeeds, shared: true });
+  const b = world(undefined, undefined, { issue, me: { name: "mac", tags: ["mac"], ...opts.b }, repoNeeds: opts.repoNeeds, shared: true, evidence: opts.evidenceB });
   return { a, b, issue };
 };
 
@@ -1566,4 +1568,54 @@ test("a hold ends when its reason does; a wish held for the user is not stopped 
   assert.equal(w.runs()[0].riskNoted, undefined);
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "needs-human", "over budget now that it is working again");
+});
+
+test("takeovers are counted on the issue: the 1st to 3rd succeed, the 4th is refused by hand", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  assert.equal(issue.claims[0].n ?? 0, 0);
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  assert.equal(holderOf(issue.claims)?.n, 1);
+  assert.equal((await a.s.takeOver("web", 1)).ok, true);
+  assert.equal(holderOf(issue.claims)?.n, 2);
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  assert.equal(holderOf(issue.claims)?.n, 3);
+  const r = await a.s.takeOver("web", 1);
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.error : "", /taken over 3 times already/);
+  assert.equal(holderOf(issue.claims)?.by, "mac", "the claim is untouched");
+});
+
+test("a quiet holder at the takeover cap is not taken over: needs-human and one comment", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  issue.claims[0] = { ...issue.claims[0], n: 3 };
+  a.tick(3 * 3_600_000);
+  await b.s.tick();
+  await b.s.tick();
+  assert.equal(issue.claims.length, 1, "no new claim");
+  assert.deepEqual(b.runs(), []);
+  assert.ok(issue.labels.includes("sc:needs-human"));
+  assert.equal(b.comments.filter((c) => /taken over 3 times/.test(c)).length, 1, "commented once");
+});
+
+test("a takeover rolls an issue that is ahead of what exists back, and resumes from the plan on the issue", async () => {
+  const { a, b, issue } = two({ evidenceB: { hasPlanComment: true, plan: "1. do it", hasBranch: false, prState: "none" } });
+  await a.s.tick();
+  issue.labels = ["wish", "sc:by:pc", "sc:verifying"];
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  assert.equal(b.comments.filter((c) => /Rolled back to "planned"/.test(c)).length, 1, "one comment saying what was rolled back");
+  assert.equal(b.runs()[0].stage, "implementing", "starts at the audited stage, not triage");
+  assert.ok(issue.labels.includes("sc:in-progress"));
+  assert.ok(b.sent.at(-1)!.text.includes("1. do it"), "the plan on the issue is reused");
+  assert.ok(!b.sent.some((m) => /Triage a wish/.test(m.text)));
+});
+
+test("a takeover where the evidence matches changes no stage and comments nothing", async () => {
+  const { a, b, issue } = two({ evidenceB: { hasPlanComment: true, plan: "p", hasBranch: true, prState: "none" } });
+  await a.s.tick();
+  issue.labels = ["wish", "sc:by:pc", "sc:in-progress"];
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  assert.equal(b.comments.filter((c) => /Audit on takeover/.test(c)).length, 0);
+  assert.equal(b.runs()[0].stage, "implementing");
 });
