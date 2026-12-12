@@ -1813,3 +1813,42 @@ test("a Commission at the takeover cap is asked about in its thread; your reply 
   assert.equal(a.runs()[0]?.stage, "triaging", "your reply lifted the cap");
   assert.deepEqual((({ by, n: k }) => ({ by, n: k }))(holderOf(await ca.claims("/w", n))!), { by: "pc", n: 1 }, "its takeovers count afresh");
 });
+
+test("a held wish its carrier says you marked OK (a 👍 in a Commission's thread) merges at medium, as OK at Medium does", async () => {
+  const w = world({ enabled: true }); // the orchestra merges only low by itself
+  let approved = false;
+  w.d.issue.riskApproved = async () => approved;
+  w.d.issue.riskOkHint = "React 👍 here.";
+  await toOpenPrWith(w, { ...GOOD, risk: "medium", riskReason: "shared code" });
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, []);
+  assert.equal(w.runs()[0].riskNoted, "medium");
+  const held = w.comments.at(-1)!;
+  assert.ok(held.startsWith("⏸ **PR #12 waits for you to merge it**") && held.endsWith("React 👍 here."), "the hold says how to OK it");
+  await w.s.tick();
+  assert.deepEqual(w.merged, [], "no 👍 yet: it waits");
+  approved = true;
+  await w.s.tick();
+  assert.equal(w.runs()[0].acceptedRisk?.by, "you (👍 in Slack)");
+  assert.ok(w.comments.at(-1)!.includes("Marked OK at 🟠 Medium risk by you (👍 in Slack)"));
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+});
+
+test("a 👍 never OKs high risk, and a hold at high does not offer it", async () => {
+  const h = world({ enabled: true });
+  h.d.issue.riskApproved = async () => true;
+  h.d.issue.riskOkHint = "React 👍 here.";
+  await toOpenPrWith(h, { ...GOOD, risk: "high", riskReason: "migrates data" });
+  h.setPr(pr());
+  await h.s.tick();
+  h.tick(20_000);
+  await h.s.tick();
+  await h.s.tick();
+  assert.deepEqual(h.merged, []);
+  assert.equal(h.runs()[0].acceptedRisk, undefined);
+  assert.ok(!h.comments.some((c) => c.includes("React 👍 here.")));
+});

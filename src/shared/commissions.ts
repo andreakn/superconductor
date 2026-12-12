@@ -42,6 +42,10 @@ export const STAGE_EMOJI: Record<WishStage, string | undefined> = {
 };
 /** Your reaction that cancels a Commission. */
 export const CANCEL_EMOJI = "x";
+/** How the Supervisor begins a message saying a PR waits for you (core/supervisor.ts holdForUser). */
+export const HOLD_HEADING = "⏸ **PR #";
+/** Your reaction that marks a held Commission OK at 🟠 Medium: 👍 (Slack calls it +1 or thumbsup), in any skin tone. */
+export const isOkEmoji = (name: string): boolean => /^(\+1|thumbsup)(::skin-tone-[2-6])?$/.test(name);
 
 const STAGE_WORDS: Record<WishStage, string> = {
   new: "🆕 New",

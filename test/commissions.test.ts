@@ -296,3 +296,27 @@ test("the Commissions tokens are sealed, never shown, kept when not retyped or w
   const elsewhere: SecretCodec = { ...ours, decrypt: () => { throw new Error("other key"); } };
   assert.match(commissionsTokens(saved.commissions, elsewhere).error ?? "", /cannot be read here/);
 });
+
+test("OK at Medium from Slack: your 👍 (any skin tone) on the latest waits-for-you message, nowhere else and no one else's", async () => {
+  const { slack, c } = carrier();
+  const ts = slack.say(C, ME, "Add it");
+  const n = tsToNumber(ts)!;
+  assert.match(c.riskOkHint, /React 👍/);
+  await c.comment("/w", n, "✅ **Verified**: fine. Merge risk: 🟠 Medium");
+  const verified = slack.thread(C, ts).at(-1)!.ts;
+  await c.comment("/w", n, "⏸ **PR #12 waits for you to merge it**: 🟠 Medium merge risk (shared code).");
+  const hold = slack.thread(C, ts).at(-1)!.ts;
+  assert.equal(await c.riskApproved("/w", n), false, "nothing yet");
+  slack.react(C, verified, "+1", ME);
+  assert.equal(await c.riskApproved("/w", n), false, "on another message");
+  slack.react(C, hold, "+1", "U2");
+  assert.equal(await c.riskApproved("/w", n), false, "someone else's");
+  slack.react(C, hold, "heart", ME);
+  assert.equal(await c.riskApproved("/w", n), false, "another emoji");
+  slack.react(C, hold, "+1::skin-tone-3", ME);
+  assert.equal(await c.riskApproved("/w", n), true);
+  await c.comment("/w", n, "⏸ **PR #12 waits for you to merge it**: 🟠 Medium merge risk (a later round).");
+  assert.equal(await c.riskApproved("/w", n), false, "a newer hold needs its own 👍");
+  slack.react(C, slack.thread(C, ts).at(-1)!.ts, "thumbsup", ME);
+  assert.equal(await c.riskApproved("/w", n), true);
+});

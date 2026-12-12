@@ -11,6 +11,8 @@
 import { holderOf, type Claim } from "../../shared/claims.ts";
 import {
   CANCEL_EMOJI,
+  HOLD_HEADING,
+  isOkEmoji,
   cardMetadata,
   cardText,
   claimMetadata,
@@ -314,5 +316,18 @@ export class Commissions implements WishIssue {
 
   async addNeeds(path: string, n: number, tags: string[]): Promise<void> {
     await this.writeCard(path, n, (c) => ({ ...c, needs: [...new Set([...(c.needs ?? []), ...tags])] }));
+  }
+
+  /** What the "waits for you" message adds at 🟠 Medium (shared/commissions.ts OK_EMOJI). */
+  readonly riskOkHint = "React 👍 to this message to mark it OK at 🟠 Medium: it then merges once CI passes.";
+
+  /**
+   * Whether one of your people has put 👍 (any skin tone) on the latest "waits for you" message: OK at
+   * 🟠 Medium, as the app's button. A 👍 anywhere else in the thread, or from anyone else, means nothing.
+   */
+  async riskApproved(path: string, n: number): Promise<boolean> {
+    const t = await this.thread(this.channel(path), n, true);
+    const held = t.conversation.filter((m) => Boolean(m.bot_id) && unescapeSlack(m.text ?? "").startsWith(HOLD_HEADING)).at(-1);
+    return Boolean(held?.reactions?.some((r) => isOkEmoji(r.name) && (r.users ?? []).some((u) => this.d.people().includes(u))));
   }
 }

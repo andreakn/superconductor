@@ -92,12 +92,12 @@ The repo must be on GitHub (PRs and merges happen there). Post a message in its 
 1. a **status card** (stage and holder), kept up to date in place, plus a stage emoji on your message;
 2. a **claim** by the machine working it;
 3. triage's **plan**, or its **questions**. Answering is one reply in the thread, and it carries on;
-4. **verification** with its rubric and merge risk: 🟢 Low merges by itself; 🟠 Medium and 🔴 High wait for you. For now you give the OK at 🟠 Medium in Superconductor (**OK at Medium** on the wish, in the 🔁 list or its feature); a button in the thread comes next;
+4. **verification** with its rubric and merge risk: 🟢 Low merges by itself. At 🟠 Medium it says the PR **waits for you**: react 👍 to that message to mark it OK, and it merges once CI passes (or use **OK at Medium** in Superconductor). 🔴 High is yours to merge;
 5. the **PR** link, then **merged**, and ✅ on your message.
 
 To cancel a Commission, react ❌ to your own message.
 
-`/commission` (in the manifest) is not handled yet: post a plain message instead. It and the buttons arrive with the next part.
+`/commission` (in the manifest) is not handled: post a plain message instead. Replies and reactions do the steering, so there are no buttons.
 
 ## Good to know
 

@@ -3862,6 +3862,18 @@ unless one below says otherwise.
      - Not yet: `/commission` and the buttons (Fully answered, OK at Medium, Take
        over, Let go) in the thread; meanwhile OK at Medium is given in the app.
 
+352. **OK at 🟠 Medium from Slack is a 👍.** A Commission held for its 🟠 Medium merge
+     risk says so in its thread ("⏸ PR #n waits for you to merge it", ending with how
+     to OK it); your 👍 on that message, in any skin tone, is OK at Medium, exactly as
+     the app's button (`Supervisor.acceptRisk`), checked by the holder before it holds.
+     A reaction, not a reply: the thread also carries your answers to triage, and a
+     reply "ok" could be read as either. Only the latest hold message counts (a later
+     round's hold needs its own 👍), only your people's 👍 counts, and 🔴 High is never
+     OK'd this way. It is an optional part of a carrier (`WishIssue.riskApproved`,
+     `riskOkHint`): an issue has none, and keeps the app's button only. This takes the
+     place of an OK at Medium button in Slack; `/commission` and the other buttons are
+     not needed for now.
+
 ## Slack settings live on one Configure tab
 
 The Slack settings were spread over Music & Jira (Commissions tokens and member ids), Orchestras (each orchestra's user token and nudge template) and the Unsupervised table (a repo's channel). They are now all on Configure → Slack (`SlackConfig.tsx`); the other places link to it. Renderer-only: the config schema and `save()` are unchanged, and the Commissions state stays in `Configure.tsx`.
