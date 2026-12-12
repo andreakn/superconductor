@@ -25,9 +25,11 @@ type Props = {
   info: ConfigInfo;
   /** Saves the form; false when it did not. */
   save: () => Promise<boolean>;
+  /** Opens the Slack tab. */
+  setTab: () => void;
 };
 
-export function LinesTab({ lines, form, setForm, info, save }: Props) {
+export function LinesTab({ lines, form, setForm, info, save, setTab }: Props) {
   const setLine = (name: string, patch: Partial<LineInput>) => {
     const next = { ...(form.lines?.[name] ?? {}), ...patch };
     for (const k of Object.keys(next) as (keyof LineInput)[]) if (next[k] === undefined) delete next[k];
@@ -99,7 +101,7 @@ export function LinesTab({ lines, form, setForm, info, save }: Props) {
           info={info}
           savedToken={Boolean(info.config.lines?.[form.lines?.[name]?.renamedFrom ?? name]?.jira?.hasToken)}
           unreadableToken={Boolean(info.config.lines?.[form.lines?.[name]?.renamedFrom ?? name]?.jira?.tokenUnreadable)}
-          savedSlackToken={Boolean(info.config.lines?.[form.lines?.[name]?.renamedFrom ?? name]?.slack?.hasToken)}
+          setTab={setTab}
           onChange={(patch) => setLine(name, patch)}
           onRename={() => void rename(name)}
           save={save}
@@ -124,7 +126,7 @@ function LineSection(props: {
   savedToken: boolean;
   /** Saved, but sealed with another app's key: it must be pasted again. */
   unreadableToken?: boolean;
-  savedSlackToken: boolean;
+  setTab: () => void;
   onChange: (patch: Partial<LineInput>) => void;
   onRename: () => void;
   save: () => Promise<boolean>;
@@ -325,55 +327,12 @@ function LineSection(props: {
       )}
       <h3>Slack</h3>
       <p className="muted small">
-        Tell reviewers on Slack when you ask them to review (the 👤 beside a PR): in a DM, or in a channel; and nudge the ones still asked (the Slack icon beside it). Messages go out as you, from a
-        Slack app you make in this orchestra's workspace with the user scopes <code>chat:write</code>, <code>im:write</code> and{" "}
-        <code>users:read</code>; paste its User OAuth Token (xoxp-…) here. docs/slack.md has a manifest that makes the app in one go.
+        Slack is configured on the{" "}
+        <button className="link" onClick={props.setTab}>
+          Slack tab
+        </button>
+        .
       </p>
-      <div className="form">
-        <label>
-          <span>Workspace</span>
-          <input value={slack?.domain ?? ""} placeholder="acme (of acme.slack.com)" onChange={(e) => setSlack({ domain: e.target.value || undefined })} />
-        </label>
-        <label>
-          <span>User token</span>
-          <div className="row">
-            <input
-              type="password"
-              value={slack?.token ?? ""}
-              placeholder={props.savedSlackToken ? "•••••••• (saved; type to replace)" : "xoxp-…"}
-              onChange={(e) => setSlack({ token: e.target.value || undefined })}
-            />
-            {props.savedSlackToken && (
-              <button className="link" title="Forget the saved token (on Save)" onClick={() => setSlack({ token: null })}>
-                Remove
-              </button>
-            )}
-          </div>
-          {slack?.token === null && <small className="muted">The token is removed on Save.</small>}
-        </label>
-        <label>
-          <span>Nudge template</span>
-          <input value={slack?.nudgeTemplate ?? ""} placeholder={DEFAULT_NUDGE} onChange={(e) => setSlack({ nudgeTemplate: e.target.value || undefined })} />
-          <small className="muted">
-            The DM the Slack icon beside the 👤 sends a requested reviewer. <code>{"{pr}"}</code> is the PR's link; also <code>{"{title}"}</code>, <code>{"{repo}"}</code>,{" "}
-            <code>{"{number}"}</code>. Empty: <code>{DEFAULT_NUDGE}</code>.
-          </small>
-        </label>
-        <div className="row">
-          <button
-            disabled={!props.savedSlackToken && !slack?.token}
-            onClick={async () => {
-              if (!(await props.save())) return;
-              setSlackTest("Testing…");
-              const r = await api.slackTest(name);
-              setSlackTest(r.ok ? `✓ Connected as ${r.value}` : `✗ ${r.error}`);
-            }}
-          >
-            Save and test
-          </button>
-          {slackTest && <span className={slackTest.startsWith("✓") ? "add" : slackTest.startsWith("✗") ? "del" : "muted"}>{slackTest}</span>}
-        </div>
-      </div>
       <div className="unsupervised-block">
         <h3>Autopilot</h3>
         <label className="check">

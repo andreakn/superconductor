@@ -55,7 +55,7 @@ export function UnsupervisedSection(props: {
         Picks wishes (its repos' GitHub issues labelled <code>{v.label || UNSUPERVISED_DEFAULTS.label}</code>), one feature each: triage (specified
         well enough? its plan, or questions, on the issue), implement, verify in a fresh chat, up to the rounds below; then a PR, Copilot's
         comments and failing CI handled, and a merge once CI has passed. Anything it cannot decide pauses the wish with a comment and{" "}
-        <code>sc:needs-human</code>: answer, remove the label, and it carries on. A repo with a Slack channel (below) also takes Commissions: your
+        <code>sc:needs-human</code>: answer, remove the label, and it carries on. A repo with a Commissions channel (Configure → Slack) also takes Commissions: your
         messages there, worked the same way, everything said in the message's thread (a reply answers; ❌ cancels).
       </p>
       <div className="row unsupervised-numbers">
@@ -121,7 +121,6 @@ export function UnsupervisedSection(props: {
               <th title="Tags every wish in this repo needs, as if each had sc:on:<tag> (e.g. mac for an iOS app): only an instance with them takes its wishes">needs</th>
               <th title="Who triages its wishes (a wish can still name its own)">triage</th>
               <th title="Who verifies its wishes (a wish can still name its own)">verifier</th>
-              <th title="Its Commissions: the Slack channel (its ID, C…, from the channel's About tab) where a message is a wish, worked in its thread. Needs Configure → Music & Jira → Commissions.">Slack channel</th>
             </tr>
           </thead>
           <tbody>
@@ -152,15 +151,6 @@ export function UnsupervisedSection(props: {
                 </td>
                 <td>
                   <AgentModel value={r.wishes?.verifier} inherit="orchestra's" onChange={(verifier) => props.onRepo(r.path, { ...r.wishes, verifier })} />
-                </td>
-                <td>
-                  <input
-                    className="slack-channel"
-                    value={r.wishes?.channel ?? ""}
-                    placeholder="C…"
-                    size={12}
-                    onChange={(e) => props.onRepo(r.path, { ...r.wishes, channel: e.target.value.trim() || undefined })}
-                  />
                 </td>
               </tr>
             ))}

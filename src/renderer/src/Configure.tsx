@@ -26,6 +26,7 @@ import { linesOf } from "../../shared/lines.ts";
 import { DEFAULT_REVIEW_INSTRUCTIONS, postingOf } from "../../shared/auditions.ts";
 import { autopilotCustomers } from "../../shared/autopilot.ts";
 import { LinesTab } from "./Lines.tsx";
+import { SlackTab } from "./SlackConfig.tsx";
 import { forgetLocalModels, ProfilesEditor } from "./Profiles.tsx";
 import { LocalLlmsEditor } from "./LocalLlms.tsx";
 import { RemoteAccess } from "./Remote.tsx";
@@ -71,12 +72,13 @@ const TERMINAL_FIELDS: { key: "shellPath" | "bashPath" | "terminalFont" | "monik
 /** The orchestras collapsed under Repositories ("" = repos in none). */
 const COLLAPSED_GROUPS = "superconductor-repo-groups-collapsed";
 
-type ConfigTab = "agents" | "repos" | "lines" | "features" | "tools" | "look" | "system";
+type ConfigTab = "agents" | "repos" | "lines" | "slack" | "features" | "tools" | "look" | "system";
 const CONFIG_TABS: { key: ConfigTab; label: string }[] = [
   { key: "agents", label: "Agents" },
   { key: "repos", label: "Repositories" },
   // Only once a repo is on a line.
   { key: "lines", label: "Orchestras" },
+  { key: "slack", label: "Slack" },
   { key: "features", label: "Music & Jira" },
   { key: "tools", label: "Apps" },
   { key: "look", label: "Look & sound" },
@@ -549,7 +551,24 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
         </>
       )}
 
-      {shownTab === "lines" && <LinesTab lines={orchestras} form={form} setForm={setForm} info={info} save={save} />}
+      {shownTab === "lines" && <LinesTab lines={orchestras} form={form} setForm={setForm} info={info} save={save} setTab={() => setTab("slack")} />}
+      {shownTab === "slack" && (
+        <SlackTab
+          orchestras={orchestras}
+          form={form}
+          setForm={setForm}
+          info={info}
+          save={save}
+          botToken={botToken}
+          setBotToken={setBotToken}
+          appToken={appToken}
+          setAppToken={setAppToken}
+          peopleText={peopleText}
+          setPeopleText={setPeopleText}
+          commissionsCheck={commissionsCheck}
+          setCommissionsCheck={setCommissionsCheck}
+        />
+      )}
 
       {shownTab === "features" && (
         <>
@@ -754,65 +773,6 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                 </div>
               </div>
             )}
-          </section>
-
-          <section>
-            <h2>Commissions (Slack)</h2>
-            <p className="muted">
-              Wishes carried by Slack: a message in a repo's Commissions channel is triaged, built, verified and merged as a wish is, and everything about it is said in its
-              thread (answer a question there with a reply; ❌ on your message cancels it). Set each repo's channel in Orchestras → Unsupervised. Making the Slack app:{" "}
-              <code>docs/slack-commissions.md</code>.
-            </p>
-            <div className="form">
-              <label>
-                <span>Bot token</span>
-                <input
-                  type="password"
-                  value={botToken ?? ""}
-                  placeholder={info.config.commissions?.hasBotToken ? "•••••••• (saved; type to replace)" : "xoxb-…"}
-                  onChange={(e) => setBotToken(e.target.value)}
-                />
-                <small className="muted">The app's OAuth & Permissions → Bot User OAuth Token.</small>
-              </label>
-              <label>
-                <span>App-level token</span>
-                <input
-                  type="password"
-                  value={appToken ?? ""}
-                  placeholder={info.config.commissions?.hasAppToken ? "•••••••• (saved; type to replace)" : "xapp-…"}
-                  onChange={(e) => setAppToken(e.target.value)}
-                />
-                <small className="muted">
-                  Basic Information → App-Level Tokens (scope connections:write): Slack tells this machine at once when you write (Socket Mode), instead of within half a minute.{" "}
-                  {info.canEncrypt ? "Both are stored encrypted with this machine's keychain." : "This machine has no keychain Superconductor can use, so they are stored in plain text in the config file."}
-                </small>
-              </label>
-              <label>
-                <span>Who may commission</span>
-                <input value={peopleText} placeholder="U0123ABCD, U0456EFGH" onChange={(e) => setPeopleText(e.target.value)} />
-                <small className="muted">Slack member ids (your profile → ⋮ → Copy member ID). Only their messages are Commissions, answers or cancels; anyone else's are ignored.</small>
-              </label>
-              <div className="row">
-                <button
-                  onClick={async () => {
-                    if (!(await save())) return;
-                    setCommissionsCheck("Connecting…");
-                    // Socket Mode needs a moment to say hello.
-                    for (let i = 0; i < 10; i++) {
-                      const s = await api.commissionsStatus();
-                      if (!s.configured) return setCommissionsCheck(`✗ ${s.error ?? "Needs the bot token and at least one member id."}`);
-                      if (s.connected) return setCommissionsCheck(`✓ Connected${s.team ? ` to ${s.team}.slack.com` : ""}`);
-                      if (s.error && /No app-level token/.test(s.error)) return setCommissionsCheck(`✓ ${s.error}`);
-                      if (s.error || i === 9) return setCommissionsCheck(`✗ ${s.error ?? "Not connected yet."}`);
-                      await new Promise((r) => setTimeout(r, 1000));
-                    }
-                  }}
-                >
-                  Save and check
-                </button>
-                {commissionsCheck && <span className={commissionsCheck.startsWith("✓") ? "add" : commissionsCheck.startsWith("✗") ? "del" : "muted"}>{commissionsCheck}</span>}
-              </div>
-            </div>
           </section>
         </>
       )}

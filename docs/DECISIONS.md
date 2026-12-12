@@ -3873,3 +3873,7 @@ unless one below says otherwise.
      `riskOkHint`): an issue has none, and keeps the app's button only. This takes the
      place of an OK at Medium button in Slack; `/commission` and the other buttons are
      not needed for now.
+
+## Slack settings live on one Configure tab
+
+The Slack settings were spread over Music & Jira (Commissions tokens and member ids), Orchestras (each orchestra's user token and nudge template) and the Unsupervised table (a repo's channel). They are now all on Configure → Slack (`SlackConfig.tsx`); the other places link to it. Renderer-only: the config schema and `save()` are unchanged, and the Commissions state stays in `Configure.tsx`.

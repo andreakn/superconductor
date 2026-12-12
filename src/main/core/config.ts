@@ -257,7 +257,7 @@ export function commissionsTokens(c: CommissionsConfig | undefined, codec: Secre
   const bot = open(c?.botToken);
   const app = open(c?.appToken);
   const unreadable = bot === null || app === null;
-  return { ...(bot ? { bot } : {}), ...(app ? { app } : {}), ...(unreadable ? { error: "A saved Commissions token cannot be read here: paste it again in Configure → Music & Jira → Commissions." } : {}) };
+  return { ...(bot ? { bot } : {}), ...(app ? { app } : {}), ...(unreadable ? { error: "A saved Commissions token cannot be read here: paste it again in Configure → Slack." } : {}) };
 }
 
 /** Spotify as the window sees it: the Client ID and playlist, and only whether there is a login. */
@@ -359,7 +359,7 @@ export function slackToken(slack: SlackConfig | undefined, codec: SecretCodec): 
   try {
     return unseal(slack.token, codec);
   } catch (e) {
-    return unreadableUnlessPending(e, "The saved Slack token cannot be read here: paste it again in Configure → Orchestras → Slack.");
+    return unreadableUnlessPending(e, "The saved Slack token cannot be read here: paste it again in Configure → Slack.");
   }
 }
 
