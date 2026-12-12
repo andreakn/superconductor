@@ -3790,3 +3790,74 @@ unless one below says otherwise.
      - Not yet: terminals and the Run tab's output (term:* stay local), switching
        halls (the desktop's shown hall is shown), live look changes (read on load).
        Nothing Linux-specific.
+
+349. **A wish has a carrier: GitHub issues, and next a Commission's Slack thread.** A
+     Commission is a wish whose request, stage, comments and claims live in a thread
+     in its repo's Slack channel instead of a GitHub issue; it is worked by the same
+     Supervisor, so triage, verification, the merge-risk gate and the takeover rules
+     cannot drift apart (design: one channel per repo; the thread shows the steps
+     only). This first step changes nothing visible:
+     - **`WishIssue`** (core/supervisor.ts) is what the Supervisor reads and writes a
+       wish through; `issue` is GitHub's, `carriers.slack` the Slack one (still to
+       come). Every call goes through the wish's own carrier (`io(w)`); a wish whose
+       carrier this instance lacks is never started here.
+     - **`Wish.carrier`** (absent: github) is kept on the run and on the feature. A
+       Commission's `number` is its first message's ts as an integer (seconds × 10⁶ +
+       microseconds: exact, ordered, and far below 2⁵³), so claims keep their order
+       and nothing else in the pipeline changes type.
+     - **Keys stay as they were for issues** (`repo#n`); a Commission's is `repo~n`
+       (shared/wishes.ts `wishKey`), so no state is migrated and the two never meet.
+       Its feature is titled without the number, and its PR links the thread instead
+       of "Closes #n" (`wishFeatureTitle`, `wishPrLine`).
+     - PRs, CI and the merge stay on GitHub: a Commission moves the conversation to
+       Slack, not the code.
+
+350. **The Slack carrier (Commissions, part II).** `core/commissions.ts` is a `WishIssue`
+     over a Slack thread, `core/slackbot.ts` the bot's Web API (bot token `xoxb-…`),
+     `core/slacksocket.ts` Socket Mode (app-level token `xapp-…`: one outbound
+     WebSocket, no public URL, nothing native). Not wired into the app yet (part IV).
+     - **The thread is the issue.** Your top-level message in the repo's channel is the
+       request; the bot's first reply is the **status card**, whose stage, needs, not-by
+       and agents are in the message's metadata (one JSON string, so nothing depends on
+       how Slack types nested values); claims are bot replies of their own (metadata
+       too), edited for each heartbeat and deleted when let go. Two cards made at once:
+       the first stays, later ones are deleted. The Supervisor reads it all as labels
+       (`commissionLabels`), so its rules are the issue's rules.
+     - **Trust** is an allowlist of Slack member ids: only their messages are
+       Commissions, answers and cancels; anyone else's (and other apps' lookalike
+       metadata: only our bot's id counts) is hidden from the agents, as untrusted
+       comments are on GitHub.
+     - **Answering** is one reply after the question: it drops `sc:needs-human` as
+       removing the label does on GitHub (Fully answered is the default, as in the
+       wish's chat). **Cancelling** is your ❌ on your message (as closing the issue).
+     - **Fresh reads:** a thread read is reused for 20 s at most, and anything that
+       decides (labels, claims, the card before a change) reads it afresh, far inside
+       a claim's 2 h staleness, so no takeover rests on an old read.
+     - **Text:** the bot posts Markdown in a `markdown` block (with the text alone
+       where a workspace refuses the block) and keeps the text as posted, so the
+       Supervisor's own markers (the plan, its questions) read back as written.
+     - **The takeover audit** finds a Commission's PR by the thread link the PR
+       description carries (`wishPrLine`), and its branches with git, as for issues.
+     - **Events only nudge.** Slack hands each event to one connected instance; what a
+       Commission is stays in its thread, and every instance reads the channels on its
+       own timer.
+
+351. **Commissions are set up in Configure and worked by the running app.** Machine-wide
+     (one Slack app for every repo): Configure → Music & Jira → **Commissions (Slack)**
+     holds the bot token and the app-level token (sealed like the Jira token; a field
+     typed and cleared keeps the saved one) and the member ids that count; per repo,
+     Orchestras → Unsupervised has its **Slack channel** (`RepoEntry.wishes.channel`).
+     A repo's Commissions are worked only where its orchestra works its wishlist
+     unsupervised, and only for repos on GitHub (PRs and merges are there).
+     - The app builds the carrier once the keychain is open and again when the
+       config changes (`applyCommissions`); the Supervisor gets it as
+       `carriers.slack`, and `listWishes` lists a repo's issues and Commissions each
+       on its own, so one failing keeps the other. The Wishlist shows Commissions
+       beside the issues, named 💬 (`wishName`), with Take over by carrier.
+     - Socket Mode nudges the Supervisor only for what your people write or react
+       with, never for the bot's own posts (which would wake it for its own writes).
+     - **Save and check** waits for Slack's word on the bot token (auth.test) and
+       for the socket's hello; the status keeps the setup's, the token's and the
+       socket's errors apart, and a newer setup ignores what an older one says late.
+     - Not yet: `/commission` and the buttons (Fully answered, OK at Medium, Take
+       over, Let go) in the thread; meanwhile OK at Medium is given in the app.

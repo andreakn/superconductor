@@ -31,6 +31,7 @@ import { auditTakeover } from "../../shared/takeover-audit.ts";
 import type { TakeoverEvidence } from "./wishes.ts";
 import { type PrDetails, unansweredCopilotThreads } from "../../shared/github.ts";
 import { isHeld } from "../../shared/wishchat.ts";
+import { wishFeatureTitle, wishHome, wishKey } from "../../shared/wishes.ts";
 import { money, type TurnUsage } from "../../shared/linernotes.ts";
 import { allowedRisk, enforceRubric, maxRisk, RISK_MARK, riskWithin, rubricMarkdown, verifierRubricLines } from "../../shared/verdict.ts";
 import {
@@ -47,6 +48,7 @@ import {
   WISH_AGENT_ROLES,
   WISH_STAGE_LABELS,
   type WishAgents,
+  type WishCarrier,
   type WishRun,
   type VerifiedWork,
   type WishStage,
@@ -67,6 +69,32 @@ export function agentsFor(orchestra: WishAgents | undefined, repo: WishAgents | 
   return out;
 }
 
+/**
+ * Where a wish lives, as the Supervisor reads and writes it: its stage, its comments, its claims. `path` is
+ * the repo's checkout, `n` the wish's number (WishCarrier says what it is for each carrier).
+ */
+export type WishIssue = {
+  comment(path: string, n: number, body: string): Promise<void>;
+  setStage(path: string, n: number, stage: WishStage): Promise<void>;
+  labels(path: string, n: number): Promise<string[]>;
+  /** Whether the issue is still open. */
+  open(path: string, n: number): Promise<boolean>;
+  /** The issue, its body without the hidden agents marker, and the agents the marker names. */
+  view(path: string, n: number): Promise<{ title: string; body: string; agents?: WishAgents; comments: { author: string; body: string; at?: string }[]; hiddenComments?: number; trusted: boolean; untrustedWhy?: string }>;
+  /** The claims on the issue now. */
+  claims(path: string, n: number): Promise<Claim[]>;
+  /** What the issue, GitHub and git say about the wish (stage, plan comment, branch, PR), for the takeover audit. `branches`: ones the wish's earlier feature had. */
+  audit(path: string, n: number, branches: string[]): Promise<TakeoverEvidence>;
+  /** Claims it: the claim comment's id. */
+  claim(path: string, n: number, c: Omit<Claim, "id">): Promise<number>;
+  beat(path: string, id: number, c: Omit<Claim, "id">): Promise<void>;
+  unclaim(path: string, id: number): Promise<void>;
+  /** The sc:by:* label: this holder's, or none. */
+  setHolder(path: string, n: number, by: string | undefined): Promise<void>;
+  /** Adds sc:on:* labels: the wish needs these tags. */
+  addNeeds(path: string, n: number, tags: string[]): Promise<void>;
+};
+
 export type SupervisorDeps = {
   now(): number;
   /** This instance: its name in claims, its tags, how long a holder may be quiet. */
@@ -84,27 +112,10 @@ export type SupervisorDeps = {
   repoAgents(repo: string): WishAgents | undefined;
   /** The open wishes of a repo that this instance may work: the trusted login's own (core/wishes.ts); others' are never in it. */
   listWishes(repo: { name: string; path: string }, label: string): Promise<Wish[]>;
-  issue: {
-    comment(path: string, n: number, body: string): Promise<void>;
-    setStage(path: string, n: number, stage: WishStage): Promise<void>;
-    labels(path: string, n: number): Promise<string[]>;
-    /** Whether the issue is still open. */
-    open(path: string, n: number): Promise<boolean>;
-    /** The issue, its body without the hidden agents marker, and the agents the marker names. */
-    view(path: string, n: number): Promise<{ title: string; body: string; agents?: WishAgents; comments: { author: string; body: string; at?: string }[]; hiddenComments?: number; trusted: boolean; untrustedWhy?: string }>;
-    /** The claims on the issue now. */
-    claims(path: string, n: number): Promise<Claim[]>;
-    /** What the issue, GitHub and git say about the wish (stage, plan comment, branch, PR), for the takeover audit. `branches`: ones the wish's earlier feature had. */
-    audit(path: string, n: number, branches: string[]): Promise<TakeoverEvidence>;
-    /** Claims it: the claim comment's id. */
-    claim(path: string, n: number, c: Omit<Claim, "id">): Promise<number>;
-    beat(path: string, id: number, c: Omit<Claim, "id">): Promise<void>;
-    unclaim(path: string, id: number): Promise<void>;
-    /** The sc:by:* label: this holder's, or none. */
-    setHolder(path: string, n: number, by: string | undefined): Promise<void>;
-    /** Adds sc:on:* labels: the wish needs these tags. */
-    addNeeds(path: string, n: number, tags: string[]): Promise<void>;
-  };
+  /** GitHub issues: where a wish lives unless it says otherwise (Wish.carrier). */
+  issue: WishIssue;
+  /** The other carriers this instance has (a Commission's Slack thread); a wish whose carrier is missing here is not worked. */
+  carriers?: Partial<Record<Exclude<WishCarrier, "github">, WishIssue>>;
   createFeature(input: NewFeature): Promise<Result<Feature>>;
   feature(id: string): Feature | undefined;
   chat: {
@@ -195,7 +206,7 @@ export function pickWishes(o: Orchestra, wishes: Wish[], runs: WishRun[], me: In
   const known = new Set(runs.filter((r) => !r.handedOff || r.handedOff.released).map((r) => r.key));
   for (const w of [...wishes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     if (room <= 0) break;
-    if (known.has(`${w.repo}#${w.number}`) || !mayTake(w, me, now, repoNeeds(w.repo))) continue;
+    if (known.has(wishKey(w)) || !mayTake(w, me, now, repoNeeds(w.repo))) continue;
     const cap = o.repos.find((r) => r.name === w.repo)?.parallel;
     const inRepo = active.filter((r) => r.repo === w.repo).length + out.filter((x) => x.repo === w.repo).length;
     if (cap !== undefined && inRepo >= cap) continue;
@@ -274,6 +285,11 @@ const issueText = (w: { title: string; body: string }, comments: { author: strin
 // How the comments that pause a wish for the user begin (triage's questions; anything else it asks).
 const ASKED_QUESTIONS = "🎼 **Superconductor needs more before it can do this:**";
 const ASKED_NEEDS_YOU = "⏸ **Superconductor needs you:**";
+// The takeover cap's comment (an ASKED_NEEDS_YOU one): once the user has answered it, the next takeover goes ahead.
+const CAPPED = `${ASKED_NEEDS_YOU} this wish has been taken over`;
+
+/** How the user answers a wish that waits: on an issue, a comment and the label removed; in a Commission's Slack thread, a reply (it clears the pause by itself). */
+const answerHow = (w: { carrier?: WishCarrier }): string => (w.carrier === "slack" ? "Reply in this thread" : "Answer in a comment, then remove the `sc:needs-human` label");
 
 /** The issue's comments since Superconductor last asked the user something: the answers given so far. */
 export function answersSince<C extends { body: string }>(comments: C[]): C[] {
@@ -324,6 +340,19 @@ export class Supervisor {
 
   constructor(d: SupervisorDeps) {
     this.d = d;
+  }
+
+  /** Where the wish lives: its issue, or its carrier's (a Commission's thread). Throws when this instance has no such carrier. */
+  private io(w: { carrier?: WishCarrier }): WishIssue {
+    if (!w.carrier || w.carrier === "github") return this.d.issue;
+    const c = this.d.carriers?.[w.carrier];
+    if (!c) throw new Error(`There is no ${w.carrier} here to reach this wish by.`);
+    return c;
+  }
+
+  /** Whether this instance can reach the wish at all (its carrier is set up here). */
+  private reaches(w: { carrier?: WishCarrier }): boolean {
+    return !w.carrier || w.carrier === "github" || Boolean(this.d.carriers?.[w.carrier]);
   }
 
   private update(key: string, patch: Partial<WishRun>): WishRun {
@@ -380,19 +409,27 @@ export class Supervisor {
   private async startNew(o: Orchestra): Promise<void> {
     const s = settingsWith(o.settings);
     const all: Wish[] = [];
-    for (const r of o.repos) all.push(...(await this.d.listWishes(r, s.label).catch(() => [])));
+    for (const r of o.repos) all.push(...(await this.d.listWishes(r, s.label).catch(() => [])).filter((w) => this.reaches(w)));
     for (const w of pickWishes(o, all, this.d.runs(), this.d.me(), this.d.now(), (repo) => this.d.repoNeeds(repo))) await this.start(o, w);
   }
 
   /** Claims a wish on its issue: the claim, or who was first (this instance's own claim taken back). */
-  private async claim(path: string, n: number, over?: string, takeovers = 0): Promise<{ id: number; at: string } | { lost: Claim | undefined }> {
+  private async claim(w: { carrier?: WishCarrier }, path: string, n: number, over?: string, takeovers = 0): Promise<{ id: number; at: string } | { lost: Claim | undefined }> {
     const me = this.d.me();
     const at = new Date(this.d.now()).toISOString();
-    const id = await this.d.issue.claim(path, n, { by: me.name, at, beat: at, ...(over ? { over } : {}), ...(takeovers ? { n: takeovers } : {}) });
-    const holder = holderOf(await this.d.issue.claims(path, n));
+    const id = await this.io(w).claim(path, n, { by: me.name, at, beat: at, ...(over ? { over } : {}), ...(takeovers ? { n: takeovers } : {}) });
+    const holder = holderOf(await this.io(w).claims(path, n));
     if (holder?.id === id) return { id, at };
-    await this.d.issue.unclaim(path, id).catch(() => {});
+    await this.io(w).unclaim(path, id).catch(() => {});
     return { lost: holder };
+  }
+
+  /** Whether the user has answered the takeover cap for the wish's current holder: its cap comment is newer than the holder's claim (and the wish no longer waits, which the caller checked). */
+  private async capAnswered(w: Wish, path: string): Promise<boolean> {
+    const since = Date.parse(w.claim?.at ?? "");
+    const issue = await this.io(w).view(path, w.number).catch(() => undefined);
+    const cap = issue?.comments.findLast((c) => c.body.startsWith(CAPPED));
+    return Boolean(cap && Number.isFinite(since) && Date.parse(cap.at ?? "") >= since);
   }
 
   /** Starts a wish: claimed first (taken over if another holds it), then a feature of its own, from triage. */
@@ -400,27 +437,32 @@ export class Supervisor {
     const path = this.d.repoPath(w.repo);
     if (!path || !w.trusted) return false;
     const me = this.d.me();
-    const key = `${w.repo}#${w.number}`;
+    const key = wishKey(w);
     const over = w.claim && w.claim.by !== me.name ? w.claim.by : undefined;
     let claimId = w.claim?.by === me.name ? w.claim.id : undefined;
     let beatAt = w.claim?.by === me.name ? w.claim.beat : undefined;
     // Every takeover counts on the issue (the claim's n); past MAX_TAKEOVERS it is a person's to look at.
+    // Answered (the label removed, or a reply in a Commission's thread), the cap is lifted: the takeovers count afresh.
+    let lifted = false;
     if (!claimId && over && !canTakeOver(w.claim)) {
-      if (!w.labels.includes(WISH_STAGE_LABELS["needs-human"].label)) {
-        await this.d.issue.comment(path, w.number, `🎵 This wish has been taken over ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${MAX_TAKEOVERS}); remove \`sc:needs-human\` to let it go on.`).catch(() => {});
-        await this.d.issue.setStage(path, w.number, "needs-human").catch(() => {});
+      if (w.labels.includes(WISH_STAGE_LABELS["needs-human"].label)) return "capped";
+      lifted = await this.capAnswered(w, path);
+      if (!lifted) {
+        const how = w.carrier === "slack" ? "reply in this thread" : "remove `sc:needs-human`";
+        await this.io(w).comment(path, w.number, `${CAPPED} ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${MAX_TAKEOVERS}); ${how} to let it go on (its takeovers then count afresh).`).catch(() => {});
+        await this.io(w).setStage(path, w.number, "needs-human").catch(() => {});
+        return "capped";
       }
-      return "capped";
     }
     if (!claimId) {
-      const c = await this.claim(path, w.number, over, over ? (w.claim?.n ?? 0) + 1 : 0);
+      const c = await this.claim(w, path, w.number, over, over ? (lifted ? 1 : (w.claim?.n ?? 0) + 1) : 0);
       if ("lost" in c) return false; // another instance was first: it is theirs
       claimId = c.id;
       beatAt = c.at;
     }
-    await this.d.issue.setHolder(path, w.number, me.name).catch(() => {});
+    await this.io(w).setHolder(path, w.number, me.name).catch(() => {});
     const at = new Date(this.d.now()).toISOString();
-    const f = await this.d.createFeature({ title: `#${w.number} ${w.title}`, repos: [w.repo], line: o.line, size: "sketch", wish: { repo: w.repo, number: w.number, url: w.url } });
+    const f = await this.d.createFeature({ title: wishFeatureTitle(w), repos: [w.repo], line: o.line, size: "sketch", wish: { repo: w.repo, number: w.number, url: w.url, ...(w.carrier ? { carrier: w.carrier } : {}) } });
     if (!f.ok) {
       this.d.notify(`Unsupervised: could not start ${key}: ${f.error}`);
       return false;
@@ -428,7 +470,7 @@ export class Supervisor {
     // A run this instance had for it before (taken from it, or let go) gives way to the new one.
     this.d.saveRuns((runs) => [
       ...runs.filter((r) => r.key !== key),
-      { key, repo: w.repo, number: w.number, title: w.title, url: w.url, line: o.line, stage: "triaging", featureId: f.value.id, rounds: 0, startedAt: at, updatedAt: at, claimId, beatAt },
+      { key, repo: w.repo, number: w.number, ...(w.carrier ? { carrier: w.carrier } : {}), title: w.title, url: w.url, line: o.line, stage: "triaging", featureId: f.value.id, rounds: 0, startedAt: at, updatedAt: at, claimId, beatAt },
     ]);
     if (over) this.d.log(f.value.id, `Unsupervised: took ${key} over from ${over}.`);
     // A takeover audits the issue's record against what exists, and starts at the latest stage that is backed.
@@ -439,7 +481,7 @@ export class Supervisor {
       const prev = this.d.runs().find((r) => r.key === key);
       const prevFeature = prev?.featureId ? this.d.feature(prev.featureId) : undefined;
       const branches = prevFeature ? prevFeature.repos.filter((x) => x.name === w.repo).map((x) => x.branch) : [];
-      const ev = await this.d.issue.audit(path, w.number, branches).catch(() => undefined);
+      const ev = await this.io(w).audit(path, w.number, branches).catch(() => undefined);
       if (ev) {
         const a = auditTakeover({ stage: ev.stage, hasPlanComment: ev.hasPlanComment, hasBranch: ev.hasBranch, prState: ev.prState, localFeature: Boolean(prevFeature) });
         audit = a.summary;
@@ -447,17 +489,17 @@ export class Supervisor {
         resumeAt = a.resumeStage === "merged" ? "merged" : a.resumeStage === "triaging" || !plan ? "triaging" : "implementing";
         this.d.log(f.value.id, `Unsupervised: ${a.summary}`);
         if (a.rolledBackFrom) {
-          await this.d.issue.setStage(path, w.number, a.resumeStage).catch(() => {});
-          await this.d.issue.comment(path, w.number, `🎵 ${a.summary}`).catch(() => {});
+          await this.io(w).setStage(path, w.number, a.resumeStage).catch(() => {});
+          await this.io(w).comment(path, w.number, `🎵 ${a.summary}`).catch(() => {});
         }
       }
     }
     if (resumeAt === "merged") {
-      await this.d.issue.setStage(path, w.number, "merged").catch(() => {});
+      await this.io(w).setStage(path, w.number, "merged").catch(() => {});
       this.update(key, { stage: "merged", note: "Its PR is merged already." });
       return true;
     }
-    await this.d.issue.setStage(path, w.number, resumeAt);
+    await this.io(w).setStage(path, w.number, resumeAt);
     const note = over
       ? [
           audit,
@@ -485,23 +527,23 @@ ${note}`);
     const path = this.d.repoPath(r.repo);
     if (!path) return true;
     if (!r.claimId) {
-      const c = await this.claim(path, r.number);
+      const c = await this.claim(r, path, r.number);
       if ("lost" in c) {
         await this.handOff(r, c.lost?.by);
         return false;
       }
       this.update(r.key, { claimId: c.id, beatAt: c.at });
-      await this.d.issue.setHolder(path, r.number, this.d.me().name).catch(() => {});
+      await this.io(r).setHolder(path, r.number, this.d.me().name).catch(() => {});
       return true;
     }
-    const holder = holderOf(await this.d.issue.claims(path, r.number));
+    const holder = holderOf(await this.io(r).claims(path, r.number));
     if (!holder || holder.id !== r.claimId) {
       await this.handOff(r, holder?.by);
       return false;
     }
     if (this.d.now() - (Date.parse(r.beatAt ?? "") || 0) >= BEAT_MS) {
       const beat = new Date(this.d.now()).toISOString();
-      await this.d.issue.beat(path, r.claimId, { by: holder.by, at: holder.at, beat, ...(holder.over ? { over: holder.over } : {}), ...(holder.n ? { n: holder.n } : {}) });
+      await this.io(r).beat(path, r.claimId, { by: holder.by, at: holder.at, beat, ...(holder.over ? { over: holder.over } : {}), ...(holder.n ? { n: holder.n } : {}) });
       this.update(r.key, { beatAt: beat });
     }
     return true;
@@ -523,17 +565,17 @@ ${note}`);
    * "Take over" by hand: this instance claims the wish whoever holds it (quiet or not), and starts it from
    * triage, outside the orchestra's limits (it was asked for).
    */
-  async takeOver(repo: string, number: number): Promise<Result<string>> {
+  async takeOver(repo: string, number: number, carrier?: WishCarrier): Promise<Result<string>> {
     const o = this.d.orchestras().find((x) => x.repos.some((r) => r.name === repo));
     if (!o) return { ok: false, error: `Unsupervised is not on here for ${repo}'s orchestra.` };
     const r = o.repos.find((x) => x.name === repo)!;
-    const w = (await this.d.listWishes(r, settingsWith(o.settings).label)).find((x) => x.number === number);
+    const w = (await this.d.listWishes(r, settingsWith(o.settings).label)).find((x) => x.number === number && (x.carrier ?? "github") === (carrier ?? "github"));
     if (!w) return { ok: false, error: `#${number} is not an open wish of yours in ${repo} (Superconductor only works wishes written by the login gh is logged in as).` };
     if (!w.trusted) return { ok: false, error: `#${number} is not yours to work (${w.untrustedWhy ?? "it is not the GitHub login's own"}): Superconductor only works wishes written by the login gh is logged in as, and nobody else edited.` };
     const me = this.d.me();
     const missing = missingTags(needsOf(w.labels, this.d.repoNeeds(repo)), me.tags);
     if (missing.length) return { ok: false, error: `It needs ${missing.join(", ")}, which this instance (${me.name}) does not have.` };
-    const mine = this.d.runs().find((x) => x.key === `${repo}#${number}` && isHeld(x));
+    const mine = this.d.runs().find((x) => x.key === wishKey({ repo, number, carrier }) && isHeld(x));
     if (mine && w.claim && w.claim.id === mine.claimId) return { ok: false, error: "This instance is working on it already." };
     const from = w.claim && w.claim.by !== me.name ? w.claim.by : undefined;
     const started = await this.start(o, w);
@@ -550,13 +592,14 @@ ${note}`);
   private async backOff(r: WishRun, path: string, v: { ready: boolean; plan?: string; questions?: string[] }, needs: string[], lacks: string[]): Promise<void> {
     const me = this.d.me();
     const intro = `🎵 **Triage found this wish needs ${needs.join(", ")}.** ${me.name} (${me.tags.join(", ")}) lacks ${lacks.join(", ")}, so it lets the wish go for a Superconductor that has ${lacks.length > 1 ? "them" : "it"}.`;
-    const rest = v.ready
-      ? `Its plan, for whoever takes it:\n\n${v.plan}`
-      : `It needs more first:\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\nAnswer in a comment, then remove the \`sc:needs-human\` label: a Superconductor with ${needs.join(", ")} takes it from there.`;
-    await this.d.issue.comment(path, r.number, `${intro}\n\n${rest}`).catch(() => {});
-    if (r.claimId) await this.d.issue.unclaim(path, r.claimId).catch(() => {});
-    await this.d.issue.setHolder(path, r.number, undefined).catch(() => {});
-    await this.d.issue.setStage(path, r.number, v.ready ? "new" : "needs-human").catch(() => {});
+    // With questions it waits for the user: it starts as such a comment does (answersSince), so a reply in a Commission's thread answers it.
+    const body = v.ready
+      ? `${intro}\n\nIts plan, for whoever takes it:\n\n${v.plan}`
+      : `${ASKED_QUESTIONS}\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\n${intro}\n\n${answerHow(r)}: a Superconductor with ${needs.join(", ")} takes it from there.`;
+    await this.io(r).comment(path, r.number, body).catch(() => {});
+    if (r.claimId) await this.io(r).unclaim(path, r.claimId).catch(() => {});
+    await this.io(r).setHolder(path, r.number, undefined).catch(() => {});
+    await this.io(r).setStage(path, r.number, v.ready ? "new" : "needs-human").catch(() => {});
     await this.handOff(r, undefined, true, `it needs ${lacks.join(", ")}, which this instance lacks: let go for one that has ${lacks.length > 1 ? "them" : "it"}`);
   }
 
@@ -566,10 +609,10 @@ ${note}`);
     if (!r) return { ok: false, error: `${key} is not worked here.` };
     const path = this.d.repoPath(r.repo);
     if (path) {
-      if (r.claimId) await this.d.issue.unclaim(path, r.claimId).catch(() => {});
-      await this.d.issue.setHolder(path, r.number, undefined).catch(() => {});
-      await this.d.issue.setStage(path, r.number, "new").catch(() => {});
-      await this.d.issue.comment(path, r.number, `🎵 **${this.d.me().name}** has let this wish go: another Superconductor may take it.`).catch(() => {});
+      if (r.claimId) await this.io(r).unclaim(path, r.claimId).catch(() => {});
+      await this.io(r).setHolder(path, r.number, undefined).catch(() => {});
+      await this.io(r).setStage(path, r.number, "new").catch(() => {});
+      await this.io(r).comment(path, r.number, `🎵 **${this.d.me().name}** has let this wish go: another Superconductor may take it.`).catch(() => {});
     }
     await this.handOff(r, undefined, true);
     return { ok: true, value: undefined };
@@ -579,7 +622,7 @@ ${note}`);
   private async triage(key: string, f: Feature, w: { number: number; repo: string }, note?: string): Promise<void> {
     const s = settingsWith(this.d.settingsOf(this.run(key)!.line));
     const path = this.d.repoPath(w.repo)!;
-    const issue: IssueView = await this.d.issue.view(path, w.number).catch(() => ({ title: this.run(key)!.title, body: "", comments: [], trusted: true }));
+    const issue: IssueView = await this.io(this.run(key)!).view(path, w.number).catch(() => ({ title: this.run(key)!.title, body: "", comments: [], trusted: true }));
     if (!issue.trusted) return this.escalate(this.run(key)!, untrustedIssue(issue.untrustedWhy));
     let chatId = this.run(key)?.triageChatId;
     if (!chatId) {
@@ -632,16 +675,16 @@ ${note}`);
           // It can only be done on some machines: said on the issue; this instance backs off if it is not one of them.
           const needs = [...new Set((v.needs ?? []).map(cleanName).filter(Boolean))];
           if (needs.length) {
-            await this.d.issue.addNeeds(path, r.number, needs);
+            await this.io(r).addNeeds(path, r.number, needs);
             const lacks = missingTags(needs, this.d.me().tags);
             if (lacks.length) return this.backOff(r, path, v, needs, lacks);
           }
           if (!v.ready) {
-            await this.d.issue.comment(path, r.number, `${ASKED_QUESTIONS}\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\nAnswer in a comment, then remove the \`sc:needs-human\` label: it carries on from there.`);
-            return this.pauseFor(r, "Questions on the issue.", v.questions);
+            await this.io(r).comment(path, r.number, `${ASKED_QUESTIONS}\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\n${answerHow(r)}: it carries on from there.`);
+            return this.pauseFor(r, `Questions ${wishHome(r)}.`, v.questions);
           }
-          await this.d.issue.comment(path, r.number, `🎼 **Superconductor's plan:**\n\n${v.plan}`);
-          await this.d.issue.setStage(path, r.number, "implementing");
+          await this.io(r).comment(path, r.number, `🎼 **Superconductor's plan:**\n\n${v.plan}`);
+          await this.io(r).setStage(path, r.number, "implementing");
           return this.implement(this.update(r.key, { plan: v.plan, verdict: undefined }), f, `Implement it by this plan:\n\n${v.plan}`);
         }
         return this.waitOrNudge(r, r.triageChatId, "Give your verdict with TriageVerdict (ready with a plan, or not ready with your questions).");
@@ -685,8 +728,8 @@ ${note}`);
             this.update(r.key, { verified, riskNoted: undefined, ...(head ? { verifiedHead: head } : {}) });
             const graded = rubricMarkdown(v.rubric, verified.risk, verified.riskReason);
             const what = delta ? "what was pushed after the first approval" : conflictRound ? `the merge of \`${r.conflictBase ?? "the base"}\`` : `round ${round}`;
-            await this.d.issue.comment(path, r.number, `✅ **${delta ? "Re-verified" : "Verified"}** (${what}${head ? `, commit ${head.slice(0, 8)}` : ""}):\n\n${v.summary}${graded ? `\n\n${graded}` : ""}`);
-            await this.d.issue.setStage(path, r.number, "pr");
+            await this.io(r).comment(path, r.number, `✅ **${delta ? "Re-verified" : "Verified"}** (${what}${head ? `, commit ${head.slice(0, 8)}` : ""}):\n\n${v.summary}${graded ? `\n\n${graded}` : ""}`);
+            await this.io(r).setStage(path, r.number, "pr");
             // What was pushed after an approval is already on the PR: back to waiting for it to merge, nothing to push.
             if (delta) {
               this.update(r.key, { stage: "pr", verdict: undefined, reverifying: undefined, waitingFor: undefined });
@@ -716,14 +759,14 @@ ${note}`);
             // The resolution is not right yet: back to the implementer, still a conflict round (one more of the 3 attempts).
             const n = (r.conflicts ?? 0) + 1;
             const base = r.conflictBase ?? "the base";
-            await this.d.issue.comment(path, r.number, `🔁 **Not yet** (the merge of \`${base}\`, attempt ${r.conflicts ?? 1} of 3):\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}${graded ? `\n\n${graded}` : ""}`);
+            await this.io(r).comment(path, r.number, `🔁 **Not yet** (the merge of \`${base}\`, attempt ${r.conflicts ?? 1} of 3):\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}${graded ? `\n\n${graded}` : ""}`);
             if (n > 3) return this.escalate(this.update(r.key, { conflicts: n, reverifying: undefined }), `The merge of \`${base}\` into PR #${r.pr ?? "?"} still did not pass verification after 3 consecutive attempts. Merge it by hand, or tell the implementer what to do.`);
-            await this.d.issue.setStage(path, r.number, "implementing");
+            await this.io(r).setStage(path, r.number, "implementing");
             return this.implement(this.update(r.key, { conflicts: n, verdict: undefined, reverifying: undefined }), f, `The verification of your merge of origin/${base} found problems. Fix them (the merge stays; do not abort it), run the build and the tests, and commit:\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}`);
           }
-          await this.d.issue.comment(path, r.number, `🔁 **Not yet** (round ${round} of ${s.maxRounds}${r.reverifying ? ", checking what was pushed after the first approval" : ""}):\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}${graded ? `\n\n${graded}` : ""}`);
+          await this.io(r).comment(path, r.number, `🔁 **Not yet** (round ${round} of ${s.maxRounds}${r.reverifying ? ", checking what was pushed after the first approval" : ""}):\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}${graded ? `\n\n${graded}` : ""}`);
           if (round >= s.maxRounds) return this.escalate(this.update(r.key, { rounds: round, reverifying: undefined }), `Not verified after ${round} round(s).`);
-          await this.d.issue.setStage(path, r.number, "implementing");
+          await this.io(r).setStage(path, r.number, "implementing");
           return this.implement(this.update(r.key, { rounds: round, verdict: undefined, reverifying: undefined }), f, `The verification found problems. Fix them:\n\n${v.summary}${fixes ? `\n\n${fixes}` : ""}`);
         }
         return this.waitOrNudge(r, r.verifyChatId, "Give your verdict with VerificationVerdict (approved, or not with the fixes).");
@@ -765,8 +808,8 @@ ${note}`);
           const behind = pr.mergeable !== "CONFLICTING" && pr.mergeState !== "DIRTY";
           if (n > 3) return this.escalate(r, `PR #${pr.number} still ${behind ? `is behind ${pr.base}` : `conflicts with ${pr.base}`} after 3 consecutive attempts to bring it up to date; the implementer's resolutions did not clear it. Merge \`${pr.base}\` into the branch by hand, or tell it what to do.`);
           const what = behind ? `is behind \`${pr.base}\`` : `conflicts with \`${pr.base}\``;
-          await this.d.issue.comment(path, r.number, `🔀 **PR #${pr.number} ${what}** (other work was merged meanwhile): bringing it up to date (attempt ${n} of 3), then verifying again.`).catch(() => {});
-          await this.d.issue.setStage(path, r.number, "implementing");
+          await this.io(r).comment(path, r.number, `🔀 **PR #${pr.number} ${what}** (other work was merged meanwhile): bringing it up to date (attempt ${n} of 3), then verifying again.`).catch(() => {});
+          await this.io(r).setStage(path, r.number, "implementing");
           return this.implement(
             this.update(r.key, { conflicts: n, afterConflicts: true, conflictBase: pr.base, verdict: undefined, ...(pr.headOid ? { conflictFrom: pr.headOid } : {}) }),
             f,
@@ -800,8 +843,8 @@ ${note}`);
   private async merged(r: WishRun, path: string, pr: number, how?: string): Promise<void> {
     if (r.featureId) r = this.refreshUsage(r, r.featureId);
     const cost = r.usage?.costUsd;
-    await this.d.issue.comment(path, r.number, `🎉 **Merged** in #${pr}${how ? ` (${how})` : ""}${cost ? `. It cost ${money(cost)} of Claude usage in ${r.rounds + 1} round(s)` : ""}.`).catch(() => {});
-    await this.d.issue.setStage(path, r.number, "merged").catch(() => {});
+    await this.io(r).comment(path, r.number, `🎉 **Merged** in #${pr}${how ? ` (${how})` : ""}${cost ? `. It cost ${money(cost)} of Claude usage in ${r.rounds + 1} round(s)` : ""}.`).catch(() => {});
+    await this.io(r).setStage(path, r.number, "merged").catch(() => {});
     this.update(r.key, { stage: "merged", pr, waitingFor: undefined });
     if (r.featureId) this.d.log(r.featureId, `Unsupervised: merged PR #${pr}; wish ${r.key} is done.`);
     this.d.notify(`${r.key} merged (#${pr}): ${r.title}`);
@@ -837,8 +880,8 @@ ${note}`);
   private async verify(r: WishRun, f: Feature, delta?: { from?: string; to?: string }, restart = false): Promise<void> {
     const s = settingsWith(this.d.settingsOf(r.line));
     const path = this.d.repoPath(r.repo)!;
-    await this.d.issue.setStage(path, r.number, "verifying");
-    const issue: IssueView = await this.d.issue.view(path, r.number).catch(() => ({ title: r.title, body: "", comments: [], trusted: true }));
+    await this.io(r).setStage(path, r.number, "verifying");
+    const issue: IssueView = await this.io(r).view(path, r.number).catch(() => ({ title: r.title, body: "", comments: [], trusted: true }));
     if (!issue.trusted) return this.escalate(this.run(r.key) ?? r, untrustedIssue(issue.untrustedWhy));
     const now = this.run(r.key) ?? r;
     const conflicts = !delta && now.afterConflicts;
@@ -905,7 +948,7 @@ ${note}`);
     if (n > REVERIFY_MAX)
       return this.escalate(r, `Commits keep being pushed to PR #${pr.number} after it was verified (${REVERIFY_MAX} short re-verifications done; now at ${pr.headOid?.slice(0, 8) ?? "?"}, last approved ${from?.slice(0, 8) ?? "never"}). Look at it, then merge it or say what to do.`);
     const path = this.d.repoPath(r.repo)!;
-    await this.d.issue.comment(path, r.number, `🔎 **Re-verifying** PR #${pr.number}: it moved on after it was verified${from ? ` (${from.slice(0, 8)} → ${pr.headOid?.slice(0, 8) ?? "now"})` : ""}, so what was pushed since is checked before it is merged.`).catch(() => {});
+    await this.io(r).comment(path, r.number, `🔎 **Re-verifying** PR #${pr.number}: it moved on after it was verified${from ? ` (${from.slice(0, 8)} → ${pr.headOid?.slice(0, 8) ?? "now"})` : ""}, so what was pushed since is checked before it is merged.`).catch(() => {});
     return this.verify(this.update(r.key, { reverifies: n }), f, { ...(from ? { from } : {}), ...(pr.headOid ? { to: pr.headOid } : {}) });
   }
 
@@ -922,7 +965,7 @@ ${note}`);
     if (!path) return { ok: false, error: `${r.repo} is not configured here.` };
     const settings = settingsWith(this.d.settingsOf(r.line));
     if (riskWithin("medium", settings.maxMergeRisk)) return { ok: true, value: "This orchestra already merges 🟠 Medium risk by itself." };
-    await this.d.issue.comment(path, r.number, `👍 **Marked OK at ${RISK_MARK.medium} risk by ${by}**: only 🔴 High merge risk pauses it now; 🟢 Low and 🟠 Medium merge by themselves, in later rounds too.`).catch(() => {});
+    await this.io(r).comment(path, r.number, `👍 **Marked OK at ${RISK_MARK.medium} risk by ${by}**: only 🔴 High merge risk pauses it now; 🟢 Low and 🟠 Medium merge by themselves, in later rounds too.`).catch(() => {});
     this.update(r.key, { acceptedRisk: { risk: "medium", by, at: new Date(this.d.now()).toISOString() }, riskNoted: undefined });
     if (r.featureId) this.d.log(r.featureId, `Unsupervised: ${r.key} marked OK at 🟠 Medium risk by ${by}.`);
     return { ok: true, value: "Marked OK at 🟠 Medium risk. It merges within half a minute." };
@@ -932,7 +975,7 @@ ${note}`);
   private async holdForUser(r: WishRun, path: string, pr: number, why: string): Promise<void> {
     const risk = r.verified?.risk ?? "high";
     if (r.riskNoted !== risk) {
-      await this.d.issue.comment(path, r.number, `⏸ **PR #${pr} waits for you to merge it**: ${why}.`).catch(() => {});
+      await this.io(r).comment(path, r.number, `⏸ **PR #${pr} waits for you to merge it**: ${why}.`).catch(() => {});
       this.update(r.key, { riskNoted: risk });
       if (r.featureId) this.d.log(r.featureId, `Unsupervised: PR #${pr} waits for you: ${why}.`);
       this.d.notify(`${r.key}: PR #${pr} waits for you to merge: ${why}`);
@@ -983,7 +1026,7 @@ ${note}`);
    */
   private async pauseFor(r: WishRun, note: string, questions?: string[], opts: { chatId?: string; short?: string } = {}): Promise<void> {
     const path = this.d.repoPath(r.repo);
-    if (path) await this.d.issue.setStage(path, r.number, "needs-human").catch(() => {});
+    if (path) await this.io(r).setStage(path, r.number, "needs-human").catch(() => {});
     this.update(r.key, {
       stage: "needs-human",
       note,
@@ -1003,10 +1046,13 @@ ${note}`);
 
   async escalate(r: WishRun, why: string, opts: { chatId?: string; short?: string; questions?: string[] } = {}): Promise<void> {
     const path = this.d.repoPath(r.repo);
+    const slack = r.carrier === "slack";
     const how = opts.chatId
-      ? "To carry on, either answer it in that chat in Superconductor (it carries on where it was by itself), or answer here in a comment and remove the `sc:needs-human` label: it carries on from triage."
-      : "Answer in a comment (or fix it), then remove the `sc:needs-human` label: it carries on from there.";
-    if (path) await this.d.issue.comment(path, r.number, `${ASKED_NEEDS_YOU} ${why}\n\n${how}`).catch(() => {});
+      ? `To carry on, either answer it in that chat in Superconductor (it carries on where it was by itself), or ${slack ? "reply in this thread" : "answer here in a comment and remove the `sc:needs-human` label"}: it carries on from triage.`
+      : slack
+        ? "Reply in this thread (or fix it first): it carries on from there."
+        : "Answer in a comment (or fix it), then remove the `sc:needs-human` label: it carries on from there.";
+    if (path) await this.io(r).comment(path, r.number, `${ASKED_NEEDS_YOU} ${why}\n\n${how}`).catch(() => {});
     return this.pauseFor(r, why, opts.questions, opts);
   }
 
@@ -1015,7 +1061,7 @@ ${note}`);
     const r = this.run(key);
     const path = r && this.d.repoPath(r.repo);
     if (!r || !isHeld(r) || r.stage !== "needs-human" || !path) return undefined;
-    const issue = await this.d.issue.view(path, r.number);
+    const issue = await this.io(r).view(path, r.number);
     return { run: r, answers: answersSince(issue.comments) };
   }
 
@@ -1036,10 +1082,10 @@ ${note}`);
     // Its chat asked and has been answered there: it carries on where it was, not from triage.
     const inPlace = fullyAnswered && this.inChatAnswered(r);
     try {
-      if (text) await this.d.issue.comment(path, r.number, text);
+      if (text) await this.io(r).comment(path, r.number, text);
       if (!fullyAnswered) return { ok: true, value: "Answer added to the issue. It still waits for you." };
       if (inPlace) this.update(r.key, { answeredInChat: true });
-      else await this.d.issue.setStage(path, r.number, "new");
+      else await this.io(r).setStage(path, r.number, "new");
     } catch (e) {
       return { ok: false, error: (e as Error).message.split("\n")[0] };
     }
@@ -1100,7 +1146,7 @@ ${note}`);
     const f = r.featureId ? this.d.feature(r.featureId) : undefined;
     const pr = f && !f.archived ? await this.d.pr(f.id).catch(() => null) : null;
     if (pr?.state === "MERGED") return this.merged(r, path, pr.number, "merged by you");
-    if (!(await this.d.issue.open(path, r.number))) {
+    if (!(await this.io(r).open(path, r.number))) {
       this.update(r.key, { stage: "merged", note: "Its issue was closed.", waitingFor: undefined });
       return;
     }
@@ -1109,15 +1155,15 @@ ${note}`);
     if (!settings.enabled) return;
     const stage = this.pausedStage(r);
     if (r.answeredInChat && stage && this.inChatAnswered(r)) {
-      await this.d.issue.setStage(path, r.number, stage);
+      await this.io(r).setStage(path, r.number, stage);
       this.update(r.key, { stage, note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0 });
       this.d.resume(f.id);
       this.d.log(f.id, `Unsupervised: answered in its chat; carrying on (${stage}).`);
       return;
     }
-    const labels = await this.d.issue.labels(path, r.number);
+    const labels = await this.io(r).labels(path, r.number);
     if (labels.includes("sc:needs-human")) return;
-    await this.d.issue.setStage(path, r.number, "triaging");
+    await this.io(r).setStage(path, r.number, "triaging");
     this.update(r.key, { stage: "triaging", note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0, reverifies: 0, reverifying: undefined, verifyRestarts: 0, ...CONFLICT_DONE });
     this.d.resume(f.id);
     await this.triage(r.key, f, { number: r.number, repo: r.repo }, "The user has answered (see the issue's comments). Work done so far is in the repo; plan the rest.");
@@ -1138,10 +1184,11 @@ ${note}`);
       ...lost.map((f): WishRun => {
         const triageChatId = triageChatOf(f.id);
         return {
-          key: `${f.wish!.repo}#${f.wish!.number}`,
+          key: wishKey(f.wish!),
           repo: f.wish!.repo,
           number: f.wish!.number,
-          title: (f.title ?? "").replace(/^#\d+ /, ""),
+          ...(f.wish!.carrier ? { carrier: f.wish!.carrier } : {}),
+          title: f.wish!.carrier === "slack" ? (f.title ?? "") : (f.title ?? "").replace(/^#\d+ /, ""),
           url: f.wish!.url,
           line: f.line ?? "",
           stage: "needs-human",
@@ -1150,7 +1197,7 @@ ${note}`);
           startedAt: at,
           updatedAt: at,
           ...(triageChatId ? { triageChatId } : {}),
-          note: "Restored after a restart: remove sc:needs-human on the issue to carry on.",
+          note: f.wish!.carrier === "slack" ? "Restored after a restart: reply in its Slack thread to carry on." : "Restored after a restart: remove sc:needs-human on the issue to carry on.",
         };
       }),
     ]);

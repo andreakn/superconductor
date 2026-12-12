@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { claimBody } from "../src/shared/claims.ts";
 import { encodeWishAgents, parseWishAgents, stageOf, listedWishRepos, Wishes, wishRepoChoices } from "../src/main/core/wishes.ts";
 import type { LineSettings, RepoEntry } from "../src/shared/types.ts";
+import { wishFeatureTitle, wishKey, wishPrLine } from "../src/shared/wishes.ts";
 
 /** Answers by the first two words of the command ("api graphql"); `me`: the trusted login (null: gh cannot say). */
 const fake = (answers: Record<string, string> = {}, me: string | null = "me") => {
@@ -185,4 +186,17 @@ test("a wish added with agents carries the marker; listing and viewing read it a
   const v = await viewed.w.view("/w", 3);
   assert.equal(v.body, "Details", "the agents never see the marker");
   assert.deepEqual(v.agents, { triage: { agent: "copilot" } });
+});
+
+test("an issue and a Commission never share a key, a feature title or a PR line", () => {
+  const issue = { repo: "web", number: 12, url: "https://github.com/o/web/issues/12", title: "Fix it" };
+  const slack = { repo: "web", number: 1734000000123456, url: "https://acme.slack.com/archives/C1/p1734000000123456", title: "Dark mode", carrier: "slack" as const };
+  assert.equal(wishKey(issue), "web#12");
+  assert.equal(wishKey({ ...issue, carrier: "github" }), "web#12", "github is the default: the same key as before carriers");
+  assert.equal(wishKey(slack), "web~1734000000123456");
+  assert.equal(wishFeatureTitle(issue), "#12 Fix it");
+  assert.equal(wishFeatureTitle(slack), "Dark mode");
+  assert.equal(wishPrLine(issue), 'This is wish #12: put "Closes #12" in the PR description.');
+  assert.match(wishPrLine(slack), /Commission from Slack \(https:\/\/acme\.slack\.com\/archives\/C1\/p1734000000123456\)/);
+  assert.doesNotMatch(wishPrLine(slack), /Closes/);
 });

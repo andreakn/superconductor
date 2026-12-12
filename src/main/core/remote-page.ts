@@ -1347,7 +1347,8 @@ async function showWishes() {
     sec.append(sum); sec.ontoggle = () => { sec.open ? closedRepos.delete(repo) : closedRepos.add(repo); };
     m.append(sec);
     for (const w of mine) {
-      const key = w.repo + "#" + w.number;
+      // A Commission (Slack) has its own key, so it never meets the issue with the same number (wishKey).
+      const key = w.repo + (w.carrier === "slack" ? "~" : "#") + w.number;
       const needs = [...new Set([...w.labels.filter((l) => l.startsWith("sc:on:")).map((l) => l.slice(6)), ...(me.repoNeeds[w.repo] || [])])];
       const lacks = needs.filter((t) => !me.tags.includes(t));
       const c = w.claim;
@@ -1373,7 +1374,7 @@ async function showWishes() {
       };
       if (!foreign && !mine && !lacks.length) {
         const b = el("button", c ? "" : "primary", c ? "Take over" : "Take");
-        b.onclick = () => act(b, "wishes/take", { repo: w.repo, number: w.number }, c ? "Take #" + w.number + " over from " + c.by + "? It stops there (its feature is kept) and starts here again from triage." : "");
+        b.onclick = () => act(b, "wishes/take", { repo: w.repo, number: w.number, ...(w.carrier ? { carrier: w.carrier } : {}) }, c ? "Take #" + w.number + " over from " + c.by + "? It stops there (its feature is kept) and starts here again from triage." : "");
         o.append(b);
       }
       if (mine && waitingWishes().some((x) => x.key === key)) {

@@ -22,6 +22,7 @@ import { localIdOf,
   MODES,
   type Question, splitAttachments } from "../../shared/chat.ts";
 import { type Feature, isChat, type WishRun } from "../../shared/types.ts";
+import { wishHome, wishName } from "../../shared/wishes.ts";
 import { heldElsewhere, isSlashCommand, lastReply, WISH_CHAT_TITLE, type WishMode, wishModeOf } from "../../shared/wishchat.ts";
 import { activityOf, setVisibleChat, useActivityVersion } from "./activity.ts";
 import { nameLabel } from "../../shared/songs.ts";
@@ -440,7 +441,7 @@ function WishBanner({ ws, wish, chatId }: { ws: Feature; wish: WishMode; chatId:
   if (wish.kind === "working")
     return (
       <div className="wish-banner quiet small">
-        🧞 Wish <code>{r.key}</code> is being worked unsupervised ({r.stage}).
+        🧞 Wish <code>{wishName(r)}</code> is being worked unsupervised ({r.stage}).
       </div>
     );
   if (wish.kind === "elsewhere") return <div className="wish-banner quiet small">🧞 {heldElsewhere(r)}</div>;
@@ -448,7 +449,7 @@ function WishBanner({ ws, wish, chatId }: { ws: Feature; wish: WishMode; chatId:
     return (
       <div className="wish-banner waiting small">
         <div>
-          🧞 <b>This wish is waiting for you</b> (<code>{r.key}</code>):{" "}
+          🧞 <b>This wish is waiting for you</b> (<code>{wishName(r)}</code>):{" "}
           {wish.chatId === chatId ? (
             <>this chat asks something. Answer it here (above, or by writing your reply), and it carries on where it was.</>
           ) : (
@@ -472,7 +473,7 @@ function WishBanner({ ws, wish, chatId }: { ws: Feature; wish: WishMode; chatId:
       reply = lastReply(view.items.flatMap((i) => (i.kind === "user" ? [splitAttachments(i.text).text] : [])));
     }
     if (!reply) return setNote({ ok: false, text: "No unposted reply of yours in its Triage or main chat." });
-    const text = await askText({ title: `Post on ${r.key} and carry on (Fully answered)`, value: reply, multiline: true, ok: "Answer wish" });
+    const text = await askText({ title: `Post on ${wishName(r)} and carry on (Fully answered)`, value: reply, multiline: true, ok: "Answer wish" });
     if (!text?.trim()) return;
     const res = await api.answerWishFromChat(r.key, text);
     setNote(res.ok ? { ok: true, text: res.value } : { ok: false, text: `Not posted: ${res.error}` });
@@ -481,7 +482,7 @@ function WishBanner({ ws, wish, chatId }: { ws: Feature; wish: WishMode; chatId:
   return (
     <div className="wish-banner waiting">
       <div>
-        🧞 <b>This wish is waiting for you</b> (<code>{r.key}</code>). Your reply is posted on the issue and it carries on.
+        🧞 <b>This wish is waiting for you</b> (<code>{wishName(r)}</code>). Your reply is posted {wishHome(r)} and it carries on.
       </div>
       <div className="muted small">
         {r.note && (
