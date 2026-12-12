@@ -65,7 +65,7 @@ export class SlackSocket {
       const code = b.error ?? "unknown_error";
       throw new Error(
         code === "invalid_auth" || code === "not_allowed_token_type"
-          ? "Slack does not accept the app-level token (xapp-…, scope connections:write): paste it again in Configure → Music & Jira → Commissions."
+          ? "Slack does not accept the app-level token (xapp-…, scope connections:write): paste it again in Configure → Slack."
           : `Slack refused Socket Mode: ${code}.`,
       );
     }

@@ -1103,7 +1103,7 @@ function slackOf(line: string | undefined): { line: string; slack: Slack; domain
 const needSlack = (featureId: string) => {
   const f = featureOrThrow(featureId);
   const s = slackOf(f.line);
-  if (!s) throw new Error(f.line ? `The ${f.line} orchestra has no Slack token: add one in Configure → Orchestras → Slack.` : "The feature is in no orchestra, so it has no Slack.");
+  if (!s) throw new Error(f.line ? `The ${f.line} orchestra has no Slack token: add one in Configure → Slack.` : "The feature is in no orchestra, so it has no Slack.");
   return s;
 };
 handle("slack:reviewInfo", (_e, featureId: string, prUrl?: string) =>

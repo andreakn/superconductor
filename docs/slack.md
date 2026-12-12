@@ -2,7 +2,7 @@
 
 When you ask people to review a PR (the 👤 beside it), Superconductor can tell
 them on Slack: in a DM, or in a channel, chosen for each reviewer every time.
-Each orchestra has its own Slack workspace (Configure → Orchestras → Slack),
+Each orchestra has its own Slack workspace (Configure → Slack),
 and the messages go out as you.
 
 ## Make the Slack app (once per workspace)

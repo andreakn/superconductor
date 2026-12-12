@@ -3861,3 +3861,7 @@ unless one below says otherwise.
        socket's errors apart, and a newer setup ignores what an older one says late.
      - Not yet: `/commission` and the buttons (Fully answered, OK at Medium, Take
        over, Let go) in the thread; meanwhile OK at Medium is given in the app.
+
+## Slack settings live on one Configure tab
+
+The Slack settings were spread over Music & Jira (Commissions tokens and member ids), Orchestras (each orchestra's user token and nudge template) and the Unsupervised table (a repo's channel). They are now all on Configure → Slack (`SlackConfig.tsx`); the other places link to it. Renderer-only: the config schema and `save()` are unchanged, and the Commissions state stays in `Configure.tsx`.

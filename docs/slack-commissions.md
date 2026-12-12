@@ -81,8 +81,8 @@ Only people on Superconductor's allowlist can create, answer or approve Commissi
 
 > The tokens are secrets: anyone holding them can post as the app. Superconductor stores them sealed with the machine's keychain.
 
-- **Configure → Music & Jira → Commissions (Slack):** the bot token (`xoxb-…`), the app-level token (`xapp-…`), and your member ID (`U…`). The tokens are sealed like your Jira token and never reach the window.
-- **Configure → Orchestras → *orchestra* → Unsupervised:** switch **Work the wishlist unsupervised** on, and put the channel ID from step 4 in the repo's **Slack channel** column. Then **Save**, and **Save and check** under Commissions should say ✓ Connected.
+- **Configure → Slack → Commissions:** the bot token (`xoxb-…`), the app-level token (`xapp-…`), and your member ID (`U…`). The tokens are sealed like your Jira token and never reach the window.
+- **Configure → Orchestras → *orchestra* → Unsupervised:** switch **Work the wishlist unsupervised** on. Then in **Configure → Slack**, put the channel ID from step 4 in the repo's **Commissions channel**. Then **Save**, and **Save and check** under Commissions should say ✓ Connected.
 - Do the same on every machine that should work Commissions. Slack spreads events across up to 10 connections. Which machine works a Commission is decided by the claim in its thread, as for wishes.
 
 ## 7. Try it

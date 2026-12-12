@@ -58,7 +58,7 @@ export function slackBotError(method: string, code: string, needed?: string): st
     case "not_authed":
     case "token_revoked":
     case "account_inactive":
-      return "Slack does not accept the Commissions bot token: paste a new one in Configure → Music & Jira → Commissions.";
+      return "Slack does not accept the Commissions bot token: paste a new one in Configure → Slack.";
     case "missing_scope":
       return `The Commissions app lacks a scope${needed ? ` (${needed})` : ""}: add it under OAuth & Permissions, reinstall the app, and paste the new bot token.`;
     case "not_in_channel":
