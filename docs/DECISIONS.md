@@ -3930,3 +3930,7 @@ The Slack settings were spread over Music & Jira (Commissions tokens and member 
 ## Touch devices do not auto-focus the composer
 
 In the tablet browser layout (`(hover: none)`, see `renderer/src/touch.ts`), switching to another chat or opening the new-feature form no longer focuses the text box, since focusing raised the on-screen keyboard on every switch. The user taps the box. With a mouse and hover nothing changes. The `focusComposer` command and dialogs' `autoFocus` still focus, as they follow a user action.
+
+## One radio handshake per peer at a time
+
+"<peer> refuses for now after failed tries." showed while the peer was up and had refused nothing (its failure log was empty). The cause was in the caller. `RadioPeers.connect` dialed once for each request that found no session, so a burst (a window opening a peer, or every request at once after the peer closed the channel when it restarted, updated or the session idled out) started many handshakes together. The peer keeps four pending handshakes per caller (`MAX_PENDING_PER_PEER`). The confirmations of the ones it pushed out got 401, `dial` reads that as "other-station", and those failures put the caller's own `FailureLimiter` in its wait, which `lostWhy` words as the peer refusing. Now `probeOnce` runs one probe per peer at a time, and callers that come while it runs wait for that one: the poll's `tick` and `connect` both use it. The limiters on both sides are unchanged.
