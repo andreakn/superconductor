@@ -2,7 +2,7 @@ import { copilotPending } from "../src/shared/types.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pickMergeMethod } from "../src/shared/github.ts";
-import { applyBlessings, buildQuery, githubSlug, PrDetailsCache, shape, STALLED_MS, textHash, trustOfText } from "../src/main/core/prdetails.ts";
+import { allowedMergeMethods, applyBlessings, buildQuery, githubSlug, PrDetailsCache, shape, STALLED_MS, textHash, trustOfText } from "../src/main/core/prdetails.ts";
 
 test("slugs from GitHub remotes", () => {
   assert.equal(githubSlug("git@github.com:acme/shop-api.git"), "acme/shop-api");
@@ -243,4 +243,16 @@ test("blessings apply to the PR as it reads now: blessed or dismissed per commen
   // The cache keeps the PR as GitHub said it: a blessing given later takes effect on the next get, without asking GitHub again.
   seen.set(`t5#${textHash("Hi")}`, "blessed");
   assert.equal((await cache.get([{ repo: "web", slug: "o/web", branch: "b" }])).prs.web!.threads[2].trust, "blessed");
+});
+
+test("the base branch's rules narrow the merge methods the settings allow", () => {
+  const all = { squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true };
+  assert.deepEqual(allowedMergeMethods(all), ["squash", "merge", "rebase"], "no rules known: the settings");
+  assert.deepEqual(allowedMergeMethods(all, { rules: { nodes: [{ type: "DELETION" }] } }), ["squash", "merge", "rebase"], "other rules change nothing");
+  assert.deepEqual(allowedMergeMethods(all, { rules: { nodes: [{ type: "REQUIRED_LINEAR_HISTORY" }] } }), ["squash", "rebase"], "a ruleset for linear history: no merge commits");
+  assert.deepEqual(allowedMergeMethods(all, { branchProtectionRule: { requiresLinearHistory: true } }), ["squash", "rebase"], "so does a branch protection");
+  assert.deepEqual(allowedMergeMethods(all, { branchProtectionRule: null, rules: { nodes: [] } }), ["squash", "merge", "rebase"]);
+  assert.deepEqual(allowedMergeMethods(all, { rules: { nodes: [{ type: "PULL_REQUEST", parameters: { allowedMergeMethods: ["SQUASH", "REBASE"] } }] } }), ["squash", "rebase"], "a pull request rule naming its methods");
+  assert.deepEqual(allowedMergeMethods(all, { rules: { nodes: [{ type: "PULL_REQUEST", parameters: { allowedMergeMethods: ["SQUASH"] } }, { type: "REQUIRED_LINEAR_HISTORY" }] } }), ["squash"], "rules add up");
+  assert.deepEqual(allowedMergeMethods({ mergeCommitAllowed: true }, { rules: { nodes: [{ type: "REQUIRED_LINEAR_HISTORY" }] } }), ["merge"], "rules that leave nothing: the settings, GitHub decides");
 });
