@@ -10,6 +10,7 @@
 // GitHub, where every comment is the same login's.
 import { holderOf, type Claim } from "../../shared/claims.ts";
 import {
+  botText,
   CANCEL_EMOJI,
   HOLD_HEADING,
   isOkEmoji,
@@ -64,8 +65,6 @@ type Thread = {
   hidden: number;
   cancelled: boolean;
 };
-
-const unescapeSlack = (s: string): string => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 export class Commissions implements WishIssue {
   private d: CommissionsDeps;
@@ -137,8 +136,8 @@ export class Commissions implements WishIssue {
       const n = tsToNumber(m.ts) ?? 0;
       const bot = Boolean(m.bot_id);
       const files = (m.files ?? []).map((f) => `[attached: ${f.name ?? f.id}]`).join(" ");
-      // The bot's own text comes back as posted, but for Slack's three escapes.
-      const body = bot ? unescapeSlack(m.text ?? "") : [fromSlackText(m.text ?? ""), files].filter(Boolean).join("\n\n");
+      // The bot's own text comes back as posted, but for Slack's three escapes and its emoji names (botText).
+      const body = bot ? botText(m.text ?? "") : [fromSlackText(m.text ?? ""), files].filter(Boolean).join("\n\n");
       return { author: bot ? BOT_AUTHOR : (m.user ?? ""), body, at: tsDate(n) };
     });
   }
@@ -327,7 +326,7 @@ export class Commissions implements WishIssue {
    */
   async riskApproved(path: string, n: number): Promise<boolean> {
     const t = await this.thread(this.channel(path), n, true);
-    const held = t.conversation.filter((m) => Boolean(m.bot_id) && unescapeSlack(m.text ?? "").startsWith(HOLD_HEADING)).at(-1);
+    const held = t.conversation.filter((m) => Boolean(m.bot_id) && botText(m.text ?? "").startsWith(HOLD_HEADING)).at(-1);
     return Boolean(held?.reactions?.some((r) => isOkEmoji(r.name) && (r.users ?? []).some((u) => this.d.people().includes(u))));
   }
 }
