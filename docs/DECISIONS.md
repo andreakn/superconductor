@@ -3877,3 +3877,38 @@ unless one below says otherwise.
 ## Slack settings live on one Configure tab
 
 The Slack settings were spread over Music & Jira (Commissions tokens and member ids), Orchestras (each orchestra's user token and nudge template) and the Unsupervised table (a repo's channel). They are now all on Configure → Slack (`SlackConfig.tsx`); the other places link to it. Renderer-only: the config schema and `save()` are unchanged, and the Commissions state stays in `Configure.tsx`.
+
+353. **Offstage drives the other instances on its radio station.** A device paired with
+     one instance (A) can show and drive every other instance on A's radio station (B),
+     in both layouts, without pairing with B:
+     - **Through A, over the radio.** `peer/<slug>/…` on A is B's own page: A forwards each
+       request over its radio session with B (a new radio op, `page`: method, path, a
+       header allowlist, the body as base64), and B answers it through its own page router,
+       as to a paired device ("<A's label> (radio)"). So B's phone page, its API, its
+       desktop layout (`desk/`, `api/invoke`, `api/events`) all work unchanged, and stay
+       B's own version. The slug is a short hash of the peer's radio id (an address, or
+       an ether URL), so no address is in a link. Pages are relative already (ether), so
+       they work under the prefix.
+     - **Trust.** B trusts the radio session (the station), as it already trusts a peer's
+       window, which may call every window channel: a paired device of A gets what A's
+       window already has, not more. B refuses pairing (`api/pair`), its radio routes, its
+       event stream and `peer/` (one hop only: A never forwards a forwarded request). A
+       checks its own pairing and the custom header before anything leaves it; cookies
+       never cross (no cookie to B, no set-cookie back).
+     - **Events.** B's page notices (`notify`) also go to its radio feed (`{kind:"page"}`;
+       the window's and desk's followers ignore the kind); A answers
+       `peer/<slug>/api/stream` itself, following B's feed, and says `lost` when B leaves
+       the station (the page goes back to A).
+     - **Picker.** `api/peers` (answered by A, also under `peer/<slug>/`): A's name, the way
+       back, the peer shown and every known peer with its state. The phone page's title
+       and host (▾) open it (an invisible 16px select over them, so iOS does not zoom);
+       halls are remembered per instance. The desktop layout gets the window's top-left
+       switcher back in a browser, listing the peers only when there are some; picking one
+       opens its `desk/` through A. A peer that leaves while its desktop layout is open
+       sends the tablet back to A's after three missed polls.
+     - An older B answers `page` with "Unknown request.": shown as "update it". The radio's
+       version (REMOTE_API_VERSION) is unchanged: nothing else differs.
+     Checked: two remote servers with a real RadioPeers on 127.0.0.1, the phone page in
+     Electron picking the peer and showing its features through A; the desktop layout's
+     calls reached the peer (its real rendering needs two full instances, not run).
+     Nothing OS-specific.
