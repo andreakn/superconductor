@@ -72,7 +72,7 @@ export function slackError(method: string, code: string, needed?: string): strin
     case "not_authed":
     case "token_revoked":
     case "account_inactive":
-      return "Slack does not accept the orchestra's token: paste a new one in Configure → Orchestras → Slack.";
+      return "Slack does not accept the orchestra's token: paste a new one in Configure → Slack.";
     case "missing_scope":
       return `The Slack token lacks a scope${needed ? ` (${needed})` : ""}: give the Slack app the user scopes chat:write, im:write and users:read, reinstall it, and paste the new token.`;
     case "channel_not_found":

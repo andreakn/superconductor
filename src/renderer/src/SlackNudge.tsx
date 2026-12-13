@@ -97,7 +97,7 @@ function NudgeMenu({ pr, featureId, repo, people, onClose }: { pr: PrDetails; fe
         <b>Nudge on Slack{info?.domain ? ` (${info.domain}.slack.com)` : ""}</b>
       </div>
       {info === undefined && <div className="muted small">Loading…</div>}
-      {info === null && !error && <div className="muted small">This feature's orchestra has no Slack yet: add a token in Configure → Orchestras → Slack.</div>}
+      {info === null && !error && <div className="muted small">This feature's orchestra has no Slack yet: add a token in Configure → Slack.</div>}
       {info &&
         people.map((login) => {
           const k = loginKey(login);

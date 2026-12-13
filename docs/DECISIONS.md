@@ -3710,7 +3710,213 @@ unless one below says otherwise.
      cleared by them), and the hold text says it was marked OK. Only 🟠 can be
      marked; the orchestra's `maxMergeRisk` is untouched. Offstage:
      `POST /api/wish/accept-risk`. Nothing Linux-specific.
-346. **Merge methods follow the base branch's rules, not only the repo's settings.**
+346. **Offstage wears the desktop's look.** The colour scheme lives in the
+     window's localStorage, so `applyColorScheme` now tells main
+     (`setColorScheme`, `app:color-scheme`) as `applyTheme` already did; main
+     keeps `{ scheme, theme }` (`cleanLook`: known ids only, ember / system
+     otherwise) and gives it to the remote server (`RemoteDeps.look`). GET `/`
+     puts `data-scheme` / `data-theme` on `<html>` (none for ember / system)
+     and the matching `<meta name="color-scheme">`; `/api/overview` and the
+     radio's overview carry `look`, and a change goes out on the page's event
+     stream (`{ look }`), so open pages change without a reload. The page's
+     palettes are copies of styles.css's surfaces and accent (`--soft` is
+     `--accent-soft`); `test/colorschemes.test.ts` keeps them equal. Its
+     --ok / --warn / --danger stay its own (darker under Windows 3.11, which
+     gets square corners and bevelled buttons, not the whole retro restyle). The
+     psychedelic skin is not mirrored, and the wish purple is untouched.
+     Nothing Linux-specific.
+
+347. **Takeovers are counted on the issue, and audited (wish #59).** The claim
+     marker carries `n`, the takeovers so far (first claim 0; a takeover is its
+     holder's n + 1; old claims read as 0), so the count is shared by every
+     instance. `MAX_TAKEOVERS = 3` (`shared/claims.ts`, a constant for now): a
+     fourth is refused by hand ("Take over" returns an error, the Wishlist button
+     is disabled with a tooltip) and automatically (a quiet holder: no claim, the
+     wish goes to `sc:needs-human` with one comment). After a takeover wins its
+     claim, `auditTakeover` (`shared/takeover-audit.ts`, pure; evidence gathered
+     with `gh`/`git` through `execFile` in `Wishes.evidence`) compares the issue's
+     stage label with the plan comment, branch (the earlier feature's, or a
+     closing PR's, locally or on origin) and PR. A stage that claims progress
+     (implementing and on) ahead of the evidence is rolled back to the latest
+     backed stage: one issue comment says so, the new run starts there (a plan
+     comment is reused, not re-asked; a merged PR ends it), the audit is handed to
+     the chat as its note. Comments are never deleted: they stay as history.
+     Note: "verifying" with a branch but no PR rolls back to implementing, the
+     stage a run can resume at.
+
+348. **Offstage has a desktop layout for a tablet: the desktop's own UI.** On an
+     iPad there is room for the real layout, and rebuilding each desktop view in
+     Offstage's hand-made page would never catch up. The window can already show
+     another instance (a radio peer: every channel routed, `remoteDenied`
+     filtering what may not go), so a browser gets the same:
+     - **Served:** `GET desk/` is the built renderer (`out/renderer`,
+       `RemoteDeps.deskRoot`), to paired devices only (unpaired: sent to `../` to
+       pair). Its index.html loses the window's CSP meta (it allows `linernotes:`
+       frames), gains a viewport, the home-screen name and the desktop's look
+       (`<meta name="superconductor-look">`, known ids only, read once by the page);
+       the server's CSP allows scripts from itself only. The hashed bundle is
+       gzipped once per build and cached by the browser.
+     - **Calls:** `POST api/invoke {channel, args}` runs the window's own handler
+       (`dispatchRemote`), as a radio peer's call does, refusing the same channels
+       (`remoteDenied`: terminals, pickers, opening things on the machine, the
+       radio, remote access, halls, Spotify). Bytes travel as `{$bytes}` (radio's
+       `packBytes`), so attachments picked on the tablet arrive as their bytes.
+       A paired device could already drive agents that run commands on the
+       machine; this gives it every window channel a peer has, not more.
+     - **Events:** `GET api/events?since=n` is the radio's feed (`eventsSince`) as
+       a long poll: state, chat events, the update's log, and now window notices
+       (`toWindow`: Todo list, auditions, tuning, lessons, autopilot and supervisor
+       news, Coda, release, planning, liner notes, update run) as
+       `{kind: "window", channel, args}`. A peer's follow loop ignores that kind.
+       A Todo list saved from a browser or peer now reaches the window too.
+     - **One table:** the preload's invoke methods are `shared/api-channels.ts`;
+       `renderer/src/webapi.ts` (imported first by main.tsx, installed only when
+       there is no preload) builds `window.superconductor` from the same table,
+       with the window-only parts stubbed (terminals empty, no halls/menu events,
+       look and badge never set on the machine; Update goes through Offstage's
+       `api/update`, then the page reloads into the new version). A test checks
+       every API member is in the table or both APIs.
+     - **Browser mode** (`api.browser`): like peer mode, no radio switcher, halls,
+       remote-access indicator or VS Code buttons; Configure shows the
+       machine-only sections as "set on the machine itself"; the update hint
+       restarts at once, as for a peer. "📱 Phone layout" goes back.
+     - **Touch:** a long press sends a `contextmenu` where the finger is (Safari
+       sends none), so every right-click menu works; `@media (hover: none)` shows
+       what only showed on hover; a narrow (upright) tablet gets a 220px sidebar
+       and a wrapping composer bar. A window has hover: unchanged.
+     - **Offstage:** on a screen at least 700px wide its home offers
+       "🖥 Desktop layout"; the choice is kept on the device (`sc-remote-layout`),
+       so Offstage opens in it from then on (a `#chat=` link stays on Offstage).
+     - Not yet: terminals and the Run tab's output (term:* stay local), switching
+       halls (the desktop's shown hall is shown), live look changes (read on load).
+       Nothing Linux-specific.
+
+349. **A wish has a carrier: GitHub issues, and next a Commission's Slack thread.** A
+     Commission is a wish whose request, stage, comments and claims live in a thread
+     in its repo's Slack channel instead of a GitHub issue; it is worked by the same
+     Supervisor, so triage, verification, the merge-risk gate and the takeover rules
+     cannot drift apart (design: one channel per repo; the thread shows the steps
+     only). This first step changes nothing visible:
+     - **`WishIssue`** (core/supervisor.ts) is what the Supervisor reads and writes a
+       wish through; `issue` is GitHub's, `carriers.slack` the Slack one (still to
+       come). Every call goes through the wish's own carrier (`io(w)`); a wish whose
+       carrier this instance lacks is never started here.
+     - **`Wish.carrier`** (absent: github) is kept on the run and on the feature. A
+       Commission's `number` is its first message's ts as an integer (seconds × 10⁶ +
+       microseconds: exact, ordered, and far below 2⁵³), so claims keep their order
+       and nothing else in the pipeline changes type.
+     - **Keys stay as they were for issues** (`repo#n`); a Commission's is `repo~n`
+       (shared/wishes.ts `wishKey`), so no state is migrated and the two never meet.
+       Its feature is titled without the number, and its PR links the thread instead
+       of "Closes #n" (`wishFeatureTitle`, `wishPrLine`).
+     - PRs, CI and the merge stay on GitHub: a Commission moves the conversation to
+       Slack, not the code.
+
+350. **The Slack carrier (Commissions, part II).** `core/commissions.ts` is a `WishIssue`
+     over a Slack thread, `core/slackbot.ts` the bot's Web API (bot token `xoxb-…`),
+     `core/slacksocket.ts` Socket Mode (app-level token `xapp-…`: one outbound
+     WebSocket, no public URL, nothing native). Not wired into the app yet (part IV).
+     - **The thread is the issue.** Your top-level message in the repo's channel is the
+       request; the bot's first reply is the **status card**, whose stage, needs, not-by
+       and agents are in the message's metadata (one JSON string, so nothing depends on
+       how Slack types nested values); claims are bot replies of their own (metadata
+       too), edited for each heartbeat and deleted when let go. Two cards made at once:
+       the first stays, later ones are deleted. The Supervisor reads it all as labels
+       (`commissionLabels`), so its rules are the issue's rules.
+     - **Trust** is an allowlist of Slack member ids: only their messages are
+       Commissions, answers and cancels; anyone else's (and other apps' lookalike
+       metadata: only our bot's id counts) is hidden from the agents, as untrusted
+       comments are on GitHub.
+     - **Answering** is one reply after the question: it drops `sc:needs-human` as
+       removing the label does on GitHub (Fully answered is the default, as in the
+       wish's chat). **Cancelling** is your ❌ on your message (as closing the issue).
+     - **Fresh reads:** a thread read is reused for 20 s at most, and anything that
+       decides (labels, claims, the card before a change) reads it afresh, far inside
+       a claim's 2 h staleness, so no takeover rests on an old read.
+     - **Text:** the bot posts Markdown in a `markdown` block (with the text alone
+       where a workspace refuses the block) and keeps the text as posted, so the
+       Supervisor's own markers (the plan, its questions) read back as written.
+     - **The takeover audit** finds a Commission's PR by the thread link the PR
+       description carries (`wishPrLine`), and its branches with git, as for issues.
+     - **Events only nudge.** Slack hands each event to one connected instance; what a
+       Commission is stays in its thread, and every instance reads the channels on its
+       own timer.
+
+351. **Commissions are set up in Configure and worked by the running app.** Machine-wide
+     (one Slack app for every repo): Configure → Music & Jira → **Commissions (Slack)**
+     holds the bot token and the app-level token (sealed like the Jira token; a field
+     typed and cleared keeps the saved one) and the member ids that count; per repo,
+     Orchestras → Unsupervised has its **Slack channel** (`RepoEntry.wishes.channel`).
+     A repo's Commissions are worked only where its orchestra works its wishlist
+     unsupervised, and only for repos on GitHub (PRs and merges are there).
+     - The app builds the carrier once the keychain is open and again when the
+       config changes (`applyCommissions`); the Supervisor gets it as
+       `carriers.slack`, and `listWishes` lists a repo's issues and Commissions each
+       on its own, so one failing keeps the other. The Wishlist shows Commissions
+       beside the issues, named 💬 (`wishName`), with Take over by carrier.
+     - Socket Mode nudges the Supervisor only for what your people write or react
+       with, never for the bot's own posts (which would wake it for its own writes).
+     - **Save and check** waits for Slack's word on the bot token (auth.test) and
+       for the socket's hello; the status keeps the setup's, the token's and the
+       socket's errors apart, and a newer setup ignores what an older one says late.
+     - Not yet: `/commission` and the buttons (Fully answered, OK at Medium, Take
+       over, Let go) in the thread; meanwhile OK at Medium is given in the app.
+
+352. **OK at 🟠 Medium from Slack is a 👍.** A Commission held for its 🟠 Medium merge
+     risk says so in its thread ("⏸ PR #n waits for you to merge it", ending with how
+     to OK it); your 👍 on that message, in any skin tone, is OK at Medium, exactly as
+     the app's button (`Supervisor.acceptRisk`), checked by the holder before it holds.
+     A reaction, not a reply: the thread also carries your answers to triage, and a
+     reply "ok" could be read as either. Only the latest hold message counts (a later
+     round's hold needs its own 👍), only your people's 👍 counts, and 🔴 High is never
+     OK'd this way. It is an optional part of a carrier (`WishIssue.riskApproved`,
+     `riskOkHint`): an issue has none, and keeps the app's button only. This takes the
+     place of an OK at Medium button in Slack; `/commission` and the other buttons are
+     not needed for now.
+
+## Slack settings live on one Configure tab
+
+The Slack settings were spread over Music & Jira (Commissions tokens and member ids), Orchestras (each orchestra's user token and nudge template) and the Unsupervised table (a repo's channel). They are now all on Configure → Slack (`SlackConfig.tsx`); the other places link to it. Renderer-only: the config schema and `save()` are unchanged, and the Commissions state stays in `Configure.tsx`.
+
+353. **Offstage drives the other instances on its radio station.** A device paired with
+     one instance (A) can show and drive every other instance on A's radio station (B),
+     in both layouts, without pairing with B:
+     - **Through A, over the radio.** `peer/<slug>/…` on A is B's own page: A forwards each
+       request over its radio session with B (a new radio op, `page`: method, path, a
+       header allowlist, the body as base64), and B answers it through its own page router,
+       as to a paired device ("<A's label> (radio)"). So B's phone page, its API, its
+       desktop layout (`desk/`, `api/invoke`, `api/events`) all work unchanged, and stay
+       B's own version. The slug is a short hash of the peer's radio id (an address, or
+       an ether URL), so no address is in a link. Pages are relative already (ether), so
+       they work under the prefix.
+     - **Trust.** B trusts the radio session (the station), as it already trusts a peer's
+       window, which may call every window channel: a paired device of A gets what A's
+       window already has, not more. B refuses pairing (`api/pair`), its radio routes, its
+       event stream and `peer/` (one hop only: A never forwards a forwarded request). A
+       checks its own pairing and the custom header before anything leaves it; cookies
+       never cross (no cookie to B, no set-cookie back). B's own controls stay B's: a
+       `page` op never reaches `api/update` (pull, install, rebuild, restart), as
+       `app:update` and `app:updateWhenIdle` are in `LOCAL_ONLY` for `invoke`. The other
+       routes are the same actions as the window channels a peer may call; a new route
+       that equals a `LOCAL_ONLY` channel must be refused in `pageForPeer` too.
+     - **Events.** B's page notices (`notify`) also go to its radio feed (`{kind:"page"}`;
+       the window's and desk's followers ignore the kind); A answers
+       `peer/<slug>/api/stream` itself, following B's feed, and says `lost` when B leaves
+       the station (the page goes back to A).
+     - **Picker.** `api/peers` (answered by A, also under `peer/<slug>/`): A's name, the way
+       back, the peer shown and every known peer with its state. The phone page's title
+       and host (▾) open it (an invisible 16px select over them, so iOS does not zoom);
+       halls are remembered per instance. The desktop layout gets the window's top-left
+       switcher back in a browser, listing the peers only when there are some; picking one
+       opens its `desk/` through A. A peer that leaves while its desktop layout is open
+       sends the tablet back to A's after three missed polls.
+     - An older B answers `page` with "Unknown request.": shown as "update it". The radio's
+       version (REMOTE_API_VERSION) is unchanged: nothing else differs.
+     Checked: two remote servers with a real RadioPeers on 127.0.0.1, the phone page in
+     Electron picking the peer and showing its features through A; the desktop layout's
+     calls reached the peer (its real rendering needs two full instances, not run).
+     Nothing OS-specific.
+354. **Merge methods follow the base branch's rules, not only the repo's settings.**
      `gh pr merge --merge` ignores a linear-history rule that GitHub's UI honours
      (e.g. `opc-iac-cloud-apps`: merge commits allowed in settings, forbidden by
      a ruleset). The PR query now reads the base branch's `branchProtectionRule`
@@ -3720,3 +3926,7 @@ unless one below says otherwise.
      path already goes through `pr.mergeMethods`, so the menu, the remembered
      method, autopilot and unsupervised all follow. Rules that leave nothing:
      the settings, and GitHub says no. Nothing Linux-specific.
+
+## Touch devices do not auto-focus the composer
+
+In the tablet browser layout (`(hover: none)`, see `renderer/src/touch.ts`), switching to another chat or opening the new-feature form no longer focuses the text box, since focusing raised the on-screen keyboard on every switch. The user taps the box. With a mouse and hover nothing changes. The `focusComposer` command and dialogs' `autoFocus` still focus, as they follow a user action.

@@ -1,14 +1,66 @@
 // The remote page (see remote.ts): one self-contained HTML file, for a phone first. It builds every
 // element with textContent (never innerHTML), so nothing a chat says can become markup.
 // It calls itself Offstage (the host under it); the desktop app and the radio keep their names.
+import type { ColorScheme } from "../../shared/types.ts";
+
+/** One look's surfaces and accent: --soft is the desktop's --accent-soft. */
+type Palette = { bg: string; card: string; text: string; muted: string; border: string; accent: string; soft: string };
+
+/**
+ * The desktop's colour schemes (styles.css), light and dark: Offstage wears the one the desktop has (<html data-scheme>,
+ * data-theme), and changes with it. Copies of styles.css's values: test/colorschemes.test.ts keeps them equal.
+ */
+const PALETTES: Record<ColorScheme, { light: Palette; dark: Palette }> = {
+  ember: { light: { bg: "#f7f5f2", card: "#ffffff", text: "#22201d", muted: "#7a746c", border: "#ddd6cd", accent: "#b5452f", soft: "#f3dcd5" }, dark: { bg: "#1c1b1a", card: "#2b2926", text: "#ece8e2", muted: "#9b948a", border: "#3a3733", accent: "#e0674d", soft: "#4a2a22" } },
+  ocean: { light: { bg: "#f2f5f8", card: "#ffffff", text: "#1b2530", muted: "#5f6d7c", border: "#d0d9e2", accent: "#2b62b8", soft: "#dae5f5" }, dark: { bg: "#161b21", card: "#222a33", text: "#e3e9ef", muted: "#8d9aa8", border: "#333e4a", accent: "#3c73cc", soft: "#1f3350" } },
+  forest: { light: { bg: "#f3f6f2", card: "#ffffff", text: "#1d261f", muted: "#63705f", border: "#d3ddd0", accent: "#4a7020", soft: "#e0ebd3" }, dark: { bg: "#171c18", card: "#252c26", text: "#e4ebe4", muted: "#91a092", border: "#364036", accent: "#558125", soft: "#2b3a1e" } },
+  amber: { light: { bg: "#f8f4ec", card: "#fffdf8", text: "#2a2216", muted: "#766953", border: "#e0d4bd", accent: "#a35a00", soft: "#f5e3c4" }, dark: { bg: "#1d1a14", card: "#2c2720", text: "#efe8da", muted: "#a09580", border: "#3e372b", accent: "#ad620d", soft: "#4a3618" } },
+  rose: { light: { bg: "#faf4f5", card: "#ffffff", text: "#2a1f22", muted: "#7a666b", border: "#e6d3d8", accent: "#b0365f", soft: "#f6dbe4" }, dark: { bg: "#1e191b", card: "#2e2629", text: "#f0e6e9", muted: "#a3929a", border: "#40353a", accent: "#cb4171", soft: "#4a2633" } },
+  slate: { light: { bg: "#f4f5f6", card: "#ffffff", text: "#1f2326", muted: "#676d73", border: "#d6dade", accent: "#0f7474", soft: "#d3ecea" }, dark: { bg: "#18191b", card: "#26282b", text: "#e6e8ea", muted: "#969ba1", border: "#383b3f", accent: "#148282", soft: "#1d3b3b" } },
+  // light only: its dark palette is the light one
+  win311: { light: { bg: "#c0c0c0", card: "#ffffff", text: "#000000", muted: "#404040", border: "#808080", accent: "#000080", soft: "#b8b8f0" }, dark: { bg: "#c0c0c0", card: "#ffffff", text: "#000000", muted: "#404040", border: "#808080", accent: "#000080", soft: "#b8b8f0" } },
+};
+
+const vars = (p: Palette) => Object.entries(p).map(([k, v]) => `--${k}:${v};`).join(" ");
+// Offstage's own state colours, per light / dark (Windows 3.11 sets darker ones below).
+const STATE_LIGHT = "--ok:#2e8b57; --warn:#c08a1a; --danger:#c0392b;";
+const STATE_DARK = "--ok:#5cbf86; --warn:#e2b350; --danger:#e06c5d;";
+
+/**
+ * As styles.css: Ember is :root; data-theme="dark" / "light" force a mode, none follows the phone. A scheme's dark
+ * selectors carry one attribute more than its light one, so they beat it in forced and system dark.
+ */
+const PALETTE_CSS = [
+  `:root { ${vars(PALETTES.ember.light)} ${STATE_LIGHT} color-scheme: light dark; }`,
+  `:root[data-theme="dark"] { ${vars(PALETTES.ember.dark)} ${STATE_DARK} color-scheme: dark; }`,
+  `:root[data-theme="light"] { color-scheme: light; }`,
+  `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${vars(PALETTES.ember.dark)} ${STATE_DARK} } }`,
+  ...(Object.keys(PALETTES) as ColorScheme[])
+    .filter((id) => id !== "ember")
+    .flatMap((id) => [
+      `:root[data-scheme="${id}"] { ${vars(PALETTES[id].light)} }`,
+      `:root[data-scheme="${id}"][data-theme="dark"] { ${vars(PALETTES[id].dark)} }`,
+      `@media (prefers-color-scheme: dark) { :root[data-scheme="${id}"]:not([data-theme="light"]) { ${vars(PALETTES[id].dark)} } }`,
+    ]),
+].join("\n");
+
+/**
+ * Windows 3.11, as the desktop's but not its whole retro restyle: light only, its darker state colours, square
+ * corners, and the raised bevel on buttons (zero specificity, so the page's own button rules keep their colours).
+ */
+const WIN311_CSS = `html:root[data-scheme="win311"] { color-scheme: light; --ok:#004200; --warn:#463500; --danger:#700000; --raised: inset -1px -1px #000, inset 1px 1px #fff, inset -2px -2px #808080; }
+[data-scheme="win311"] *, [data-scheme="win311"] *::before, [data-scheme="win311"] *::after { border-radius:0 !important; }
+:where([data-scheme="win311"]) button { background:#c0c0c0; color:#000; border-color:#000; box-shadow:var(--raised); }
+:where([data-scheme="win311"]) button:active:not(:disabled) { box-shadow:inset 1px 1px #808080; }
+[data-scheme="win311"] :is(.tabs button, .folder-h, .feat, .del) { box-shadow:none; }`;
+
 export const REMOTE_PAGE = `<!doctype html>
-<html lang="en"><head>
+<html lang="en"{{LOOK}}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
-<meta name="color-scheme" content="light dark"><title>Offstage · {{HOST}}</title>
+<meta name="color-scheme" content="{{COLOR_SCHEME}}"><title>Offstage · {{HOST}}</title>
 <meta name="apple-mobile-web-app-title" content="Offstage"><meta name="application-name" content="Offstage">
 <style>
-:root { --bg:#faf8f5; --card:#fff; --text:#1d1b19; --muted:#7a736b; --border:#e5dfd7; --accent:#c85a3a; --soft:#f6e5de; --ok:#2e8b57; --warn:#c08a1a; --danger:#c0392b; }
-@media (prefers-color-scheme: dark) { :root { --bg:#1d1b19; --card:#272422; --text:#ece7e1; --muted:#9a9189; --border:#3a3531; --accent:#e0795a; --soft:#3b2a24; --ok:#5cbf86; --warn:#e2b350; --danger:#e06c5d; } }
+${PALETTE_CSS}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 code { font: 13px ui-monospace, Menlo, monospace; background: var(--soft); border-radius: 4px; padding: 0 3px; }
@@ -19,8 +71,11 @@ header .hd { flex:1; min-width:0; display:flex; flex-direction:column; }
 header h1 { font-size:16px; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 header .sub { font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 header select { flex:0 1 40%; }
+header .hd { position:relative; }
+header .hd select { position:absolute; inset:0; width:100%; opacity:0; font-size:16px; }
 button { font:inherit; border:1px solid var(--border); background:var(--card); color:var(--text); border-radius:10px; padding:8px 12px; min-height:44px; }
 header button { min-width:44px; }
+header #desk { flex:none; white-space:nowrap; }
 .tabs { display:flex; background:var(--card); border-bottom:1px solid var(--border); }
 .tabs button { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:6px; border:none; border-bottom:3px solid transparent; border-radius:0; background:none; padding:6px 4px; color:var(--muted); }
 .tabs button.on { border-bottom-color:var(--accent); color:var(--text); font-weight:600; }
@@ -153,14 +208,18 @@ a { color:var(--accent); }
 .todo-row .edit { flex:1; }
 .todo-in { padding-left:12px; border-left:2px solid var(--border); margin-left:8px; }
 .update .log { white-space:pre-wrap; word-break:break-word; font:12px ui-monospace, Menlo, monospace; }
+${WIN311_CSS}
 </style></head>
 <body>
-<div class="top"><header><button id="back" hidden>‹</button><div class="hd"><h1 id="title">Offstage</h1><span id="sub" class="sub">{{HOST}}</span></div><select id="hall" aria-label="Concert hall" hidden></select><button id="stop" class="danger" hidden>Stop</button></header>
+<div class="top"><header><button id="back" hidden>‹</button><div class="hd"><h1 id="title">Offstage</h1><span id="sub" class="sub">{{HOST}}</span><select id="inst" aria-label="Instance: this one, or another on your radio station" hidden></select></div><select id="hall" aria-label="Concert hall" hidden></select><button id="desk" hidden title="The desktop's own layout, for a tablet: every view of the desktop">🖥 Desktop layout</button><button id="stop" class="danger" hidden>Stop</button></header>
 <nav id="tabs" class="tabs" role="tablist" hidden></nav></div>
 <main id="main"></main>
 <div class="composer" id="composer" hidden><textarea id="text" rows="1" placeholder="Message…"></textarea><button class="primary" id="sendBtn">Send</button></div>
 <script>
 const $ = (id) => document.getElementById(id);
+// Another instance on the radio station, shown through this one (peer/<id>/), or "" for the instance itself.
+const PEER = (location.pathname.split("/peer/")[1] || "").slice(0, 12);
+const HOST = $("sub").textContent;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const api = async (path, body) => {
   const r = await fetch("api/" + path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json", "x-superconductor": "1" }, body: JSON.stringify(body) });
@@ -169,10 +228,19 @@ const api = async (path, body) => {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 };
+// The desktop's colour scheme and Light / Dark choice (ids the server checked): ember and system are the defaults.
+function applyLook(look) {
+  if (!look) return;
+  const root = document.documentElement;
+  if (look.scheme && look.scheme !== "ember") root.dataset.scheme = look.scheme; else delete root.dataset.scheme;
+  if (look.theme === "light" || look.theme === "dark") root.dataset.theme = look.theme; else delete root.dataset.theme;
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) meta.content = look.scheme === "win311" ? "light" : look.theme === "light" || look.theme === "dark" ? look.theme : "light dark";
+}
 let chatId = null, overview = null, stream = null, refreshing = false, again = false, wishing = false, answering = null, featureView = null;
 
 function showPair(msg) {
-  chatId = null; featureView = null; audView = null; wishing = false; answering = null; $("tabs").hidden = true; $("hall").hidden = true; $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
+  chatId = null; featureView = null; audView = null; wishing = false; answering = null; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true; $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
   const m = $("main"); m.replaceChildren();
   const box = el("div", "pair");
   box.append(el("b", "", "Pair this device"), el("span", "muted small", "In Superconductor: Configure → System → Remote access → Pair a device. Type the code it shows."));
@@ -197,7 +265,8 @@ async function pairFromQr() {
   start();
 }
 async function start() {
-  if (!stream) { stream = new EventSource("api/stream"); stream.onmessage = (e) => { const d = JSON.parse(e.data); if (d.auditions) audsStale = true; if (!chatId || !d.chatId || d.chatId === chatId) refresh(); }; }
+  if (!instTimer) { loadInstances(); instTimer = setInterval(loadInstances, 30000); }
+  if (!stream) { stream = new EventSource("api/stream"); stream.onmessage = (e) => { const d = JSON.parse(e.data); if (d.lost) return instanceLost(d.lost); if (d.look) return applyLook(d.look); if (d.auditions) audsStale = true; if (!chatId || !d.chatId || d.chatId === chatId) refresh(); }; }
   // As the desktop: the review requests are read again every 5 minutes.
   if (!audsTimer) audsTimer = setInterval(() => { audsStale = true; refresh(); }, 5 * 60000);
   refresh();
@@ -270,6 +339,7 @@ async function refresh() {
   // The wish forms are left alone while open (a refresh would wipe what is being typed).
   try {
     overview = await api("overview" + (hall ? "?hall=" + encodeURIComponent(hall) : ""));
+    applyLook(overview.look);
     // A hall that is gone: back to following the desktop's.
     if (hall && overview.hall && overview.hall !== hall) setHall(null);
     // While a todo is being typed (added or renamed), the Todo tab is not drawn again: that would wipe it. So with
@@ -288,7 +358,8 @@ async function refresh() {
 
 // The concert hall the page follows: its own pick (kept on this device), else the one the desktop shows. Picking
 // one here never changes the desktop's. Every hall runs at once: this only filters what is listed.
-const HALL = "sc-remote-hall";
+// Per instance: a hall of this one means nothing on another instance on the radio (peer/<id>/).
+const HALL = "sc-remote-hall" + (PEER ? "-" + PEER : "");
 let hall = (() => { try { return localStorage.getItem(HALL); } catch (e) { return null; } })();
 function setHall(id) { hall = id; try { id ? localStorage.setItem(HALL, id) : localStorage.removeItem(HALL); } catch (e) {} }
 function drawHalls() {
@@ -299,6 +370,32 @@ function drawHalls() {
   sel.value = overview.hall;
 }
 $("hall").onchange = () => { setHall($("hall").value); featureView = null; chatId = null; closingChat = null; refresh(); };
+
+// The other instances on your radio station: Offstage drives them from here, each through the instance this device
+// is paired with (peer/<id>/ is that instance's own page, forwarded over the radio). A tap on the title and host
+// (▾) picks one: this one, then the peers; one not on the station now is listed but cannot be picked. The picker
+// lies invisible over them, at 16px so that iOS does not zoom in.
+let insts = null, instTimer = null;
+const INST_STATE = { "other-station": "not on your station", offline: "offline", blocked: "waits after failed tries", "update-needed": "update needed" };
+async function loadInstances() {
+  try { const r = await fetch("api/peers"); if (r.ok) insts = await r.json(); } catch (e) {}
+  drawInstances();
+}
+function drawInstances() {
+  const sel = $("inst"), ps = insts ? insts.peers : [];
+  sel.hidden = !ps.length;
+  $("sub").textContent = HOST + (ps.length ? " ▾" : "");
+  if (sel.hidden) return;
+  const opt = (value, text, disabled) => { const o = el("option", "", text); o.value = value; o.disabled = disabled; return o; };
+  sel.replaceChildren(
+    opt("", insts.host + " · paired here", false),
+    ...ps.map((p) => opt(p.id, p.host + (p.state === "live" ? "" : " · " + (INST_STATE[p.state] || p.state)), p.state !== "live" && p.id !== insts.current)),
+  );
+  sel.value = insts.current || "";
+}
+$("inst").onchange = () => { const v = $("inst").value; location.href = insts.base + (v ? "peer/" + v + "/" : ""); };
+// The instance shown went off the station (or away): back to the one this device is paired with.
+function instanceLost(why) { if (stream) stream.close(); alert(why); location.href = insts ? insts.base : "../../"; }
 
 // A chat: under its feature (in the tree) its title and repo; on its own ("Needs you") its feature too.
 function chatRow(c, inTree) {
@@ -628,7 +725,7 @@ function showFeature(fid) {
   const f = overview.features.find((x) => x.id === fid);
   if (!f) { featureView = null; retireFor = null; return showHome(); }
   document.title = featureLabel(f); $("title").textContent = featureLabel(f);
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren();
   m.append(featureBar(f, true));
   waitingWishes().filter((w) => w.featureId === f.id).forEach((w) => m.append(wishRow(w, true)));
@@ -760,6 +857,7 @@ function showHome() {
   if (homeSeen) homeSeen.disconnect();
   $("title").textContent = "Offstage";
   $("back").hidden = true; $("stop").hidden = true; $("composer").hidden = true;
+  $("desk").hidden = !wide.matches;
   drawTabs(); drawHalls();
   const m = $("main"); m.replaceChildren();
   const ub = updateBox(); if (ub) m.append(ub);
@@ -948,7 +1046,7 @@ function showAudition(id) {
   if (!r) { audView = null; audError = null; return showHome(); }
   const d = r.draft, auditioning = r.stage === "auditioning";
   document.title = "Audition #" + r.number; $("title").textContent = "Audition #" + r.number + " · " + r.repo;
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren();
   const box = el("div", "aud-detail");
   const h = el("h2"); h.append(ghLink(r.url, "#" + r.number + " " + r.title)); box.append(h);
@@ -1104,7 +1202,7 @@ const FEATURE_SIZE = "sc-remote-feature-size";
 async function showNewFeature() {
   wishing = true; answering = null; chatId = null; featureView = null;
   document.title = "New feature"; $("title").textContent = "New feature";
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren(el("p", "muted", "Loading repos…"));
   let repos;
   try { repos = (await api("features/repos")).repos; } catch (e) { m.replaceChildren(el("p", "err", e.message)); return; }
@@ -1159,7 +1257,7 @@ const WISH_REPO = "sc-remote-wish-repo";
 function showWish() {
   wishing = true; answering = null; chatId = null;
   document.title = "Add a wish"; $("title").textContent = "Add a wish";
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren();
   const box = el("div", "wish");
   const repo = el("select"); repo.append(el("option", "", "Loading repos…")); repo.disabled = true;
@@ -1261,7 +1359,7 @@ const closedRepos = new Set();
 async function showWishes() {
   wishing = true; answering = null; chatId = null;
   document.title = "Wishlist"; $("title").textContent = "Wishlist";
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren(el("p", "muted", "Looking…"));
   let j;
   try { j = await api("wishes/list"); } catch (e) { m.replaceChildren(el("p", "err", e.message)); return; }
@@ -1282,7 +1380,8 @@ async function showWishes() {
     sec.append(sum); sec.ontoggle = () => { sec.open ? closedRepos.delete(repo) : closedRepos.add(repo); };
     m.append(sec);
     for (const w of mine) {
-      const key = w.repo + "#" + w.number;
+      // A Commission (Slack) has its own key, so it never meets the issue with the same number (wishKey).
+      const key = w.repo + (w.carrier === "slack" ? "~" : "#") + w.number;
       const needs = [...new Set([...w.labels.filter((l) => l.startsWith("sc:on:")).map((l) => l.slice(6)), ...(me.repoNeeds[w.repo] || [])])];
       const lacks = needs.filter((t) => !me.tags.includes(t));
       const c = w.claim;
@@ -1308,7 +1407,7 @@ async function showWishes() {
       };
       if (!foreign && !mine && !lacks.length) {
         const b = el("button", c ? "" : "primary", c ? "Take over" : "Take");
-        b.onclick = () => act(b, "wishes/take", { repo: w.repo, number: w.number }, c ? "Take #" + w.number + " over from " + c.by + "? It stops there (its feature is kept) and starts here again from triage." : "");
+        b.onclick = () => act(b, "wishes/take", { repo: w.repo, number: w.number, ...(w.carrier ? { carrier: w.carrier } : {}) }, c ? "Take #" + w.number + " over from " + c.by + "? It stops there (its feature is kept) and starts here again from triage." : "");
         o.append(b);
       }
       if (mine && waitingWishes().some((x) => x.key === key)) {
@@ -1335,7 +1434,7 @@ async function showAnswer(key) {
   const w0 = waitingWishes().find((x) => x.key === key);
   const name = w0 ? "#" + w0.number + " " + w0.title : key;
   document.title = name; $("title").textContent = name;
-  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("hall").hidden = true;
+  $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren(el("p", "muted small", "Loading the issue…"));
   let j;
   try { j = await api("wish?key=" + encodeURIComponent(key)); } catch (e) { if (answering === key) m.replaceChildren(el("p", "err", e.message)); return; }
@@ -1430,7 +1529,7 @@ function showBar() {
 async function showChat(id) {
   const c = overview.chats.find((x) => x.id === id) || auditionChatOf(id);
   if (!c) { chatId = null; return showHome(); }
-  $("tabs").hidden = true; $("hall").hidden = true;
+  $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const v = await api("chats/" + id + showQuery());
   const f = overview.features.find((x) => x.id === c.featureId);
   $("title").textContent = (c.repo ? c.repo + " · " : "") + c.title;
@@ -1488,6 +1587,12 @@ async function showChat(id) {
 }
 
 $("back").onclick = () => history.back();
+// The desktop layout (the desktop's own UI, served under desk/): offered on a wide screen, and remembered on this
+// device, so Offstage opens in it from then on (its 📱 Phone layout comes back here with ?layout=phone).
+const LAYOUT = "sc-remote-layout";
+const wide = matchMedia("(min-width: 700px)");
+wide.addEventListener("change", () => { if (onHome()) showHome(); });
+$("desk").onclick = () => { try { localStorage.setItem(LAYOUT, "desk"); } catch (e) {} location.href = "desk/"; };
 window.onpopstate = (e) => {
   chatId = (e.state && e.state.chatId) || null;
   if (e.state && PANES.includes(e.state.tab)) { tab = e.state.tab; try { localStorage.setItem(TAB, tab); } catch (x) {} }
@@ -1505,5 +1610,7 @@ $("sendBtn").onclick = async () => {
   try { await api("chats/" + chatId + "/send", { text: t }); $("text").value = ""; $("text").rows = 1; refresh(); } catch (e) { alert(e.message); }
 };
 $("text").oninput = () => { $("text").rows = Math.min(8, $("text").value.split("\\n").length); };
-fetch("api/overview").then((r) => (r.status === 401 && fromQr ? pairFromQr() : start()));
+if (/[?&]layout=phone/.test(location.search)) { try { localStorage.setItem(LAYOUT, "phone"); } catch (e) {} history.replaceState(null, "", location.pathname); }
+const wantsDesk = () => { try { return localStorage.getItem(LAYOUT) === "desk"; } catch (e) { return false; } };
+fetch("api/overview").then((r) => (r.status === 401 && fromQr ? pairFromQr() : r.ok && wantsDesk() && !fromLink ? location.replace("desk/") : start()));
 </script></body></html>`;

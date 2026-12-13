@@ -26,6 +26,7 @@ import { linesOf } from "../../shared/lines.ts";
 import { DEFAULT_REVIEW_INSTRUCTIONS, postingOf } from "../../shared/auditions.ts";
 import { autopilotCustomers } from "../../shared/autopilot.ts";
 import { LinesTab } from "./Lines.tsx";
+import { SlackTab } from "./SlackConfig.tsx";
 import { forgetLocalModels, ProfilesEditor } from "./Profiles.tsx";
 import { LocalLlmsEditor } from "./LocalLlms.tsx";
 import { RemoteAccess } from "./Remote.tsx";
@@ -71,12 +72,13 @@ const TERMINAL_FIELDS: { key: "shellPath" | "bashPath" | "terminalFont" | "monik
 /** The orchestras collapsed under Repositories ("" = repos in none). */
 const COLLAPSED_GROUPS = "superconductor-repo-groups-collapsed";
 
-type ConfigTab = "agents" | "repos" | "lines" | "features" | "tools" | "look" | "system";
+type ConfigTab = "agents" | "repos" | "lines" | "slack" | "features" | "tools" | "look" | "system";
 const CONFIG_TABS: { key: ConfigTab; label: string }[] = [
   { key: "agents", label: "Agents" },
   { key: "repos", label: "Repositories" },
   // Only once a repo is on a line.
   { key: "lines", label: "Orchestras" },
+  { key: "slack", label: "Slack" },
   { key: "features", label: "Music & Jira" },
   { key: "tools", label: "Apps" },
   { key: "look", label: "Look & sound" },
@@ -91,6 +93,11 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
   const [form, setForm] = useState<ConfigInput>({});
   /** A new token typed in; undefined = keep the stored one. */
   const [token, setToken] = useState<string | undefined>(undefined);
+  // Commissions: new tokens typed (absent: keep the saved ones), the member ids as typed, the last check.
+  const [botToken, setBotToken] = useState<string | undefined>(undefined);
+  const [appToken, setAppToken] = useState<string | undefined>(undefined);
+  const [peopleText, setPeopleText] = useState("");
+  const [commissionsCheck, setCommissionsCheck] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(getTheme);
   const [scheme, setScheme] = useState<ColorScheme>(getColorScheme);
@@ -129,6 +136,9 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
         localLlms: (localLlms ?? []).map((l) => ({ ...l, renamedFrom: l.id })),
       });
       setToken(undefined);
+      setBotToken(undefined);
+      setAppToken(undefined);
+      setPeopleText((c.config.commissions?.people ?? []).join(", "));
     });
   useEffect(() => void load(), []);
   if (!info) return null;
@@ -184,7 +194,14 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
       setMessage(done.error);
       return false;
     }
-    const r = await api.saveConfig({ ...done.form, jira: { ...done.form.jira!, ...(token !== undefined ? { token } : {}) } });
+    const people = peopleText.split(/[\s,;]+/).filter(Boolean);
+    const bad = people.find((p) => !/^[UW][A-Z0-9]{6,}$/.test(p));
+    if (bad) {
+      setMessage(`"${bad}" is not a Slack member id (they look like U0123ABCD: your profile → ⋮ → Copy member ID).`);
+      return false;
+    }
+    const commissions = { ...form.commissions, people, ...(botToken?.trim() ? { botToken } : {}), ...(appToken?.trim() ? { appToken } : {}) };
+    const r = await api.saveConfig({ ...done.form, jira: { ...done.form.jira!, ...(token !== undefined ? { token } : {}) }, commissions });
     if (!r.ok) {
       setMessage(r.error);
       return false;
@@ -212,7 +229,9 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
             {first
               ? "Set up this machine. Everything here is saved in a file that is not in git, so each machine has its own."
               : peer
-                ? "The setup of the peer shown (top left), on that machine."
+                ? window.superconductor.browser
+                  ? "The setup of the machine Superconductor runs on."
+                  : "The setup of the peer shown (top left), on that machine."
                 : "This machine's setup."}{" "}
             <code>{info.file}</code>
           </p>
@@ -532,7 +551,24 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
         </>
       )}
 
-      {shownTab === "lines" && <LinesTab lines={orchestras} form={form} setForm={setForm} info={info} save={save} />}
+      {shownTab === "lines" && <LinesTab lines={orchestras} form={form} setForm={setForm} info={info} save={save} setTab={() => setTab("slack")} />}
+      {shownTab === "slack" && (
+        <SlackTab
+          orchestras={orchestras}
+          form={form}
+          setForm={setForm}
+          info={info}
+          save={save}
+          botToken={botToken}
+          setBotToken={setBotToken}
+          appToken={appToken}
+          setAppToken={setAppToken}
+          peopleText={peopleText}
+          setPeopleText={setPeopleText}
+          commissionsCheck={commissionsCheck}
+          setCommissionsCheck={setCommissionsCheck}
+        />
+      )}
 
       {shownTab === "features" && (
         <>
@@ -853,8 +889,9 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
             <section>
               <h2>Remote access, radio station and updates</h2>
               <p className="muted">
-                These belong to each machine and are set there: switch back to this instance (top left) for this one's. Changing the peer's
-                from here could cut off the very link you are using.
+                {window.superconductor.browser
+                  ? "These are set on the machine itself: changing them from here could cut off the very link you are using."
+                  : "These belong to each machine and are set there: switch back to this instance (top left) for this one's. Changing the peer's from here could cut off the very link you are using."}
               </p>
             </section>
           ) : (

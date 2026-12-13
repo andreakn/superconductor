@@ -268,6 +268,8 @@ function FileView(props: { f: Feature; repo: FeatureRepo; path: string; status?:
 
 /** "Open in VS Code" on the feature folder, at this file (and line). */
 export function VsCodeButton(props: { f: Feature; repo: string; path: string; line?: number }) {
+  // In a browser (Offstage's desktop layout) VS Code would open on the machine, not here: not offered.
+  if (api.browser) return null;
   return (
     <button
       className="small-btn"

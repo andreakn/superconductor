@@ -6,10 +6,14 @@ import { type Ask, describeAsk } from "../src/shared/asks.ts";
 import type { Chat } from "../src/shared/chat.ts";
 import type { PrDetails } from "../src/shared/github.ts";
 import type { Feature, UnsupervisedSettings, Wish, WishAgents, WishRun, WishStage } from "../src/shared/types.ts";
-import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, Supervisor, type SupervisorDeps } from "../src/main/core/supervisor.ts";
+import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, Supervisor, type SupervisorDeps, type WishIssue } from "../src/main/core/supervisor.ts";
 import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
 import { WISH_CHAT_TITLE } from "../src/shared/wishchat.ts";
+import { parseCard, parseClaimMetadata, tsToNumber } from "../src/shared/commissions.ts";
+import { Commissions } from "../src/main/core/commissions.ts";
+import { fakeSlack } from "./fakeslack.ts";
+import type { TakeoverEvidence } from "../src/main/core/wishes.ts";
 import { type Claim, holderOf, type InstanceIdentity } from "../src/shared/claims.ts";
 
 const wish = (number: number, repo = "web", stage: WishStage = "new", createdAt = `2026-11-0${number}T00:00:00Z`) => ({ repo, number, title: `Wish ${number}`, body: "Do it", url: `u${number}`, labels: [], createdAt, author: "me", stage, trusted: true });
@@ -90,7 +94,7 @@ const clock = { now: Date.parse("2026-11-14T10:00:00Z") };
 function world(
   settings: UnsupervisedSettings = { enabled: true, maxRounds: 2 },
   agents: { repo?: WishAgents; wish?: WishAgents } = {},
-  as: { me?: Partial<InstanceIdentity>; issue?: FakeIssue; repoNeeds?: string[]; shared?: boolean; list?: () => Wish[]; untrustedIssue?: boolean } = {},
+  as: { me?: Partial<InstanceIdentity>; issue?: FakeIssue; repoNeeds?: string[]; shared?: boolean; list?: () => Wish[]; untrustedIssue?: boolean; evidence?: Partial<TakeoverEvidence> } = {},
 ) {
   if (!as.shared) clock.now = Date.parse("2026-11-14T10:00:00Z");
   const issue = as.issue ?? fakeIssue();
@@ -132,6 +136,7 @@ function world(
       },
       labels: async () => issue.labels,
       claims: async () => [...issue.claims],
+      audit: async () => ({ stage: stageOf(issue.labels), hasPlanComment: false, hasBranch: false, prState: "none" as const, ...as.evidence }),
       claim: async (_p, _n, c) => {
         const id = issue.nextId++;
         issue.claims.push({ id, ...c });
@@ -674,10 +679,10 @@ test("an implementer that gave up on merging the base goes to the user at once, 
 });
 
 // Several instances on one wishlist: claims on the issue (shared/claims.ts), the same fake issue and clock for both.
-const two = (opts: { a?: Partial<InstanceIdentity>; b?: Partial<InstanceIdentity>; repoNeeds?: string[] } = {}) => {
+const two = (opts: { a?: Partial<InstanceIdentity>; b?: Partial<InstanceIdentity>; repoNeeds?: string[]; evidenceB?: Partial<TakeoverEvidence> } = {}) => {
   const issue = fakeIssue();
   const a = world(undefined, undefined, { issue, me: { name: "pc", tags: ["windows"], ...opts.a }, repoNeeds: opts.repoNeeds });
-  const b = world(undefined, undefined, { issue, me: { name: "mac", tags: ["mac"], ...opts.b }, repoNeeds: opts.repoNeeds, shared: true });
+  const b = world(undefined, undefined, { issue, me: { name: "mac", tags: ["mac"], ...opts.b }, repoNeeds: opts.repoNeeds, shared: true, evidence: opts.evidenceB });
   return { a, b, issue };
 };
 
@@ -1566,4 +1571,284 @@ test("a hold ends when its reason does; a wish held for the user is not stopped 
   assert.equal(w.runs()[0].riskNoted, undefined);
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "needs-human", "over budget now that it is working again");
+});
+
+test("takeovers are counted on the issue: the 1st to 3rd succeed, the 4th is refused by hand", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  assert.equal(issue.claims[0].n ?? 0, 0);
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  assert.equal(holderOf(issue.claims)?.n, 1);
+  assert.equal((await a.s.takeOver("web", 1)).ok, true);
+  assert.equal(holderOf(issue.claims)?.n, 2);
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  assert.equal(holderOf(issue.claims)?.n, 3);
+  const r = await a.s.takeOver("web", 1);
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.error : "", /taken over 3 times already/);
+  assert.equal(holderOf(issue.claims)?.by, "mac", "the claim is untouched");
+});
+
+test("a quiet holder at the takeover cap is not taken over: needs-human and one comment", async () => {
+  const { a, b, issue } = two();
+  await a.s.tick();
+  issue.claims[0] = { ...issue.claims[0], n: 3 };
+  a.tick(3 * 3_600_000);
+  await b.s.tick();
+  await b.s.tick();
+  assert.equal(issue.claims.length, 1, "no new claim");
+  assert.deepEqual(b.runs(), []);
+  assert.ok(issue.labels.includes("sc:needs-human"));
+  assert.equal(b.comments.filter((c) => /taken over 3 times/.test(c)).length, 1, "commented once");
+});
+
+test("a takeover rolls an issue that is ahead of what exists back, and resumes from the plan on the issue", async () => {
+  const { a, b, issue } = two({ evidenceB: { hasPlanComment: true, plan: "1. do it", hasBranch: false, prState: "none" } });
+  await a.s.tick();
+  issue.labels = ["wish", "sc:by:pc", "sc:verifying"];
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  assert.equal(b.comments.filter((c) => /Rolled back to "planned"/.test(c)).length, 1, "one comment saying what was rolled back");
+  assert.equal(b.runs()[0].stage, "implementing", "starts at the audited stage, not triage");
+  assert.ok(issue.labels.includes("sc:in-progress"));
+  assert.ok(b.sent.at(-1)!.text.includes("1. do it"), "the plan on the issue is reused");
+  assert.ok(!b.sent.some((m) => /Triage a wish/.test(m.text)));
+});
+
+test("a takeover where the evidence matches changes no stage and comments nothing", async () => {
+  const { a, b, issue } = two({ evidenceB: { hasPlanComment: true, plan: "p", hasBranch: true, prState: "none" } });
+  await a.s.tick();
+  issue.labels = ["wish", "sc:by:pc", "sc:in-progress"];
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  assert.equal(b.comments.filter((c) => /Audit on takeover/.test(c)).length, 0);
+  assert.equal(b.runs()[0].stage, "implementing");
+});
+
+/** A carrier other than GitHub (a Commission's Slack thread), on its own fake: what reaches it, and only it. */
+function fakeCarrier(issue: FakeIssue = fakeIssue()) {
+  const comments: string[] = [];
+  const stages: WishStage[] = [];
+  const carrier: WishIssue = {
+    comment: async (_p, _n, body) => void comments.push(body),
+    setStage: async (_p, _n, s) => {
+      stages.push(s);
+      issue.labels = [...issue.labels.filter((l) => !l.startsWith("sc:") || l.startsWith("sc:by:")), ...(s === "new" ? [] : [WISH_STAGE_LABELS[s].label])];
+    },
+    labels: async () => issue.labels,
+    claims: async () => [...issue.claims],
+    audit: async () => ({ stage: stageOf(issue.labels), hasPlanComment: false, hasBranch: false, prState: "none" as const }),
+    claim: async (_p, _n, c) => {
+      const id = issue.nextId++;
+      issue.claims.push({ id, ...c });
+      return id;
+    },
+    beat: async (_p, id, c) => void (issue.claims = issue.claims.map((x) => (x.id === id ? { id, ...c } : x))),
+    unclaim: async (_p, id) => void (issue.claims = issue.claims.filter((x) => x.id !== id)),
+    setHolder: async (_p, _n, by) => void (issue.labels = [...issue.labels.filter((l) => !l.startsWith("sc:by:")), ...(by ? [`sc:by:${by}`] : [])]),
+    addNeeds: async () => {},
+    open: async () => true,
+    view: async () => ({ title: "Dark mode", body: "Make it dark", comments: comments.map((body) => ({ author: "sc", body })), trusted: true }),
+  };
+  return { carrier, issue, comments, stages };
+}
+
+/** A Commission: a Slack thread whose first message's ts (1734000000.123456) is its number. */
+const commission = (): Wish => ({ ...wish(5), number: 1734000000123456, title: "Dark mode", url: "https://acme.slack.com/archives/C1/p1734000000123456", carrier: "slack" });
+
+test("a Commission is worked through its own carrier: claimed, staged and commented there, never on GitHub", async () => {
+  const slack = fakeCarrier();
+  const w = world(undefined, undefined, { list: () => [commission()] });
+  w.d.carriers = { slack: slack.carrier };
+  const titles: string[] = [];
+  const create = w.d.createFeature;
+  w.d.createFeature = (input) => (titles.push(input.title ?? ""), create(input));
+  await w.s.tick();
+  const run = w.runs()[0];
+  assert.equal(run.key, "web~1734000000123456", "its own key: it never meets issue #1734000000123456");
+  assert.equal(run.carrier, "slack");
+  assert.equal(run.stage, "triaging");
+  assert.equal(slack.issue.claims.length, 1, "claimed in its thread");
+  assert.ok(slack.issue.labels.includes("sc:by:pc"));
+  assert.deepEqual(slack.stages, ["triaging"]);
+  assert.deepEqual(titles, ["Dark mode"], "no #number in its feature's title");
+  assert.equal(w.d.feature("f1")?.wish?.carrier, "slack");
+  assert.deepEqual([w.comments, w.stages, w.issue.claims], [[], [], []], "GitHub is never touched");
+
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add a dark theme" });
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.match(slack.comments.at(-1)!, /1\. Add a dark theme/, "the plan is posted in its thread");
+  assert.deepEqual(w.comments, []);
+});
+
+test("a Commission is left alone by an instance without its carrier; Take over finds it by carrier and number", async () => {
+  const none = world(undefined, undefined, { list: () => [commission()] });
+  await none.s.tick();
+  assert.deepEqual(none.runs(), [], "no Slack here: not started");
+  assert.deepEqual(none.issue.claims, []);
+
+  const slack = fakeCarrier();
+  const w = world(undefined, undefined, { list: () => [commission()] });
+  w.d.carriers = { slack: slack.carrier };
+  assert.equal((await w.s.takeOver("web", 1734000000123456)).ok, false, "not an issue with that number");
+  assert.equal((await w.s.takeOver("web", 1734000000123456, "slack")).ok, true);
+  assert.equal(w.runs()[0].key, "web~1734000000123456");
+  assert.equal(slack.issue.claims.length, 1);
+});
+
+test("a Commission's feature without a run is restored with its carrier and title", () => {
+  const w = world();
+  const f = { id: "f9", title: "Dark mode", archived: false, line: "chn", wish: { repo: "web", number: 1734000000123456, url: "u", carrier: "slack" } } as Feature;
+  assert.equal(w.s.restore([f], () => undefined), 1);
+  assert.deepEqual(
+    (({ key, carrier, title }) => ({ key, carrier, title }))(w.runs()[0]),
+    { key: "web~1734000000123456", carrier: "slack", title: "Dark mode" },
+  );
+});
+
+test("a Commission from Slack end to end: claimed and staged in its thread, triage asks there, your reply carries it on, the plan is posted there", async () => {
+  const slack = fakeSlack(clock.now);
+  const c = new Commissions({ slack: slack.api, channelOf: () => "C1", people: () => ["U1"], run: async () => "[]", now: () => clock.now });
+  const w = world();
+  w.d.carriers = { slack: c };
+  w.d.listWishes = (r) => c.list(r);
+  const ts = slack.say("C1", "U1", "Add a dark mode toggle");
+  const n = tsToNumber(ts)!;
+  const card = () => parseCard(slack.thread("C1", ts).find((m) => parseCard(m.metadata as never))?.metadata as never);
+  const emoji = () => slack.message("C1", ts)?.reactions?.filter((r) => r.users?.includes("UBOT")).map((r) => r.name);
+
+  await w.s.tick();
+  assert.equal(w.runs()[0].key, `web~${n}`);
+  assert.equal(card()?.stage, "triaging");
+  assert.deepEqual(emoji(), ["mag"]);
+  assert.equal(holderOf(await c.claims("/w", n))?.by, "pc", "claimed in the thread");
+  assert.match(w.sent.at(-1)!.text, /Add a dark mode toggle/, "triage reads your message");
+
+  const triage = w.chats.find((x) => x.title === "Triage")!;
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: false, questions: ["Which pages?"] });
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.equal(card()?.stage, "needs-human");
+  assert.deepEqual(emoji(), ["raised_hand"]);
+  assert.match(slack.thread("C1", ts).at(-1)?.text ?? "", /needs more[\s\S]*Which pages\?/, "the question is asked in the thread");
+
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human", "waits for you");
+  slack.say("C1", "U1", "Only the settings page", ts);
+  w.tick(30_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging", "your reply carried it on");
+  assert.equal(card()?.stage, "triaging");
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add a theme switch to settings" });
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.match(slack.thread("C1", ts).at(-1)?.text ?? "", /Superconductor's plan[\s\S]*theme switch/);
+  assert.deepEqual(emoji(), ["hammer_and_wrench"]);
+  assert.deepEqual([w.comments, w.stages, w.issue.claims], [[], [], []], "GitHub is never touched");
+});
+
+/** Two instances on one Slack channel, each with its own Commissions carrier (as two machines would be). */
+function twoOnSlack(b: Partial<InstanceIdentity>) {
+  const slack = fakeSlack(clock.now);
+  const on = (w: ReturnType<typeof world>) => {
+    const c = new Commissions({ slack: slack.api, channelOf: () => "C1", people: () => ["U1"], run: async () => "[]", now: () => clock.now });
+    w.d.carriers = { slack: c };
+    w.d.listWishes = (r) => c.list(r);
+    return c;
+  };
+  const a = world(undefined, undefined, { me: { name: "pc", tags: ["windows"] } });
+  const bw = world(undefined, undefined, { me: { name: "mac", ...b }, shared: true });
+  return { slack, a, b: bw, ca: on(a), cb: on(bw) };
+}
+
+test("a Commission backed off with questions is asked in its thread, and your reply there lets an instance with the tags take it", async () => {
+  const { slack, a, b } = twoOnSlack({ tags: ["mac"] });
+  const ts = slack.say("C1", "U1", "Fix the iOS share sheet");
+  const card = () => parseCard(slack.thread("C1", ts).find((m) => parseCard(m.metadata as never))?.metadata as never);
+
+  await a.s.tick();
+  const triage = a.chats.find((x) => x.title === "Triage")!;
+  a.s.verdict("f1", triage.id, { kind: "triage", ready: false, needs: ["mac"], questions: ["Which iOS versions?"] });
+  a.finish("Triage");
+  await a.s.tick();
+  const asked = slack.thread("C1", ts).at(-1)?.text ?? "";
+  assert.match(asked, /Which iOS versions\?[\s\S]*lacks mac[\s\S]*Reply in this thread/, "the questions and how to answer them, in Slack's words");
+  assert.doesNotMatch(asked, /sc:needs-human/, "no label to remove in Slack");
+  assert.equal(card()?.stage, "needs-human");
+
+  await b.s.tick();
+  assert.deepEqual(b.runs(), [], "it waits for you");
+  slack.say("C1", "U1", "iOS 17 and up", ts);
+  b.tick(30_000);
+  await b.s.tick();
+  assert.equal(b.runs()[0]?.stage, "triaging", "your reply in the thread answered it: the Mac took it");
+  assert.match(b.sent.at(-1)!.text, /iOS 17 and up/, "triage reads your answer");
+  assert.deepEqual([a.comments, b.comments], [[], []], "GitHub is never touched");
+});
+
+test("a Commission at the takeover cap is asked about in its thread; your reply there lets it be taken over, counting afresh", async () => {
+  const { slack, a, b, ca } = twoOnSlack({ tags: ["windows"] });
+  const ts = slack.say("C1", "U1", "Add a dark mode toggle");
+  const n = tsToNumber(ts)!;
+  await b.s.tick();
+  // The Mac's claim has had 3 takeovers already, and the Mac goes quiet.
+  const claim = slack.thread("C1", ts).find((m) => parseClaimMetadata(1, m.metadata as never))!;
+  const json = JSON.parse((claim.metadata as { event_payload: { json: string } }).event_payload.json) as Record<string, unknown>;
+  (claim.metadata as { event_payload: { json: string } }).event_payload.json = JSON.stringify({ ...json, n: 3 });
+  a.tick(3 * 3_600_000);
+  await a.s.tick();
+  await a.s.tick();
+  const capped = slack.thread("C1", ts).filter((m) => /taken over 3 times/.test(m.text ?? ""));
+  assert.equal(capped.length, 1, "said once");
+  assert.match(capped[0].text ?? "", /reply in this thread to let it go on/);
+  assert.doesNotMatch(capped[0].text ?? "", /sc:needs-human/);
+  assert.deepEqual(a.runs(), [], "not taken over");
+
+  slack.say("C1", "U1", "Go ahead, the Mac is gone for good", ts);
+  a.tick(30_000);
+  await a.s.tick();
+  assert.equal(a.runs()[0]?.stage, "triaging", "your reply lifted the cap");
+  assert.deepEqual((({ by, n: k }) => ({ by, n: k }))(holderOf(await ca.claims("/w", n))!), { by: "pc", n: 1 }, "its takeovers count afresh");
+});
+
+test("a held wish its carrier says you marked OK (a 👍 in a Commission's thread) merges at medium, as OK at Medium does", async () => {
+  const w = world({ enabled: true }); // the orchestra merges only low by itself
+  let approved = false;
+  w.d.issue.riskApproved = async () => approved;
+  w.d.issue.riskOkHint = "React 👍 here.";
+  await toOpenPrWith(w, { ...GOOD, risk: "medium", riskReason: "shared code" });
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, []);
+  assert.equal(w.runs()[0].riskNoted, "medium");
+  const held = w.comments.at(-1)!;
+  assert.ok(held.startsWith("⏸ **PR #12 waits for you to merge it**") && held.endsWith("React 👍 here."), "the hold says how to OK it");
+  await w.s.tick();
+  assert.deepEqual(w.merged, [], "no 👍 yet: it waits");
+  approved = true;
+  await w.s.tick();
+  assert.equal(w.runs()[0].acceptedRisk?.by, "you (👍 in Slack)");
+  assert.ok(w.comments.at(-1)!.includes("Marked OK at 🟠 Medium risk by you (👍 in Slack)"));
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+});
+
+test("a 👍 never OKs high risk, and a hold at high does not offer it", async () => {
+  const h = world({ enabled: true });
+  h.d.issue.riskApproved = async () => true;
+  h.d.issue.riskOkHint = "React 👍 here.";
+  await toOpenPrWith(h, { ...GOOD, risk: "high", riskReason: "migrates data" });
+  h.setPr(pr());
+  await h.s.tick();
+  h.tick(20_000);
+  await h.s.tick();
+  await h.s.tick();
+  assert.deepEqual(h.merged, []);
+  assert.equal(h.runs()[0].acceptedRisk, undefined);
+  assert.ok(!h.comments.some((c) => c.includes("React 👍 here.")));
 });

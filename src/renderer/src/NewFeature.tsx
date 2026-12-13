@@ -3,6 +3,7 @@ import { StartFromPicker } from "./StartFrom.tsx";
 import type { StartFrom } from "../../shared/types.ts";
 import { type Agent, type AgentProfile, DEFAULT_PROFILES, defaultProfileName } from "../../shared/chat.ts";
 import { useAgentChoices } from "./agents.ts";
+import { isTouchOnly } from "./touch.ts";
 import { leadingKey } from "../../shared/jirakey.ts";
 import { taskKeyFor } from "./jiraCheck.ts";
 import { type Prefill, prefillDraft } from "../../shared/prefill.ts";
@@ -205,6 +206,7 @@ export function NewFeature({ config, prefill, folder, onCreated, onCancel }: { c
   // Back to a draft: the cursor goes where the writing left off.
   useEffect(() => {
     const el = input.current;
+    if (isTouchOnly()) return; // focusing would raise the on-screen keyboard
     el?.focus();
     el?.setSelectionRange(el.value.length, el.value.length);
   }, []);

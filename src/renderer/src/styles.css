@@ -2182,9 +2182,15 @@ a.small-btn:hover { border-color: var(--accent); }
 
 /* Planning: the user's open Jira tasks, per orchestra and concert (rows as on the board). */
 .planning section { margin-top: 18px; }
-.planning h3 { margin: 14px 0 4px; font-size: 14px; }
-.planning h4 { margin: 10px 0 0; font-size: 13px; font-weight: 600; }
+/* Three levels: section (h2), orchestra (h3, only with more than one Jira), concert (h4). What a heading folds
+   sits indented under it, along a faint guide line from its marker. */
+.planning h3 { margin: 16px 0 4px; font-size: 14.5px; font-weight: 700; }
+.planning h4 { margin: 8px 0 0; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.planning h4 .planning-marker { width: 1.3em; }
+.planning-nest { margin-left: 5px; padding-left: 11px; border-left: 1px solid var(--border); }
+.planning-nest > .planning-line:first-child > h3, .planning-nest > .planning-group:first-child > h4 { margin-top: 6px; }
 .planning-group .board-rows { margin-top: 6px; }
+.planning-group > .planning-nest { padding-bottom: 2px; }
 .planning-row { cursor: pointer; }
 .planning-row.fresh { border-color: var(--accent); }
 .planning-star { font-size: 15px; line-height: 1; padding: 0 6px 0 0; cursor: pointer; }
@@ -2197,6 +2203,8 @@ a.small-btn:hover { border-color: var(--accent); }
 .planning-marker { display: inline-block; width: 1.1em; color: var(--muted); font-size: 0.85em; }
 /* The status filter: a chip per status, coloured by its category; those turned off are faded and struck through. */
 .planning-filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.planning-search { width: 240px; min-width: 0; flex: 0 1 240px; font: inherit; font-size: 12.5px; color: var(--text); background: var(--input-bg, var(--card)); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+.planning-search:focus { outline: none; border-color: var(--accent); }
 button.planning-chip { font: inherit; background: var(--card); padding: 1px 2px; cursor: pointer; }
 .planning-chip .jira-state { font-size: 12px; }
 .planning-chip.off { opacity: 0.45; }
@@ -2920,3 +2928,22 @@ html:root[data-scheme="win311"] {
 @media (prefers-reduced-motion: reduce) {
   [data-skin="psychedelic"] *, [data-skin="psychedelic"] *::before, [data-skin="psychedelic"] *::after { animation: none !important; }
 }
+
+/*
+ * A touch screen (Offstage's desktop layout on a tablet, renderer/src/webapi.ts): what shows on hover shows always,
+ * and a long press opens the context menus (webapi.ts) without the system's callout. A window has hover: unchanged.
+ */
+@media (hover: none) {
+  .row-close, .diff tr.line .add-comment, .scope-tabs button .tab-x, .copyable .copy-button, .todolist-row .todolist-icon:not(:disabled) { opacity: 1; }
+  .folder-row .folder-menu { visibility: visible; }
+  html .ws-header:not(:hover) .feature-title.empty, html .standalone-chat .ws-header:not(:hover) .standalone-sub.no-title { visibility: visible; }
+  button, a, .sidebar { -webkit-touch-callout: none; }
+  button { -webkit-user-select: none; user-select: none; }
+}
+html.browser { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+/* A tablet held upright: the sidebar gives the views more room. */
+@media (hover: none) and (max-width: 900px) {
+  .sidebar { width: 220px; }
+  .composer-bar { flex-wrap: wrap; row-gap: 6px; }
+}
+html.browser body { overscroll-behavior: none; }

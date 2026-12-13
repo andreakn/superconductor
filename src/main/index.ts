@@ -16,10 +16,11 @@ import { hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsIn
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
-import type { AppId, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
+import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
+import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
 import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
 import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
@@ -31,7 +32,7 @@ import { type Ask, describeAsk, openAsk } from "../shared/asks.ts";
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
-import { addresses as remoteAddresses, type RemoteFeatureActions, remotePane, type RemotePrSummary, RemoteServer, type RemoteWaitingWish } from "./core/remote.ts";
+import { addresses as remoteAddresses, cleanLook, type RemoteFeatureActions, remotePane, type RemotePrSummary, RemoteServer, type RemoteWaitingWish } from "./core/remote.ts";
 import { parsePeerAddress, RadioPeers } from "./core/radio-peers.ts";
 import { type EtherIdentity, etherKeyFile, etherUrl, loadIdentity, parseEtherAddress, parseRelayUrl } from "./core/ether.ts";
 import { stationScalars } from "./core/radio.ts";
@@ -105,7 +106,11 @@ import {
   type SecretCodec,
   unseal,
   DEFAULT_BRANCH_PREFIX,
+  commissionsTokens,
 } from "./core/config.ts";
+import { Commissions } from "./core/commissions.ts";
+import { SlackBot } from "./core/slackbot.ts";
+import { SlackSocket, type SlackSocketEvent } from "./core/slacksocket.ts";
 import { KeychainCodec } from "./core/keychain.ts";
 import { appIconPath, availableApps, openIn, openVsCodeAt, realMachine } from "./core/apps.ts";
 import { conductorImport, conductorRules } from "./core/conductor.ts";
@@ -313,7 +318,7 @@ const codaOf = (hall: string): Coda => {
       () => configOf(hall).codaRoot ?? defaultCodaRoot(),
       undefined,
       (repo) => {
-        if (hall === store.active) win?.webContents.send("lessons:changed", repo);
+        if (hall === store.active) toWindow("lessons:changed", repo);
       },
     );
     codas.set(hall, c);
@@ -328,7 +333,7 @@ const codaOfFeature = (f: Feature) => codaOf(store.hallOf(f.id));
 const laws = new Coda(
   () => join(dataDir, "laws"),
   undefined,
-  () => win?.webContents.send("lessons:changed", LAWS_KEY),
+  () => toWindow("lessons:changed", LAWS_KEY),
 );
 const lawsInForce = () => activeLessons(laws.lessons(LAWS_KEY));
 /** The configured repos a feature can have: those on its line, and those on none. */
@@ -611,10 +616,14 @@ const shownState = () => store.of(store.active);
 handle("state:get", () => shownState());
 handle("sidebar:save", (_e, sidebar: Sidebar) => store.update((s) => ({ ...s, sidebar })));
 handle("todolist:get", () => todoList.get());
-handle("todolist:save", (_e, list: TodoList) => {
+handle("todolist:save", (e, list: TodoList) => {
   todoList.update(() => normalizeTodoList(list));
   // Open phone pages (Offstage's Todo tab) fetch it again.
   notifyRemote();
+  // Saved from a browser (Offstage's desktop layout) or a peer (no sender): the window loads it again. Followers
+  // hear of every save.
+  if (!e) win?.webContents.send("todolist:changed");
+  publishRemote({ kind: "window", channel: "todolist:changed", args: [] });
 });
 handle("worklog:get", (_e, from: string, to: string) => {
   const [a, b] = from <= to ? [from, to] : [to, from];
@@ -651,6 +660,7 @@ handle("config:save", (_e, input: ConfigInput) =>
     const remoteBefore = JSON.stringify(localConfig.remote ?? {});
     reloadConfig();
     if (JSON.stringify(localConfig.remote ?? {}) !== remoteBefore) void applyRemote();
+    applyCommissions();
     features.setConfig(localConfig);
     terminals.setPaths(localConfig.bashPath, localConfig.shellPath);
   }),
@@ -1093,7 +1103,7 @@ function slackOf(line: string | undefined): { line: string; slack: Slack; domain
 const needSlack = (featureId: string) => {
   const f = featureOrThrow(featureId);
   const s = slackOf(f.line);
-  if (!s) throw new Error(f.line ? `The ${f.line} orchestra has no Slack token: add one in Configure → Orchestras → Slack.` : "The feature is in no orchestra, so it has no Slack.");
+  if (!s) throw new Error(f.line ? `The ${f.line} orchestra has no Slack token: add one in Configure → Slack.` : "The feature is in no orchestra, so it has no Slack.");
   return s;
 };
 handle("slack:reviewInfo", (_e, featureId: string, prUrl?: string) =>
@@ -1381,10 +1391,17 @@ async function listWishes(line?: string): Promise<{ wishes: Wish[]; errors: { re
   for (let i = 0; i < repos.length; i += 6) {
     await Promise.all(
       repos.slice(i, i + 6).map((r) =>
-        wishes.list(r.name, r.path, wishLabel(r)).then(
-          (w) => void out.wishes.push(...w),
-          (e: Error) => void out.errors.push({ repo: r.name, error: e.message.split("\n")[0] }),
-        ),
+        Promise.all([
+          wishes.list(r.name, r.path, wishLabel(r)).then(
+            (w) => void out.wishes.push(...w),
+            (e: Error) => void out.errors.push({ repo: r.name, error: e.message.split("\n")[0] }),
+          ),
+          // Its Commissions (core/commissions.ts), beside its issues.
+          commissions?.list(r).then(
+            (w) => void out.wishes.push(...w),
+            (e: Error) => void out.errors.push({ repo: r.name, error: `Slack: ${e.message.split("\n")[0]}` }),
+          ),
+        ]),
       ),
     );
   }
@@ -1449,7 +1466,7 @@ async function tuningOverview(line?: string, force = false): Promise<TuningOverv
       )),
     );
   }
-  if (read) win?.webContents.send("tuning:changed");
+  if (read) toWindow("tuning:changed");
   return out;
 }
 handle("tuning:overview", (_e, line?: string, force?: boolean) => attempt(() => tuningOverview(line, Boolean(force))));
@@ -1461,7 +1478,7 @@ async function tuneUp(repoName: string, packages?: string[]): Promise<{ feature:
   const repo = localConfig.repos.find((r) => r.name === repoName);
   if (!repo) throw new Error(`No repository called "${repoName}".`);
   const t = await tuning.repo(repo, true);
-  win?.webContents.send("tuning:changed");
+  toWindow("tuning:changed");
   if (t.error) throw new Error(`${repoName}: ${t.error}`);
   const busy = new Set(store.get().features.filter((f) => !f.archived && f.tuneUp?.repo === repoName).flatMap((f) => f.tuneUp!.alerts));
   const free = t.alerts.filter((a) => !busy.has(a.number));
@@ -1497,7 +1514,7 @@ handle("tuning:mute", (_e, repo: string, days: number | null | "off") =>
     saveLocalConfig(configDir, stored);
     reloadConfig();
     features.setConfig(localConfig);
-    win?.webContents.send("tuning:changed");
+    toWindow("tuning:changed");
   }),
 );
 // --- Auditions (core/auditions.ts): agent reviews of the PRs requested of the user or their teams. A hidden
@@ -1510,7 +1527,7 @@ const auditions = new Auditions(join(dataDir, "auditions-posted.json"));
 const auditionsPosting = new Set<string>();
 /** The Auditions view changed: the window reads it again, and so do open Offstage pages (see remote: the stream). */
 const auditionsChanged = () => {
-  win?.webContents.send("auditions:changed");
+  toWindow("auditions:changed");
   remoteAuditionsChanged();
 };
 /** Each configured repo's GitHub slug, by its main checkout (kept: origins rarely move). */
@@ -1818,6 +1835,71 @@ const qaSkillOf = (f: Feature, repo: string): string | undefined =>
     .filter((d): d is string => Boolean(d))
     .map((d) => join(d, ".claude", "skills", "qa-code-review", "SKILL.md"))
     .find((p) => existsSync(p));
+// Commissions: wishes carried by Slack (core/commissions.ts, decisions 349-350). Built from the config (the
+// Commissions app's tokens and who may commission) once the keychain is open, and again whenever the config
+// changes. Socket Mode only nudges: the Supervisor reads the channels every 30 s either way.
+let commissions: Commissions | undefined;
+let slackSocket: SlackSocket | undefined;
+let commissionsKey: string | undefined;
+/** What Configure is told, pieced together: the setup, Slack's word on the bot token, the socket. */
+const commissionsNow: { generation: number; configured: boolean; connected: boolean; team?: string; setupError?: string; botError?: string; socketError?: string; noApp?: boolean } = { generation: 0, configured: false, connected: false };
+const commissionsStatus = (): CommissionsStatus => {
+  const s = commissionsNow;
+  const error = s.setupError ?? s.botError ?? s.socketError ?? (s.noApp ? "No app-level token: Commissions are read every 30 s, without Slack's nudges." : undefined);
+  return { configured: s.configured && !s.botError, connected: s.connected, ...(error ? { error } : {}), ...(s.team ? { team: s.team } : {}) };
+};
+/** Slack saying who the bot token is (or that it does not take it): what a check waits for. */
+let commissionsAuth: Promise<unknown> = Promise.resolve();
+const commissionPeople = () => localConfig.commissions?.people ?? [];
+/** What is worth a nudge: something one of your people wrote or reacted with (not the bot's own posts). */
+const nudges = (e: SlackSocketEvent): boolean =>
+  e.kind !== "event" || (!e.payload.bot_id && commissionPeople().includes(String(e.payload.user ?? "")));
+function applyCommissions(): void {
+  const c = localConfig.commissions;
+  const t = commissionsTokens(c, codec);
+  const key = JSON.stringify([t.bot ?? "", t.app ?? "", c?.people ?? []]);
+  if (key === commissionsKey) return;
+  commissionsKey = key;
+  slackSocket?.stop();
+  slackSocket = undefined;
+  commissions = undefined;
+  // A newer setup: what the old one's bot and socket say later is not news.
+  const generation = ++commissionsNow.generation;
+  const now = (patch: Partial<typeof commissionsNow>) => void (generation === commissionsNow.generation && Object.assign(commissionsNow, patch));
+  Object.assign(commissionsNow, { configured: false, connected: false, team: undefined, setupError: undefined, botError: undefined, socketError: undefined, noApp: false });
+  if (!t.bot || !c?.people?.length) {
+    now({ setupError: t.error ?? (t.bot ? "Add at least one Slack member id under Who may commission." : "Paste the bot token (xoxb-…).") });
+    commissionsAuth = Promise.resolve();
+    return;
+  }
+  const bot = new SlackBot(t.bot);
+  commissions = new Commissions({
+    slack: bot,
+    channelOf: (path) => localConfig.repos.find((r) => r.path === path)?.wishes?.channel?.trim() || undefined,
+    people: commissionPeople,
+    run,
+    now: () => Date.now(),
+  });
+  now({ configured: true, noApp: !t.app, ...(t.error ? { setupError: t.error } : {}) });
+  commissionsAuth = bot.whoAmI().then(
+    (me) => now({ team: me.domain }),
+    (e: Error) => now({ botError: e.message }),
+  );
+  if (t.app) {
+    slackSocket = new SlackSocket({
+      appToken: t.app,
+      onEvent: (e) => void (nudges(e) && supervisor.tick()),
+      onState: (s) => now({ connected: s.connected, socketError: s.error }),
+    });
+    slackSocket.start();
+  }
+}
+void keychainReady.then(applyCommissions);
+handle("commissions:status", async () => {
+  await Promise.race([commissionsAuth, new Promise((r) => setTimeout(r, 5_000))]);
+  return commissionsStatus();
+});
+
 // Unsupervised work on the wishlists (core/supervisor.ts): every 30 s, for the orchestras that have it on.
 const wishChatTitle = WISH_CHAT_TITLE;
 const supervisor = new Supervisor({
@@ -1841,7 +1923,16 @@ const supervisor = new Supervisor({
     return w ? { ...(w.triage ? { triage: w.triage } : {}), ...(w.verifier ? { verifier: w.verifier } : {}) } : undefined;
   },
   // Only the trusted login's own wishes ever reach the Supervisor (others' stay in the Wishlist, marked).
-  listWishes: async (r, label) => ((await repoOnGitHub(r.path)) ? (await wishes.list(r.name, r.path, label)).filter((w) => w.trusted) : []),
+  // The repo's issues and its Commissions (PRs are on GitHub either way): each listed on its own, so one failing keeps the other.
+  listWishes: async (r, label) => {
+    if (!(await repoOnGitHub(r.path))) return [];
+    const [issues, slack] = await Promise.allSettled([wishes.list(r.name, r.path, label), commissions ? commissions.list(r) : Promise.resolve([])]);
+    if (issues.status === "rejected" && (slack.status === "rejected" || !commissions)) throw issues.reason;
+    return [...(issues.status === "fulfilled" ? issues.value : []), ...(slack.status === "fulfilled" ? slack.value : [])].filter((w) => w.trusted);
+  },
+  get carriers() {
+    return commissions ? { slack: commissions } : undefined;
+  },
   issue: {
     comment: (path, n, body) => wishes.comment(path, n, body),
     setStage: async (path, n, stage) => wishes.setStage(path, n, stage, await wishes.labels(path, n)),
@@ -1849,6 +1940,7 @@ const supervisor = new Supervisor({
     open: (path, n) => wishes.isOpen(path, n),
     view: (path, n) => wishes.view(path, n),
     claims: (path, n) => wishes.claims(path, n),
+    audit: (path, n, branches) => wishes.evidence(path, n, branches),
     claim: (path, n, c) => wishes.claim(path, n, c),
     beat: (path, id, c) => wishes.beat(path, id, c),
     unclaim: (path, id) => wishes.unclaim(path, id),
@@ -1898,7 +1990,7 @@ const supervisor = new Supervisor({
   merge: (path, pr, method) => github.merge(path, pr, method),
   prMessage: (f) => {
     const r = f.repos[0];
-    return `${createPrsMessage([{ repo: r.name, branch: r.branch, baseRef: r.baseRef }], false, forLine(localConfig, f.line).prInstructions)}\n\nThis is wish #${f.wish?.number}: put "Closes #${f.wish?.number}" in the PR description.`;
+    return `${createPrsMessage([{ repo: r.name, branch: r.branch, baseRef: r.baseRef }], false, forLine(localConfig, f.line).prInstructions)}${f.wish ? `\n\n${wishPrLine(f.wish)}` : ""}`;
   },
   pause: (featureId) => void features.setStatus(featureId, "paused"),
   resume: (featureId) => {
@@ -1913,7 +2005,7 @@ const supervisor = new Supervisor({
     const f = featureById(featureId);
     if (f) appendLog(f.folder, { from: "superconductor", text });
   },
-  notify: (text) => win?.webContents.send("supervisor:news", text),
+  notify: (text) => toWindow("supervisor:news", text),
 });
 // Wish features whose runs were lost (kept across restarts only since decision 243): paused for the user.
 supervisor.restore(store.get().features, (featureId) => store.get().chats.find((c) => c.featureId === featureId && c.title === "Triage")?.id);
@@ -1937,13 +2029,13 @@ function answerQuestion(chatId: string, id: string, answers: Record<string, stri
   void supervisor.chatAnswered(chatId).catch(() => {});
 }
 // Another instance's wish (or one nobody is on) taken by this one, by hand; one of this instance's let go.
-async function takeOverWish(repo: string, number: number): Promise<Result<string>> {
-  const r = await supervisor.takeOver(repo, number).catch((e: Error) => ({ ok: false as const, error: e.message }));
+async function takeOverWish(repo: string, number: number, carrier?: WishCarrier): Promise<Result<string>> {
+  const r = await supervisor.takeOver(repo, number, carrier === "slack" ? "slack" : undefined).catch((e: Error) => ({ ok: false as const, error: e.message }));
   void supervisor.tick();
   return r;
 }
 const releaseWish = (key: string): Promise<Result<void>> => supervisor.release(key).catch((e: Error) => ({ ok: false as const, error: e.message }));
-handle("supervisor:takeOver", (_e, repo: string, number: number) => takeOverWish(repo, number));
+handle("supervisor:takeOver", (_e, repo: string, number: number, carrier?: WishCarrier) => takeOverWish(repo, number, carrier));
 handle("supervisor:release", (_e, key: string) => releaseWish(key));
 // A paused wish answered (or carried on) from the desktop, as the remote page does.
 handle("supervisor:answer", (_e, key: string, answers: string[], fullyAnswered: boolean) =>
@@ -2112,7 +2204,7 @@ const notesLog = (msg: string) => console.error(`liner notes: ${msg}`);
 async function archiveNote(folder: string, root: string): Promise<void> {
   try {
     await notesForArchive(root, folder, { github: notesGitHub, log: notesLog });
-    win?.webContents.send("linernotes:changed");
+    toWindow("linernotes:changed");
   } catch (e) {
     notesLog(`${folder}: ${(e as Error).message}`);
   }
@@ -2136,7 +2228,7 @@ async function movementNote(featureId: string): Promise<void> {
     const root = linerNotesRootOf(configOfFeature(f));
     await writeLinerNote(root, src, { github: notesGitHub, movement: m, log: notesLog });
     writeIndexes(root);
-    win?.webContents.send("linernotes:changed");
+    toWindow("linernotes:changed");
   } catch (e) {
     notesLog(`${f.name}, movement ${m.n}: ${(e as Error).message}`);
   }
@@ -2151,7 +2243,7 @@ handle("linernotes:rebuild", () => {
     }),
   ).finally(() => {
     rebuilding = null;
-    win?.webContents.send("linernotes:changed");
+    toWindow("linernotes:changed");
   });
   return rebuilding;
 });
@@ -2186,7 +2278,7 @@ async function archiveIfDone(f: Feature, ov: FeatureOverview): Promise<void> {
   if (!reason) return;
   appendLog(f.folder, { from: "superconductor", text: `Archived by itself: the ${sizeOf(f)} is ${reason}.` });
   const r = await attempt(() => retireFeature(f.id, "archive"));
-  if (r.ok && store.hallOf(f.id) === store.active) win?.webContents.send("feature:autoArchived", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), size: sizeOf(f), reason, folder: r.value?.archivedTo });
+  if (r.ok && store.hallOf(f.id) === store.active) toWindow("feature:autoArchived", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), size: sizeOf(f), reason, folder: r.value?.archivedTo });
 }
 handle("feature:copyLocalFiles", (_e, featureId: string, repo: string) => features.copyLocalFilesAgain(featureId, repo));
 // Local files out of step with the main checkouts, both ways: offered in the feature (core/localsync.ts).
@@ -2311,7 +2403,7 @@ function finishCoda(hostId: string): void {
   const hall = store.hallOf(host.id);
   chats.forgetFeature(host.id);
   features.forget(host.id);
-  if (hall === store.active) win?.webContents.send("lessons:changed", "");
+  if (hall === store.active) toWindow("lessons:changed", "");
   if (!c.startedAt) return;
   const from = store.of(hall).features.find((f) => f.name === c.name && !f.archived && !isChat(f));
   if (from) {
@@ -2321,7 +2413,7 @@ function finishCoda(hostId: string): void {
     });
     appendLog(from.folder, { from: "superconductor", text: per.length ? `Coda: proposed ${per.join(", ")}; learn or forget them in the Coda view.` : "Coda: nothing worth keeping as a lesson." });
   }
-  if (proposals.length && hall === store.active) win?.webContents.send("coda:finished", { station: c.name, ...(c.title ? { title: c.title } : {}), proposed: proposals.length });
+  if (proposals.length && hall === store.active) toWindow("coda:finished", { station: c.name, ...(c.title ? { title: c.title } : {}), proposed: proposals.length });
 }
 /** Runs under way when Superconductor last quit carry on; ended ones (and the old visible Coda chats) are finished. */
 function resumeCodaRuns(): void {
@@ -2566,7 +2658,7 @@ const releaseWatch = new ReleaseWatch({
   stagesFor,
   // Each hall's news is told while it is on screen (the others' features are not in the window).
   announce: (news) => {
-    if (store.hallOf(news.featureId) === store.active) win?.webContents.send("release:news", news);
+    if (store.hallOf(news.featureId) === store.active) toWindow("release:news", news);
   },
   // Ended features too: running.sh, else the newest successful GitHub deployments.
   running: async (source) => {
@@ -2590,7 +2682,7 @@ function planningSetups(): PlanningSetup[] {
     return { id: `${line ?? ""}|${j.site ?? ""}`, ...(line ? { line } : {}), jira: client, concerts: j.concerts, testerField: j.testerField };
   });
 }
-const planningWatch = new PlanningWatch({ store, setups: planningSetups, notify: (news) => win?.webContents.send("planning:new", news) });
+const planningWatch = new PlanningWatch({ store, setups: planningSetups, notify: (news) => toWindow("planning:new", news) });
 planningWatch.start();
 handle("jira:planning", () => planningWatch.load());
 handle("jira:planningCurrent", (_e, url: string, on: boolean) => planningWatch.setCurrent(url, on));
@@ -2676,7 +2768,7 @@ async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: st
       }
     }
     appendLog(f.folder, { from: "superconductor", text: `Revision: ${text}` });
-    win?.webContents.send("feature:revision", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), repo: s.repo, kind: s.kind, text });
+    toWindow("feature:revision", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), repo: s.repo, kind: s.kind, text });
   }
 }
 setTimeout(() => void revise(), 45_000);
@@ -2698,7 +2790,7 @@ const pilotName = (a: AutopilotState | undefined) => (a?.goal === "review" ? "Fi
 const autopilotNews = (f: Feature, text: string, landed: boolean) => {
   const fight = f.autopilot?.goal === "review";
   appendLog(f.folder, { from: "superconductor", text: `${pilotName(f.autopilot)}: ${text}` });
-  win?.webContents.send("autopilot:news", { featureId: f.id, text, landed, ...(fight ? { fight } : {}) });
+  toWindow("autopilot:news", { featureId: f.id, text, landed, ...(fight ? { fight } : {}) });
 };
 async function autopilot(featureId: string, ov: FeatureOverview, fresh = false): Promise<void> {
   const f = featureById(featureId);
@@ -3168,7 +3260,7 @@ let updateDone: Promise<void> | undefined;
 /** How long no agent must have been working before an update "when idle" goes on (the next turn may follow one). */
 const IDLE_QUIET_MS = 10_000;
 function announceUpdate(run: UpdateRun | null): void {
-  win?.webContents.send("app:updateRun", run);
+  toWindow("app:updateRun", run);
   if (run) publishRemote({ kind: "update", run });
 }
 /** True once no agent has worked for quietMs, or the run no longer waits for that; false: it was cancelled. */
@@ -3294,9 +3386,19 @@ async function updatePeer(peer: string): Promise<{ ok: true; value: undefined } 
   }
   return { ok: false, error: "The peer's update has run for 20 minutes: look at the peer itself." };
 }
+/** The window's look (Settings → Look), as the renderer reports it at start and on every change: Offstage wears it too. */
+let look = cleanLook("ember", "system");
+function setLook(scheme: unknown, theme: unknown): void {
+  const next = cleanLook(scheme, theme);
+  if (next.scheme === look.scheme && next.theme === look.theme) return;
+  look = next;
+  remote.lookChanged();
+}
 ipcMain.on("app:theme", (_e, theme: Theme) => {
   nativeTheme.themeSource = theme;
+  setLook(look.scheme, theme);
 });
+ipcMain.on("app:color-scheme", (_e, scheme: unknown) => setLook(scheme, look.theme));
 ipcMain.on("app:rendererError", (_e, text: string) => console.error(`[renderer] ${String(text).slice(0, 4000)}`));
 ipcMain.on("window:focus", () => {
   if (win?.isMinimized()) win.restore();
@@ -3621,11 +3723,23 @@ const phoneFeatures: RemoteFeatureActions = {
 const instanceLabel = `Superconductor on ${hostname().replace(/\.local$/, "")}`;
 const remote = new RemoteServer({
   dataDir,
+  look: () => look,
   notesRoot: () => linerNotesRoot(),
+  // The window's own built UI, served to a tablet as Offstage's desktop layout (absent until built).
+  deskRoot: () => {
+    const dir = join(import.meta.dirname, "../renderer");
+    return existsSync(join(dir, "index.html")) ? dir : undefined;
+  },
   label: instanceLabel,
   features: phoneFeatures,
   station: () => radioStation(),
   invoke: (channel, args) => dispatchRemote(channel, args),
+  // Offstage drives the other instances on the radio station: their own pages, forwarded over the radio.
+  peers: {
+    list: () => (radioStation() ? radioPeers.peers().map((p) => ({ id: p.id, label: p.label ?? p.name, state: p.state })) : []),
+    page: (id, req) => radioPeers.page(id, req),
+    follow: (id, onBatch, onLost) => radioPeers.follow(id, onBatch, onLost),
+  },
   overview: (hallId) => {
     // Coda runs work in the background: never listed. The page shows the hall it picked (every hall runs at
     // once), else the one the desktop shows; picking one there never changes the desktop's.
@@ -3679,7 +3793,7 @@ const remote = new RemoteServer({
     update: (fn) => {
       const l = todoList.update(fn);
       // The window's Todo view loads it again, as it does nothing else on its own.
-      win?.webContents.send("todolist:changed");
+      toWindow("todolist:changed");
       notifyRemote();
       return l;
     },
@@ -3721,7 +3835,7 @@ const remote = new RemoteServer({
   },
   wishMe,
   wishList: () => listWishes(),
-  takeOverWish: (repo, number) => takeOverWish(repo, number),
+  takeOverWish: (repo, number, carrier) => takeOverWish(repo, number, carrier),
   releaseWish: (key) => releaseWish(key),
   addWish: (repo, title, body, agents, needs) =>
     addWish(repo, title, body, agents, needs).then(
@@ -3783,6 +3897,14 @@ function remoteAuditionsChanged(): void {
 /** An event for the peers that follow this instance (see RemoteServer.publish). */
 function publishRemote(ev: unknown): void {
   remote.publish(ev);
+}
+/**
+ * A notice for the window (the Todo list changed, autopilot's news…) that the desktop layout in a browser (Offstage
+ * on a tablet, renderer/src/webapi.ts) hears too, through the same feed, so its views refresh as the window's do.
+ */
+function toWindow(channel: string, ...args: unknown[]): void {
+  win?.webContents.send(channel, ...args);
+  publishRemote({ kind: "window", channel, args });
 }
 // Ether (core/ether.ts): this instance's key, made the first time it is needed; the relay is the one set in
 // `remote.etherUrl` (your own deploy of ether/: https, or http on this machine under `wrangler dev`). There is no default.

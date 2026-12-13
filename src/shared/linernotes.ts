@@ -8,7 +8,8 @@
 // ("Liner notes").
 import type { LastingEvent } from "./chat.ts";
 import { roman } from "./movements.ts";
-import type { Feature, FeatureOverview, FeatureSize, FeatureStatus, StatusChange, WishStage } from "./types.ts";
+import type { Feature, FeatureOverview, FeatureSize, FeatureStatus, StatusChange, WishCarrier, WishStage } from "./types.ts";
+import { wishName } from "./wishes.ts";
 
 export type { StatusChange };
 
@@ -320,7 +321,7 @@ export type NoteData = {
   repos: string[];
   createdAt: string;
   endedAt: string;
-  wish?: { repo: string; number: number; url: string };
+  wish?: { repo: string; number: number; url: string; carrier?: WishCarrier };
   jira?: string;
   movement?: { n: number; goal?: string };
   what?: { text: string; from: "wish" | "brief" | "chat" };
@@ -532,7 +533,7 @@ export function renderNote(n: NoteData): string {
     n.line ? esc(n.line) : "",
     n.repos.map((r) => `<a href="${root}repos/${safeSegment(r)}/index.html">${esc(r)}</a>`).join(", "),
     `${dateLabel(n.createdAt)} → ${dateLabel(n.endedAt)}`,
-    n.wish ? `<a href="${esc(safeHref(n.wish.url))}" target="_blank" rel="noopener">wish ${esc(n.wish.repo)}#${n.wish.number}</a>` : "",
+    n.wish ? `<a href="${esc(safeHref(n.wish.url))}" target="_blank" rel="noopener">${n.wish.carrier === "slack" ? "commission" : "wish"} ${esc(wishName(n.wish))}</a>` : "",
     n.jira ? esc(n.jira) : "",
   ].filter(Boolean);
   const what = n.what ? `<h2>What and why</h2><div class="card">${miniMarkdown(n.what.text)}<p class="meta">From the ${n.what.from === "wish" ? "wish" : n.what.from === "brief" ? "brief" : "first message"}.</p></div>` : "";

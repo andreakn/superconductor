@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { wishName } from "../../shared/wishes.ts";
 import { RISKS, type Risk, type RepoEntry, UNSUPERVISED_DEFAULTS, type UnsupervisedSettings, type WishRun } from "../../shared/types.ts";
 import { AgentModel } from "./AgentModel.tsx";
 import { repoLabel } from "./labels.ts";
@@ -54,7 +55,8 @@ export function UnsupervisedSection(props: {
         Picks wishes (its repos' GitHub issues labelled <code>{v.label || UNSUPERVISED_DEFAULTS.label}</code>), one feature each: triage (specified
         well enough? its plan, or questions, on the issue), implement, verify in a fresh chat, up to the rounds below; then a PR, Copilot's
         comments and failing CI handled, and a merge once CI has passed. Anything it cannot decide pauses the wish with a comment and{" "}
-        <code>sc:needs-human</code>: answer, remove the label, and it carries on.
+        <code>sc:needs-human</code>: answer, remove the label, and it carries on. A repo with a Commissions channel (Configure → Slack) also takes Commissions: your
+        messages there, worked the same way, everything said in the message's thread (a reply answers; ❌ cancels).
       </p>
       <div className="row unsupervised-numbers">
         <label>
@@ -195,7 +197,7 @@ function NeedsYou({ r, onOpenFeature, onOpenChat, close }: { r: WishRun; onOpenF
             if (r.featureId) onOpenFeature(r.featureId);
           }}
         >
-          {r.repo}#{r.number} {r.title}
+          {wishName(r)} {r.title}
         </button>
       </div>
       <WishFacts run={r} />
@@ -231,7 +233,7 @@ function NeedsYou({ r, onOpenFeature, onOpenChat, close }: { r: WishRun; onOpenF
         <button
           className="link small"
           title="Stop working on it here and give it back: another Superconductor may take it (this one will not, unless you take it over)"
-          onClick={() => void askConfirm(`Let go of ${r.key}? Its chats stop here, its feature is kept, and the wish is new again for the other instances.`).then((ok) => void (ok && api.releaseWish(r.key)))}
+          onClick={() => void askConfirm(`Let go of ${wishName(r)}? Its chats stop here, its feature is kept, and the wish is new again for the other instances.`).then((ok) => void (ok && api.releaseWish(r.key)))}
         >
           let go
         </button>
@@ -284,7 +286,7 @@ export function UnsupervisedIndicator({
                     if (r.featureId) onOpenFeature(r.featureId);
                   }}
                 >
-                  {r.repo}#{r.number} {r.title}
+                  {wishName(r)} {r.title}
                 </button>
                 <WishFacts run={r} />
                 <AcceptRisk run={r} />
@@ -299,7 +301,7 @@ export function UnsupervisedIndicator({
                 <button
                   className="link small"
                   title="Stop working on it here and give it back: another Superconductor may take it (this one will not, unless you take it over)"
-                  onClick={() => void askConfirm(`Let go of ${r.key}? Its chats stop here, its feature is kept, and the wish is new again for the other instances.`).then((ok) => void (ok && api.releaseWish(r.key)))}
+                  onClick={() => void askConfirm(`Let go of ${wishName(r)}? Its chats stop here, its feature is kept, and the wish is new again for the other instances.`).then((ok) => void (ok && api.releaseWish(r.key)))}
                 >
                   let go
                 </button>

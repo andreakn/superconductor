@@ -1,12 +1,13 @@
 // The Copilot adapter against a fake Copilot runtime: no network, no usage.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { copilotEnv, CopilotProvider } from "../src/main/core/agents/copilot.ts";
 import { Chats } from "../src/main/core/chats.ts";
 import { Store } from "../src/main/core/store.ts";
+import { linkDir, tryLinkFile } from "./helpers/symlink.ts";
 import { applyEvent, type ChatEvent, emptyView } from "../src/shared/chat.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-copilot-"));
@@ -211,12 +212,14 @@ test("classic tokens are hidden from the Copilot runtime, other tokens are kept"
   assert.deepEqual(env, { GITHUB_TOKEN: "github_pat_y", PATH: "/bin", SUPERCONDUCTOR: "1" }, "and marked as Superconductor's");
 });
 
-test("an audition decides Copilot's requests itself: reads inside its run folder only, nothing else, whatever the mode", async () => {
+test("an audition decides Copilot's requests itself: reads inside its run folder only, nothing else, whatever the mode", async (t) => {
   const run = join(tmp, "audition-run");
   mkdirSync(join(run, "api"), { recursive: true });
   writeFileSync(join(run, "api", "a.ts"), "x");
   writeFileSync(join(tmp, "secret.txt"), "key");
-  symlinkSync(join(tmp, "secret.txt"), join(run, "api", "link.ts"));
+  const fileLinked = tryLinkFile(join(tmp, "secret.txt"), join(run, "api", "link.ts"));
+  if (!fileLinked) t.diagnostic("file symlinks need Developer Mode on Windows: the file-link assertion is skipped");
+  linkDir(tmp, join(run, "api", "up"));
   const store = new Store(join(tmp, `${Math.random()}`, "state.json"));
   store.update((s) => ({
     ...s,
@@ -238,7 +241,8 @@ test("an audition decides Copilot's requests itself: reads inside its run folder
   };
   assert.equal(await ask({ kind: "read", path: join(run, "api", "a.ts"), intention: "read" }), "decided approve-once");
   assert.equal(await ask({ kind: "read", path: join(tmp, "secret.txt"), intention: "read" }), "decided reject");
-  assert.equal(await ask({ kind: "read", path: join(run, "api", "link.ts"), intention: "read" }), "decided reject", "a symlink out of the checkout");
+  if (fileLinked) assert.equal(await ask({ kind: "read", path: join(run, "api", "link.ts"), intention: "read" }), "decided reject", "a symlink out of the checkout");
+  assert.equal(await ask({ kind: "read", path: join(run, "api", "up", "secret.txt"), intention: "read" }), "decided reject", "a folder link out of the checkout");
   assert.equal(await ask({ kind: "write", fileName: join(run, "api", "a.ts"), intention: "edit", canOfferSessionApproval: false }), "decided reject");
   assert.equal(await ask({ kind: "shell", fullCommandText: "cat ~/.aws/credentials", intention: "run", canOfferSessionApproval: true }), "decided reject");
   assert.equal(view(events).items.filter((i) => i.kind === "permission").length, 0, "nobody is asked");
