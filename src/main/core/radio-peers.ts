@@ -4,7 +4,7 @@
 // (core/radio.ts); a failed handshake waits (backoff) before the next one.
 import { execFile } from "node:child_process";
 import { FailureLimiter, dial, packBytes, type Session, unpackBytes } from "./radio.ts";
-import { REMOTE_API_VERSION } from "../../shared/remote-api.ts";
+import { type PageRequest, type PageResponse, REMOTE_API_VERSION } from "../../shared/remote-api.ts";
 
 /** A machine of the tailnet, as `tailscale status --json` lists it (its Tailscale IPv4 address). */
 export type TailnetPeer = { name: string; address: string; online: boolean; os?: string };
@@ -279,6 +279,17 @@ export class RadioPeers {
   /** Calls one IPC channel of a peer (its window's handler, run there); throws what the peer says went wrong. */
   async invoke(id: string, channel: string, args: unknown[]): Promise<unknown> {
     return unpackBytes(await this.request(id, { op: "invoke", channel, args: packBytes(args) }));
+  }
+
+  /** One request to a peer's own page (Offstage driving it from here): the page's answer, or throws why not. */
+  async page(id: string, req: PageRequest): Promise<PageResponse> {
+    try {
+      return (await this.request(id, { op: "page", ...req })) as PageResponse;
+    } catch (e) {
+      // A peer from before Offstage could drive peers answers this.
+      if ((e as Error).message === "Unknown request.") throw new Error("it runs an older Superconductor: update it to drive it from here.");
+      throw e;
+    }
   }
 
   /**

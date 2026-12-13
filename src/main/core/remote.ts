@@ -31,7 +31,8 @@ const brief = (run: UpdateRun | null | undefined) => (run ? { state: run.state, 
 import { REMOTE_PAGE } from "./remote-page.ts";
 import { noteFile } from "./linernotes.ts";
 import { type Channel, FailureLimiter, packBytes, RadioGate, unpackBytes } from "./radio.ts";
-import { REMOTE_API_VERSION, remoteDenied } from "../../shared/remote-api.ts";
+import { PAGE_REQUEST_HEADERS, PAGE_RESPONSE_HEADERS, type PageRequest, type PageResponse, pickHeaders, REMOTE_API_VERSION, remoteDenied } from "../../shared/remote-api.ts";
+import { Readable } from "node:stream";
 
 /** Events kept for peers that follow with a cursor (the newest ones; an older cursor reloads). */
 const EVENTS_MAX = 500;
@@ -255,7 +256,53 @@ export type RemoteDeps = {
   auditions?: RemoteAuditions;
   /** The personal Todo list (core/todolist.ts): read, and changed (saved, and the window told). */
   todos?: { get(): TodoList; update(fn: (l: TodoList) => TodoList): TodoList };
+  /**
+   * The other instances on this radio station, for Offstage to drive: under peer/<slug>/ a paired device gets a
+   * peer's own page (phone and desktop layouts), each request forwarded over the radio session (`page`), and its
+   * page events followed (`follow`, the radio's feed). The peer trusts the session (the station), as it trusts a
+   * peer's window: what a paired device may do there is what a peer may already do.
+   */
+  peers?: RemotePeers;
 };
+export type RemotePeers = {
+  /** Known peers: the radio's id, its name, and whether it is on the station now ("live"). Empty with radio off. */
+  list(): { id: string; label: string; state: string }[];
+  page(id: string, req: PageRequest): Promise<PageResponse>;
+  follow(id: string, onBatch: (b: { events: unknown[]; reset: boolean }) => void, onLost: (why: string) => void): () => void;
+};
+/** A peer in Offstage's addresses (peer/<slug>/): a short hash of its radio id (an address, or an ether URL). */
+export const peerSlug = (id: string): string => createHash("sha256").update(`offstage peer\0${id}`).digest("hex").slice(0, 12);
+/** What Offstage's instance picker shows: this instance, the peers, the one shown, and the way back to the root. */
+export type RemotePeerList = { base: string; current: string | null; label: string; host: string; /** The radio is on (a station set). */ radio: boolean; peers: { id: string; label: string; host: string; state: string }[] };
+
+/** A response collected in memory: a page request from a peer on the radio, answered as the page would be. */
+class PageCollector {
+  status = 200;
+  headers: Record<string, string> = {};
+  private chunks: Buffer[] = [];
+  ended = false;
+  setHeader(k: string, v: unknown): this {
+    this.headers[k.toLowerCase()] = String(v);
+    return this;
+  }
+  writeHead(status: number, h: Record<string, unknown> = {}): this {
+    this.status = status;
+    for (const [k, v] of Object.entries(h)) this.setHeader(k, v);
+    return this;
+  }
+  write(c: string | Uint8Array): boolean {
+    this.chunks.push(typeof c === "string" ? Buffer.from(c) : Buffer.from(c));
+    return true;
+  }
+  end(c?: string | Uint8Array): this {
+    if (c !== undefined) this.write(c);
+    this.ended = true;
+    return this;
+  }
+  get body(): Buffer {
+    return Buffer.concat(this.chunks);
+  }
+}
 export type RemoteAuditions = {
   overview(force: boolean): Promise<AuditionsOverview>;
   start(repo: string, number: number): Promise<AuditionRun>;
@@ -335,6 +382,10 @@ export class RemoteServer {
   private d: RemoteDeps;
   private server?: Server;
   private streams = new Set<ServerResponse>();
+  /** Offstage's streams of a peer's page events (peer/<slug>/api/stream): not this instance's own notices. */
+  private peerStreams = new Set<ServerResponse>();
+  /** Page requests that came over the radio (a peer's Offstage driving this instance): the session they came on. */
+  private radioCallers = new WeakMap<IncomingMessage, Channel>();
   private pairing?: { code: string; expires: number; tries: number };
   private devicesFile: string;
   /** The radio station's handshakes and channels (core/radio.ts): the proof of a station is the handshake itself. */
@@ -423,6 +474,8 @@ export class RemoteServer {
   notify(what: { chatId?: string; auditions?: true; look?: RemoteLook }): void {
     const line = `data: ${JSON.stringify(what)}\n\n`;
     for (const s of this.streams) s.write(line);
+    // A peer's Offstage showing this instance follows the radio's feed: it hears the same notices.
+    this.publish({ kind: "page", what });
   }
 
   /**
@@ -486,14 +539,22 @@ export class RemoteServer {
   /** Who is calling: on ether the IP the relay saw (passed by our own client only), else the socket's address. */
   private caller(req: IncomingMessage): string {
     if (this.ether) return String(req.headers[CLIENT_HEADER] ?? "unknown");
-    return req.socket.remoteAddress ?? "unknown";
+    return req.socket?.remoteAddress ?? "unknown";
+  }
+
+  /** Who may use the page: a paired device, or a peer on the radio station (its Offstage, forwarding a page request). */
+  private paired(req: IncomingMessage): Pick<RemoteDevice, "name"> | null {
+    const ch = this.radioCallers.get(req);
+    if (ch) return { name: `${ch.label ?? "a peer"} (radio)` };
+    return this.device(this.token(req));
   }
 
   async stop(): Promise<void> {
     this.ether?.client.stop();
     this.ether = undefined;
-    for (const s of this.streams) s.end();
+    for (const s of [...this.streams, ...this.peerStreams]) s.end();
     this.streams.clear();
+    this.peerStreams.clear();
     const s = this.server;
     this.server = undefined;
     this.url = undefined;
@@ -507,18 +568,24 @@ export class RemoteServer {
 
   /** The JSON body, up to `max` bytes (200 KB; a radio call of an open session may carry attachments). */
   private async body(req: IncomingMessage, max = 200_000): Promise<Record<string, unknown>> {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of req) {
-      size += (chunk as Buffer).length;
-      if (size > max) throw new Error("too big");
-      chunks.push(chunk as Buffer);
-    }
+    const raw = await this.rawBody(req, max);
     try {
-      return size ? (JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>) : {};
+      return raw.length ? (JSON.parse(raw.toString("utf8")) as Record<string, unknown>) : {};
     } catch {
       return {};
     }
+  }
+  /** The body's bytes, up to `max`. */
+  private async rawBody(req: IncomingMessage, max: number): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req) {
+      const b = typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer);
+      size += b.length;
+      if (size > max) throw new Error("too big");
+      chunks.push(b);
+    }
+    return Buffer.concat(chunks);
   }
 
   private token(req: IncomingMessage): string | undefined {
@@ -536,7 +603,7 @@ export class RemoteServer {
    */
   private notes(req: IncomingMessage, res: ServerResponse, rest: string): void {
     if (req.method !== "GET") return this.json(res, 405, { error: "Method not allowed." });
-    if (!this.device(this.token(req))) return this.json(res, 401, { error: "Not paired." });
+    if (!this.paired(req)) return this.json(res, 401, { error: "Not paired." });
     const root = this.d.notesRoot?.();
     const hit = root ? noteFile(root, rest || "/") : null;
     if (!hit) return this.json(res, 404, { error: "Not found." });
@@ -556,7 +623,7 @@ export class RemoteServer {
   private desk(req: IncomingMessage, res: ServerResponse, rest: string): void {
     if (req.method !== "GET") return this.json(res, 405, { error: "Method not allowed." });
     const page = rest === "/" || rest === "/index.html";
-    if (!this.device(this.token(req))) {
+    if (!this.paired(req)) {
       if (!page) return this.json(res, 401, { error: "Not paired." });
       res.writeHead(302, { location: "../", "cache-control": "no-store" });
       return void res.end();
@@ -689,6 +756,10 @@ export class RemoteServer {
         return { status: 500, body: { error: (e as Error).message || "Failed." } };
       }
     }
+    if (op.op === "page") {
+      ch.viewed();
+      return { status: 200, body: await this.pageForPeer(op as Record<string, unknown>, ch) };
+    }
     if (op.op === "events") {
       ch.viewed();
       return { status: 200, body: await this.eventsSince(typeof op.since === "number" && Number.isFinite(op.since) ? op.since : -1) };
@@ -696,15 +767,130 @@ export class RemoteServer {
     return { status: 400, body: { error: "Unknown request." } };
   }
 
+  /**
+   * A peer's Offstage drives this instance: one request to this page (its phone layout, desktop layout and their
+   * API), answered as to a paired device. Pairing, the radio's own routes, the event stream (the caller follows the
+   * radio's feed instead) and passing it on to yet another peer are refused.
+   */
+  private async pageForPeer(op: Record<string, unknown>, ch: Channel): Promise<PageResponse> {
+    const refuse = (status: number, error: string): PageResponse => ({ status, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify({ error })).toString("base64") });
+    const method = op.method === "POST" ? "POST" : op.method === "GET" ? "GET" : null;
+    const target = typeof op.path === "string" && op.path.startsWith("/") && op.path.length <= 8000 ? op.path : null;
+    if (!method || !target) return refuse(400, "Bad request.");
+    const path = new URL(target, "http://x").pathname;
+    if (path === "/api/pair" || path.startsWith("/api/radio/") || path === "/api/stream" || path === "/peer" || path.startsWith("/peer/")) return refuse(404, "Not found.");
+    const body = typeof op.body === "string" ? Buffer.from(op.body, "base64") : Buffer.alloc(0);
+    const headers = pickHeaders(op.headers && typeof op.headers === "object" ? (op.headers as Record<string, unknown>) : {}, PAGE_REQUEST_HEADERS);
+    const req = Object.assign(Readable.from(body.length ? [body] : []), { method, url: target, headers }) as unknown as IncomingMessage;
+    this.radioCallers.set(req, ch);
+    const res = new PageCollector();
+    try {
+      await this.handle(req, res as unknown as ServerResponse);
+    } catch (e) {
+      return refuse((e as Error).message === "too big" ? 413 : 500, "Failed.");
+    }
+    if (!res.ended) return refuse(500, "No answer.");
+    return { status: res.status, headers: pickHeaders(res.headers, PAGE_RESPONSE_HEADERS), body: res.body.toString("base64") };
+  }
+
+  /** The instances Offstage can show: this one and the peers on its station; `current`, the peer shown (null: this one). */
+  private peerList(current: string | null, viaRadio = false): RemotePeerList {
+    const peers = viaRadio ? [] : (this.d.peers?.list() ?? []);
+    return {
+      base: current ? "../../" : "",
+      current,
+      label: this.d.label,
+      host: hostOf(this.d.label),
+      radio: !viaRadio && Boolean(this.d.station?.()),
+      peers: peers.map((p) => ({ id: peerSlug(p.id), label: p.label, host: hostOf(p.label), state: p.state })),
+    };
+  }
+
+  /**
+   * peer/<slug>/…: a peer on the radio station, as its own Offstage would show it, for a device paired here. The
+   * instance picker (api/peers) and the event stream are answered here; everything else is the peer's page,
+   * forwarded over the radio session. An unknown or lost peer sends a page back to this instance's Offstage.
+   */
+  private async peerRoute(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const m = /^\/peer\/([0-9a-f]{12})(\/.*)?$/.exec(url.pathname);
+    if (!m || !this.d.peers) return this.json(res, 404, { error: "Not found." });
+    const [, slug, rest] = m;
+    if (!rest) {
+      res.writeHead(302, { location: `${slug}/`, "cache-control": "no-store" });
+      return void res.end();
+    }
+    // Back to this instance's Offstage: as many steps up as the path is deep (relative, so it works on ether too).
+    const home = "../".repeat(url.pathname.split("/").length - 2);
+    const wantsPage = req.method === "GET" && !rest.startsWith("/api/") && (rest.endsWith("/") || rest.endsWith(".html"));
+    const toHome = () => {
+      res.writeHead(302, { location: home, "cache-control": "no-store" });
+      res.end();
+    };
+    if (!this.paired(req)) return wantsPage ? toHome() : this.json(res, 401, { error: "Not paired." });
+    if (req.method !== "GET" && req.headers["x-superconductor"] !== "1") return this.json(res, 403, { error: "Forbidden." });
+    if (req.method === "GET" && rest === "/api/peers") return this.json(res, 200, this.peerList(slug));
+    const peer = this.d.peers.list().find((p) => peerSlug(p.id) === slug);
+    if (!peer || peer.state !== "live") return wantsPage ? toHome() : this.json(res, 404, { error: "That instance is not on your radio station right now." });
+    if (req.method === "GET" && rest === "/api/stream") return this.peerStream(req, res, peer.id, peer.label);
+    let body: Buffer;
+    try {
+      body = await this.rawBody(req, RADIO_CALL_MAX);
+    } catch {
+      return this.json(res, 413, { error: "Too big to send to another instance." });
+    }
+    try {
+      const r = await this.d.peers.page(peer.id, {
+        method: req.method ?? "GET",
+        path: rest + url.search,
+        headers: pickHeaders(req.headers, PAGE_REQUEST_HEADERS),
+        ...(body.length ? { body: body.toString("base64") } : {}),
+      });
+      res.writeHead(r.status, pickHeaders(r.headers, PAGE_RESPONSE_HEADERS));
+      res.end(Buffer.from(r.body, "base64"));
+    } catch (e) {
+      this.json(res, 502, { error: `${hostOf(peer.label)}: ${(e as Error).message}` });
+    }
+  }
+
+  /** A peer's page events (its notices, as its own stream sends them), from the radio's feed; `lost` when it is gone. */
+  private peerStream(req: IncomingMessage, res: ServerResponse, id: string, label: string): void {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+    res.write(": hi\n\n");
+    this.peerStreams.add(res);
+    let first = true;
+    const stop = this.d.peers!.follow(
+      id,
+      ({ events, reset }) => {
+        // The first batch is the follower's own reset (the page has just loaded); a later one means events were missed.
+        if (reset && !first) res.write("data: {}\n\n");
+        first = false;
+        for (const ev of events as { kind?: string; what?: unknown }[]) if (ev.kind === "page" && ev.what && typeof ev.what === "object") res.write(`data: ${JSON.stringify(ev.what)}\n\n`);
+      },
+      (why) => {
+        res.write(`data: ${JSON.stringify({ lost: why || `${hostOf(label)} is gone.` })}\n\n`);
+        res.end();
+      },
+    );
+    const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
+    req.on("close", () => {
+      stop();
+      clearInterval(ping);
+      this.peerStreams.delete(res);
+    });
+  }
+
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // On ether, only our own relay client gets in: a local process cannot go around the relay's caller IPs.
-    if (this.ether) {
+    const viaRadio = this.radioCallers.has(req);
+    if (this.ether && !viaRadio) {
       if (!timingSafeEqual(sha(String(req.headers[SECRET_HEADER] ?? "")), sha(this.ether.secret))) return this.json(res, 403, { error: "Forbidden." });
     }
     const url = new URL(req.url ?? "/", "http://x");
     const path = url.pathname;
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "no-referrer");
+    // Another instance on the radio station, driven from here (never passed on again: one hop only).
+    if (path === "/peer" || path.startsWith("/peer/")) return viaRadio ? this.json(res, 404, { error: "Not found." }) : this.peerRoute(req, res, url);
     if (req.method === "GET" && (path === "/" || path === "/index.html")) {
       res.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
@@ -751,13 +937,14 @@ export class RemoteServer {
 
     if (path.startsWith("/api/radio/")) return this.radioRoute(req, res, path);
 
-    const device = this.device(this.token(req));
+    const device = this.paired(req);
     if (!device) return this.json(res, 401, { error: "Not paired." });
 
     if (req.method === "GET" && path === "/api/overview") {
       const hall = url.searchParams.get("hall") || undefined;
       return this.json(res, 200, { label: this.d.label, host: hostOf(this.d.label), device: device.name, look: this.look(), ...this.d.overview(hall) });
     }
+    if (req.method === "GET" && path === "/api/peers") return this.json(res, 200, this.peerList(null, this.radioCallers.has(req)));
     if (path === "/api/todos") return this.todoRoute(req, res);
     // The desktop layout's calls: a window channel, run by the window's own handler, as a radio peer's call is
     // (the same channels are refused: terminals, pickers, opening things on this machine, its own switches).

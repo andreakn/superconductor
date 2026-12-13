@@ -41,3 +41,23 @@ export function runsHere(channel: string): boolean {
 export function remoteDenied(channel: string): boolean {
   return localChannel(channel) || channel.startsWith("term:") || LOCAL_ONLY.has(channel);
 }
+
+/**
+ * Offstage driving a peer on the radio: a request to the peer's own page (its phone layout, desktop layout and
+ * their API), forwarded by the instance the device is paired with over its radio session. Bodies are base64.
+ */
+export type PageRequest = { method: string; path: string; headers: Record<string, string>; body?: string };
+export type PageResponse = { status: number; headers: Record<string, string>; body: string };
+/** The request headers that cross to the peer (no cookie: the peer trusts the radio session, not the device). */
+export const PAGE_REQUEST_HEADERS = ["accept", "accept-encoding", "content-type", "x-superconductor"] as const;
+/** The response headers that come back (no set-cookie: the device stays paired with its own instance only). */
+export const PAGE_RESPONSE_HEADERS = ["cache-control", "content-encoding", "content-security-policy", "content-type", "location", "vary", "x-frame-options"] as const;
+/** Pick the allowed headers (lower case names, string values). */
+export function pickHeaders(h: Record<string, unknown>, allowed: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(h)) {
+    const name = k.toLowerCase();
+    if (allowed.includes(name) && v !== undefined && v !== null) out[name] = Array.isArray(v) ? v.join(", ") : String(v);
+  }
+  return out;
+}
