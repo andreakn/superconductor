@@ -210,7 +210,7 @@ export function RadioSwitcher({ selected, switchingTo, onSelect }: { selected: s
   const epoch = useInstanceEpoch();
   useEffect(() => {
     let alive = true;
-    const load = () => void api.radioStatus().then((s) => alive && setStatus(s));
+    const load = () => void api.radioStatus().then((s) => alive && setStatus(s), () => {});
     load();
     const t = setInterval(load, open ? 2000 : 6000);
     return () => {
@@ -219,7 +219,10 @@ export function RadioSwitcher({ selected, switchingTo, onSelect }: { selected: s
     };
   }, [open, selected, epoch]);
   if (!status) return null;
-  const current = status.peers.find((p) => p.id === selected);
+  // In a browser (Offstage's desktop layout) the page is the instance it shows, and the switcher is there only for peers.
+  if (api.browser && !status.peers.length) return null;
+  const shown = api.browser ? status.selected : selected;
+  const current = status.peers.find((p) => p.id === shown);
   const label = short(current ? (current.label ?? current.name) : status.label);
   const dot = current ? dotClass(current.state) : status.on ? "live" : "off";
   // The instance being switched to, named while the switch is under way.
@@ -250,7 +253,7 @@ export function RadioSwitcher({ selected, switchingTo, onSelect }: { selected: s
               <span className={`radio-dot ${status.on ? "live" : "off"}`} />
               <span className="radio-option-text">
                 <b>{short(status.label)}</b>
-                <span className="muted small">this instance{status.on ? "" : " · radio off"}</span>
+                <span className="muted small">{api.browser ? "paired with this device" : "this instance"}{status.on ? "" : " · radio off"}</span>
               </span>
               {viewers.length > 0 && <span className="radio-viewers">👁 {viewers.length}</span>}
             </button>
@@ -261,7 +264,7 @@ export function RadioSwitcher({ selected, switchingTo, onSelect }: { selected: s
                 <span className="radio-option-text">
                   <b>{short(p.label ?? p.name)}</b>
                   <span className="muted small">
-                    {STATE_TEXT[p.state]} · {p.address}:{p.port}
+                    {STATE_TEXT[p.state]}{p.port ? ` · ${p.address}:${p.port}` : ""}
                   </span>
                 </span>
               </button>

@@ -5,7 +5,7 @@
 // come from ../api/events, the radio's feed: state, chat events, the update's log and the window's notices.
 // Imported first by main.tsx: every module reads window.superconductor once, as it loads.
 import { INVOKE_CHANNELS } from "../../shared/api-channels.ts";
-import type { State, SuperconductorApi } from "../../shared/types.ts";
+import type { RadioStatus, State, SuperconductorApi } from "../../shared/types.ts";
 
 if (!window.superconductor) installBrowserApi();
 
@@ -69,12 +69,17 @@ function installBrowserApi(): void {
   async function follow(): Promise<void> {
     let since = -1;
     let first = true;
+    let gone = 0;
     for (;;) {
       let j: { seq: number; events: { kind?: string; chatId?: string; event?: unknown; line?: string; channel?: string; args?: unknown[] }[]; reset?: boolean };
       try {
         const r = await fetch(`../api/events?since=${since}`);
         if (r.status === 401) return toPairing();
+        // Another instance on the radio that is no longer on it (404 three times running): back to the paired one's
+        // desktop layout, whose switcher lists it with why.
+        if (r.status === 404 && location.pathname.includes("/peer/") && ++gone >= 3) return location.replace("../../../desk/");
         if (!r.ok) throw new Error(r.statusText);
+        gone = 0;
         j = await r.json();
       } catch {
         // Away (the tablet slept, the app restarts): try again in a moment.
@@ -150,9 +155,38 @@ function installBrowserApi(): void {
     return { ok: true as const, value: undefined };
   }
 
+  // The instances on that machine's radio station: the switcher (top left) moves between their desktop layouts, each
+  // the peer's own, shown through the instance this device is paired with (peer/<id>/desk/; core/remote.ts).
+  let peerBase = "";
+  async function radioStatus(): Promise<RadioStatus> {
+    const r = await fetch("../api/peers");
+    if (!r.ok) throw new Error(r.statusText);
+    const j = (await r.json()) as { base: string; current: string | null; label: string; radio?: boolean; peers: { id: string; label: string; host: string; state: RadioStatus["peers"][number]["state"] }[] };
+    peerBase = j.base;
+    const on = j.radio !== false;
+    return {
+      enabled: on,
+      hasStation: on,
+      on,
+      label: j.label,
+      listening: true,
+      selected: j.current,
+      peers: j.peers.map((p) => ({ id: p.id, name: p.host, label: p.label, address: p.host, port: 0, source: "manual" as const, state: p.state })),
+      failures: [],
+      connections: [],
+    };
+  }
+  /** Another instance's desktop layout (null: the one this device is paired with): a new page, so this never returns. */
+  function radioSelect(id: string | null): Promise<RadioStatus> {
+    location.assign(`../${peerBase}${id ? `peer/${id}/` : ""}desk/`);
+    return new Promise(() => {});
+  }
+
   const none = () => () => {};
   const api = {
     ...invokers,
+    radioStatus,
+    radioSelect,
     browser: true,
     onStateChanged: on("state"),
     onChatEvent: on("chat"),
