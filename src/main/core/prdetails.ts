@@ -46,6 +46,7 @@ export function slugOf(checkout: string): Promise<string | null> {
 
 const FIELDS = `number title url state isDraft reviewDecision mergeable mergeStateStatus additions deletions changedFiles
   headRefName headRefOid baseRefName updatedAt author { login } mergeCommit { oid }
+  baseRef { branchProtectionRule { requiresLinearHistory } rules(first: 50) { nodes { type parameters { ... on PullRequestParameters { allowedMergeMethods } } } } }
   reviewThreads(first: 100) { nodes { id isResolved isOutdated path line comments(first: 1) { totalCount nodes { author { __typename login } editor { login } body url } } } }
   latestReviews(first: 30) { nodes { state url author { __typename login } editor { login } body submittedAt commit { oid } } }
   comments(last: 30) { nodes { author { __typename login } editor { login } body url createdAt } }
@@ -67,13 +68,25 @@ export function buildQuery(qs: PrQuery[]): string {
 
 type Raw = Record<string, any>;
 
-/** The merge methods the repo's settings allow, in the order squash, merge commit, rebase. */
-function allowedMergeMethods(r: Raw): MergeMethod[] {
-  const out: MergeMethod[] = [];
-  if (r.squashMergeAllowed) out.push("squash");
-  if (r.mergeCommitAllowed) out.push("merge");
-  if (r.rebaseMergeAllowed) out.push("rebase");
-  return out;
+/**
+ * The merge methods the PR may be merged with: the repo's settings (squash, merge commit, rebase, in that order) narrowed
+ * by the rules of the base branch, which GitHub's UI honours and `gh pr merge` does not: linear history (a branch
+ * protection or a ruleset) forbids merge commits, and a ruleset's pull request rule may name the methods it allows.
+ * Rules that leave nothing at all fall back to the settings: GitHub then says no itself.
+ */
+export function allowedMergeMethods(r: Raw, baseRef?: Raw | null): MergeMethod[] {
+  const settings: MergeMethod[] = [];
+  if (r.squashMergeAllowed) settings.push("squash");
+  if (r.mergeCommitAllowed) settings.push("merge");
+  if (r.rebaseMergeAllowed) settings.push("rebase");
+  const rules: Raw[] = baseRef?.rules?.nodes ?? [];
+  let allowed = settings;
+  if (baseRef?.branchProtectionRule?.requiresLinearHistory || rules.some((x) => x.type === "REQUIRED_LINEAR_HISTORY")) allowed = allowed.filter((m) => m !== "merge");
+  for (const x of rules) {
+    const named: unknown = x.type === "PULL_REQUEST" ? x.parameters?.allowedMergeMethods : undefined;
+    if (Array.isArray(named)) allowed = allowed.filter((m) => named.map((n) => String(n).toLowerCase()).includes(m));
+  }
+  return allowed.length ? allowed : settings;
 }
 
 /** The first 16 hex digits of the sha-256 of a comment's whole text: what a blessing is for (an edited comment is blessed anew). */
@@ -196,7 +209,7 @@ export function shape(repo: string, pr: Raw, repository?: Raw, now = Date.now(),
     ...(pr.headRefOid ? { headOid: pr.headRefOid as string } : {}),
     ...(copilot ? { copilot } : {}),
     human,
-    ...(repository ? { mergeMethods: allowedMergeMethods(repository) } : {}),
+    ...(repository ? { mergeMethods: allowedMergeMethods(repository, pr.baseRef) } : {}),
     checks: {
       state: !checks.length ? "none" : failed.length ? "failing" : pending.length ? "pending" : "passing",
       total: checks.length,

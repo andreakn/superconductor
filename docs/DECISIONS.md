@@ -3916,6 +3916,16 @@ The Slack settings were spread over Music & Jira (Commissions tokens and member 
      Electron picking the peer and showing its features through A; the desktop layout's
      calls reached the peer (its real rendering needs two full instances, not run).
      Nothing OS-specific.
+354. **Merge methods follow the base branch's rules, not only the repo's settings.**
+     `gh pr merge --merge` ignores a linear-history rule that GitHub's UI honours
+     (e.g. `opc-iac-cloud-apps`: merge commits allowed in settings, forbidden by
+     a ruleset). The PR query now reads the base branch's `branchProtectionRule`
+     and `rules` (readable with write access), and `allowedMergeMethods`
+     (core/prdetails.ts) drops merge commits under linear history and
+     intersects with a pull request rule's `allowedMergeMethods`. Every merge
+     path already goes through `pr.mergeMethods`, so the menu, the remembered
+     method, autopilot and unsupervised all follow. Rules that leave nothing:
+     the settings, and GitHub says no. Nothing Linux-specific.
 
 ## Touch devices do not auto-focus the composer
 
