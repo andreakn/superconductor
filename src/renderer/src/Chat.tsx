@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentNameNow, useAgentChoices } from "./agents.ts";
+import { isTouchOnly } from "./touch.ts";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { localIdOf,
@@ -1106,6 +1107,7 @@ function Composer(props: { chat: Chat; running: boolean; asking: boolean; disabl
   // Back to a draft: the cursor goes where the writing left off.
   useEffect(() => {
     const el = input.current;
+    if (isTouchOnly()) return; // focusing would raise the on-screen keyboard on every switch
     el?.focus();
     el?.setSelectionRange(el.value.length, el.value.length);
   }, [chat.id]);

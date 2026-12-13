@@ -216,6 +216,21 @@ function XtermView({ id, visible }: { id: string; visible: boolean }) {
       loaded = true;
       t.write(buf);
     });
+    // Like Git Bash: selecting text copies it; right-click copies a selection, or pastes when nothing is selected.
+    const selected = t.onSelectionChange(() => {
+      if (t.hasSelection()) void navigator.clipboard.writeText(t.getSelection()).catch(() => {});
+    });
+    const rightClick = (e: MouseEvent) => {
+      e.preventDefault();
+      if (t.hasSelection()) {
+        void navigator.clipboard.writeText(t.getSelection()).catch(() => {});
+        t.clearSelection();
+      } else {
+        void navigator.clipboard.readText().then((text) => text && t.paste(text)).catch(() => {});
+      }
+    };
+    host.current!.addEventListener("contextmenu", rightClick);
+    const hostEl = host.current!;
     const input = t.onData((d) => api.termWrite(id, d));
     const resized = t.onResize(({ cols, rows }) => api.termResize(id, cols, rows));
 
@@ -228,6 +243,8 @@ function XtermView({ id, visible }: { id: string; visible: boolean }) {
       look.disconnect();
       systemDark.removeEventListener("change", recolour);
       off();
+      selected.dispose();
+      hostEl.removeEventListener("contextmenu", rightClick);
       input.dispose();
       resized.dispose();
       t.dispose();

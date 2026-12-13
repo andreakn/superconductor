@@ -3916,3 +3916,7 @@ The Slack settings were spread over Music & Jira (Commissions tokens and member 
      Electron picking the peer and showing its features through A; the desktop layout's
      calls reached the peer (its real rendering needs two full instances, not run).
      Nothing OS-specific.
+
+## Touch devices do not auto-focus the composer
+
+In the tablet browser layout (`(hover: none)`, see `renderer/src/touch.ts`), switching to another chat or opening the new-feature form no longer focuses the text box, since focusing raised the on-screen keyboard on every switch. The user taps the box. With a mouse and hover nothing changes. The `focusComposer` command and dialogs' `autoFocus` still focus, as they follow a user action.
