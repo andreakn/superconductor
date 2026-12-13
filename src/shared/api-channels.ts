@@ -27,6 +27,7 @@ export const INVOKE_CHANNELS = {
   radioAddPeer: "radio:addPeer",
   radioRemovePeer: "radio:removePeer",
   radioSelect: "radio:select",
+  radioPeerLook: "radio:peerLook",
   wishes: "wishes:list",
   createWish: "wishes:create",
   wishRepos: "wishes:repos",
