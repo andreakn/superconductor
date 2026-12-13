@@ -3734,6 +3734,12 @@ const remote = new RemoteServer({
   features: phoneFeatures,
   station: () => radioStation(),
   invoke: (channel, args) => dispatchRemote(channel, args),
+  // Offstage drives the other instances on the radio station: their own pages, forwarded over the radio.
+  peers: {
+    list: () => (radioStation() ? radioPeers.peers().map((p) => ({ id: p.id, label: p.label ?? p.name, state: p.state })) : []),
+    page: (id, req) => radioPeers.page(id, req),
+    follow: (id, onBatch, onLost) => radioPeers.follow(id, onBatch, onLost),
+  },
   overview: (hallId) => {
     // Coda runs work in the background: never listed. The page shows the hall it picked (every hall runs at
     // once), else the one the desktop shows; picking one there never changes the desktop's.

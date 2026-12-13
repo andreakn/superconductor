@@ -706,7 +706,8 @@ export function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        {!inBrowser && <RadioSwitcher selected={peerId} switchingTo={switchingTo} onSelect={showInstance} />}
+        {/* In a browser: the other instances on the radio, each its own desktop layout (webapi.ts). */}
+        <RadioSwitcher selected={peerId} switchingTo={switchingTo} onSelect={showInstance} />
         {!peerId && !inBrowser && <HallSwitcher />}
         <div className="brand">
           <span className="spacer" />

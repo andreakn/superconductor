@@ -71,6 +71,8 @@ header .hd { flex:1; min-width:0; display:flex; flex-direction:column; }
 header h1 { font-size:16px; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 header .sub { font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 header select { flex:0 1 40%; }
+header .hd { position:relative; }
+header .hd select { position:absolute; inset:0; width:100%; opacity:0; font-size:16px; }
 button { font:inherit; border:1px solid var(--border); background:var(--card); color:var(--text); border-radius:10px; padding:8px 12px; min-height:44px; }
 header button { min-width:44px; }
 header #desk { flex:none; white-space:nowrap; }
@@ -209,12 +211,15 @@ a { color:var(--accent); }
 ${WIN311_CSS}
 </style></head>
 <body>
-<div class="top"><header><button id="back" hidden>‹</button><div class="hd"><h1 id="title">Offstage</h1><span id="sub" class="sub">{{HOST}}</span></div><select id="hall" aria-label="Concert hall" hidden></select><button id="desk" hidden title="The desktop's own layout, for a tablet: every view of the desktop">🖥 Desktop layout</button><button id="stop" class="danger" hidden>Stop</button></header>
+<div class="top"><header><button id="back" hidden>‹</button><div class="hd"><h1 id="title">Offstage</h1><span id="sub" class="sub">{{HOST}}</span><select id="inst" aria-label="Instance: this one, or another on your radio station" hidden></select></div><select id="hall" aria-label="Concert hall" hidden></select><button id="desk" hidden title="The desktop's own layout, for a tablet: every view of the desktop">🖥 Desktop layout</button><button id="stop" class="danger" hidden>Stop</button></header>
 <nav id="tabs" class="tabs" role="tablist" hidden></nav></div>
 <main id="main"></main>
 <div class="composer" id="composer" hidden><textarea id="text" rows="1" placeholder="Message…"></textarea><button class="primary" id="sendBtn">Send</button></div>
 <script>
 const $ = (id) => document.getElementById(id);
+// Another instance on the radio station, shown through this one (peer/<id>/), or "" for the instance itself.
+const PEER = (location.pathname.split("/peer/")[1] || "").slice(0, 12);
+const HOST = $("sub").textContent;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const api = async (path, body) => {
   const r = await fetch("api/" + path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json", "x-superconductor": "1" }, body: JSON.stringify(body) });
@@ -260,7 +265,8 @@ async function pairFromQr() {
   start();
 }
 async function start() {
-  if (!stream) { stream = new EventSource("api/stream"); stream.onmessage = (e) => { const d = JSON.parse(e.data); if (d.look) return applyLook(d.look); if (d.auditions) audsStale = true; if (!chatId || !d.chatId || d.chatId === chatId) refresh(); }; }
+  if (!instTimer) { loadInstances(); instTimer = setInterval(loadInstances, 30000); }
+  if (!stream) { stream = new EventSource("api/stream"); stream.onmessage = (e) => { const d = JSON.parse(e.data); if (d.lost) return instanceLost(d.lost); if (d.look) return applyLook(d.look); if (d.auditions) audsStale = true; if (!chatId || !d.chatId || d.chatId === chatId) refresh(); }; }
   // As the desktop: the review requests are read again every 5 minutes.
   if (!audsTimer) audsTimer = setInterval(() => { audsStale = true; refresh(); }, 5 * 60000);
   refresh();
@@ -352,7 +358,8 @@ async function refresh() {
 
 // The concert hall the page follows: its own pick (kept on this device), else the one the desktop shows. Picking
 // one here never changes the desktop's. Every hall runs at once: this only filters what is listed.
-const HALL = "sc-remote-hall";
+// Per instance: a hall of this one means nothing on another instance on the radio (peer/<id>/).
+const HALL = "sc-remote-hall" + (PEER ? "-" + PEER : "");
 let hall = (() => { try { return localStorage.getItem(HALL); } catch (e) { return null; } })();
 function setHall(id) { hall = id; try { id ? localStorage.setItem(HALL, id) : localStorage.removeItem(HALL); } catch (e) {} }
 function drawHalls() {
@@ -363,6 +370,32 @@ function drawHalls() {
   sel.value = overview.hall;
 }
 $("hall").onchange = () => { setHall($("hall").value); featureView = null; chatId = null; closingChat = null; refresh(); };
+
+// The other instances on your radio station: Offstage drives them from here, each through the instance this device
+// is paired with (peer/<id>/ is that instance's own page, forwarded over the radio). A tap on the title and host
+// (▾) picks one: this one, then the peers; one not on the station now is listed but cannot be picked. The picker
+// lies invisible over them, at 16px so that iOS does not zoom in.
+let insts = null, instTimer = null;
+const INST_STATE = { "other-station": "not on your station", offline: "offline", blocked: "waits after failed tries", "update-needed": "update needed" };
+async function loadInstances() {
+  try { const r = await fetch("api/peers"); if (r.ok) insts = await r.json(); } catch (e) {}
+  drawInstances();
+}
+function drawInstances() {
+  const sel = $("inst"), ps = insts ? insts.peers : [];
+  sel.hidden = !ps.length;
+  $("sub").textContent = HOST + (ps.length ? " ▾" : "");
+  if (sel.hidden) return;
+  const opt = (value, text, disabled) => { const o = el("option", "", text); o.value = value; o.disabled = disabled; return o; };
+  sel.replaceChildren(
+    opt("", insts.host + " · paired here", false),
+    ...ps.map((p) => opt(p.id, p.host + (p.state === "live" ? "" : " · " + (INST_STATE[p.state] || p.state)), p.state !== "live" && p.id !== insts.current)),
+  );
+  sel.value = insts.current || "";
+}
+$("inst").onchange = () => { const v = $("inst").value; location.href = insts.base + (v ? "peer/" + v + "/" : ""); };
+// The instance shown went off the station (or away): back to the one this device is paired with.
+function instanceLost(why) { if (stream) stream.close(); alert(why); location.href = insts ? insts.base : "../../"; }
 
 // A chat: under its feature (in the tree) its title and repo; on its own ("Needs you") its feature too.
 function chatRow(c, inTree) {
