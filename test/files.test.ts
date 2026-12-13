@@ -1,7 +1,8 @@
 // The Files tab: what git sees in a worktree, and reading one file without leaving it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { linkDir, tryLinkFile } from "./helpers/symlink.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -52,18 +53,12 @@ test("a link that points out of the worktree is refused (a folder link; a file l
   mkdirSync(outside);
   writeFileSync(join(outside, "secret.txt"), "outside\n");
   // A folder link: a junction on Windows (no privilege needed), a plain symlink elsewhere ("junction" is ignored there).
-  symlinkSync(outside, join(linked, "out"), "junction");
+  linkDir(outside, join(linked, "out"));
   assert.throws(() => readRepoFile(linked, "out/secret.txt"), /points outside the repo/);
   assert.throws(() => listDir(linked, "out"), /points outside the repo/);
-  // A file link needs a privilege on Windows (Developer Mode or an administrator): where it cannot be made, say so.
-  try {
-    symlinkSync(join(outside, "secret.txt"), join(linked, "link.txt"));
-  } catch (e) {
-    if (process.platform === "win32" && (e as NodeJS.ErrnoException).code === "EPERM") {
-      t.diagnostic("file symlinks need Developer Mode on Windows: only the folder link was checked");
-      return;
-    }
-    throw e;
+  if (!tryLinkFile(join(outside, "secret.txt"), join(linked, "link.txt"))) {
+    t.diagnostic("file symlinks need Developer Mode on Windows: only the folder link was checked");
+    return;
   }
   assert.throws(() => readRepoFile(linked, "link.txt"), /points outside the repo/);
 });
