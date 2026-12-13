@@ -3710,3 +3710,13 @@ unless one below says otherwise.
      cleared by them), and the hold text says it was marked OK. Only 🟠 can be
      marked; the orchestra's `maxMergeRisk` is untouched. Offstage:
      `POST /api/wish/accept-risk`. Nothing Linux-specific.
+346. **Merge methods follow the base branch's rules, not only the repo's settings.**
+     `gh pr merge --merge` ignores a linear-history rule that GitHub's UI honours
+     (e.g. `opc-iac-cloud-apps`: merge commits allowed in settings, forbidden by
+     a ruleset). The PR query now reads the base branch's `branchProtectionRule`
+     and `rules` (readable with write access), and `allowedMergeMethods`
+     (core/prdetails.ts) drops merge commits under linear history and
+     intersects with a pull request rule's `allowedMergeMethods`. Every merge
+     path already goes through `pr.mergeMethods`, so the menu, the remembered
+     method, autopilot and unsupervised all follow. Rules that leave nothing:
+     the settings, and GitHub says no. Nothing Linux-specific.
