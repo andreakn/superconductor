@@ -44,6 +44,36 @@ export const STAGE_EMOJI: Record<WishStage, string | undefined> = {
 export const CANCEL_EMOJI = "x";
 /** How the Supervisor begins a message saying a PR waits for you (core/supervisor.ts holdForUser). */
 export const HOLD_HEADING = "⏸ **PR #";
+
+/**
+ * Slack keeps the emoji in a posted message's text as their names (":musical_score:" for 🎼), so the bot's
+ * own messages come back changed. These are the emoji its messages begin with (the Supervisor's comments,
+ * wishes.ts PLAN_HEADING): read back as posted, so the headings the Supervisor looks for are found again.
+ */
+const OWN_EMOJI: Record<string, string> = {
+  musical_score: "🎼",
+  double_vertical_bar: "⏸",
+  musical_note: "🎵",
+  white_check_mark: "✅",
+  tada: "🎉",
+  "+1": "👍",
+  thumbsup: "👍",
+  twisted_rightwards_arrows: "🔀",
+  repeat: "🔁",
+  mag_right: "🔎",
+  large_green_circle: "🟢",
+  large_orange_circle: "🟠",
+  red_circle: "🔴",
+};
+
+/** The bot's own message as it posted it: Slack's three escapes and its emoji names undone. */
+export function botText(text: string): string {
+  return text
+    .replace(/:([a-z0-9_+-]+):/g, (m, name: string) => OWN_EMOJI[name] ?? m)
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
 /** Your reaction that marks a held Commission OK at 🟠 Medium: 👍 (Slack calls it +1 or thumbsup), in any skin tone. */
 export const isOkEmoji = (name: string): boolean => /^(\+1|thumbsup)(::skin-tone-[2-6])?$/.test(name);
 

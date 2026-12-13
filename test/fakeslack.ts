@@ -5,6 +5,10 @@ import { SlackError, type SlackApi, type SlackMessage, type SlackMetadata } from
 
 export const BOT_ID = "B0BOT";
 
+/** Slack keeps a posted message's emoji as their names: the bot reads its own messages back changed. */
+const NAMES: Record<string, string> = { "🎼": "musical_score", "⏸": "double_vertical_bar", "✅": "white_check_mark", "🟠": "large_orange_circle", "👍": "+1" };
+const asSlackKeepsIt = (text: string): string => text.replace(/🎼|⏸|✅|🟠|👍/gu, (e) => `:${NAMES[e]}:`);
+
 /** `startMs`: when the first message is written (each later one a second on). */
 export function fakeSlack(startMs = 1734000000_000) {
   const channels = new Map<string, SlackMessage[]>();
@@ -21,14 +25,14 @@ export function fakeSlack(startMs = 1734000000_000) {
     post: async ({ channel, thread_ts, text, metadata }) => {
       calls.push(`post ${metadata?.event_type ?? "text"}`);
       const ts = next();
-      all(channel).push({ ts, ...(thread_ts ? { thread_ts } : {}), bot_id: BOT_ID, text, ...(metadata ? { metadata: metadata as SlackMessage["metadata"] } : {}) });
+      all(channel).push({ ts, ...(thread_ts ? { thread_ts } : {}), bot_id: BOT_ID, text: asSlackKeepsIt(text), ...(metadata ? { metadata: metadata as SlackMessage["metadata"] } : {}) });
       return ts;
     },
     update: async ({ channel, ts, text, metadata }) => {
       calls.push(`update ${metadata?.event_type ?? "text"}`);
       const m = find(channel, ts);
       if (!m || m.bot_id !== BOT_ID) throw new SlackError("chat.update", "message_not_found", "Slack refused chat.update: message_not_found.");
-      m.text = text;
+      m.text = asSlackKeepsIt(text);
       if (metadata) m.metadata = metadata as SlackMessage["metadata"];
     },
     remove: async (channel, ts) => {
