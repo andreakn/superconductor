@@ -10,7 +10,7 @@ import { emptyView } from "../src/shared/chat.ts";
 import { normalizeStation, stationHint, STATION_MIN_LENGTH } from "../src/shared/radio.ts";
 import { Caller, dial, FailureLimiter, FREE_FAILURES, packBytes, RadioGate, stationScalars, unpackBytes } from "../src/main/core/radio.ts";
 import { configView, plainCodec, seal, unseal } from "../src/main/core/config.ts";
-import { parsePeerAddress, parseTailscaleStatus } from "../src/main/core/radio-peers.ts";
+import { parsePeerAddress, parseTailscaleStatus, RadioPeers } from "../src/main/core/radio-peers.ts";
 import { RemoteServer } from "../src/main/core/remote.ts";
 import { localChannel, REMOTE_API_VERSION, remoteDenied, runsHere } from "../src/shared/remote-api.ts";
 
@@ -382,6 +382,29 @@ test("the station is sealed like other secrets (plain where there is no keychain
   assert.equal(unseal(sealed, plainCodec), "red lantern sky");
   const view = configView({ radio: { enabled: true, station: sealed, peers: [{ address: "studio" }] } }) as Record<string, unknown>;
   assert.equal("radio" in view, false);
+});
+
+test("over HTTP: many requests at once with no session share one handshake, so none fails and nothing waits", async () => {
+  forget();
+  station = "red lantern sky";
+  const port = Number(new URL(await server.start("lan", 0, "127.0.0.1")).port);
+  const peers = new RadioPeers({
+    station: () => "red lantern sky",
+    port: () => port,
+    self: () => undefined,
+    manual: () => [{ address: "127.0.0.1", port }],
+    tailnet: async () => ({ peers: [] }),
+  });
+  const id = `127.0.0.1:${port}`;
+  // As when a window opens a peer, or every request redials after the peer closed the channel: each one
+  // dialed before, the peer kept only four handshakes per caller, and the others failed as "not on this station".
+  const results = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => peers.invoke(id, "echo", [i])));
+  assert.deepEqual(
+    results.map((r) => (r.status === "fulfilled" ? r.value : (r.reason as Error).message)),
+    Array.from({ length: 20 }, (_, i) => [i]),
+  );
+  assert.equal(peers.peers()[0].state, "live");
+  assert.deepEqual(server.radio.failures(), [], "the peer counted no failed attempt");
 });
 
 test("over HTTP: a call needs its open session before its body is read; who is connected, and who is viewing", async () => {

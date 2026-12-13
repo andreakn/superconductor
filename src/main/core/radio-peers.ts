@@ -132,6 +132,8 @@ export class RadioPeers {
   private busy = false;
   /** Peers expected to restart (their update), until when. */
   private restarting = new Map<string, number>();
+  /** The probe under way per peer: every caller waits for the same one (see probeOnce). */
+  private probing = new Map<string, Promise<void>>();
   private now: () => number;
 
   constructor(d: RadioPeersDeps) {
@@ -217,10 +219,24 @@ export class RadioPeers {
         this.tailnet = r.peers;
         this.tailnetError = r.error;
       }
-      await Promise.all(this.known().map((p) => this.probe(p)));
+      await Promise.all(this.known().map((p) => this.probeOnce(p)));
     } finally {
       this.busy = false;
     }
+  }
+  /**
+   * One probe per peer at a time; callers that come while it runs wait for it. Without this, a burst of requests
+   * with no session (a window opening a peer, or every request at once after the peer closed the channel) dialed
+   * once each: the peer keeps only a few handshakes per caller, the pushed-out ones failed as "not on this
+   * station", and those failures put this instance's own limiter in its wait ("refuses for now after failed
+   * tries") while the peer itself had refused nothing.
+   */
+  private probeOnce(p: Known): Promise<void> {
+    const running = this.probing.get(p.id);
+    if (running) return running;
+    const probe = this.probe(p).finally(() => this.probing.delete(p.id));
+    this.probing.set(p.id, probe);
+    return probe;
   }
   private async probe(p: Known): Promise<void> {
     const station = this.d.station();
@@ -270,7 +286,7 @@ export class RadioPeers {
   private async connect(id: string): Promise<Session> {
     const known = this.known().find((p) => p.id === id);
     if (!known) throw new Error("That peer is not known here.");
-    if (!this.links.has(id)) await this.probe(known);
+    if (!this.links.has(id)) await this.probeOnce(known);
     const link = this.links.get(id);
     if (!link) throw new Error(this.states.get(id)?.state === "other-station" ? "That peer is not on this radio station." : "That peer does not answer.");
     return link.session;
