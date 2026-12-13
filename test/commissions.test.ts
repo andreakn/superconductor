@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { holderOf } from "../src/shared/claims.ts";
-import { cardMetadata, commissionLabels, commissionTitle, fromSlackText, numberToTs, parseCard, parseClaimMetadata, threadLink, tsToNumber } from "../src/shared/commissions.ts";
+import { cardMetadata, commissionLabels, commissionTitle, fromSlackText, osTargets, numberToTs, parseCard, parseClaimMetadata, threadLink, tsToNumber } from "../src/shared/commissions.ts";
 import { Commissions } from "../src/main/core/commissions.ts";
 import type { Runner } from "../src/main/core/wishes.ts";
 import { SlackBot, SlackError } from "../src/main/core/slackbot.ts";
@@ -28,6 +28,14 @@ test("a thread stands for the labels an issue would have: stage (needs-human gon
   assert.deepEqual(commissionLabels({ stage: "implementing", needs: ["mac"], notBy: "pc" }, claim, false), ["wish", "sc:in-progress", "sc:by:mac", "sc:on:mac", "sc:not-by:pc"]);
   assert.deepEqual(commissionLabels({ stage: "needs-human" }, claim, false), ["wish", "sc:needs-human", "sc:by:mac"]);
   assert.deepEqual(commissionLabels({ stage: "needs-human" }, claim, true), ["wish", "sc:by:mac"], "answered: it carries on");
+});
+
+test("an OS emoji in the message or as your reaction aims the Commission at that OS", () => {
+  assert.deepEqual(osTargets("Fix the dock :apple-logo:"), ["mac"]);
+  assert.deepEqual(osTargets("Fix the installer :window:"), ["windows"]);
+  assert.deepEqual(osTargets("Fix it", ["Windows_Logo"]), ["windows"]);
+  assert.deepEqual(osTargets("Fix it :apple: :windows:"), [], "both named: no single machine suits");
+  assert.deepEqual(osTargets("a :tada: plain one"), []);
 });
 
 test("the card and claims are read only from well-formed metadata", () => {

@@ -11,6 +11,7 @@
 import { holderOf, type Claim } from "../../shared/claims.ts";
 import {
   CANCEL_EMOJI,
+  osTargets,
   HOLD_HEADING,
   isOkEmoji,
   cardMetadata,
@@ -166,7 +167,11 @@ export class Commissions implements WishIssue {
       const t = await this.thread(channel, n);
       if (!t.root || t.cancelled) continue;
       const holder = holderOf(t.claims);
-      const labels = commissionLabels(t.card?.card, holder, this.answered(t));
+      // Your OS emoji (in the text, or reacted by you) aim it like the logo picker of Add a wish.
+      const mine = (t.root.reactions ?? []).filter((r) => (r.users ?? []).some((u) => this.d.people().includes(u))).map((r) => r.name);
+      const aimed = osTargets(t.root.text ?? "", mine);
+      const card = aimed.length ? { ...(t.card?.card ?? { stage: "new" as const }), needs: [...new Set([...(t.card?.card.needs ?? []), ...aimed])] } : t.card?.card;
+      const labels = commissionLabels(card, holder, this.answered(t));
       const stage = stageOf(labels);
       if (stage === "merged") continue;
       out.push({

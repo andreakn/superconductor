@@ -108,6 +108,25 @@ export function parseClaimMetadata(id: number, metadata: { event_type?: string; 
 export const claimText = (c: Omit<Claim, "id">): string => (c.over ? `🎵 **${c.by}** has taken this over from **${c.over}** and is working on it.` : `🎵 **${c.by}** is working on this.`);
 
 /**
+ * Emoji that aim a Commission at one OS, like the logo picker of Add a wish: in your message's text (`:apple-logo:`)
+ * or as your reaction on it. Upload your own logos as custom emoji under any of these names; the stock
+ * `:apple:` and `:window:` work as well. Names are compared lower-case, skin tones and `-`/`_` ignored.
+ */
+export const OS_EMOJI: Record<"mac" | "windows", string[]> = {
+  mac: ["mac", "macos", "apple", "apple_logo", "applelogo", "apple_inc", "green_apple"],
+  windows: ["windows", "windows_logo", "windowslogo", "microsoft", "win", "window", "windows11"],
+};
+const OS_CHARS: Record<"mac" | "windows", string[]> = { mac: ["\u{1F34E}", "\u{1F34F}", ""], windows: ["\u{1FA9F}"] };
+const emojiKey = (s: string) => s.toLowerCase().replace(/::skin-tone-\d$/, "").replace(/-/g, "_");
+
+/** The OS tags a message's emoji ask for (text shortcodes and the given reaction names). One OS only: both named, none counts. */
+export function osTargets(text: string, reactions: readonly string[] = []): string[] {
+  const named = new Set([...(text.match(/:[a-z0-9_+-]+(?:::skin-tone-\d)?:/gi) ?? []).map((s) => emojiKey(s.slice(1, -1))), ...reactions.map(emojiKey)]);
+  const found = (["mac", "windows"] as const).filter((os) => OS_EMOJI[os].some((n) => named.has(n)) || OS_CHARS[os].some((c) => text.includes(c)));
+  return found.length === 1 ? found : [];
+}
+
+/**
  * The labels a Commission would have as an issue, so the Supervisor reads it as it reads a wish: its stage
  * (needs-human dropped once you have answered: the answer is what carries it on), its holder, the tags it
  * needs and who should rather not work it.
