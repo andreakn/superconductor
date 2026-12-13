@@ -3877,3 +3877,7 @@ unless one below says otherwise.
 ## Slack settings live on one Configure tab
 
 The Slack settings were spread over Music & Jira (Commissions tokens and member ids), Orchestras (each orchestra's user token and nudge template) and the Unsupervised table (a repo's channel). They are now all on Configure → Slack (`SlackConfig.tsx`); the other places link to it. Renderer-only: the config schema and `save()` are unchanged, and the Commissions state stays in `Configure.tsx`.
+
+## Touch devices do not auto-focus the composer
+
+In the tablet browser layout (`(hover: none)`, see `renderer/src/touch.ts`), switching to another chat or opening the new-feature form no longer focuses the text box, since focusing raised the on-screen keyboard on every switch. The user taps the box. With a mouse and hover nothing changes. The `focusComposer` command and dialogs' `autoFocus` still focus, as they follow a user action.
