@@ -1,8 +1,9 @@
 // Auditions: agent reviews of the PRs requested of the user or their teams. The request list, the diff's commentable
 // lines, the review payload, whose instructions win, the run folder and checkout, and the agent's review tools.
+import { linkDir, tryLinkFile } from "./helpers/symlink.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -436,13 +437,14 @@ test("audition runs and their chats are never listed, as Coda runs", () => {
   assert.deepEqual(s.chats, [{ featureId: "f1" }]);
 });
 
-test("an audition reads only inside its run folder, symlinks followed", () => {
+test("an audition reads only inside its run folder, symlinks followed", (t) => {
   const run = join(tmp, "confined");
   mkdirSync(join(run, "api", "src"), { recursive: true });
   writeFileSync(join(run, "api", "src", "a.ts"), "x");
   writeFileSync(join(tmp, "credentials"), "key");
-  symlinkSync(join(tmp, "credentials"), join(run, "api", "creds.ts"));
-  symlinkSync(tmp, join(run, "api", "up"));
+  const fileLinked = tryLinkFile(join(tmp, "credentials"), join(run, "api", "creds.ts"));
+  if (!fileLinked) t.diagnostic("file symlinks need Developer Mode on Windows: skipped");
+  linkDir(tmp, join(run, "api", "up"));
   const ok = (tool: string, input: object) => assert.equal(auditionReadRefusal(tool, input, run), null, `${tool} ${JSON.stringify(input)}`);
   const no = (tool: string, input: object) => assert.match(auditionReadRefusal(tool, input, run) ?? "", /reads only inside its own folder/, `${tool} ${JSON.stringify(input)}`);
   ok("Read", { file_path: join(run, "api", "src", "a.ts") });
@@ -455,7 +457,7 @@ test("an audition reads only inside its run folder, symlinks followed", () => {
   no("Read", { file_path: join(tmp, "credentials") });
   no("Read", { file_path: "~/.aws/credentials".replace("~", "/Users/nobody") });
   no("Read", { file_path: "../credentials" });
-  no("Read", { file_path: join(run, "api", "creds.ts") });
+  if (fileLinked) no("Read", { file_path: join(run, "api", "creds.ts") });
   no("Read", { file_path: join(run, "api", "up", "credentials") });
   no("Grep", { pattern: "key", path: tmp });
   no("Grep", { pattern: "key", path: join(run, "api", "up") });
