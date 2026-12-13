@@ -1,10 +1,12 @@
 // Offstage drives the other instances on its radio station: a device paired with A opens peer/<slug>/ and gets
 // B's own page and API, forwarded over A's radio session with B; B's page events reach it through A's stream.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { gunzipSync } from "node:zlib";
 import { emptyView } from "../src/shared/chat.ts";
 import { RadioPeers } from "../src/main/core/radio-peers.ts";
 import { peerSlug, type RemoteDeps, type RemoteOverview, RemoteServer } from "../src/main/core/remote.ts";
@@ -43,7 +45,25 @@ function deps(name: string, more: Partial<RemoteDeps> = {}): RemoteDeps {
 }
 
 const sent: string[] = [];
-const b = new RemoteServer(deps("bee", { send: (chatId, text) => (sent.push(`${chatId}:${text}`), { ok: true, value: undefined }) }));
+const updates: string[] = [];
+// B's built renderer (the desktop layout): an index and a hashed asset big enough to be gzipped on the wire.
+const deskDir = mkdtempSync(join(tmpdir(), "superconductor-offstage-desk-"));
+dirs.push(deskDir);
+mkdirSync(join(deskDir, "assets"));
+writeFileSync(join(deskDir, "index.html"), `<!doctype html><html><head><title>Superconductor</title><script type="module" crossorigin src="./assets/index-abc.js"></script></head><body></body></html>`);
+const ASSET = Buffer.from("console.log('the app on bee');\n".repeat(200) + "åøæ");
+writeFileSync(join(deskDir, "assets", "index-abc.js"), ASSET);
+const b = new RemoteServer(
+  deps("bee", {
+    send: (chatId, text) => (sent.push(`${chatId}:${text}`), { ok: true, value: undefined }),
+    deskRoot: () => deskDir,
+    update: {
+      info: async () => ({ branch: "main", ahead: 0, dirty: false, newer: [], commits: [], note: "" }) as never,
+      start: () => (updates.push("start"), undefined),
+      status: () => null,
+    },
+  }),
+);
 after(() => b.stop());
 const bBase = await b.start("lan", 0, "127.0.0.1");
 const bPort = Number(new URL(bBase).port);
@@ -110,6 +130,52 @@ test("unpaired devices, missing headers, pairing and chains are refused", async 
   const gone = await get("peer/000000000000/");
   assert.equal(gone.status, 302, "an unknown peer's page goes back home");
   assert.equal(gone.headers.get("location"), "../../");
+});
+
+test("a peer's own controls stay its own: updating and restarting it is refused through the radio", async () => {
+  const r = await post(`peer/${slug}/api/update`, {});
+  assert.equal(r.status, 403);
+  assert.deepEqual(updates, [], "the peer never started an update");
+  assert.equal((await get(`peer/${slug}/api/update`)).status, 403, "not even its status");
+  // A's own page still does (it is A's window's device, as ever): A has no update dep here, so 404, never B's.
+  assert.equal((await post("api/update", {})).status, 404);
+  assert.deepEqual(updates, []);
+  // The same radio call B refuses on the window's channels.
+  assert.equal((await post(`peer/${slug}/api/invoke`, { channel: "app:update", args: [] })).status, 403);
+});
+
+test("the desktop layout through a peer: its page, a gzipped asset's bytes, and its events", async () => {
+  const page = await get(`peer/${slug}/desk/`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type")!, /text\/html/);
+  assert.match(page.headers.get("content-security-policy")!, /script-src 'self'/);
+  assert.match(await page.text(), /src=".\/assets\/index-abc.js"/);
+
+  // Raw bytes (fetch would unzip them): status, encoding and the compressed body must come through intact.
+  const raw = await new Promise<{ status: number; headers: Record<string, unknown>; body: Buffer }>((resolve, reject) => {
+    const req = request(`${aBase}/peer/${slug}/desk/assets/index-abc.js`, { headers: { cookie, "accept-encoding": "gzip" } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  assert.equal(raw.status, 200);
+  assert.equal(raw.headers["content-encoding"], "gzip");
+  assert.match(String(raw.headers["content-type"]), /javascript/);
+  assert.match(String(raw.headers["cache-control"]), /immutable/);
+  assert.deepEqual(gunzipSync(raw.body), ASSET, "the asset's bytes, byte for byte");
+
+  const plain = await get(`peer/${slug}/desk/assets/index-abc.js`, { "accept-encoding": "identity" });
+  assert.equal(plain.headers.get("content-encoding"), null);
+  assert.deepEqual(Buffer.from(await plain.arrayBuffer()), ASSET);
+
+  // The peer's events as a long poll, over the radio: a first call is told to start again from its cursor.
+  const ev = (await (await get(`peer/${slug}/api/events?since=-1`)).json()) as { seq: number; events: unknown[]; reset?: boolean };
+  assert.equal(ev.reset, true);
+  assert.deepEqual(ev.events, []);
+  assert.equal(typeof ev.seq, "number");
 });
 
 test("the peer's page events reach the device through this instance's stream", async () => {

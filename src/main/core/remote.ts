@@ -770,7 +770,9 @@ export class RemoteServer {
   /**
    * A peer's Offstage drives this instance: one request to this page (its phone layout, desktop layout and their
    * API), answered as to a paired device. Pairing, the radio's own routes, the event stream (the caller follows the
-   * radio's feed instead) and passing it on to yet another peer are refused.
+   * radio's feed instead), passing it on to yet another peer and this instance's own controls (api/update, as
+   * `invoke` refuses app:update: see remoteDenied) are refused. Every other route does what a window channel
+   * allowed to a peer does (wishes, chats, features, auditions, todos: the same as `invoke` reaches).
    */
   private async pageForPeer(op: Record<string, unknown>, ch: Channel): Promise<PageResponse> {
     const refuse = (status: number, error: string): PageResponse => ({ status, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify({ error })).toString("base64") });
@@ -779,6 +781,9 @@ export class RemoteServer {
     if (!method || !target) return refuse(400, "Bad request.");
     const path = new URL(target, "http://x").pathname;
     if (path === "/api/pair" || path.startsWith("/api/radio/") || path === "/api/stream" || path === "/peer" || path.startsWith("/peer/")) return refuse(404, "Not found.");
+    // This instance's own controls (as app:update and app:updateWhenIdle are in LOCAL_ONLY): updating and restarting
+    // it is for its own window and its own paired devices, never for a peer on the radio, whatever the method.
+    if (path === "/api/update") return refuse(403, "That only works on the instance it runs on.");
     const body = typeof op.body === "string" ? Buffer.from(op.body, "base64") : Buffer.alloc(0);
     const headers = pickHeaders(op.headers && typeof op.headers === "object" ? (op.headers as Record<string, unknown>) : {}, PAGE_REQUEST_HEADERS);
     const req = Object.assign(Readable.from(body.length ? [body] : []), { method, url: target, headers }) as unknown as IncomingMessage;

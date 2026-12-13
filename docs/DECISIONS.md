@@ -3894,7 +3894,11 @@ The Slack settings were spread over Music & Jira (Commissions tokens and member 
        window already has, not more. B refuses pairing (`api/pair`), its radio routes, its
        event stream and `peer/` (one hop only: A never forwards a forwarded request). A
        checks its own pairing and the custom header before anything leaves it; cookies
-       never cross (no cookie to B, no set-cookie back).
+       never cross (no cookie to B, no set-cookie back). B's own controls stay B's: a
+       `page` op never reaches `api/update` (pull, install, rebuild, restart), as
+       `app:update` and `app:updateWhenIdle` are in `LOCAL_ONLY` for `invoke`. The other
+       routes are the same actions as the window channels a peer may call; a new route
+       that equals a `LOCAL_ONLY` channel must be refused in `pageForPeer` too.
      - **Events.** B's page notices (`notify`) also go to its radio feed (`{kind:"page"}`;
        the window's and desk's followers ignore the kind); A answers
        `peer/<slug>/api/stream` itself, following B's feed, and says `lost` when B leaves
