@@ -3934,3 +3934,7 @@ In the tablet browser layout (`(hover: none)`, see `renderer/src/touch.ts`), swi
 ## One radio handshake per peer at a time
 
 "<peer> refuses for now after failed tries." showed while the peer was up and had refused nothing (its failure log was empty). The cause was in the caller. `RadioPeers.connect` dialed once for each request that found no session, so a burst (a window opening a peer, or every request at once after the peer closed the channel when it restarted, updated or the session idled out) started many handshakes together. The peer keeps four pending handshakes per caller (`MAX_PENDING_PER_PEER`). The confirmations of the ones it pushed out got 401, `dial` reads that as "other-station", and those failures put the caller's own `FailureLimiter` in its wait, which `lostWhy` words as the peer refusing. Now `probeOnce` runs one probe per peer at a time, and callers that come while it runs wait for that one: the poll's `tick` and `connect` both use it. The limiters on both sides are unchanged.
+
+## A peer shown in the window wears its own look
+
+While the window shows a peer on the radio station, the page paints the peer's colour scheme and Light/Dark choice (`radio:peerLook`, from the peer's overview; re-read every 15 s), without saving anything or telling the native window/Offstage (`showLook` in `renderer/prefs.ts`). Back on this instance, or when the peer is lost or older (no `look` in its overview), the saved own look is painted again. Settings → Look keeps editing this machine's look and does not repaint while a peer is shown.

@@ -1525,6 +1525,8 @@ export type SuperconductorApi = {
   radioRemovePeer(id: string): Promise<RadioStatus>;
   /** The instance the window shows: a peer on the station (its calls, state and events), or null for this one. */
   radioSelect(peerId: string | null): Promise<RadioStatus>;
+  /** The look (Settings → Look) of the peer the window shows; null when this instance is shown, or the peer does not tell (an older one). */
+  radioPeerLook(): Promise<{ scheme: ColorScheme; theme: Theme } | null>;
   /** The open wishes of the repos (in an orchestra, "" for none, or all): their own GitHub issues with the wish label. */
   wishes(line?: string): Promise<Result<{ wishes: Wish[]; errors: { repo: string; error: string }[]; repos: string[] }>>;
   /** A new wish: an issue with the wish label in the repo's GitHub. */

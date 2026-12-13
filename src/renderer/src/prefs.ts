@@ -1,6 +1,7 @@
 // Per-machine UI preferences, kept in the window's localStorage.
 import { useEffect, useState } from "react";
 import { type ChatShow, SHOW_ALL } from "../../shared/chat.ts";
+import { lookDataset } from "../../shared/look.ts";
 import { COLOR_SCHEMES, type ColorScheme, type Theme } from "../../shared/types.ts";
 
 export function getTheme(): Theme {
@@ -9,8 +10,7 @@ export function getTheme(): Theme {
 
 export function applyTheme(theme: Theme): void {
   localStorage.setItem("superconductor-theme", theme);
-  if (theme === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = theme;
+  if (!peerLook) paintLook(getColorScheme(), theme);
   window.superconductor.setTheme(theme);
 }
 
@@ -22,9 +22,32 @@ export function getColorScheme(): ColorScheme {
 /** Ember is the stylesheet's own :root palette; any other scheme is a data-scheme block in styles.css. */
 export function applyColorScheme(scheme: ColorScheme): void {
   localStorage.setItem("superconductor-color-scheme", scheme);
-  if (scheme === "ember") delete document.documentElement.dataset.scheme;
-  else document.documentElement.dataset.scheme = scheme;
+  if (!peerLook) paintLook(scheme, getTheme());
   window.superconductor.setColorScheme(scheme);
+}
+
+/** The look of the peer the window shows (null: this machine's own is shown). While set, saving this machine's look does not repaint. */
+let peerLook: { scheme: unknown; theme: unknown } | null = null;
+
+function paintLook(scheme: unknown, theme: unknown): void {
+  const d = lookDataset(scheme, theme);
+  const el = document.documentElement.dataset;
+  if (d.scheme) el.scheme = d.scheme;
+  else delete el.scheme;
+  if (d.theme) el.theme = d.theme;
+  else delete el.theme;
+}
+
+/** Shows a peer's look on the page only: nothing is saved, and the native window and Offstage keep this machine's look. */
+export function showLook(scheme: unknown, theme: unknown): void {
+  peerLook = { scheme, theme };
+  paintLook(scheme, theme);
+}
+
+/** This machine's own look again, from what is saved. */
+export function restoreOwnLook(): void {
+  peerLook = null;
+  paintLook(getColorScheme(), getTheme());
 }
 
 export function notificationsOn(): boolean {

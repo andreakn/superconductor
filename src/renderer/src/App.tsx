@@ -76,7 +76,7 @@ import { NoteToSelf } from "./NoteToSelf.tsx";
 import { NewFeature } from "./NewFeature.tsx";
 import type { Prefill } from "../../shared/prefill.ts";
 import { PlanView, StatusChip, useDocs } from "./Plan.tsx";
-import { notificationsOn } from "./prefs.ts";
+import { notificationsOn, restoreOwnLook, showLook } from "./prefs.ts";
 import { FilesView } from "./Files.tsx";
 import { liveState, shippedAll, TimelineView } from "./Timeline.tsx";
 import { ArchivedView } from "./Archived.tsx";
@@ -185,6 +185,12 @@ export function App() {
   const [switchingTo, setSwitchingTo] = useState<string | null | undefined>(undefined);
   const switchingRef = useRef(switchingTo);
   switchingRef.current = switchingTo;
+  /** The window wears the peer's look while it shows the peer (nothing saved); this machine's own look otherwise or when the peer does not tell. */
+  const followPeerLook = async (id: string | null) => {
+    const look = id ? await api.radioPeerLook().catch(() => null) : null;
+    if (look) showLook(look.scheme, look.theme);
+    else restoreOwnLook();
+  };
   const showInstance = (id: string | null) => {
     if (switchingRef.current !== undefined) return;
     setSwitchingTo(id);
@@ -198,6 +204,7 @@ export function App() {
         if (s) setState(s);
         instanceSwitched();
         void loadConfig();
+        void followPeerLook(id);
       },
       (e: Error) => {
         setSwitchingTo(undefined);
@@ -295,6 +302,7 @@ export function App() {
     () =>
       api.onRemoteLost((why) => {
         setPeerId(null);
+        restoreOwnLook();
         setSwitchingTo(undefined);
         switchingRef.current = undefined;
         instanceSwitched();
@@ -304,6 +312,13 @@ export function App() {
       }),
     [],
   );
+
+  // A change of look on the peer shown follows (polled: the peer's look rides no event of this window's feed).
+  useEffect(() => {
+    if (!peerId) return;
+    const t = setInterval(() => void followPeerLook(peerId), 15000);
+    return () => clearInterval(t);
+  }, [peerId]);
 
   // System notifications while Superconductor is in the background; clicking one opens the chat.
   const stateRef = useRef(state);

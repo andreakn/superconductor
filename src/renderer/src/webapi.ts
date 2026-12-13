@@ -187,6 +187,7 @@ function installBrowserApi(): void {
     ...invokers,
     radioStatus,
     radioSelect,
+    radioPeerLook: () => Promise.resolve(null),
     browser: true,
     onStateChanged: on("state"),
     onChatEvent: on("chat"),

@@ -297,6 +297,11 @@ export class RadioPeers {
     return unpackBytes(await this.request(id, { op: "invoke", channel, args: packBytes(args) }));
   }
 
+  /** The peer's overview (its label, version and look), or throws why not. */
+  async overview(id: string): Promise<{ look?: unknown }> {
+    return (await this.request(id, { op: "overview" })) as { look?: unknown };
+  }
+
   /** One request to a peer's own page (Offstage driving it from here): the page's answer, or throws why not. */
   async page(id: string, req: PageRequest): Promise<PageResponse> {
     try {

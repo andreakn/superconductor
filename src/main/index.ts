@@ -4128,6 +4128,18 @@ function selectPeerEnd(): void {
   win?.webContents.send("remote:mode", false);
   win?.webContents.send("state:changed", shownState());
 }
+handle("radio:peerLook", async () => {
+  const peer = remoteTarget;
+  if (!peer) return null;
+  try {
+    const o = await radioPeers.overview(peer);
+    const l = o.look as { scheme?: unknown; theme?: unknown } | undefined;
+    // An older peer does not tell its look: the window keeps its own.
+    return l && typeof l === "object" ? cleanLook(l.scheme, l.theme) : null;
+  } catch {
+    return null;
+  }
+});
 handle("radio:select", async (_e, peer: string | null) => {
   if (!peer) {
     selectPeerEnd();
