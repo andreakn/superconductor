@@ -1602,7 +1602,7 @@ export class Features {
   /** A song no feature has used (live or ended, in any hall) and with no folder of that name in `hall`. */
   private freeName(hall?: string): string {
     const s = this.store.get();
-    // Songs of ended features too: each feature gets its own song, and names keep spreading from the favourite year.
+    // Songs of ended features too: each feature gets its own dot on the timeline, and names keep spreading from the favourite year.
     const taken = new Set([...s.features.map((f) => f.name), ...s.visits.map((v) => v.station)]);
     for (const root of featureRoots(this.configIn(hall))) if (existsSync(root)) for (const d of readdirSync(root)) taken.add(d);
     return pickSong(taken, this.config.favouriteYear);

@@ -517,7 +517,7 @@ export type VisitRelease = {
   components?: string[];
 };
 
-/** A feature that ended (archived or deleted), kept for the Repertoire (and its releases followed). */
+/** A feature that ended (archived or deleted), kept for the timeline (and its releases followed). */
 export type StationVisit = {
   /** The feature's name: a song's slug, maybe with "-2". */
   station: string;
@@ -912,7 +912,7 @@ export type LocalConfig = {
   reviewInstructions?: string;
   /** Commands to open a folder in an app, overriding detection; "{path}" is replaced. */
   openWith?: Partial<Record<AppId, string>>;
-  /** The year new features' songs are picked around, likelier the nearer (SPREAD_YEARS; set in Configure). */
+  /** The year new features' songs are picked around, likelier the nearer (SPREAD_YEARS; picked on the timeline). */
   favouriteYear?: number;
   /** Settings of a line of its own, by line name (see RepoEntry.line). */
   lines?: Record<string, LineSettings>;
@@ -1580,6 +1580,7 @@ export type SuperconductorApi = {
   /** Opens the playlist in the Spotify app when installed, else on open.spotify.com. */
   spotifyOpen(): Promise<Result<void>>;
   /** The year new features' names are picked nearest (null: anywhere). */
+  setFavouriteYear(year: number | null): Promise<Result<void>>;
   pickFolder(title: string): Promise<string | null>;
   /** The halls (the default one first), the one on screen, and which have agents working or waiting. */
   listHalls(): Promise<HallsView>;

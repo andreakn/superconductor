@@ -78,7 +78,7 @@ import type { Prefill } from "../../shared/prefill.ts";
 import { PlanView, StatusChip, useDocs } from "./Plan.tsx";
 import { notificationsOn, restoreOwnLook, showLook } from "./prefs.ts";
 import { FilesView } from "./Files.tsx";
-import { liveState, shippedAll } from "./featureState.ts";
+import { liveState, shippedAll, TimelineView } from "./Timeline.tsx";
 import { PlaybillView } from "./Playbill.tsx";
 import { BrandIcons } from "./BrandIcons.tsx";
 import { ArchivedView } from "./Archived.tsx";
@@ -128,7 +128,7 @@ const api = window.superconductor;
  */
 const inBrowser = Boolean(api.browser);
 
-type Screen = "feature" | "configure" | "board" | "playbill" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents";
+type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents";
 
 export function App() {
   const terminals = useTerminals();
@@ -819,6 +819,19 @@ export function App() {
                 ...(agentRows && agentRows.length > 0 ? { badge: <span className={`bell-count agents-count${heavyAgents ? " heavy" : ""}`}>{agentRows.length}</span>, badgeText: String(agentRows.length) } : {}),
               },
               {
+                key: "timeline",
+                label: "Timeline",
+                title: "Timeline: every feature at the year of its song, and your favourite year",
+                active: screen === "timeline",
+                onClick: () => setScreen("timeline"),
+                more: true,
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M2 16h20 M5 13v6 M10 13v6 M15 13v6 M20 13v6 M8 10a1.6 1.6 0 1 0 0.01 0 M13 6a1.6 1.6 0 1 0 0.01 0 M13 9.5a1.6 1.6 0 1 0 0.01 0" />
+                  </svg>
+                ),
+              },
+              {
                 key: "board",
                 label: "Board",
                 title: "Board: every feature at a glance",
@@ -1049,6 +1062,18 @@ export function App() {
             onOpenFeature={(f) => {
               if (state.features.some((x) => x.id === f.id)) return select(f.id);
               const a = ended.find((x) => x.id === f.id);
+              if (a) showEnded(a.folder);
+            }}
+          />
+        ) : screen === "timeline" ? (
+          <TimelineView
+            features={state.features}
+            visits={state.visits}
+            favourite={config.config.favouriteYear}
+            onFavourite={(y) => void api.setFavouriteYear(y).then(loadConfig)}
+            onOpen={select}
+            onOpenEnded={(id) => {
+              const a = ended.find((x) => x.id === id);
               if (a) showEnded(a.folder);
             }}
           />

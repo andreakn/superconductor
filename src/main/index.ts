@@ -144,6 +144,7 @@ import { branchesLike, defaultBaseRef, fetchOrigin, fetchTags, isAncestor, repoR
 import { Runner } from "./core/runner.ts";
 import { AzureSignIns, azureEnv } from "./core/azure.ts";
 import { countedPlatforms } from "./core/platforms.ts";
+import { favouriteYear } from "../shared/songs.ts";
 import { songExtract, songTrivia, spotifyQuery, spotifySearchUrl } from "./core/trivia.ts";
 import { connect as spotifyConnect, Spotify } from "./core/spotify.ts";
 import { playlistSongs, playlistUrl, SPOTIFY_REDIRECT_URI } from "../shared/spotify.ts";
@@ -795,6 +796,16 @@ store.subscribe(() => {
   scheduleSpotify();
 });
 void app.whenReady().then(() => scheduleSpotify());
+handle("config:setFavouriteYear", (_e, year: number | null) =>
+  attempt(() => {
+    const stored = readLocalConfig(configDir);
+    const { favouriteYear: _old, home: _home, ...rest } = stored as typeof stored & { home?: unknown };
+    const next = favouriteYear(year);
+    saveLocalConfig(configDir, next ? { ...rest, favouriteYear: next } : rest);
+    reloadConfig();
+    features.setConfig(localConfig);
+  }),
+);
 handle("config:pickFolder", async (_e, title: string) => {
   const r = await dialog.showOpenDialog(win!, { title, properties: ["openDirectory", "createDirectory"] });
   return r.canceled ? null : (r.filePaths[0] ?? null);
@@ -2162,7 +2173,7 @@ async function retireFeature(id: string, mode: RetireMode) {
   watching.forget(f.id);
   // Its liner notes, in the background: never in the way of archiving.
   if (mode === "archive" && out.archivedTo) void archiveNote(out.archivedTo, linerNotesRootOf(cfg));
-  // Kept once it has ended: its name, and how it ended.
+  // The timeline remembers it: its name, and how it ended.
   store.update((s) => ({
     ...s,
     visits: [

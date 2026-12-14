@@ -1,6 +1,7 @@
 // Features are named after songs: the folder and branch get the title as a
 // slug (fly-me-to-the-moon), the window shows the title, and each name has a
-// year. New names are picked nearest the user's favourite year and the years around it (likelier the nearer).
+// year, which places it on the timeline. New names are picked nearest the
+// user's favourite year and the years around it (likelier the nearer).
 import { SONG_DATA } from "./songs-data.ts";
 
 export type Song = { slug: string; title: string; year: number };

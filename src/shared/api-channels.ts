@@ -42,6 +42,7 @@ export const INVOKE_CHANNELS = {
   acceptWishRisk: "supervisor:acceptRisk",
   pauseUnsupervised: "supervisor:pauseAll",
   setUnsupervised: "supervisor:setEnabled",
+  setFavouriteYear: "config:setFavouriteYear",
   songTrivia: "song:trivia",
   songExtract: "song:extract",
   playOnSpotify: "song:spotify",
