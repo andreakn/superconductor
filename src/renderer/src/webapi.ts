@@ -5,7 +5,7 @@
 // come from ../api/events, the radio's feed: state, chat events, the update's log and the window's notices.
 // Imported first by main.tsx: every module reads window.superconductor once, as it loads.
 import { INVOKE_CHANNELS } from "../../shared/api-channels.ts";
-import type { RadioStatus, State, SuperconductorApi } from "../../shared/types.ts";
+import { COLOR_SCHEMES, type RadioStatus, type State, type SuperconductorApi } from "../../shared/types.ts";
 
 if (!window.superconductor) installBrowserApi();
 
@@ -43,6 +43,29 @@ function installBrowserApi(): void {
     return unpackBytes(j.value);
   }
   const invokers = Object.fromEntries(Object.entries(INVOKE_CHANNELS).map(([method, channel]) => [method, (...args: unknown[]) => call(channel, args)]));
+
+  // The desktop's look as this page knows it (the meta tag the server wrote, then the server's answers and notices).
+  // A change equal to it posts nothing: main.tsx applies the saved look at start and again on every echo.
+  let look: { scheme: string; theme: string } = deskLook();
+  async function postLook(next: { scheme: string; theme: string }): Promise<void> {
+    // A peer's look is that machine's own: never set from here.
+    if (location.pathname.includes("/peer/")) return;
+    if (!COLOR_SCHEMES.some((s) => s.id === next.scheme) || !["system", "light", "dark"].includes(next.theme)) return;
+    if (next.scheme === look.scheme && next.theme === look.theme) return;
+    const was = look;
+    look = next;
+    try {
+      const r = await fetch("../api/look", { method: "POST", headers, body: JSON.stringify(next) });
+      if (r.status === 401) return toPairing();
+      const j = (await r.json().catch(() => ({}))) as { look?: { scheme: string; theme: string }; error?: string };
+      if (!r.ok || !j.look) throw new Error(j.error || r.statusText);
+      look = j.look;
+    } catch (e) {
+      console.error(e);
+      // Not taken: the desktop's look stays what it was, and so does the page's record of it.
+      look = was;
+    }
+  }
 
   // The state: read again once the feed says it changed (several changes in a row: one read after the last).
   let reading = false;
@@ -91,6 +114,11 @@ function installBrowserApi(): void {
       for (const ev of j.events) {
         if (ev.kind === "chat" && typeof ev.chatId === "string") emit("chat", ev.chatId, ev.event);
         else if (ev.kind === "state") state = true;
+        else if (ev.kind === "page" && !location.pathname.includes("/peer/") && (ev as { what?: { look?: { scheme: string; theme: string } } }).what?.look) {
+          // The desktop's look changed (here or elsewhere): worn at once. Known before main.tsx applies it, so it posts nothing back.
+          look = (ev as { what: { look: { scheme: string; theme: string } } }).what.look;
+          emit("app:look", look);
+        }
         else if (ev.kind === "updateLog" && typeof ev.line === "string") emit("app:updateLog", ev.line);
         else if (ev.kind === "window" && typeof ev.channel === "string") emit(ev.channel, ...(Array.isArray(ev.args) ? ev.args : []));
       }
@@ -219,10 +247,11 @@ function installBrowserApi(): void {
     termWrite: () => {},
     termResize: () => {},
     reportWatching: () => {},
-    // The desktop's look is the desktop's: a tablet wears it (deskLook below), never sets it.
-    onLook: none,
-    setTheme: () => {},
-    setColorScheme: () => {},
+    // The desktop's look is the desktop's own: Settings here sets it there (POST api/look, as Offstage's 🎨 Look does)
+    // and the feed brings every change back (`page` notices below).
+    onLook: on("app:look"),
+    setTheme: (theme: string) => void postLook({ scheme: look.scheme, theme }),
+    setColorScheme: (scheme: string) => void postLook({ scheme, theme: look.theme }),
     logRendererError: (text: string) => console.error(text),
     focusWindow: () => window.focus(),
     setBadge: (count: number) => {
@@ -239,7 +268,6 @@ function installBrowserApi(): void {
   };
   window.superconductor = api as unknown as SuperconductorApi;
   document.documentElement.classList.add("browser");
-  deskLook();
   longPressMenus();
   void follow();
 }
@@ -304,12 +332,13 @@ function longPressMenus(): void {
  * The desktop's colour scheme and Light / Dark choice (the server put it in a meta tag, known ids only): the page
  * starts in it, as Offstage does. Written where prefs.ts reads it, before main.tsx applies it.
  */
-function deskLook(): void {
+function deskLook(): { scheme: string; theme: string } {
   const [scheme, theme] = (document.querySelector('meta[name="superconductor-look"]')?.getAttribute("content") ?? "").split(" ");
   try {
     if (scheme) localStorage.setItem("superconductor-color-scheme", scheme);
     if (theme) localStorage.setItem("superconductor-theme", theme);
   } catch {}
+  return { scheme: scheme || "ember", theme: theme || "system" };
 }
 
 // Bytes travel as base64 inside JSON, as the radio packs them (core/radio.ts packBytes / unpackBytes).
