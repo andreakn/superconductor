@@ -3938,3 +3938,9 @@ In the tablet browser layout (`(hover: none)`, see `renderer/src/touch.ts`), swi
 ## A peer shown in the window wears its own look
 
 While the window shows a peer on the radio station, the page paints the peer's colour scheme and Light/Dark choice (`radio:peerLook`, from the peer's overview; re-read every 15 s), without saving anything or telling the native window/Offstage (`showLook` in `renderer/prefs.ts`). Back on this instance, or when the peer is lost or older (no `look` in its overview), the saved own look is painted again. Settings → Look keeps editing this machine's look and does not repaint while a peer is shown.
+
+## Settings → Look & sound is not offered while a peer is shown
+
+The look, notifications and sounds are kept in the window's own storage and never go to a peer, so with a peer shown the Look & sound tab edited this machine's settings while the screen showed the peer's (the window only wears the peer's look, see "A peer shown in the window wears its own look"). The tab now says so and offers no controls while `peer` is set (a peer on the radio station, or the browser layout); switch back to this instance to change them.
+
+Same rule for the rest of Configure: what the window cannot do for a peer (`config:pickFolder`, `agents:logins`, both local-only in `shared/remote-api.ts`) is not offered. With a peer shown, the folder pickers (Add a repository, Find repositories, the five "Choose…" buttons) are disabled with a hint (the folder fields still take a typed path, which is the peer's), and the Agents tab does not wait for a login check it will never get. A real folder browser on the peer would be the proper fix.

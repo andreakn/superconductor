@@ -360,6 +360,8 @@ h2 { font-size: 14px; margin: 18px 0 8px; }
 .ws-info .log { margin-bottom: 8px; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:disabled { opacity: 0.5; cursor: default; }
+/* Configure's buttons that do not work here (a folder picker while a peer is shown) look it. */
+.configure button:disabled { opacity: 0.5; cursor: default; }
 code { background: var(--accent-soft); padding: 0 4px; border-radius: 4px; }
 pre code { background: none; padding: 0; }
 
