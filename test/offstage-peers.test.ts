@@ -46,6 +46,7 @@ function deps(name: string, more: Partial<RemoteDeps> = {}): RemoteDeps {
 
 const sent: string[] = [];
 const updates: string[] = [];
+const radioStarts: string[] = [];
 // B's built renderer (the desktop layout): an index and a hashed asset big enough to be gzipped on the wire.
 const deskDir = mkdtempSync(join(tmpdir(), "superconductor-offstage-desk-"));
 dirs.push(deskDir);
@@ -56,6 +57,14 @@ writeFileSync(join(deskDir, "assets", "index-abc.js"), ASSET);
 const b = new RemoteServer(
   deps("bee", {
     send: (chatId, text) => (sent.push(`${chatId}:${text}`), { ok: true, value: undefined }),
+    // B's window channels the update goes through (what A's radio invoke reaches).
+    invoke: async (channel, args) => {
+      if (channel === "echo") return { from: "bee", args };
+      if (channel === "app:updateStart") return (radioStarts.push("start"), null);
+      if (channel === "app:updateStatus") return radioStarts.length ? { state: "running", startedAt: 1, log: ["pulling"] } : null;
+      if (channel === "app:checkForUpdate") return { ok: true, value: { branch: "main", commit: "abc1234", behind: 1, ahead: 0, dirty: false, newer: [], commits: ["abc1234 News"], note: "" } };
+      return null;
+    },
     deskRoot: () => deskDir,
     update: {
       info: async () => ({ branch: "main", ahead: 0, dirty: false, newer: [], commits: [], note: "" }) as never,
@@ -74,6 +83,7 @@ const a = new RemoteServer(
     peers: {
       list: () => radio.peers().map((p) => ({ id: p.id, label: p.label ?? p.name, state: p.state })),
       page: (id, req) => radio.page(id, req),
+      invoke: (id, channel, args) => radio.invoke(id, channel, args),
       follow: (id, onBatch, onLost) => radio.follow(id, onBatch, onLost),
     },
   }),
@@ -132,16 +142,39 @@ test("unpaired devices, missing headers, pairing and chains are refused", async 
   assert.equal(gone.headers.get("location"), "../../");
 });
 
-test("a peer's own controls stay its own: updating and restarting it is refused through the radio", async () => {
-  const r = await post(`peer/${slug}/api/update`, {});
-  assert.equal(r.status, 403);
-  assert.deepEqual(updates, [], "the peer never started an update");
-  assert.equal((await get(`peer/${slug}/api/update`)).status, 403, "not even its status");
-  // A's own page still does (it is A's window's device, as ever): A has no update dep here, so 404, never B's.
+test("B's page op still refuses api/update, and app:update through invoke", async () => {
+  for (const method of ["GET", "POST"] as const) {
+    const r = await radio.page(`127.0.0.1:${bPort}`, { method, path: "/api/update", headers: { "x-superconductor": "1" } });
+    assert.equal(r.status, 403, `a forwarded ${method} page op is refused by the peer`);
+  }
+  assert.deepEqual(updates, [], "the peer never started an update through its page");
+  // A's own page still answers for itself: A has no update dep here, so 404, never B's.
   assert.equal((await post("api/update", {})).status, 404);
   assert.deepEqual(updates, []);
-  // The same radio call B refuses on the window's channels.
   assert.equal((await post(`peer/${slug}/api/invoke`, { channel: "app:update", args: [] })).status, 403);
+});
+
+test("A updates a peer for its paired device over the radio's invoke channels", async () => {
+  const before = (await (await get(`peer/${slug}/api/update?fetch=1`)).json()) as { count: number; commits: string[]; run: unknown };
+  assert.equal(before.count, 1);
+  assert.deepEqual(before.commits, ["abc1234 News"]);
+  assert.equal(before.run, null);
+  const r = await post(`peer/${slug}/api/update`, {});
+  assert.equal(r.status, 200);
+  assert.equal(((await r.json()) as { run: unknown }).run, null, "B's app:updateStart answers nothing; the page follows the status");
+  assert.deepEqual(radioStarts, ["start"], "B's app:updateStart ran");
+  const after = (await (await get(`peer/${slug}/api/update`)).json()) as { count: number; run: { state: string } };
+  assert.equal(after.run.state, "running");
+  assert.deepEqual(updates, [], "not through B's page");
+});
+
+test("an unpaired device, or one without the header, cannot update a peer", async () => {
+  const n = radioStarts.length;
+  const anon = await fetch(`${aBase}/peer/${slug}/api/update`, { method: "POST", headers: { "x-superconductor": "1" } });
+  assert.equal(anon.status, 401);
+  assert.equal((await fetch(`${aBase}/peer/${slug}/api/update`)).status, 401);
+  assert.equal((await post(`peer/${slug}/api/update`, {}, {})).status, 403);
+  assert.equal(radioStarts.length, n);
 });
 
 test("the desktop layout through a peer: its page, a gzipped asset's bytes, and its events", async () => {

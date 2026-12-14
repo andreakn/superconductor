@@ -28,6 +28,18 @@ import { addNode, findNode, localDay, removeNode, renameNode, toggleDone, type T
 
 /** An update under way, for the page: its state and its last lines (not the whole log). */
 const brief = (run: UpdateRun | null | undefined) => (run ? { state: run.state, startedAt: run.startedAt, log: run.log.slice(-12), ...(run.error ? { error: run.error } : {}) } : null);
+/** What the page's "New version" button reads: the count, the commits and the run; the same for this instance and a peer. */
+const updateReport = (info: UpdateInfo, run: ReturnType<typeof brief>) => {
+  const blocked = updateBlocked(info);
+  return {
+    count: updateCount(info),
+    branch: info.branch,
+    commits: [...info.newer, ...(info.dirty || info.ahead > 0 ? [] : info.commits)].slice(0, 15),
+    ...(blocked ? { blocked } : {}),
+    ...(info.note ? { note: info.note } : {}),
+    run,
+  };
+};
 import { REMOTE_PAGE } from "./remote-page.ts";
 import { noteFile } from "./linernotes.ts";
 import { type Channel, FailureLimiter, packBytes, RadioGate, unpackBytes } from "./radio.ts";
@@ -268,6 +280,8 @@ export type RemotePeers = {
   /** Known peers: the radio's id, its name, and whether it is on the station now ("live"). Empty with radio off. */
   list(): { id: string; label: string; state: string }[];
   page(id: string, req: PageRequest): Promise<PageResponse>;
+  /** A window channel on the peer (the radio's invoke): how this instance updates it for a paired device. */
+  invoke(id: string, channel: string, args: unknown[]): Promise<unknown>;
   follow(id: string, onBatch: (b: { events: unknown[]; reset: boolean }) => void, onLost: (why: string) => void): () => void;
 };
 /** A peer in Offstage's addresses (peer/<slug>/): a short hash of its radio id (an address, or an ether URL). */
@@ -837,6 +851,20 @@ export class RemoteServer {
     const peer = this.d.peers.list().find((p) => peerSlug(p.id) === slug);
     if (!peer || peer.state !== "live") return wantsPage ? toHome() : this.json(res, 404, { error: "That instance is not on your radio station right now." });
     if (req.method === "GET" && rest === "/api/stream") return this.peerStream(req, res, peer.id, peer.label);
+    // Updating a peer: this instance does it for its paired devices over the radio's invoke channels (as the window's
+    // updatePeer does); the peer's own `page` op still refuses api/update (see pageForPeer).
+    if (rest === "/api/update" && (req.method === "GET" || req.method === "POST")) {
+      try {
+        if (req.method === "POST") return this.json(res, 200, { run: brief((await this.d.peers.invoke(peer.id, "app:updateStart", [])) as UpdateRun | null) });
+        const run = brief((await this.d.peers.invoke(peer.id, "app:updateStatus", [])) as UpdateRun | null);
+        // app:checkForUpdate answers a Result (the window's channel), not the bare info.
+        const r = (await this.d.peers.invoke(peer.id, "app:checkForUpdate", [url.searchParams.get("fetch") === "1"])) as Result<UpdateInfo>;
+        if (!r.ok) return this.json(res, 200, { count: 0, commits: [], error: r.error, run });
+        return this.json(res, 200, updateReport(r.value, run));
+      } catch (e) {
+        return this.json(res, 502, { error: `${hostOf(peer.label)}: ${(e as Error).message}` });
+      }
+    }
     let body: Buffer;
     try {
       body = await this.rawBody(req, RADIO_CALL_MAX);
@@ -991,15 +1019,7 @@ export class RemoteServer {
       const run = brief(u.status());
       try {
         const info = await u.info(url.searchParams.get("fetch") === "1");
-        const blocked = updateBlocked(info);
-        return this.json(res, 200, {
-          count: updateCount(info),
-          branch: info.branch,
-          commits: [...info.newer, ...(info.dirty || info.ahead > 0 ? [] : info.commits)].slice(0, 15),
-          ...(blocked ? { blocked } : {}),
-          ...(info.note ? { note: info.note } : {}),
-          run,
-        });
+        return this.json(res, 200, updateReport(info, run));
       } catch (e) {
         return this.json(res, 200, { count: 0, commits: [], error: (e as Error).message, run });
       }
