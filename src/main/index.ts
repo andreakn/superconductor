@@ -3777,6 +3777,7 @@ const remote = new RemoteServer({
   peers: {
     list: () => (radioStation() ? radioPeers.peers().map((p) => ({ id: p.id, label: p.label ?? p.name, state: p.state })) : []),
     page: (id, req) => radioPeers.page(id, req),
+    invoke: (id, ch, args) => radioPeers.invoke(id, ch, args),
     follow: (id, onBatch, onLost) => radioPeers.follow(id, onBatch, onLost),
   },
   overview: (hallId) => {
