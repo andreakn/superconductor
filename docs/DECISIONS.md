@@ -3953,4 +3953,6 @@ There is one look per machine, and Offstage can now change it: 🎨 Look on Offs
 
 A peer's look is that machine's own: `pageForPeer` refuses `/api/look` with 403, as it does `/api/update`, and a peer's page (`peer/<slug>/`) shows "set on that instance itself" instead of the control.
 
-Deferred: the psychedelic skin, sounds and notifications (still Settings on the machine), the tablet's 🖥 Desktop layout Look & sound tab (still "set on the machine itself"), and changing a radio peer's look from here. Nothing Linux-specific.
+The tablet's 🖥 Desktop layout (`renderer/webapi.ts`) sets the look too: its `setTheme` / `setColorScheme` post `{scheme, theme}` to `../api/look` (known ids only, nothing on a peer's page, where Settings → Look still says "set on the machine itself"), so Settings → Look there changes the desktop's saved look, its window and every open Offstage page. The page keeps the look it knows (the meta tag, then the server's answer and the feed's `page` look notice); a change equal to it posts nothing, which is what stops the start-up apply and the echo from posting again. A failed post is forgotten. Sounds, notifications and the psychedelic skin stay the tablet's own (local storage there).
+
+Deferred: the psychedelic skin, sounds and notifications (still Settings on the machine), and changing a radio peer's look from here. Nothing Linux-specific.

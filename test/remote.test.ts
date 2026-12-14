@@ -898,6 +898,15 @@ test("a paired device changes the desktop's look (POST api/look): known ids only
   ctrl.abort();
 });
 
+test("the desktop layout sets the look through api/look, only known ids, and takes the feed's look notice without posting again", () => {
+  const src = readFileSync(join(import.meta.dirname, "../src/renderer/src/webapi.ts"), "utf8");
+  assert.ok(src.includes('"../api/look"'), "setTheme / setColorScheme post to api/look");
+  assert.ok(src.includes("COLOR_SCHEMES.some"), "known colour schemes only");
+  assert.ok(src.includes("next.scheme === look.scheme && next.theme === look.theme"), "an unchanged look posts nothing (start, echo)");
+  assert.ok(src.includes('ev.kind === "page"'), "the feed's look notice is worn here");
+  assert.ok(!src.includes("setTheme: () => {}"), "no longer a no-op");
+});
+
 test("api/look is not there without its dep", async () => {
   const base = await server.start("lan", 0, "127.0.0.1");
   const auth = { cookie: `sc_remote=${server.pair(server.newPairingCode().code, "phone")!}`, "x-superconductor": "1" };
