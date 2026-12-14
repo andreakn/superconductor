@@ -1,6 +1,7 @@
 // Shapes shared by the main process, the preload bridge and the renderer.
 import type { CodaOverview, Lesson } from "./coda.ts";
 import type { TuningMute, TuningOverview } from "./tuning.ts";
+import type { PlaybillRepo } from "./playbill.ts";
 import type { AuditionAutopilot, AuditionDraft, AuditionList, AuditionPostpone, AuditionPosting, AuditionRun, AuditionVerdict, PostedAudition, RepoAuditions } from "./auditions.ts";
 import type { Agent, AgentProfile, BuiltinAgent, Chat, ChatCommand, ChatEvent, Effort, Mode, Model, ModelChoice, ModelOption } from "./chat.ts";
 import type { CommitList, DiffComment, FileChange, WorkspaceChanges } from "./diff.ts";
@@ -1850,6 +1851,8 @@ export type SuperconductorApi = {
    * while fresh; `force` reads them all from GitHub again.
    */
   tuningOverview(line?: string, force?: boolean): Promise<Result<TuningOverview>>;
+  /** The Playbill: a repo's version in each environment and the changes still on their way there (`fresh`: fetch origin and read again). */
+  playbillRepo(repo: string, fresh?: boolean): Promise<Result<PlaybillRepo>>;
   /**
    * Tunes a repo up: a sketch that fixes its open alerts (those of the given packages, else all not being tuned
    * already), on autopilot where allowed, else fighting until a human can review. The feature and which it is on.

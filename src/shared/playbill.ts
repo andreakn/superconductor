@@ -1,0 +1,161 @@
+// The Playbill: per repo, what is on in each environment (the version in test,
+// the version in prod) and what is still waiting in the wings: merged to the
+// main line but not in test yet, in test but not in prod yet. Built from the
+// repo's release stages (tag patterns), and, where it has one, what its
+// running.sh or its GitHub deployments say runs where (core/playbill.ts).
+import type { ReleaseStage } from "./types.ts";
+import { stageKind } from "./stages.ts";
+
+/** A feature a change came from, when Superconductor made it. */
+export type PlaybillFeature = { id: string; name: string; title?: string; ended?: boolean };
+
+/** One change on the main line (a merged PR, or a commit pushed straight to it). */
+export type PlaybillChange = {
+  sha: string;
+  title: string;
+  author: string;
+  /** When it was committed (merged), ISO. */
+  date: string;
+  pr?: number;
+  /** The branch it was merged from, when the merge commit says so. */
+  branch?: string;
+  feature?: PlaybillFeature;
+};
+
+/** Where a component stands in one environment (or the main line, `stage` ""). */
+export type PlaybillPoint = {
+  stage: string;
+  kind: "main" | "test" | "prod" | "release";
+  /** What is there: a tag (cda_TEST_v1.457), a version running.sh gave, or the main line's ref. None: nothing found. */
+  version?: string;
+  /** The git ref it is (tag or commit), to compare with. */
+  ref?: string;
+  /** When it was tagged or deployed, ISO. */
+  at?: string;
+  /** Known from what runs (running.sh, GitHub deployments), else from tags only. */
+  from?: "tag" | "running" | "main";
+  /** A newer deploy that has not succeeded (yet). */
+  next?: { version: string; state: string };
+};
+
+/** What is in `from` but not in `to` yet. */
+export type PlaybillGap = {
+  from: string;
+  to: string;
+  changes: PlaybillChange[];
+  /** How many there are in all (`changes` may be cut short). */
+  total: number;
+  /** It could not be told (one side has no version). */
+  unknown?: string;
+};
+
+/** One component of a repo (a tag prefix: cda in cda_TEST_v1.457; "" for a repo with one). */
+export type PlaybillComponent = {
+  name: string;
+  /** The main line, then each environment, in the order changes travel. */
+  points: PlaybillPoint[];
+  /** The newest release tag (a stage that is no environment, e.g. cda_v1.457). */
+  release?: { tag: string; at?: string };
+  gaps: PlaybillGap[];
+  /** Its newest tag is old (a legacy prefix). */
+  stale?: boolean;
+};
+
+export type PlaybillRepo = {
+  repo: string;
+  /** "owner/name" on GitHub, for links. */
+  slug?: string;
+  mainLine?: string;
+  components: PlaybillComponent[];
+  /** Why there is nothing to show (no stages, no tags…). */
+  note?: string;
+  error?: string;
+  checkedAt: string;
+};
+
+/** How many changes a gap lists at most. */
+export const GAP_LIMIT = 100;
+
+/** A tag pattern (* and ?) with each * captured. */
+function captureRegex(glob: string): RegExp {
+  const body = glob
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, "(.*?)")
+    .replace(/\?/g, ".");
+  return new RegExp(`^${body}$`);
+}
+
+/**
+ * A tag's stage (the last whose pattern matches, as in core/releases.ts) and component: what the pattern's first *
+ * matched when it has more than one (cda in *_TEST_v* for cda_TEST_v1.457); with a single *, that is the version ("").
+ */
+export function tagStage(tag: string, stages: ReleaseStage[]): { stage: string; component: string } | undefined {
+  for (let i = stages.length - 1; i >= 0; i--) {
+    const m = captureRegex(stages[i].pattern).exec(tag);
+    if (m) return { stage: stages[i].name, component: m.length > 2 ? (m[1] ?? "") : "" };
+  }
+  return undefined;
+}
+
+/** The stages that are environments (test, prod…): those not named like a mere release; all of them when none is. */
+export function environmentStages(stages: ReleaseStage[]): string[] {
+  const envs = stages.filter((s) => stageKind(s.name) !== "release").map((s) => s.name);
+  return envs.length ? envs : stages.map((s) => s.name);
+}
+
+/** Per component and stage, the newest tag, from tags sorted newest version first. */
+export function newestTags(tagsNewestFirst: string[], stages: ReleaseStage[], ignore: string[] = []): Map<string, Map<string, string>> {
+  const out = new Map<string, Map<string, string>>();
+  for (const t of tagsNewestFirst) {
+    if (ignore.includes(t)) continue;
+    const s = tagStage(t, stages);
+    if (!s) continue;
+    const byStage = out.get(s.component) ?? new Map<string, string>();
+    if (!byStage.has(s.stage)) byStage.set(s.stage, t);
+    out.set(s.component, byStage);
+  }
+  return out;
+}
+
+/**
+ * A main-line commit as a change: a merged PR ("Merge pull request #12 from
+ * owner/branch" with its title in the body; "Title (#12)" when squashed;
+ * Azure DevOps' "Merged PR 12: Title"), else the commit itself.
+ */
+export function parseChange(sha: string, author: string, date: string, subject: string, body: string): PlaybillChange {
+  const base = { sha, author, date };
+  const merge = /^Merge pull request #(\d+) from (\S+)/.exec(subject);
+  if (merge) {
+    const title = body.split("\n").map((l) => l.trim()).find(Boolean) ?? subject;
+    const branch = merge[2].includes("/") ? merge[2].slice(merge[2].indexOf("/") + 1) : merge[2];
+    return { ...base, title, pr: Number(merge[1]), branch };
+  }
+  const squash = /^(.*\S)\s+\(#(\d+)\)$/.exec(subject);
+  if (squash) return { ...base, title: squash[1], pr: Number(squash[2]) };
+  const azure = /^Merged PR (\d+): (.*)$/.exec(subject);
+  if (azure) return { ...base, title: azure[2], pr: Number(azure[1]) };
+  const branch = /^Merge (?:remote-tracking )?branch '([^']+)'/.exec(subject);
+  if (branch) return { ...base, title: subject, branch: branch[1].replace(/^origin\//, "") };
+  return { ...base, title: subject };
+}
+
+/** Commits in `git log --format=%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e` output. */
+export function parseLog(out: string): PlaybillChange[] {
+  return out
+    .split("\x1e")
+    .map((r) => r.replace(/^\s+/, ""))
+    .filter(Boolean)
+    .map((r) => {
+      const [sha, author, date, subject, body = ""] = r.split("\x1f");
+      return parseChange(sha, author, date, subject, body);
+    });
+}
+
+/** Whether a component has anything waiting anywhere. */
+export const hasWaiting = (c: PlaybillComponent) => c.gaps.some((g) => g.total > 0);
+
+/** The gap's heading: "Merged to master, not in test" / "In test, not in prod". */
+export function gapLabel(g: PlaybillGap, mainLine?: string): string {
+  const from = g.from === "" ? `Merged to ${(mainLine ?? "the main line").replace(/^origin\//, "")}` : `In ${g.from}`;
+  return `${from}, not in ${g.to}`;
+}

@@ -178,6 +178,7 @@ export const INVOKE_CHANNELS = {
   runCodaArchived: "coda:runArchived",
   codaOverview: "coda:overview",
   tuningOverview: "tuning:overview",
+  playbillRepo: "playbill:repo",
   tuneUp: "tuning:tuneUp",
   muteTuning: "tuning:mute",
   auditions: "auditions:overview",

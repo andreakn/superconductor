@@ -124,6 +124,8 @@ import { blurbPrompt, cleanBlurb, promptsOf } from "./core/blurb.ts";
 import { GitHub } from "./core/github.ts";
 import { Jira } from "./core/jira.ts";
 import { RunningCache } from "./core/running.ts";
+import { Playbill } from "./core/playbill.ts";
+import type { PlaybillChange, PlaybillFeature } from "../shared/playbill.ts";
 import { Components, deployedVersions, withDeployments } from "./core/components.ts";
 import { readIgnoreFile, strategyOf, tagNextRelease, tagPlan } from "./core/tagging.ts";
 import { archivedChatEvents, archivedDocs, listArchived } from "./core/archived.ts";
@@ -2586,6 +2588,8 @@ const lastComponents = new Map<string, RepoComponents>();
 const trackedNow = (featureId: string, repo: string) => lastComponents.get(`${featureId}\0${repo}`)?.tracked;
 /** Per feature, its PRs as the last overview saw them: the phone's home list shows them without asking GitHub. */
 const lastPrs = new Map<string, RemotePrSummary[]>();
+/** Per repo and PR number ("repo#12"), the live feature whose PR it is, as overviews saw them (the Playbill names a change's feature). */
+const prFeature = new Map<string, string>();
 /** A repo's release stages: its own, else its line's, else everyone's. */
 const stagesFor = (repo: string) => {
   const r = localConfig.repos.find((x) => x.name === repo);
@@ -2596,6 +2600,7 @@ const overviewOf = (featureId: string, fresh = false) =>
     keepFeedback(featureId, ov);
     for (const r of ov.repos) if (r.componentInfo) lastComponents.set(`${featureId}\0${r.name}`, r.componentInfo);
     lastPrs.set(featureId, ov.repos.flatMap((r) => (r.pr ? [{ repo: r.name, state: r.pr.state, checks: r.pr.checks.state }] : [])));
+    for (const r of ov.repos) if (r.pr) prFeature.set(`${r.name}#${r.pr.number}`, featureId);
     // The sidebar knows the feature by its Jira task: keep its key and summary current.
     features.noteTask(featureId, ov.task ? { key: ov.task.key, ...("summary" in ov.task ? { summary: ov.task.summary } : {}) } : null);
     // Its status follows its work: changes → active, a PR open → review, merged → done (never back; wishes follow their stage).
@@ -2667,6 +2672,40 @@ const releaseWatch = new ReleaseWatch({
   },
 });
 releaseWatch.start();
+
+// The Playbill (core/playbill.ts): per repo, the version in each environment and the changes still on their way there.
+/** The feature a main-line change came from: by its PR (as overviews saw it), its merge commit (ended features, earlier platforms) or its branch. */
+function playbillFeature(repo: string, c: PlaybillChange): PlaybillFeature | undefined {
+  const s = store.get();
+  const live = (f: Feature): PlaybillFeature => ({ id: f.id, name: f.name, ...(f.title ? { title: f.title } : {}), ...(f.archived ? { ended: true } : {}) });
+  const byPr = c.pr !== undefined ? prFeature.get(`${repo}#${c.pr}`) : undefined;
+  const f =
+    (byPr ? s.features.find((x) => x.id === byPr) : undefined) ??
+    s.features.find(
+      (x) =>
+        x.repos.some((r) => r.name === repo && ((c.branch && r.branch === c.branch) || (c.pr !== undefined && r.adopted?.pr === c.pr))) ||
+        x.platforms?.some((p) => p.releases?.some((r) => r.repo === repo && r.mergeCommit === c.sha)),
+    );
+  if (f) return live(f);
+  const v = s.visits.find((x) => x.releases?.some((r) => r.repo === repo && r.mergeCommit === c.sha));
+  return v ? { id: v.featureId, name: v.station, ...(v.title ? { title: v.title } : {}), ended: true } : undefined;
+}
+const playbill = new Playbill({
+  stagesFor,
+  running: async (source) => {
+    const [report, deployments] = await Promise.all([runningCache.get(source), componentsOf.deployments(source)]);
+    return withDeployments(report, deployedVersions(deployments));
+  },
+  ignored: ignoredTags,
+  featureOf: playbillFeature,
+});
+handle("playbill:repo", (_e, repo: string, fresh?: boolean) =>
+  attempt(() => {
+    const entry = localConfig.repos.find((r) => r.name === repo);
+    if (!entry) throw new Error(`There is no repo ${repo}.`);
+    return playbill.repo(entry, Boolean(fresh));
+  }),
+);
 
 // Planning: the user's open Jira issues (assigned, and as tester) in every Jira setup; newly assigned ones announced.
 function planningSetups(): PlanningSetup[] {

@@ -2949,3 +2949,45 @@ html.browser { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: tran
   .composer-bar { flex-wrap: wrap; row-gap: 6px; }
 }
 html.browser body { overscroll-behavior: none; }
+
+/* The sidebar's view icons: as many as fit, the rest behind "…" (BrandIcons.tsx). */
+.brand-icons { flex: 1; min-width: 0; display: flex; justify-content: flex-end; align-items: center; gap: 1px; }
+.brand-icons .brand-icon { flex: 0 0 auto; }
+.bell-count.brand-more-dot { top: 1px; right: 0; min-width: 7px; width: 7px; height: 7px; padding: 0; border-radius: 50%; background: var(--accent); }
+.brand-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; }
+.brand-menu-item svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; color: var(--muted); }
+.brand-menu-item.active { color: var(--accent); font-weight: 600; }
+.brand-menu-item.active svg { color: var(--accent); }
+.brand-menu-count { margin-left: auto; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+
+/* The Playbill: per repo, each stage's version and the changes not there yet (Playbill.tsx). */
+.playbill-view .ws-header { flex-wrap: wrap; gap: 10px; }
+.playbill-filter { width: 160px; }
+.playbill-toggle { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.playbill-repo { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.playbill-repo-head { display: flex; align-items: center; gap: 10px; }
+.playbill-repo-head .spacer { flex: 1; }
+.playbill-component { margin-top: 6px; }
+.playbill-component.stale { opacity: 0.7; }
+.playbill-pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.playbill-component-name { font-family: var(--mono); font-size: 12px; font-weight: 600; min-width: 60px; }
+.playbill-step { display: inline-flex; align-items: center; gap: 6px; }
+.playbill-point { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); font-size: 12px; }
+.playbill-point.kind-test { border-color: color-mix(in srgb, var(--info) 55%, var(--border)); }
+.playbill-point.kind-prod { border-color: color-mix(in srgb, var(--ok) 60%, var(--border)); }
+.playbill-point.none { border-style: dashed; }
+.playbill-stage { font-weight: 600; }
+.playbill-version { font-family: var(--mono); font-size: 11.5px; }
+.playbill-view .playbill-version.link, .playbill-view .playbill-ref.link, .playbill-view .playbill-feature.link { padding: 0; }
+.playbill-at { font-size: 11px; }
+.playbill-arrow { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.playbill-arrow.waiting { color: var(--warn); font-weight: 700; }
+.playbill-release { margin-left: 6px; font-family: var(--mono); }
+.playbill-gap { margin: 6px 0 2px 4px; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--warn) 50%, var(--border)); }
+.playbill-gap-head { font-weight: 600; }
+.playbill-changes { list-style: none; margin: 2px 0; padding: 0; }
+.playbill-changes li { padding: 1px 0; }
+.playbill-ref { font-family: var(--mono); }
+.playbill-caught-up .ok { color: var(--ok); font-weight: 600; }
+.playbill-off h3 { margin: 16px 0 4px; font-size: 14px; }
+.playbill-hint { margin: 2px 0 0; }

@@ -79,6 +79,8 @@ import { PlanView, StatusChip, useDocs } from "./Plan.tsx";
 import { notificationsOn, restoreOwnLook, showLook } from "./prefs.ts";
 import { FilesView } from "./Files.tsx";
 import { liveState, shippedAll, TimelineView } from "./Timeline.tsx";
+import { PlaybillView } from "./Playbill.tsx";
+import { BrandIcons } from "./BrandIcons.tsx";
 import { ArchivedView } from "./Archived.tsx";
 import { jiraBeforePrs, taskKeyFor } from "./jiraCheck.ts";
 import { alignmentLines, JiraTab } from "./JiraTab.tsx";
@@ -126,7 +128,7 @@ const api = window.superconductor;
  */
 const inBrowser = Boolean(api.browser);
 
-type Screen = "feature" | "configure" | "board" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents";
+type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents";
 
 export function App() {
   const terminals = useTerminals();
@@ -725,76 +727,125 @@ export function App() {
         <RadioSwitcher selected={peerId} switchingTo={switchingTo} onSelect={showInstance} />
         {!peerId && !inBrowser && <HallSwitcher />}
         <div className="brand">
-          <span className="spacer" />
-          <button className={`brand-icon${screen === "timeline" ? " active" : ""}`} onClick={() => setScreen("timeline")} title="Timeline: every feature at the year of its song, and your favourite year">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M2 16h20 M5 13v6 M10 13v6 M15 13v6 M20 13v6 M8 10a1.6 1.6 0 1 0 0.01 0 M13 6a1.6 1.6 0 1 0 0.01 0 M13 9.5a1.6 1.6 0 1 0 0.01 0" />
-            </svg>
-          </button>
-          <button
-            className={`brand-icon bell${screen === "planning" ? " active" : ""}`}
-            onClick={() => setScreen((s) => (s === "planning" ? "feature" : "planning"))}
-            title={`Planning: your open Jira tasks, assigned and to test${planningNew.length ? ` (${planningNew.length} newly assigned)` : ""}`}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2 M9 3h6v3H9Z M8.5 11l1.5 1.5 3-3 M8.5 16.5l1.5 1.5 3-3 M15 11.5h1 M15 17h1" />
-            </svg>
-            {planningNew.length > 0 && <span className="bell-count planning-count">{planningNew.length}</span>}
-          </button>
-          <button
-            className={`brand-icon bell${screen === "coda" ? " active" : ""}`}
-            onClick={() => setScreen((s) => (s === "coda" ? "feature" : "coda"))}
-            title={`Coda: lessons finished features teach their repos, to learn or forget${coda?.proposals.length ? ` (${coda.proposals.length} to look at)` : ""}`}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 2v20 M12 6.5a5.5 5.5 0 1 0 0.01 0Z M3 12h18" />
-            </svg>
-            {coda && coda.proposals.length > 0 && <span className="bell-count planning-count">{coda.proposals.length}</span>}
-          </button>
-          <button
-            className={`brand-icon bell${screen === "tuning" ? " active" : ""}`}
-            onClick={() => setScreen((s) => (s === "tuning" ? "feature" : "tuning"))}
-            title={`Tuning: each orchestra's repos and their open security alerts on GitHub, to tune up${tuningUrgent ? ` (${tuningUrgent} critical or high)` : ""}`}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M8 2v8a4 4 0 0 0 8 0V2 M12 14v8 M10 22h4" />
-            </svg>
-            {tuningUrgent > 0 && <span className="bell-count tuning-count">{tuningUrgent}</span>}
-          </button>
-          <button
-            className={`brand-icon bell${screen === "auditions" ? " active" : ""}`}
-            onClick={() => setScreen((s) => (s === "auditions" ? "feature" : "auditions"))}
-            title={`Auditions: PRs whose review is requested of you or your teams, reviewed by an agent for you to post${auditionsWaiting ? ` (${auditionsWaiting} waiting for you)` : ""}`}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z M19 10v1a7 7 0 0 1-14 0v-1 M12 18v4 M8 22h8" />
-            </svg>
-            {auditionsWaiting > 0 && <span className="bell-count planning-count">{auditionsWaiting}</span>}
-          </button>
-          <button
-            className={`brand-icon bell${screen === "todolist" ? " active" : ""}`}
-            onClick={() => setScreen((s) => (s === "todolist" ? "feature" : "todolist"))}
-            title={`Todo: your own list, in folders; turn an item into a chat, a wish or music`}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 6.5l1.5 1.5 3-3 M4 13.5l1.5 1.5 3-3 M4 20.5l1.5 1.5 3-3 M12 6.5h8 M12 13.5h8 M12 20.5h8" transform="translate(0 -3)" />
-            </svg>
-          </button>
-          <button
-            className={`brand-icon bell${screen === "agents" ? " active" : ""}`}
-            onClick={() => setScreen((s) => (s === "agents" ? "feature" : "agents"))}
-            title={`Agents: which agents work where, on which model and effort${agentRows?.length ? ` (${agentRows.length} working${heavyAgents ? `, ${heavyAgents} on xhigh or max` : ""})` : ""}`}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3.5 17a8.5 8.5 0 1 1 17 0 M12 17l4-5.5 M12 17a1 1 0 1 0 0.01 0 M6.2 12.5l1.2.7 M12 8.5v1.4 M17.8 12.5l-1.2.7" />
-            </svg>
-            {agentRows && agentRows.length > 0 && <span className={`bell-count agents-count${heavyAgents ? " heavy" : ""}`}>{agentRows.length}</span>}
-          </button>
-          <button className={`brand-icon${screen === "board" ? " active" : ""}`} onClick={() => setScreen("board")} title="Board: every feature at a glance">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 4h7v7H4Z M13 4h7v7h-7Z M4 13h7v7H4Z M13 13h7v7h-7Z" />
-            </svg>
-          </button>
+          <BrandIcons
+            items={[
+              {
+                key: "playbill",
+                label: "Playbill",
+                title: "Playbill: per repo, the version in test and in prod, and the merged changes not there yet",
+                active: screen === "playbill",
+                onClick: () => setScreen((s) => (s === "playbill" ? "feature" : "playbill")),
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4Z M15 7v2 M15 11v2 M15 15v2" />
+                  </svg>
+                ),
+              },
+              {
+                key: "planning",
+                label: "Planning",
+                title: `Planning: your open Jira tasks, assigned and to test${planningNew.length ? ` (${planningNew.length} newly assigned)` : ""}`,
+                active: screen === "planning",
+                onClick: () => setScreen((s) => (s === "planning" ? "feature" : "planning")),
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2 M9 3h6v3H9Z M8.5 11l1.5 1.5 3-3 M8.5 16.5l1.5 1.5 3-3 M15 11.5h1 M15 17h1" />
+                  </svg>
+                ),
+                ...(planningNew.length > 0 ? { badge: <span className="bell-count planning-count">{planningNew.length}</span>, badgeText: String(planningNew.length) } : {}),
+              },
+              {
+                key: "coda",
+                label: "Coda",
+                title: `Coda: lessons finished features teach their repos, to learn or forget${coda?.proposals.length ? ` (${coda.proposals.length} to look at)` : ""}`,
+                active: screen === "coda",
+                onClick: () => setScreen((s) => (s === "coda" ? "feature" : "coda")),
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 2v20 M12 6.5a5.5 5.5 0 1 0 0.01 0Z M3 12h18" />
+                  </svg>
+                ),
+                ...(coda && coda.proposals.length > 0 ? { badge: <span className="bell-count planning-count">{coda.proposals.length}</span>, badgeText: String(coda.proposals.length) } : {}),
+              },
+              {
+                key: "tuning",
+                label: "Tuning",
+                title: `Tuning: each orchestra's repos and their open security alerts on GitHub, to tune up${tuningUrgent ? ` (${tuningUrgent} critical or high)` : ""}`,
+                active: screen === "tuning",
+                onClick: () => setScreen((s) => (s === "tuning" ? "feature" : "tuning")),
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M8 2v8a4 4 0 0 0 8 0V2 M12 14v8 M10 22h4" />
+                  </svg>
+                ),
+                ...(tuningUrgent > 0 ? { badge: <span className="bell-count tuning-count">{tuningUrgent}</span>, badgeText: String(tuningUrgent) } : {}),
+              },
+              {
+                key: "auditions",
+                label: "Auditions",
+                title: `Auditions: PRs whose review is requested of you or your teams, reviewed by an agent for you to post${auditionsWaiting ? ` (${auditionsWaiting} waiting for you)` : ""}`,
+                active: screen === "auditions",
+                onClick: () => setScreen((s) => (s === "auditions" ? "feature" : "auditions")),
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z M19 10v1a7 7 0 0 1-14 0v-1 M12 18v4 M8 22h8" />
+                  </svg>
+                ),
+                ...(auditionsWaiting > 0 ? { badge: <span className="bell-count planning-count">{auditionsWaiting}</span>, badgeText: String(auditionsWaiting) } : {}),
+              },
+              {
+                key: "todolist",
+                label: "Todo",
+                title: "Todo: your own list, in folders; turn an item into a chat, a wish or music",
+                active: screen === "todolist",
+                onClick: () => setScreen((s) => (s === "todolist" ? "feature" : "todolist")),
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 6.5l1.5 1.5 3-3 M4 13.5l1.5 1.5 3-3 M4 20.5l1.5 1.5 3-3 M12 6.5h8 M12 13.5h8 M12 20.5h8" transform="translate(0 -3)" />
+                  </svg>
+                ),
+              },
+              {
+                key: "agents",
+                label: "Agents",
+                title: `Agents: which agents work where, on which model and effort${agentRows?.length ? ` (${agentRows.length} working${heavyAgents ? `, ${heavyAgents} on xhigh or max` : ""})` : ""}`,
+                active: screen === "agents",
+                onClick: () => setScreen((s) => (s === "agents" ? "feature" : "agents")),
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3.5 17a8.5 8.5 0 1 1 17 0 M12 17l4-5.5 M12 17a1 1 0 1 0 0.01 0 M6.2 12.5l1.2.7 M12 8.5v1.4 M17.8 12.5l-1.2.7" />
+                  </svg>
+                ),
+                ...(agentRows && agentRows.length > 0 ? { badge: <span className={`bell-count agents-count${heavyAgents ? " heavy" : ""}`}>{agentRows.length}</span>, badgeText: String(agentRows.length) } : {}),
+              },
+              {
+                key: "timeline",
+                label: "Timeline",
+                title: "Timeline: every feature at the year of its song, and your favourite year",
+                active: screen === "timeline",
+                onClick: () => setScreen("timeline"),
+                more: true,
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M2 16h20 M5 13v6 M10 13v6 M15 13v6 M20 13v6 M8 10a1.6 1.6 0 1 0 0.01 0 M13 6a1.6 1.6 0 1 0 0.01 0 M13 9.5a1.6 1.6 0 1 0 0.01 0" />
+                  </svg>
+                ),
+              },
+              {
+                key: "board",
+                label: "Board",
+                title: "Board: every feature at a glance",
+                more: true,
+                active: screen === "board",
+                onClick: () => setScreen("board"),
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 4h7v7H4Z M13 4h7v7h-7Z M4 13h7v7H4Z M13 13h7v7h-7Z" />
+                  </svg>
+                ),
+              },
+            ]}
+          />
           <AttentionBell chats={attention} features={state.features} onOpen={(c) => openChatAnywhere(c.featureId, c.id)} />
         </div>
         <div className="pane-tabs" role="tablist">
@@ -1005,6 +1056,15 @@ export function App() {
           />
         ) : screen === "linernotes" ? (
           <LinerNotesView path={notesPath} onPath={setNotesPath} />
+        ) : screen === "playbill" ? (
+          <PlaybillView
+            repos={config.config.repos ?? []}
+            onOpenFeature={(f) => {
+              if (state.features.some((x) => x.id === f.id)) return select(f.id);
+              const a = ended.find((x) => x.id === f.id);
+              if (a) showEnded(a.folder);
+            }}
+          />
         ) : screen === "timeline" ? (
           <TimelineView
             features={state.features}
