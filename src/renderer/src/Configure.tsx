@@ -576,7 +576,7 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
             <h2>Favourite year</h2>
             <p className="muted">
               New features are named after songs from around your favourite year, likelier the nearer: most within {SPREAD_YEARS} years either side
-              ({FIRST_YEAR}–{LAST_YEAR}). You can also pick it on the Timeline. Empty: songs from any time.
+              ({FIRST_YEAR}–{LAST_YEAR}). Empty: songs from any time.
             </p>
             <div className="row">
               <input

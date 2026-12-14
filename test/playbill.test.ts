@@ -1,0 +1,122 @@
+// The Playbill: each stage's version per repo, and the merged changes not there yet.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { Playbill } from "../src/main/core/playbill.ts";
+import { environmentStages, gapLabel, newestTags, parseChange, parseLog, tagStage } from "../src/shared/playbill.ts";
+import { parseStages } from "../src/shared/stages.ts";
+import { iconsShown } from "../src/renderer/src/iconsFit.ts";
+
+const STAGES = parseStages("release = *_v*\ntest = *_TEST_v*\nprod = *_PROD_v*");
+
+test("a tag's stage and component: what the pattern's first * matched", () => {
+  assert.deepEqual(tagStage("cda_TEST_v1.457", STAGES), { stage: "test", component: "cda" });
+  assert.deepEqual(tagStage("cda_v1.457", STAGES), { stage: "release", component: "cda" });
+  assert.deepEqual(tagStage("301-1_PROD_v1.148", STAGES), { stage: "prod", component: "301-1" });
+  assert.equal(tagStage("bff@1.0.23", STAGES), undefined);
+  assert.deepEqual(tagStage("v2", parseStages("prod = v*")), { stage: "prod", component: "" });
+});
+
+test("environments are the stages that are not mere releases; all of them when none is", () => {
+  assert.deepEqual(environmentStages(STAGES), ["test", "prod"]);
+  assert.deepEqual(environmentStages(parseStages("release = *_v*")), ["release"]);
+});
+
+test("the newest tag per component and stage, ignored tags left out", () => {
+  const tags = ["cda_v1.458", "cda_TEST_v1.458", "cda_v1.457", "cda_PROD_v1.457", "cda_PROD_v9.000", "csa_TEST_v1.2"];
+  const m = newestTags(tags, STAGES, ["cda_PROD_v9.000"]);
+  assert.deepEqual(Object.fromEntries(m.get("cda")!), { release: "cda_v1.458", test: "cda_TEST_v1.458", prod: "cda_PROD_v1.457" });
+  assert.deepEqual(Object.fromEntries(m.get("csa")!), { test: "csa_TEST_v1.2" });
+});
+
+test("main-line commits as changes: merged PRs (merge, squash, Azure DevOps), branches, plain commits", () => {
+  assert.deepEqual(parseChange("a", "Ann", "d", "Merge pull request #12 from me/feature/x-1", "\nAdd the thing\n\nmore"), { sha: "a", author: "Ann", date: "d", title: "Add the thing", pr: 12, branch: "feature/x-1" });
+  assert.deepEqual(parseChange("b", "Bo", "d", "Fix it (#13)", ""), { sha: "b", author: "Bo", date: "d", title: "Fix it", pr: 13 });
+  assert.equal(parseChange("c", "C", "d", "Merged PR 77: Do it", "").pr, 77);
+  assert.equal(parseChange("e", "E", "d", "Merge branch 'origin/hotfix' into master", "").branch, "hotfix");
+  assert.deepEqual(parseChange("f", "F", "d", "Bump version", ""), { sha: "f", author: "F", date: "d", title: "Bump version" });
+  assert.equal(parseLog("a\x1fAnn\x1fd\x1fOne\x1f\x1e\nb\x1fBo\x1fd\x1fTwo (#2)\x1f\x1e\n").length, 2);
+});
+
+test("gap labels say where a change is and where it is not yet", () => {
+  assert.equal(gapLabel({ from: "", to: "test", changes: [], total: 0 }, "origin/master"), "Merged to master, not in test");
+  assert.equal(gapLabel({ from: "test", to: "prod", changes: [], total: 0 }), "In test, not in prod");
+});
+
+test("the sidebar shows the icons that fit, the rest behind …", () => {
+  assert.equal(iconsShown(8, 240), 8, "8 × 28 + 7 × 2 = 238 fits");
+  assert.equal(iconsShown(9, 240), 7, "one short: 7 and the … button");
+  assert.equal(iconsShown(3, 0), 0);
+});
+
+const tmp = mkdtempSync(join(tmpdir(), "superconductor-playbill-"));
+after(() => rmSync(tmp, { recursive: true, force: true }));
+const sh = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.email=t@e", "-c", "user.name=T", ...a], { cwd, encoding: "utf8" }).trim();
+
+test("from a real repo: the versions in test and prod, and what is merged but not there", async () => {
+  const origin = join(tmp, "origin");
+  sh(tmp, "init", "-q", "-b", "main", origin);
+  sh(origin, "commit", "-q", "--allow-empty", "-m", "start");
+  for (const t of ["shop_v1.001", "shop_TEST_v1.001", "shop_PROD_v1.001"]) sh(origin, "tag", t);
+  sh(origin, "checkout", "-q", "-b", "feat-a");
+  sh(origin, "commit", "-q", "--allow-empty", "-m", "work on A");
+  sh(origin, "checkout", "-q", "main");
+  sh(origin, "merge", "-q", "--no-ff", "feat-a", "-m", "Merge pull request #1 from me/feat-a", "-m", "Add A");
+  for (const t of ["shop_v1.002", "shop_TEST_v1.002"]) sh(origin, "tag", t);
+  sh(origin, "commit", "-q", "--allow-empty", "-m", "Fix B (#2)");
+  sh(origin, "commit", "-q", "--allow-empty", "-m", "pushed straight to main");
+  const clone = join(tmp, "clone");
+  sh(tmp, "clone", "-q", origin, clone);
+
+  const pb = new Playbill({
+    stagesFor: () => STAGES,
+    featureOf: (repo, c) => (repo === "shop" && c.branch === "feat-a" ? { id: "f1", name: "fly-me-to-the-moon" } : undefined),
+  });
+  const bill = await pb.repo({ name: "shop", path: clone });
+  assert.equal(bill.error, undefined);
+  assert.equal(bill.mainLine, "origin/main");
+  assert.equal(bill.components.length, 1);
+  const [c] = bill.components;
+  assert.equal(c.name, "shop");
+  assert.deepEqual(
+    c.points.map((p) => [p.stage, p.kind === "main" ? p.ref : p.version]),
+    [
+      ["", "origin/main"],
+      ["test", "shop_TEST_v1.002"],
+      ["prod", "shop_PROD_v1.001"],
+    ],
+  );
+  assert.equal(c.release?.tag, "shop_v1.002");
+  const [toTest, toProd] = c.gaps;
+  assert.deepEqual(
+    toTest.changes.map((x) => [x.title, x.pr]),
+    [
+      ["pushed straight to main", undefined],
+      ["Fix B", 2],
+    ],
+  );
+  assert.equal(toTest.total, 2);
+  assert.deepEqual(
+    toProd.changes.map((x) => [x.title, x.pr, x.branch, x.feature?.id]),
+    [["Add A", 1, "feat-a", "f1"]],
+    "one change per merged PR (first parent): the branch's own commit is not listed",
+  );
+
+  // What runs wins over the tags: prod runs 1.002, so nothing waits for prod.
+  const running = new Playbill({ stagesFor: () => STAGES, running: async () => ({ versions: [{ component: "", env: "prod", version: "shop_v1.002+build.7" }] }) });
+  const live = (await running.repo({ name: "shop", path: clone })).components[0];
+  const prod = live.points.find((p) => p.stage === "prod")!;
+  assert.equal(prod.from, "running");
+  assert.equal(prod.ref, "shop_v1.002");
+  assert.equal(live.gaps[1].total, 0);
+
+  // No stages, no tags of them: a note, not an error.
+  const none = await new Playbill({ stagesFor: () => [] }).repo({ name: "shop", path: clone });
+  assert.equal(none.components.length, 0);
+  assert.match(none.note ?? "", /No release stages/);
+  const missing = await new Playbill({ stagesFor: () => STAGES }).repo({ name: "gone", path: join(tmp, "nowhere") });
+  assert.match(missing.error ?? "", /not there/);
+});

@@ -1181,46 +1181,13 @@ a.tab-pr.link { text-decoration: underline dotted; cursor: pointer; } a.tab-pr.l
 .open-app-item .app-icon { width: 18px; height: 18px; }
 .scope-panel .view-tabs .open-app { align-self: center; margin: 0 8px 4px 0; }
 
-/* Feature states, shared by the sidebar dot and the timeline */
+/* Feature states, as on the sidebar dot */
 :root { --brown: #8a5a2b; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --brown: #c4925a; } }
 :root[data-theme="dark"] { --brown: #c4925a; }
 .dot.busy { background: var(--brown); }
 
-/* The timeline's legend and dots (map-* names kept from Caboose) */
-.map-page { display: flex; flex-direction: column; max-width: none; padding-bottom: 12px; }
-.map-page > * { max-width: none; }
-.map-page .ws-header { align-items: baseline; justify-content: flex-start; gap: 14px; }
-.map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 10px; font-size: 12.5px; color: var(--muted); }
-.map-legend-item { display: inline-flex; align-items: center; gap: 6px; }
-.map-legend-item b { color: var(--text); }
-.map-legend .map-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
-.map-frame { flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--info) 7%, var(--bg)); }
-.nordic-map { display: block; width: 100%; height: 100%; }
-.map-sea { fill: color-mix(in srgb, var(--info) 7%, var(--bg)); }
-.map-land { fill: color-mix(in srgb, var(--card) 75%, var(--bg)); stroke: var(--border); stroke-width: 1.2; stroke-linejoin: round; }
-.map-line { fill: none; stroke: color-mix(in srgb, var(--muted) 55%, transparent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.map-hub circle { fill: var(--card); stroke: var(--muted); stroke-width: 2; }
-.map-hub text { fill: var(--muted); font-size: 11px; font-style: italic; }
-.map-station text { fill: var(--text); font-size: 12px; font-weight: 600; paint-order: stroke; stroke: color-mix(in srgb, var(--card) 80%, var(--bg)); stroke-width: 3px; }
-.map-station.live { cursor: pointer; }
-.map-station.live:hover circle { stroke-width: 3; }
-.map-station circle { stroke: var(--card); stroke-width: 2; }
-/* The colours, for svg circles (fill) and legend dots (background) */
-.map-dot.st-active { fill: var(--ok); background: var(--ok); }
-.map-dot.st-busy { fill: var(--brown); background: var(--brown); }
-.map-dot.st-merged { fill: var(--merged); background: var(--merged); }
-.map-dot.st-aborted { fill: var(--danger); background: var(--danger); }
-.map-dot.st-archived { fill: color-mix(in srgb, var(--merged) 50%, white); background: color-mix(in srgb, var(--merged) 50%, white); }
-.map-dot.st-deleted { fill: var(--muted); background: var(--muted); }
-.map-credit { margin: 6px 0 0; }
 /* Zoom: lines keep their width on screen; buttons in the corner; drag to pan */
-.map-frame { position: relative; }
-.map-line, .map-land, .map-hub circle, .map-station circle { vector-effect: non-scaling-stroke; }
-.nordic-map { cursor: grab; touch-action: none; }
-.nordic-map:active { cursor: grabbing; }
-.map-zoom { position: absolute; top: 10px; right: 10px; z-index: 1; display: flex; flex-direction: column; gap: 4px; }
-.map-zoom button { width: 30px; height: 30px; padding: 0; font-size: 16px; line-height: 1; background: var(--card); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12); }
 
 /* Sidebar folders, and where a dragged feature or folder will land */
 .feature-tree { display: flex; flex-direction: column; min-height: 40px; padding-bottom: 6px; }
@@ -1347,15 +1314,8 @@ a.tab-pr.link { text-decoration: underline dotted; cursor: pointer; } a.tab-pr.l
 :root { --gold: #c8960c; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --gold: #e3b341; } }
 :root[data-theme="dark"] { --gold: #e3b341; }
-.map-shipped { fill: none; stroke: var(--gold); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
 
 /* Home area: a little house where names spread from, and a soft halo around it. */
-.map-home-area { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: color-mix(in srgb, var(--accent) 45%, transparent); stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; pointer-events: none; }
-.map-home path { fill: var(--accent); stroke: var(--card); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.map-home .map-home-roof { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; }
-.nordic-map.picking { cursor: crosshair; }
-.map-page .ws-header .spacer { flex: 1; }
-.map-home-tools { display: inline-flex; align-items: baseline; gap: 10px; font-size: 13px; }
 .home-picker { height: 360px; display: flex; margin: 8px 0; }
 .home-picker .map-frame { flex: 1; }
 
@@ -1610,23 +1570,6 @@ button.copilot-review { white-space: nowrap; }
 .size-chip { font: inherit; font-size: 12px; font-weight: 600; vertical-align: middle; border-radius: 10px; border: 1px solid var(--border); padding: 1px 6px; color: var(--text); background: var(--card); }
 .size-mini { margin-left: 5px; font-size: 11px; color: var(--muted); }
 
-/* The timeline: features at their song's year, and the favourite year. */
-.timeline-page { display: flex; flex-direction: column; max-width: none; padding-bottom: 12px; }
-.timeline-page > * { max-width: none; }
-.timeline-page .ws-header { align-items: baseline; justify-content: flex-start; gap: 14px; }
-.timeline-frame { border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--info) 5%, var(--bg)); padding: 8px 0; }
-.timeline { width: 100%; height: auto; display: block; }
-.timeline-hit { fill: transparent; cursor: crosshair; }
-.timeline-axis { stroke: var(--muted); stroke-width: 2; }
-.timeline-tick line { stroke: var(--muted); stroke-width: 1.5; }
-.timeline-tick text, .timeline-hover text { fill: var(--muted); font-size: 13px; }
-.timeline-hover line { stroke: var(--accent); stroke-width: 2; pointer-events: none; }
-.timeline-hover text { pointer-events: none; }
-.timeline-favourite line { stroke: var(--gold); stroke-width: 2; stroke-dasharray: 4 4; pointer-events: none; }
-.timeline-favourite text { fill: var(--gold); font-size: 14px; font-weight: 700; pointer-events: none; }
-.timeline-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-.timeline-list li { display: flex; align-items: center; gap: 10px; }
-.timeline-list .map-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
 .year-input { width: 110px; }
 
 /* New feature: the repos to start with, added one by one from a searchable popup. */
@@ -2722,11 +2665,6 @@ html:root[data-scheme="win311"] {
 /* Silver, not white, behind the chat: the composer and the panels it sits in (fields stay white and sunken). */
 [data-scheme="win311"] .composer, [data-scheme="win311"] .view-panel .composer { background: #c0c0c0; border-top: 1px solid #000; box-shadow: inset 0 1px #fff; }
 [data-scheme="win311"] .view-panel, [data-scheme="win311"] .scope-panel, [data-scheme="win311"] .view-panel .tabs { background: #c0c0c0; }
-/* Timeline and map dots: a thin black outline instead of the white (--card) ring, which looked odd on silver. */
-[data-scheme="win311"] .map-station circle:not(.map-shipped), [data-scheme="win311"] .map-home path { stroke: #000; stroke-width: 1; }
-[data-scheme="win311"] .map-station text { stroke: #c0c0c0; }
-[data-scheme="win311"] .map-hub circle { fill: #c0c0c0; stroke: #000; }
-[data-scheme="win311"] .map-land { fill: #d4d4d4; stroke: #808080; }
 /* Tuning severity counters: white pills with dark, solid colours, readable on silver. */
 [data-scheme="win311"] .sev { background: #fff; border-color: #000; color: #000; }
 [data-scheme="win311"] .sev-critical { background: #c00000; color: #fff; }
@@ -2774,7 +2712,6 @@ html:root[data-scheme="win311"] {
 [data-scheme="win311"] .sev-dot, [data-scheme="win311"] .pane-tabs .working-dot, [data-scheme="win311"] .folder-row .working-dot {
   width: 9px; height: 9px; border: 1px solid #000; box-sizing: border-box; box-shadow: none;
 }
-[data-scheme="win311"] .map-legend .map-dot, [data-scheme="win311"] .timeline-list .map-dot { border: 1px solid #000; box-sizing: border-box; }
 [data-scheme="win311"] .pane-tabs .working-dot, [data-scheme="win311"] .folder-row .working-dot, [data-scheme="win311"] .dot.act-running { background: var(--warn-dot); }
 @keyframes win311-pulse { 50% { opacity: 0.5; } }
 @media (prefers-reduced-motion: no-preference) {
@@ -2947,3 +2884,45 @@ html.browser { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: tran
   .composer-bar { flex-wrap: wrap; row-gap: 6px; }
 }
 html.browser body { overscroll-behavior: none; }
+
+/* The sidebar's view icons: as many as fit, the rest behind "…" (BrandIcons.tsx). */
+.brand-icons { flex: 1; min-width: 0; display: flex; justify-content: flex-end; align-items: center; gap: 2px; }
+.brand-icons .brand-icon { flex: 0 0 auto; }
+.bell-count.brand-more-dot { top: 1px; right: 0; min-width: 7px; width: 7px; height: 7px; padding: 0; border-radius: 50%; background: var(--accent); }
+.brand-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; }
+.brand-menu-item svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; color: var(--muted); }
+.brand-menu-item.active { color: var(--accent); font-weight: 600; }
+.brand-menu-item.active svg { color: var(--accent); }
+.brand-menu-count { margin-left: auto; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+
+/* The Playbill: per repo, each stage's version and the changes not there yet (Playbill.tsx). */
+.playbill-view .ws-header { flex-wrap: wrap; gap: 10px; }
+.playbill-filter { width: 160px; }
+.playbill-toggle { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.playbill-repo { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.playbill-repo-head { display: flex; align-items: center; gap: 10px; }
+.playbill-repo-head .spacer { flex: 1; }
+.playbill-component { margin-top: 6px; }
+.playbill-component.stale { opacity: 0.7; }
+.playbill-pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.playbill-component-name { font-family: var(--mono); font-size: 12px; font-weight: 600; min-width: 60px; }
+.playbill-step { display: inline-flex; align-items: center; gap: 6px; }
+.playbill-point { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); font-size: 12px; }
+.playbill-point.kind-test { border-color: color-mix(in srgb, var(--info) 55%, var(--border)); }
+.playbill-point.kind-prod { border-color: color-mix(in srgb, var(--ok) 60%, var(--border)); }
+.playbill-point.none { border-style: dashed; }
+.playbill-stage { font-weight: 600; }
+.playbill-version { font-family: var(--mono); font-size: 11.5px; }
+.playbill-view .playbill-version.link, .playbill-view .playbill-ref.link, .playbill-view .playbill-feature.link { padding: 0; }
+.playbill-at { font-size: 11px; }
+.playbill-arrow { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.playbill-arrow.waiting { color: var(--warn); font-weight: 700; }
+.playbill-release { margin-left: 6px; font-family: var(--mono); }
+.playbill-gap { margin: 6px 0 2px 4px; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--warn) 50%, var(--border)); }
+.playbill-gap-head { font-weight: 600; }
+.playbill-changes { list-style: none; margin: 2px 0; padding: 0; }
+.playbill-changes li { padding: 1px 0; }
+.playbill-ref { font-family: var(--mono); }
+.playbill-caught-up .ok { color: var(--ok); font-weight: 600; }
+.playbill-off h3 { margin: 16px 0 4px; font-size: 14px; }
+.playbill-hint { margin: 2px 0 0; }

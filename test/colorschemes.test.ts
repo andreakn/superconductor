@@ -157,7 +157,6 @@ test("win311: the activity and status dots get a black ring and no halo, and the
     assert.match(r, /box-shadow:\s*none/, dot);
     assert.match(r, /width:\s*9px/, dot);
   }
-  assert.match(rule('[data-scheme="win311"] .map-legend .map-dot') ?? "", /border:\s*1px solid #000/);
   const low = css.match(/@keyframes win311-pulse \{ 50% \{ opacity: ([\d.]+); \} \}/);
   assert.ok(low && Number(low[1]) >= 0.5, "win311-pulse fades no lower than 0.5");
   assert.match(css, /\[data-scheme="win311"\] \.folder-row \.working-dot,[^{]*\{ animation-name: win311-pulse; \}/);
