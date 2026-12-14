@@ -85,8 +85,12 @@ const CONFIG_TABS: { key: ConfigTab; label: string }[] = [
   { key: "system", label: "System" },
 ];
 
-/** The setup screen: shown on first run, and from the Configure button. */
-/** `peer`: the window shows a peer on the radio station, so the form is the peer's config. */
+/** Folder pickers open on the machine the window runs on: they do not work for a peer's folders. */
+const PEER_PICKS = "Folders are picked on the machine itself, not on a peer. Type the path of a folder on the peer instead, or switch back to this instance (top left).";
+const PEER_PICKS_REPOS = "Repositories are found with a folder picker on the machine itself, not on a peer: add them on the peer, or switch back to this instance (top left).";
+
+/** The setup screen: shown on first run, and from the Configure button.
+ *  `peer`: the window shows a peer on the radio station, so the form is the peer's config. */
 export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSaved?: () => void; peer?: boolean }) {
   const [tab, setTabRaw] = useState<ConfigTab>(() => (localStorage.getItem("superconductor-config-tab") as ConfigTab | null) ?? "agents");
   const [info, setInfo] = useState<ConfigInfo | null>(null);
@@ -115,9 +119,10 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
       return [];
     }
   });
+  // Logins are read on the machine the window runs on, so a peer's are not known here.
   useEffect(() => {
-    void api.agentLogins().then(setLogins);
-  }, []);
+    if (!peer) void api.agentLogins().then(setLogins);
+  }, [peer]);
   // First run: preselect the agent that is logged in (Claude if both or neither).
   useEffect(() => {
     if (!logins || !info?.firstRun || form.defaultAgent) return;
@@ -272,7 +277,7 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                     <input type="radio" name="main-agent" checked={(form.defaultAgent ?? "claude") === id} onChange={() => setForm({ ...form, defaultAgent: id })} />
                     <b>{label}</b>
                     <span className="muted">
-                      {!l ? "checking the login…" : l.ok ? <span className="add">✓ {l.detail}</span> : <span className="del">✗ not logged in</span>} · {hint}
+                      {!l ? (peer ? "login: check on the peer itself" : "checking the login…") : l.ok ? <span className="add">✓ {l.detail}</span> : <span className="del">✗ not logged in</span>} · {hint}
                     </span>
                   </label>
                 );
@@ -449,6 +454,8 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
             </datalist>
             <div className="row">
               <button
+                disabled={peer}
+                title={peer ? PEER_PICKS_REPOS : undefined}
                 onClick={async () => {
                   const folder = await api.pickFolder("Add a repository");
                   if (!folder) return;
@@ -462,6 +469,8 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                 Add a repository…
               </button>
               <button
+                disabled={peer}
+                title={peer ? PEER_PICKS_REPOS : undefined}
                 onClick={async () => {
                   const folder = await api.pickFolder("Find repositories in a folder (e.g. ~/code)");
                   if (!folder) return;
@@ -609,6 +618,8 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                     onChange={(e) => setForm({ ...form, featuresRoot: e.target.value })}
                   />
                   <button
+                    disabled={peer}
+                    title={peer ? PEER_PICKS : undefined}
                     onClick={async () => {
                       const folder = await api.pickFolder("Folder for music");
                       if (folder) setForm({ ...form, featuresRoot: folder });
@@ -628,6 +639,8 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                     onChange={(e) => setForm({ ...form, chatsRoot: e.target.value })}
                   />
                   <button
+                    disabled={peer}
+                    title={peer ? PEER_PICKS : undefined}
                     onClick={async () => {
                       const folder = await api.pickFolder("Folder for standalone chats");
                       if (folder) setForm({ ...form, chatsRoot: folder });
@@ -646,6 +659,8 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                     onChange={(e) => setForm({ ...form, archiveRoot: e.target.value })}
                   />
                   <button
+                    disabled={peer}
+                    title={peer ? PEER_PICKS : undefined}
                     onClick={async () => {
                       const folder = await api.pickFolder("Folder for archived features");
                       if (folder) setForm({ ...form, archiveRoot: folder });
@@ -665,6 +680,8 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                     onChange={(e) => setForm({ ...form, linerNotesRoot: e.target.value })}
                   />
                   <button
+                    disabled={peer}
+                    title={peer ? PEER_PICKS : undefined}
                     onClick={async () => {
                       const folder = await api.pickFolder("Folder for the liner notes");
                       if (folder) setForm({ ...form, linerNotesRoot: folder });
@@ -684,6 +701,8 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                     onChange={(e) => setForm({ ...form, codaRoot: e.target.value })}
                   />
                   <button
+                    disabled={peer}
+                    title={peer ? PEER_PICKS : undefined}
                     onClick={async () => {
                       const folder = await api.pickFolder("Folder for Coda's lessons");
                       if (folder) setForm({ ...form, codaRoot: folder });
