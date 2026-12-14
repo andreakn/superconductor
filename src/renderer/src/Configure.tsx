@@ -802,7 +802,20 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
         </>
       )}
 
-      {shownTab === "look" && (
+      {shownTab === "look" && peer && (
+        // Look and sound are each machine's own (kept in the window, never sent to a peer): while a peer is shown the
+        // window only wears the peer's look, so offering to change it here would change this machine's instead.
+        <section>
+          <h2>Look and sound</h2>
+          <p className="muted">
+            {window.superconductor.browser
+              ? "The look and the sounds are the desktop's own and are set on the machine itself."
+              : "The look, notifications and sounds belong to each machine and are set there: switch back to this instance (top left) for this one's. The peer's cannot be changed from here."}
+          </p>
+        </section>
+      )}
+
+      {shownTab === "look" && !peer && (
         <>
           <section>
             <h2>Appearance</h2>
