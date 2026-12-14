@@ -105,6 +105,15 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
   const [message, setMessage] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(getTheme);
   const [scheme, setScheme] = useState<ColorScheme>(getColorScheme);
+  // Offstage can change the look while Settings is open: show it here too.
+  useEffect(
+    () =>
+      api.onLook((l) => {
+        setTheme(l.theme);
+        setScheme(l.scheme);
+      }),
+    [],
+  );
   const [psychedelic, setPsychedelic] = useState(psychedelicOn);
   const [notify, setNotify] = useState(notificationsOn);
   const [scan, setScan] = useState<{ folder: string; found: RepoEntry[]; picked: Set<string> } | null>(null);

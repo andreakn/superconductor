@@ -10,6 +10,11 @@ import "./styles.css";
 applyTheme(getTheme());
 applyColorScheme(getColorScheme());
 applyPsychedelic(psychedelicOn());
+// Offstage changed the look: saved and worn here, as Settings → Look does (the echo back to main changes nothing).
+window.superconductor.onLook((l) => {
+  applyColorScheme(l.scheme);
+  applyTheme(l.theme);
+});
 listenForErrors();
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>

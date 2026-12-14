@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { ChatEvent } from "../shared/chat.ts";
-import type { SuperconductorApi, MenuCommand, State, Terminal, UpdateRun } from "../shared/types.ts";
+import type { ColorScheme, SuperconductorApi, MenuCommand, State, Terminal, Theme, UpdateRun } from "../shared/types.ts";
 import { INVOKE_CHANNELS, type InvokeMethod } from "../shared/api-channels.ts";
 
 const invoke =
@@ -137,6 +137,11 @@ const api: SuperconductorApi = {
     const handler = (_e: unknown, line: string) => listener(line);
     ipcRenderer.on("app:updateLog", handler);
     return () => ipcRenderer.removeListener("app:updateLog", handler);
+  },
+  onLook: (listener) => {
+    const handler = (_e: unknown, look: { scheme: ColorScheme; theme: Theme }) => listener(look);
+    ipcRenderer.on("app:look", handler);
+    return () => ipcRenderer.removeListener("app:look", handler);
   },
   setTheme: (theme) => ipcRenderer.send("app:theme", theme),
   setColorScheme: (scheme) => ipcRenderer.send("app:color-scheme", scheme),

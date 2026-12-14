@@ -205,6 +205,8 @@ export type RemoteDeps = {
   dataDir: string;
   /** The desktop's colour scheme and Light / Dark choice (absent: ember, system). */
   look?(): RemoteLook;
+  /** Offstage changes the desktop's look (POST api/look): the window's and every open page's. Ids already checked. */
+  setLook?(look: RemoteLook): void;
   /** The liner notes' root (core/linernotes.ts), served under /notes/ to paired devices. */
   notesRoot?(): string;
   /**
@@ -797,7 +799,8 @@ export class RemoteServer {
     if (path === "/api/pair" || path.startsWith("/api/radio/") || path === "/api/stream" || path === "/peer" || path.startsWith("/peer/")) return refuse(404, "Not found.");
     // This instance's own controls (as app:update and app:updateWhenIdle are in LOCAL_ONLY): updating and restarting
     // it is for its own window and its own paired devices, never for a peer on the radio, whatever the method.
-    if (path === "/api/update") return refuse(403, "That only works on the instance it runs on.");
+    // Its look too: a peer's look is that machine's own (Settings → Look there, or its own Offstage).
+    if (path === "/api/update" || path === "/api/look") return refuse(403, "That only works on the instance it runs on.");
     const body = typeof op.body === "string" ? Buffer.from(op.body, "base64") : Buffer.alloc(0);
     const headers = pickHeaders(op.headers && typeof op.headers === "object" ? (op.headers as Record<string, unknown>) : {}, PAGE_REQUEST_HEADERS);
     const req = Object.assign(Readable.from(body.length ? [body] : []), { method, url: target, headers }) as unknown as IncomingMessage;
@@ -1009,6 +1012,16 @@ export class RemoteServer {
         this.streams.delete(res);
       });
       return;
+    }
+    // Offstage changes the desktop's look: known ids only (an unknown one is refused, never taken for ember or system).
+    if (path === "/api/look") {
+      if (!this.d.setLook) return this.json(res, 404, { error: "Not found." });
+      if (req.method !== "POST") return this.json(res, 405, { error: "Method not allowed." });
+      const b = await this.body(req);
+      const next = cleanLook(b.scheme, b.theme);
+      if (next.scheme !== b.scheme || next.theme !== b.theme) return this.json(res, 400, { error: "Unknown colour scheme or theme." });
+      this.d.setLook(next);
+      return this.json(res, 200, { look: this.look() });
     }
     if (path === "/api/update") {
       const u = this.d.update;

@@ -8,7 +8,7 @@ import { type ChatItem, emptyView } from "../src/shared/chat.ts";
 import { cleanLook, hostOf, lookColorScheme, remotePane, type RemoteLook, type RemoteOverview, RemoteServer } from "../src/main/core/remote.ts";
 import { findNode, type TodoList } from "../src/shared/todolist.ts";
 import { REMOTE_PAGE } from "../src/main/core/remote-page.ts";
-import type { UpdateInfo, UpdateRun } from "../src/shared/types.ts";
+import { COLOR_SCHEMES, type UpdateInfo, type UpdateRun } from "../src/shared/types.ts";
 import { updateBlocked, updateBlockedHint, updateCount, updateHintMode } from "../src/shared/update.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "superconductor-remote-"));
@@ -845,4 +845,71 @@ test("the page applies a look from the overview and from the stream, without a r
   assert.ok(REMOTE_PAGE.includes("applyLook(overview.look)"));
   assert.ok(REMOTE_PAGE.includes("if (d.look) return applyLook(d.look)"));
   assert.ok(REMOTE_PAGE.includes('<html lang="en"{{LOOK}}>'));
+});
+
+test("a paired device changes the desktop's look (POST api/look): known ids only, and every open page hears of it", async () => {
+  let look: RemoteLook = { scheme: "ember", theme: "system" };
+  const set: RemoteLook[] = [];
+  const s = new RemoteServer({
+    dataDir: mkdtempSync(join(dir, "setlook-")),
+    label: "Superconductor on setlook",
+    look: () => look,
+    // As main's setLookFromRemote: its look changes, and open pages hear of it.
+    setLook: (l) => {
+      set.push(l);
+      look = l;
+      s.lookChanged();
+    },
+    overview: () => ({ features: [], chats: [], tree: { folders: [], children: {}, collapsed: [] }, wishesTab: false }),
+    view: () => null,
+    send: () => ({ ok: true, value: undefined }),
+    answerPermission: () => {},
+    answerQuestion: () => {},
+    interrupt: async () => {},
+    wishRepos: async () => [],
+    wishAgents: async () => ({ agents: [] }),
+    addWish: async () => ({ ok: false, error: "no" }),
+  });
+  after(() => s.stop());
+  const base = await s.start("lan", 0, "127.0.0.1");
+  const post = (body: unknown, headers: Record<string, string>) => fetch(base + "api/look", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+  assert.equal((await post({ scheme: "ocean", theme: "dark" }, { "x-superconductor": "1" })).status, 401, "not paired");
+  const auth = { cookie: `sc_remote=${s.pair(s.newPairingCode().code, "phone")!}` };
+  assert.equal((await post({ scheme: "ocean", theme: "dark" }, auth)).status, 403, "changes need the custom header");
+  const h = { ...auth, "x-superconductor": "1" };
+  assert.equal((await fetch(base + "api/look", { headers: auth })).status, 405, "GET is not how");
+  for (const bad of [{ scheme: "nope", theme: "dark" }, { scheme: "ocean", theme: "dim" }, { scheme: "ocean" }, {}, { scheme: 'x"><script>', theme: "light" }]) {
+    const r = await post(bad, h);
+    assert.equal(r.status, 400, JSON.stringify(bad));
+  }
+  assert.deepEqual(set, [], "nothing refused reaches the desktop");
+
+  const ctrl = new AbortController();
+  const res = await fetch(base + "api/stream", { headers: auth, signal: ctrl.signal });
+  const reader = res.body!.getReader();
+  await reader.read(); // ": hi"
+  const ok = await post({ scheme: "ocean", theme: "dark" }, h);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { look: { scheme: "ocean", theme: "dark" } });
+  assert.deepEqual(set, [{ scheme: "ocean", theme: "dark" }]);
+  const { value } = await reader.read();
+  assert.equal(new TextDecoder().decode(value), `data: ${JSON.stringify({ look: { scheme: "ocean", theme: "dark" } })}\n\n`, "an open page repaints");
+  ctrl.abort();
+});
+
+test("api/look is not there without its dep", async () => {
+  const base = await server.start("lan", 0, "127.0.0.1");
+  const auth = { cookie: `sc_remote=${server.pair(server.newPairingCode().code, "phone")!}`, "x-superconductor": "1" };
+  assert.equal((await fetch(base + "api/look", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ scheme: "ocean", theme: "dark" }) })).status, 404);
+});
+
+test("the page offers every colour scheme and System / Light / Dark, and posts the pick to api/look", () => {
+  assert.ok(REMOTE_PAGE.includes('"🎨 Look ▸"'), "a Look control on home");
+  assert.ok(REMOTE_PAGE.includes('api("look", next)'), "a pick goes to api/look");
+  for (const s of COLOR_SCHEMES) assert.ok(REMOTE_PAGE.includes(`"id":"${s.id}","label":"${s.label}"`), s.label);
+  assert.ok(REMOTE_PAGE.includes('[["system", "System"], ["light", "Light"], ["dark", "Dark"]]'));
+  const home = /function showHome\(\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
+  assert.match(home, /lookBox\(m\)/, "drawn on home");
+  assert.match(REMOTE_PAGE, /if \(PEER\) \{ m\.append\(el\("p", "muted small", "🎨 Look: set on that instance itself\."\)\); return; \}/, "not for a peer");
 });
