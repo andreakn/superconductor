@@ -18,6 +18,8 @@ export type BrandItem = {
   badgeText?: string;
   /** Extra classes on the icon. */
   className?: string;
+  /** Always behind "…", never in the row (a view seldom opened). */
+  more?: boolean;
 };
 
 export function BrandIcons({ items }: { items: BrandItem[] }) {
@@ -33,9 +35,10 @@ export function BrandIcons({ items }: { items: BrandItem[] }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const shown = width === null ? items.length : iconsShown(items.length, width);
-  const inline = items.slice(0, shown);
-  const more = items.slice(shown);
+  const row = items.filter((it) => !it.more);
+  const shown = width === null ? row.length : iconsShown(row.length, width, row.length < items.length);
+  const inline = row.slice(0, shown);
+  const more = [...row.slice(shown), ...items.filter((it) => it.more)];
   const icon = (it: BrandItem) => (
     <button key={it.key} className={`brand-icon${it.badge ? " bell" : ""}${it.className ? ` ${it.className}` : ""}${it.active ? " active" : ""}`} onClick={it.onClick} title={it.title} aria-label={it.label}>
       {it.icon}

@@ -822,6 +822,7 @@ export function App() {
                 key: "board",
                 label: "Board",
                 title: "Board: every feature at a glance",
+                more: true,
                 active: screen === "board",
                 onClick: () => setScreen("board"),
                 icon: (
