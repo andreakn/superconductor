@@ -1,7 +1,7 @@
 // The remote page (see remote.ts): one self-contained HTML file, for a phone first. It builds every
 // element with textContent (never innerHTML), so nothing a chat says can become markup.
 // It calls itself Offstage (the host under it); the desktop app and the radio keep their names.
-import type { ColorScheme } from "../../shared/types.ts";
+import { COLOR_SCHEMES, type ColorScheme } from "../../shared/types.ts";
 
 /** One look's surfaces and accent: --soft is the desktop's --accent-soft. */
 type Palette = { bg: string; card: string; text: string; muted: string; border: string; accent: string; soft: string };
@@ -207,6 +207,12 @@ a { color:var(--accent); }
 .todo-row .del, .row > .del { flex:none; border:none; background:none; color:var(--muted); min-width:44px; }
 .todo-row .edit { flex:1; }
 .todo-in { padding-left:12px; border-left:2px solid var(--border); margin-left:8px; }
+.lookbtn { margin:4px 0 0; }
+.look { display:flex; flex-direction:column; gap:10px; padding:11px 12px; margin:6px 0 10px; background:var(--card); border:1px solid var(--border); border-radius:12px; }
+.look .schemes { display:grid; grid-template-columns:repeat(auto-fill, minmax(9.5em, 1fr)); gap:8px; }
+.look .schemes button { display:flex; align-items:center; gap:8px; text-align:left; }
+.look .schemes button.on { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); font-weight:600; }
+.look .sw { flex:none; width:22px; height:22px; border-radius:6px; border:1px solid var(--border); }
 .update .log { white-space:pre-wrap; word-break:break-word; font:12px ui-monospace, Menlo, monospace; }
 ${WIN311_CSS}
 </style></head>
@@ -229,13 +235,67 @@ const api = async (path, body) => {
   return j;
 };
 // The desktop's colour scheme and Light / Dark choice (ids the server checked): ember and system are the defaults.
-function applyLook(look) {
-  if (!look) return;
+let look = null;
+function applyLook(l) {
+  if (!l) return;
+  const changed = !look || look.scheme !== l.scheme || look.theme !== l.theme;
+  look = l;
   const root = document.documentElement;
-  if (look.scheme && look.scheme !== "ember") root.dataset.scheme = look.scheme; else delete root.dataset.scheme;
-  if (look.theme === "light" || look.theme === "dark") root.dataset.theme = look.theme; else delete root.dataset.theme;
+  if (l.scheme && l.scheme !== "ember") root.dataset.scheme = l.scheme; else delete root.dataset.scheme;
+  if (l.theme === "light" || l.theme === "dark") root.dataset.theme = l.theme; else delete root.dataset.theme;
   const meta = document.querySelector('meta[name="color-scheme"]');
-  if (meta) meta.content = look.scheme === "win311" ? "light" : look.theme === "light" || look.theme === "dark" ? look.theme : "light dark";
+  if (meta) meta.content = l.scheme === "win311" ? "light" : l.theme === "light" || l.theme === "dark" ? l.theme : "light dark";
+  // The Look panel marks the one worn now.
+  if (changed && lookOpen && onHome()) showHome();
+}
+// Changing the look from here (🎨 Look on home): the desktop's own (its window and every open Offstage page wear it).
+// Shown at once here; the server's answer (and the stream's) is the look from then on. A peer's look is that
+// machine's own: not changed from here.
+const SCHEMES = ${JSON.stringify(COLOR_SCHEMES.map((x) => ({ id: x.id, label: x.label, light: x.light, dark: x.dark })))};
+const THEMES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
+let lookOpen = false, lookError = "";
+const darkNow = () => (look && look.theme === "dark") || (!(look && look.theme === "light") && matchMedia("(prefers-color-scheme: dark)").matches);
+async function pickLook(next) {
+  const was = look;
+  lookError = "";
+  applyLook(next);
+  try { const r = await api("look", next); applyLook(r.look); }
+  catch (e) {
+    if (e.message === "not paired") return;
+    lookError = e.message;
+    try { const o = await api("overview"); applyLook(o.look); } catch (x) { applyLook(was); }
+    if (onHome()) showHome();
+  }
+}
+function lookBox(m) {
+  if (PEER) { m.append(el("p", "muted small", "🎨 Look: set on that instance itself.")); return; }
+  const b = el("button", "lookbtn", lookOpen ? "🎨 Look ▾" : "🎨 Look ▸");
+  b.setAttribute("aria-expanded", String(lookOpen));
+  b.onclick = () => { lookOpen = !lookOpen; lookError = ""; showHome(); };
+  m.append(b);
+  if (!lookOpen || !look) return;
+  const box = el("div", "look");
+  box.append(el("span", "muted small", "The desktop's look: its window and every Offstage page change with it."));
+  const grid = el("div", "schemes"), dark = darkNow();
+  for (const s of SCHEMES) {
+    const c = el("button", s.id === look.scheme ? "on" : "");
+    c.setAttribute("aria-pressed", String(s.id === look.scheme));
+    const sw = el("span", "sw"), p = dark ? s.dark : s.light;
+    sw.style.background = "linear-gradient(135deg, " + p.surface + " 50%, " + p.accent + " 50%)";
+    c.append(sw, el("span", "", s.label));
+    c.onclick = () => { if (s.id !== look.scheme) pickLook({ scheme: s.id, theme: look.theme }); };
+    grid.append(c);
+  }
+  const seg = el("div", "seg");
+  for (const [id, label] of THEMES) {
+    const t = el("button", id === look.theme ? "on" : "", label);
+    t.setAttribute("aria-pressed", String(id === look.theme));
+    t.onclick = () => { if (id !== look.theme) pickLook({ scheme: look.scheme, theme: id }); };
+    seg.append(t);
+  }
+  box.append(grid, seg);
+  if (lookError) box.append(el("span", "err small", lookError));
+  m.append(box);
 }
 let chatId = null, overview = null, stream = null, refreshing = false, again = false, wishing = false, answering = null, featureView = null;
 
@@ -888,6 +948,7 @@ function showHome() {
     else m.append(el("p", "muted", "No live features."));
   }
   // The liner notes (summaries of archived features): a static site under notes/, relative so it works under the ether's path too.
+  lookBox(m);
   const notes = el("a", "", "Liner notes"); notes.href = "notes/index.html";
   const foot = el("p", "muted small"); foot.append(notes);
   m.append(foot);

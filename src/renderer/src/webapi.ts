@@ -220,6 +220,7 @@ function installBrowserApi(): void {
     termResize: () => {},
     reportWatching: () => {},
     // The desktop's look is the desktop's: a tablet wears it (deskLook below), never sets it.
+    onLook: none,
     setTheme: () => {},
     setColorScheme: () => {},
     logRendererError: (text: string) => console.error(text),

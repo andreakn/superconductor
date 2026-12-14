@@ -1983,6 +1983,8 @@ export type SuperconductorApi = {
   stopSubagent(chatId: string, id: string): Promise<void>;
   onUpdateRun(listener: (run: UpdateRun | null) => void): () => void;
   onUpdateLog(listener: (line: string) => void): () => void;
+  /** Offstage changed the desktop's look (POST api/look): the window saves and wears it (prefs.ts). */
+  onLook(listener: (look: { scheme: ColorScheme; theme: Theme }) => void): () => void;
   setTheme(theme: Theme): void;
   /** Tells main the colour scheme (Offstage wears it too). */
   setColorScheme(scheme: ColorScheme): void;

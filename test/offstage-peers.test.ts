@@ -46,6 +46,7 @@ function deps(name: string, more: Partial<RemoteDeps> = {}): RemoteDeps {
 
 const sent: string[] = [];
 const updates: string[] = [];
+const looks: unknown[] = [];
 const radioStarts: string[] = [];
 // B's built renderer (the desktop layout): an index and a hashed asset big enough to be gzipped on the wire.
 const deskDir = mkdtempSync(join(tmpdir(), "superconductor-offstage-desk-"));
@@ -66,6 +67,7 @@ const b = new RemoteServer(
       return null;
     },
     deskRoot: () => deskDir,
+    setLook: (l) => void looks.push(l),
     update: {
       info: async () => ({ branch: "main", ahead: 0, dirty: false, newer: [], commits: [], note: "" }) as never,
       start: () => (updates.push("start"), undefined),
@@ -152,6 +154,15 @@ test("B's page op still refuses api/update, and app:update through invoke", asyn
   assert.equal((await post("api/update", {})).status, 404);
   assert.deepEqual(updates, []);
   assert.equal((await post(`peer/${slug}/api/invoke`, { channel: "app:update", args: [] })).status, 403);
+});
+
+test("a peer's look is that machine's own: B's page op refuses api/look, and so does A's peer/<slug>/api/look", async () => {
+  for (const method of ["GET", "POST"] as const) {
+    const r = await radio.page(`127.0.0.1:${bPort}`, { method, path: "/api/look", headers: { "x-superconductor": "1", "content-type": "application/json" }, body: Buffer.from(JSON.stringify({ scheme: "ocean", theme: "dark" })).toString("base64") });
+    assert.equal(r.status, 403, `a forwarded ${method} page op is refused by the peer`);
+  }
+  assert.equal((await post(`peer/${slug}/api/look`, { scheme: "ocean", theme: "dark" })).status, 403);
+  assert.deepEqual(looks, [], "the peer's look never changed");
 });
 
 test("A updates a peer for its paired device over the radio's invoke channels", async () => {

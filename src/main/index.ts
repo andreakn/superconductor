@@ -3438,6 +3438,17 @@ ipcMain.on("app:theme", (_e, theme: Theme) => {
   setLook(look.scheme, theme);
 });
 ipcMain.on("app:color-scheme", (_e, scheme: unknown) => setLook(scheme, look.theme));
+/**
+ * Offstage changed the look (POST api/look): main's look at once (so every open Offstage page repaints), the native
+ * theme, and the window, which saves it (the renderer's localStorage stays the record) and repaints. To the native
+ * window only, never toWindow: a tablet's desktop layout and the radio's peers keep their own look.
+ */
+function setLookFromRemote(scheme: unknown, theme: unknown): void {
+  const next = cleanLook(scheme, theme);
+  setLook(next.scheme, next.theme);
+  nativeTheme.themeSource = next.theme;
+  win?.webContents.send("app:look", next);
+}
 ipcMain.on("app:rendererError", (_e, text: string) => console.error(`[renderer] ${String(text).slice(0, 4000)}`));
 ipcMain.on("window:focus", () => {
   if (win?.isMinimized()) win.restore();
@@ -3763,6 +3774,7 @@ const instanceLabel = `Superconductor on ${hostname().replace(/\.local$/, "")}`;
 const remote = new RemoteServer({
   dataDir,
   look: () => look,
+  setLook: (l) => setLookFromRemote(l.scheme, l.theme),
   notesRoot: () => linerNotesRoot(),
   // The window's own built UI, served to a tablet as Offstage's desktop layout (absent until built).
   deskRoot: () => {
