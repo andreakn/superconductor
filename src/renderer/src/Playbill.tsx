@@ -3,7 +3,26 @@
 // in test but not in prod yet (core/playbill.ts reads it from git).
 import { useEffect, useRef, useState } from "react";
 import { linesOf } from "../../shared/lines.ts";
-import { gapLabel, githubRepoUrl, hasWaiting, pointTag, runState, tagActionsUrl, type PlaybillChange, type PlaybillComponent, type PlaybillFeature, type PlaybillGap, type PlaybillPoint, type PlaybillRepo, type PlaybillRun } from "../../shared/playbill.ts";
+import {
+  gapHead,
+  gapKey,
+  gapLabel,
+  githubRepoUrl,
+  hasWaiting,
+  isGapIgnored,
+  parseIgnores,
+  pointTag,
+  runState,
+  tagActionsUrl,
+  type PlaybillChange,
+  type PlaybillComponent,
+  type PlaybillFeature,
+  type PlaybillGap,
+  type PlaybillIgnores,
+  type PlaybillPoint,
+  type PlaybillRepo,
+  type PlaybillRun,
+} from "../../shared/playbill.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { stageEmoji } from "../../shared/stages.ts";
 import type { RepoEntry } from "../../shared/types.ts";
@@ -25,6 +44,8 @@ const parseCollapsed = (raw: string | null): Set<string> => {
     return new Set();
   }
 };
+/** Ignored gaps (PlaybillIgnores, JSON): kept until a newer change comes. */
+const IGNORED_KEY = "superconductor-playbill-ignored";
 /** Changes listed per gap before "Show all". */
 const SHOWN = 8;
 
@@ -64,6 +85,17 @@ export function PlaybillView(props: { repos: RepoEntry[]; onOpenFeature: (f: Pla
     if (!next.delete(name)) next.add(name);
     setCollapsed(next);
   };
+  const [ignores, setIgnoresRaw] = useState<PlaybillIgnores>(() => parseIgnores(localStorage.getItem(IGNORED_KEY)));
+  const setIgnored = (repo: string, component: string, g: PlaybillGap, on: boolean) => {
+    const key = gapKey(repo, component, g);
+    const { [key]: _old, ...rest } = ignores;
+    const head = gapHead(g);
+    const next = on && head ? { ...rest, [key]: head } : rest;
+    localStorage.setItem(IGNORED_KEY, JSON.stringify(next));
+    setIgnoresRaw(next);
+  };
+  /** Whether a component of a repo still has changes waiting that are not ignored. */
+  const waitingIn = (bill: PlaybillRepo, c: PlaybillComponent) => !c.stale && hasWaiting(c, (g) => isGapIgnored(ignores, bill.repo, c.name, g));
   const [filter, setFilter] = useState("");
   const [, setTick] = useState(0);
   const [loading, setLoading] = useState<Set<string>>(new Set());
@@ -93,8 +125,8 @@ export function PlaybillView(props: { repos: RepoEntry[]; onOpenFeature: (f: Pla
   const q = filter.trim().toLowerCase();
   const matches = (r: RepoEntry) => !q || r.name.toLowerCase().includes(q) || repoLabel(r.name).toLowerCase().includes(q);
   const read = shown.filter(matches).map((r) => ({ entry: r, bill: kept.get(r.name) }));
-  const waiting = read.filter(({ bill }) => bill?.components.some((c) => !c.stale && hasWaiting(c)));
-  const caughtUp = read.filter(({ bill }) => bill && !bill.error && bill.components.length && !bill.components.some((c) => !c.stale && hasWaiting(c)));
+  const waiting = read.filter(({ bill }) => bill?.components.some((c) => waitingIn(bill, c)));
+  const caughtUp = read.filter(({ bill }) => bill && !bill.error && bill.components.length && !bill.components.some((c) => waitingIn(bill, c)));
   const notOn = read.filter(({ bill }) => bill && (bill.error || !bill.components.length));
   const unread = read.filter(({ entry, bill }) => !bill && !errors[entry.name]);
   const failed = read.filter(({ entry, bill }) => !bill && errors[entry.name]);
@@ -146,11 +178,11 @@ export function PlaybillView(props: { repos: RepoEntry[]; onOpenFeature: (f: Pla
         </div>
       )}
       {waiting.map(({ entry, bill }) => (
-        <RepoBill key={entry.name} bill={bill!} now={now} loading={loading.has(entry.name)} collapsed={collapsed.has(entry.name)} onToggle={() => toggleCollapsed(entry.name)} onRefresh={() => load([entry.name], true)} onOpenFeature={props.onOpenFeature} />
+        <RepoBill key={entry.name} bill={bill!} now={now} ignores={ignores} onIgnore={setIgnored} loading={loading.has(entry.name)} collapsed={collapsed.has(entry.name)} onToggle={() => toggleCollapsed(entry.name)} onRefresh={() => load([entry.name], true)} onOpenFeature={props.onOpenFeature} />
       ))}
       {!onlyWaiting &&
         caughtUp.map(({ entry, bill }) => (
-          <RepoBill key={entry.name} bill={bill!} now={now} loading={loading.has(entry.name)} collapsed={collapsed.has(entry.name)} onToggle={() => toggleCollapsed(entry.name)} onRefresh={() => load([entry.name], true)} onOpenFeature={props.onOpenFeature} />
+          <RepoBill key={entry.name} bill={bill!} now={now} ignores={ignores} onIgnore={setIgnored} loading={loading.has(entry.name)} collapsed={collapsed.has(entry.name)} onToggle={() => toggleCollapsed(entry.name)} onRefresh={() => load([entry.name], true)} onOpenFeature={props.onOpenFeature} />
         ))}
       {onlyWaiting && caughtUp.length > 0 && (
         <p className="muted small playbill-caught-up">
@@ -178,7 +210,9 @@ export function PlaybillView(props: { repos: RepoEntry[]; onOpenFeature: (f: Pla
   );
 }
 
-function RepoBill(props: { bill: PlaybillRepo; now: number; loading: boolean; collapsed: boolean; onToggle: () => void; onRefresh: () => void; onOpenFeature: (f: PlaybillFeature) => void }) {
+type IgnoreProps = { ignores: PlaybillIgnores; onIgnore: (repo: string, component: string, g: PlaybillGap, on: boolean) => void };
+
+function RepoBill(props: IgnoreProps & { bill: PlaybillRepo; now: number; loading: boolean; collapsed: boolean; onToggle: () => void; onRefresh: () => void; onOpenFeature: (f: PlaybillFeature) => void }) {
   const { bill } = props;
   const [showStale, setShowStale] = useState(false);
   const live = bill.components.filter((c) => !c.stale);
@@ -203,16 +237,18 @@ function RepoBill(props: { bill: PlaybillRepo; now: number; loading: boolean; co
       </div>
       {!props.collapsed && (
         <>
-      {several && live.some(hasWaiting) && <p className="muted small playbill-hint">Each component is tagged on its own, but the changes are the whole repo's: some may not touch it.</p>}
+      {several && live.some((c) => hasWaiting(c)) && (
+        <p className="muted small playbill-hint">Each component is tagged on its own, but the changes are the whole repo's: some may not touch it. Ignore them there until a newer change comes.</p>
+      )}
       {live.map((c) => (
-        <ComponentBill key={c.name} c={c} bill={bill} named={several} now={props.now} onOpenFeature={props.onOpenFeature} />
+        <ComponentBill key={c.name} c={c} bill={bill} named={several} now={props.now} ignores={props.ignores} onIgnore={props.onIgnore} onOpenFeature={props.onOpenFeature} />
       ))}
       {stale.length > 0 && (
         <>
           <button className="link small muted" onClick={() => setShowStale(!showStale)} title="Components whose newest tag is more than half a year old">
             {showStale ? "Hide" : "Show"} {stale.length} old component{stale.length === 1 ? "" : "s"} ({stale.map((c) => c.name).join(", ")})
           </button>
-          {showStale && stale.map((c) => <ComponentBill key={c.name} c={c} bill={bill} named now={props.now} onOpenFeature={props.onOpenFeature} />)}
+          {showStale && stale.map((c) => <ComponentBill key={c.name} c={c} bill={bill} named now={props.now} ignores={props.ignores} onIgnore={props.onIgnore} onOpenFeature={props.onOpenFeature} />)}
         </>
       )}
         </>
@@ -271,8 +307,17 @@ function PointChip({ p, bill, now }: { p: PlaybillPoint; bill: PlaybillRepo; now
   );
 }
 
-function ComponentBill(props: { c: PlaybillComponent; bill: PlaybillRepo; named: boolean; now: number; onOpenFeature: (f: PlaybillFeature) => void }) {
+function ComponentBill(props: IgnoreProps & { c: PlaybillComponent; bill: PlaybillRepo; named: boolean; now: number; onOpenFeature: (f: PlaybillFeature) => void }) {
   const { c, bill } = props;
+  /** The gaps whose changes are listed ("from>to"); none at first, the arrow's count unfolds one. */
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const end = (g: PlaybillGap) => `${g.from}>${g.to}`;
+  const toggle = (g: PlaybillGap) => {
+    const next = new Set(open);
+    if (!next.delete(end(g))) next.add(end(g));
+    setOpen(next);
+  };
+  const ignored = (g: PlaybillGap) => isGapIgnored(props.ignores, bill.repo, c.name, g);
   return (
     <div className={`playbill-component${c.stale ? " stale" : ""}`}>
       <div className="playbill-pipeline">
@@ -281,11 +326,7 @@ function ComponentBill(props: { c: PlaybillComponent; bill: PlaybillRepo; named:
           const g = i > 0 ? c.gaps[i - 1] : undefined;
           return (
             <span key={p.stage || "main"} className="playbill-step">
-              {g && (
-                <span className={`playbill-arrow${g.total ? " waiting" : ""}`} title={g.unknown ?? `${g.total} change${g.total === 1 ? "" : "s"}: ${gapLabel(g, bill.mainLine).toLowerCase()}`}>
-                  {g.unknown ? "→ ?" : g.total ? `→ ${g.total} →` : "→"}
-                </span>
-              )}
+              {g && <GapArrow g={g} bill={bill} ignored={ignored(g)} open={open.has(end(g))} onToggle={() => toggle(g)} />}
               <PointChip p={p} bill={bill} now={props.now} />
             </span>
           );
@@ -305,22 +346,60 @@ function ComponentBill(props: { c: PlaybillComponent; bill: PlaybillRepo; named:
         )}
       </div>
       {c.gaps
-        .filter((g) => g.total > 0)
+        .filter((g) => g.total > 0 && open.has(end(g)))
         .map((g) => (
-          <Gap key={`${g.from}>${g.to}`} g={g} bill={bill} now={props.now} onOpenFeature={props.onOpenFeature} />
+          <Gap
+            key={end(g)}
+            g={g}
+            bill={bill}
+            now={props.now}
+            ignored={ignored(g)}
+            onIgnore={(on) => {
+              props.onIgnore(bill.repo, c.name, g, on);
+              // Ignoring folds the list away; stopping keeps it open.
+              if (on) toggle(g);
+            }}
+            onOpenFeature={props.onOpenFeature}
+          />
         ))}
     </div>
   );
 }
 
-function Gap(props: { g: PlaybillGap; bill: PlaybillRepo; now: number; onOpenFeature: (f: PlaybillFeature) => void }) {
+/** The arrow between two stages: its count of changes waiting unfolds their list. */
+function GapArrow(props: { g: PlaybillGap; bill: PlaybillRepo; ignored: boolean; open: boolean; onToggle: () => void }) {
+  const { g } = props;
+  if (g.unknown) return <span className="playbill-arrow" title={g.unknown}>→ ?</span>;
+  if (!g.total) return <span className="playbill-arrow" title={gapLabel(g, props.bill.mainLine)}>→</span>;
+  const what = `${g.total} change${g.total === 1 ? "" : "s"}: ${gapLabel(g, props.bill.mainLine).toLowerCase()}${props.ignored ? " (ignored until a newer change comes)" : ""}`;
+  return (
+    <button className={`link playbill-arrow ${props.ignored ? "ignored" : "waiting"}`} aria-expanded={props.open} onClick={props.onToggle} title={`${what}\n${props.open ? "Hide" : "Show"} them`}>
+      → {g.total}
+      {props.ignored ? " ignored" : ""} →
+    </button>
+  );
+}
+
+function Gap(props: { g: PlaybillGap; bill: PlaybillRepo; now: number; ignored: boolean; onIgnore: (on: boolean) => void; onOpenFeature: (f: PlaybillFeature) => void }) {
   const { g, bill } = props;
   const [all, setAll] = useState(false);
   const list = all ? g.changes : g.changes.slice(0, SHOWN);
   return (
-    <div className="playbill-gap">
+    <div className={`playbill-gap${props.ignored ? " ignored" : ""}`}>
       <div className="playbill-gap-head small">
-        {gapLabel(g, bill.mainLine)} <span className="muted">({g.total})</span>
+        {gapLabel(g, bill.mainLine)} <span className="muted">({g.total})</span>{" "}
+        {props.ignored ? (
+          <>
+            <span className="muted">· ignored</span>{" "}
+            <button className="link small playbill-ignore" onClick={() => props.onIgnore(false)} title="Count these changes as waiting again">
+              Stop ignoring
+            </button>
+          </>
+        ) : (
+          <button className="link small playbill-ignore" onClick={() => props.onIgnore(true)} title="None of these touch this component: stop counting them as waiting until a newer change comes">
+            Ignore
+          </button>
+        )}
       </div>
       <ul className="playbill-changes small">
         {list.map((ch) => (

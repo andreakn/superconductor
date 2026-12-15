@@ -182,8 +182,38 @@ export function parseLog(out: string): PlaybillChange[] {
     });
 }
 
-/** Whether a component has anything waiting anywhere. */
-export const hasWaiting = (c: PlaybillComponent) => c.gaps.some((g) => g.total > 0);
+/**
+ * Gaps the user ignored (a multi-component repo's changes that touch another
+ * component): per repo, component and gap, the newest change it had then. A
+ * newer change on the gap's far side shows it again.
+ */
+export type PlaybillIgnores = Record<string, string>;
+
+/** An ignore's key: repo, component and the gap's two ends. */
+export const gapKey = (repo: string, component: string, g: Pick<PlaybillGap, "from" | "to">) => `${repo}\t${component}\t${g.from}>${g.to}`;
+
+/** The gap's newest change, which an ignore remembers. */
+export const gapHead = (g: PlaybillGap): string | undefined => g.changes[0]?.sha;
+
+/** Whether the user ignored this gap and nothing newer has come since. */
+export function isGapIgnored(ignores: PlaybillIgnores, repo: string, component: string, g: PlaybillGap): boolean {
+  const head = gapHead(g);
+  return g.total > 0 && head !== undefined && ignores[gapKey(repo, component, g)] === head;
+}
+
+/** Ignores as kept (JSON); anything unreadable is none. */
+export function parseIgnores(raw: string | null): PlaybillIgnores {
+  try {
+    const v: unknown = JSON.parse(raw ?? "{}");
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === "string"));
+  } catch {
+    return {};
+  }
+}
+
+/** Whether a component has anything waiting anywhere (gaps `ignored` says to skip left out). */
+export const hasWaiting = (c: PlaybillComponent, ignored?: (g: PlaybillGap) => boolean) => c.gaps.some((g) => g.total > 0 && !ignored?.(g));
 
 /** The gap's heading: "Merged to master, not in test" / "In test, not in prod". */
 export function gapLabel(g: PlaybillGap, mainLine?: string): string {
