@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { Playbill } from "../src/main/core/playbill.ts";
 import {
+  canTagGap,
   environmentStages,
   gapKey,
   gapLabel,
@@ -67,6 +68,15 @@ test("main-line commits as changes: merged PRs (merge, squash, Azure DevOps), br
   assert.equal(parseChange("e", "E", "d", "Merge branch 'origin/hotfix' into master", "").branch, "hotfix");
   assert.deepEqual(parseChange("f", "F", "d", "Bump version", ""), { sha: "f", author: "F", date: "d", title: "Bump version" });
   assert.equal(parseLog("a\x1fAnn\x1fd\x1fOne\x1f\x1e\nb\x1fBo\x1fd\x1fTwo (#2)\x1f\x1e\n").length, 2);
+});
+
+test("a tagging repo can tag the next release for what is merged but not in the first stage, nowhere else", () => {
+  const change = { sha: "abc", title: "x", author: "a", date: "2026-01-01T00:00:00Z" };
+  const toTest: PlaybillGap = { from: "", to: "test", changes: [change], total: 1 };
+  assert.equal(canTagGap({ tagging: true }, toTest), true);
+  assert.equal(canTagGap({}, toTest), false);
+  assert.equal(canTagGap({ tagging: true }, { from: "test", to: "prod", changes: [change], total: 1 }), false);
+  assert.equal(canTagGap({ tagging: true }, { from: "", to: "test", changes: [], total: 0 }), false);
 });
 
 test("gap labels say where a change is and where it is not yet", () => {
