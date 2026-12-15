@@ -23,7 +23,7 @@ import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
 import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
-import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
+import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, greenlight, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
 import { auditionAutopilotAllowed, autopilotAllowed, autopilotOffer, autopilotStage, featureAutopilotAllowed, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
 import { normalize as normalizeSidebar, statusOf } from "../shared/sidebar.ts";
@@ -3041,6 +3041,19 @@ function stopAutopilot(featureId: string): Result<void> {
 }
 handle("feature:startAutopilot", (_e, featureId: string, message?: string, opts?: { fight?: boolean }) => startAutopilot(featureId, message, opts));
 handle("feature:stopAutopilot", (_e, featureId: string) => stopAutopilot(featureId));
+/** Greenlight: merge a PR autopilot holds for its merge risk anyway (the window's), then take a pass at once. */
+function greenlightAutopilot(featureId: string, repo: string, by: string): Result<string> {
+  const f = featureById(featureId);
+  if (!f?.autopilot) return { ok: false, error: "This feature is not on autopilot." };
+  const r = greenlight(f.autopilot, String(repo), by, Date.now());
+  if (!r.ok) return r;
+  const set = features.setAutopilot(f.id, r.state);
+  if (!set.ok) return set;
+  appendLog(f.folder, { from: "superconductor", text: `Autopilot: ${r.text}` });
+  setTimeout(() => void revise(), 1_000);
+  return { ok: true, value: r.text };
+}
+handle("feature:greenlightAutopilot", (_e, featureId: string, repo: string) => greenlightAutopilot(featureId, repo, "you"));
 handle("feature:setAutoSteps", (_e, featureId: string, steps: AutoSteps) => {
   const r = features.setAutoSteps(featureId, steps);
   const f = featureById(featureId);

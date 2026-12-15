@@ -124,6 +124,7 @@ export const INVOKE_CHANNELS = {
   startAutopilot: "feature:startAutopilot",
   blessComment: "feature:bless",
   stopAutopilot: "feature:stopAutopilot",
+  greenlightAutopilot: "feature:greenlightAutopilot",
   setAutoSteps: "feature:setAutoSteps",
   linkFeature: "feature:link",
   unlinkFeature: "feature:unlink",

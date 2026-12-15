@@ -1308,7 +1308,12 @@ export type AutopilotState = {
   verify?: Record<string, AutopilotVerify>;
   /** The PRs the user was told wait for them to merge (their text), so it is said once. */
   heldNoted?: string;
+  /** The PRs waiting for the user now because the verifier's risk is above what the orchestra merges by itself: the window offers to greenlight each. */
+  holds?: AutopilotHold[];
 };
+
+/** A PR autopilot holds for its merge risk (AutopilotState.holds), with what the verifier said about it. */
+export type AutopilotHold = { repo: string; pr: number; head: string; risk: Risk; riskReason?: string; summary: string; rubric?: Rubric; max: Risk };
 
 /** Autopilot's verification of one PR, for the head it was asked about. */
 export type AutopilotVerify = {
@@ -1325,6 +1330,8 @@ export type AutopilotVerify = {
   handed?: boolean;
   /** The verdict, once given. */
   done?: { approved: boolean; risk: Risk; riskReason?: string; summary: string; fixes?: string[]; rubric?: Rubric; at: string };
+  /** The user greenlit this head at this risk after reading the verdict: it merges even above the orchestra's highest risk. A new head starts without. */
+  greenlit?: { risk: Risk; by: string; at: string };
 };
 
 /**
@@ -1754,6 +1761,8 @@ export type SuperconductorApi = {
   startAutopilot(featureId: string, message?: string, opts?: { fight?: boolean }): Promise<Result<string | null>>;
   /** Manual control: autopilot off. */
   stopAutopilot(featureId: string): Promise<Result<void>>;
+  /** Merge a PR autopilot holds for its risk anyway (AutopilotState.holds): the user read the verdict and greenlit it. */
+  greenlightAutopilot(featureId: string, repo: string): Promise<Result<string>>;
   /**
    * Blesses or dismisses a comment of someone else's on a feature's PR as the user saw it (`hash`: of its whole text):
    * blessed, it is handed to the agents like the user's own; dismissed, never. An edited comment must be decided anew.

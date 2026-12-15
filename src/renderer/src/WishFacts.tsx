@@ -2,13 +2,27 @@
 // (a click opens each criterion's note), and what its chats used (decision 337).
 import { usageText } from "../../shared/linernotes.ts";
 import { useState } from "react";
-import { RUBRIC_CRITERIA, type WishRun } from "../../shared/types.ts";
+import { RUBRIC_CRITERIA, type Rubric, type WishRun } from "../../shared/types.ts";
 import { RISK_MARK, RUBRIC_TEXT, rubricLine } from "../../shared/verdict.ts";
 import { askConfirm } from "./Dialog.tsx";
 
 const api = window.superconductor;
 
 const MARK = { pass: "✅", fail: "❌", "n/a": "➖" } as const;
+
+/** Each criterion the verifier graded, with its note. */
+export function RubricList({ rubric }: { rubric: Rubric }) {
+  return (
+    <ul>
+      {RUBRIC_CRITERIA.map((c) => (
+        <li key={c}>
+          {MARK[rubric[c].grade]} {RUBRIC_TEXT[c].label}
+          {rubric[c].note ? <span className="muted"> · {rubric[c].note}</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function WishFacts({ run }: { run: Pick<WishRun, "verified" | "usage"> }) {
   const v = run.verified;
@@ -20,16 +34,7 @@ export function WishFacts({ run }: { run: Pick<WishRun, "verified" | "usage"> })
         <details className={`wish-rubric risk-${v.risk}`}>
           <summary title="What the verifier graded when it approved the work, and how risky it is to merge without reading it">{rubricLine(v.rubric, v.risk)}</summary>
           {v.riskReason && <div className="muted">{v.riskReason}</div>}
-          {v.rubric && (
-            <ul>
-              {RUBRIC_CRITERIA.map((c) => (
-                <li key={c}>
-                  {MARK[v.rubric![c].grade]} {RUBRIC_TEXT[c].label}
-                  {v.rubric![c].note ? <span className="muted"> · {v.rubric![c].note}</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
+          {v.rubric && <RubricList rubric={v.rubric} />}
         </details>
       )}
       {cost && (

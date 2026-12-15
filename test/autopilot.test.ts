@@ -665,3 +665,39 @@ test("a verdict on what came after an approved head never lowers the risk; a hol
   const after = autopilotStep({ ...busy.state, verify: { ...busy.state.verify, web: approved("low") } }, verifying({ repos }));
   assert.equal(after.held, undefined, "still the same hold: not told again");
 });
+
+test("a PR held for its risk is listed in the state with what the verifier said; greenlit, it merges; a new head is held again", async () => {
+  const { greenlight } = await import("../src/main/core/autopilot.ts");
+  const s = state({ verify: { web: { ...approved("high"), done: { approved: true, risk: "high" as const, riskReason: "touches auth", summary: "works, but wide", at: long } } } });
+  const held = autopilotStep(s, verifying());
+  assert.deepEqual(held.actions, []);
+  assert.deepEqual(held.state.holds, [{ repo: "web", pr: 7, head: "c1", risk: "high", riskReason: "touches auth", summary: "works, but wide", max: "low" }]);
+  assert.equal(greenlight(held.state, "api", "you", NOW).ok, false, "only a PR it holds");
+  const g = greenlight(held.state, "web", "you", NOW);
+  assert.ok(g.ok);
+  assert.equal(g.state.holds, undefined, "no longer held");
+  assert.deepEqual(g.state.verify!.web.greenlit, { risk: "high", by: "you", at: new Date(NOW).toISOString() });
+  assert.match(g.text, /web #7 greenlit by you at 🔴 High merge risk \(touches auth\)/);
+  const next = autopilotStep(g.state, verifying());
+  assert.deepEqual(next.actions.map((a) => a.kind), ["merge"]);
+  assert.equal(next.state.holds, undefined);
+  // Pushed after the greenlight: the new head is verified afresh, and its greenlight is gone.
+  const moved = autopilotStep(g.state, verifying({ repos: [{ name: "web", base: "main", work: true, pr: pr({ headOid: "c2" }) }] }));
+  assert.deepEqual(moved.actions.map((a) => a.kind), ["verify"]);
+  assert.equal(moved.state.verify!.web.greenlit, undefined);
+  // Not held any more (CI runs again, say): the list is gone, so the window shows no greenlight.
+  const ci = autopilotStep(held.state, verifying({ repos: [{ name: "web", base: "main", work: true, pr: pr({ checks: { state: "pending", total: 2, pending: 1 } as PrDetails["checks"] }) }] }));
+  assert.equal(ci.state.holds, undefined);
+});
+
+test("keepVerdicts: a greenlight given while a pass was under way is kept for the same head, and the hold dropped", async () => {
+  const { keepVerdicts } = await import("../src/main/core/autopilot.ts");
+  const held = autopilotStep(state({ verify: { web: approved("high") } }), verifying()).state;
+  const greenlit = { risk: "high" as const, by: "you", at: long };
+  const latest = { ...held, holds: undefined, verify: { web: { ...held.verify!.web, greenlit } } };
+  const kept = keepVerdicts(held, latest);
+  assert.deepEqual(kept.verify!.web.greenlit, greenlit);
+  assert.equal(kept.holds, undefined);
+  const otherHead = keepVerdicts({ ...held, verify: { web: { head: "c2", rounds: 0 } } }, latest);
+  assert.equal(otherHead.verify!.web.greenlit, undefined);
+});
