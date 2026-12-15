@@ -43,7 +43,7 @@
 // would wait forever. Chats may push what they were handed once nothing is unsure (core/mcp.ts handOverText).
 import { enforceRubric, maxRisk, RISK_MARK, riskWithin, verifierRubricLines } from "../../shared/verdict.ts";
 import { blessedChangeReviews, blessWaitText, blockingBless, type MergeMethod, onlySignOffsPending, type PrDetails, settledCopilotThreads, signedOff } from "../../shared/github.ts";
-import { autoOn, type AutopilotState, type AutopilotVerify, type Risk, type WishVerdict, type AutopilotWait, type AutoStep, type AutoSteps, copilotPending, copilotWanted, type RevisionState } from "../../shared/types.ts";
+import { autoOn, type AutopilotHold, type AutopilotState, type AutopilotVerify, type Risk, type WishVerdict, type AutopilotWait, type AutoStep, type AutoSteps, copilotPending, copilotWanted, type RevisionState } from "../../shared/types.ts";
 import { handedKey, unansweredCopilot, unansweredOthers } from "./revise.ts";
 
 export type ChatNow = { running: boolean; waiting: boolean; turns: number; question?: string };
@@ -129,6 +129,7 @@ export function needsFreshLook(d: AutopilotDecision): boolean {
 export function autopilotStep(a: AutopilotState, input: AutopilotInput): AutopilotDecision {
   const st: AutopilotState = { ...a, conflicts: { ...a.conflicts }, changes: { ...a.changes }, seen: { ...a.seen }, ...(a.copilotAsked ? { copilotAsked: { ...a.copilotAsked } } : {}) };
   delete st.blessing;
+  delete st.holds; // said afresh by verifyGate whenever it holds a PR for its risk
   const fight = a.goal === "review";
   const stop = (why: string): AutopilotDecision => ({ state: st, actions: [], stop: why });
   let took: AutoStep[] | undefined;
@@ -361,6 +362,7 @@ function verifyGate(
   const actions: AutopilotAction[] = [];
   const busy: string[] = [];
   const holds: string[] = [];
+  const held: AutopilotHold[] = [];
   const stop = (why: string): AutopilotDecision => ({ state: st, actions: [], stop: why });
   for (const r of open) {
     const head = r.pr.headOid;
@@ -396,7 +398,9 @@ function verifyGate(
       st.verify[r.name] = { head, rounds: x.rounds + 1, handed: true, turns: r.chat?.turns ?? 0, ...(x.floor ? { floor: x.floor } : {}) };
       continue;
     }
-    if (!riskWithin(x.done.risk, v.max)) holds.push(`${it} (${RISK_MARK[x.done.risk]} merge risk${x.done.riskReason ? `: ${x.done.riskReason}` : ""})`);
+    if (riskWithin(x.done.risk, v.max) || (x.greenlit && riskWithin(x.done.risk, x.greenlit.risk))) continue;
+    holds.push(`${it} (${RISK_MARK[x.done.risk]} merge risk${x.done.riskReason ? `: ${x.done.riskReason}` : ""})`);
+    held.push({ repo: r.name, pr: r.pr.number, head, risk: x.done.risk, ...(x.done.riskReason ? { riskReason: x.done.riskReason } : {}), summary: x.done.summary, ...(x.done.rubric ? { rubric: x.done.rubric } : {}), max: v.max });
   }
   const mk = (why: string, kind: AutopilotWait, extra: Partial<AutopilotDecision> = {}): AutopilotDecision => ({ state: waiting(why, kind), actions, ...(took ? { took } : {}), ...extra });
   if (actions.length) return mk(`the verifier to check ${actions.map((a) => ("repo" in a ? a.repo : "")).filter(Boolean).join(", ")}`, "chat");
@@ -404,10 +408,31 @@ function verifyGate(
   if (holds.length) {
     const text = holds.join("; ");
     st.heldNoted = text;
+    st.holds = held;
     return mk(`you to merge ${text}: only ${RISK_MARK[v.max]} or below is merged without you`, "you", text === was ? {} : { held: holds });
   }
   delete st.heldNoted;
   return undefined;
+}
+
+/**
+ * The user greenlights a PR autopilot holds for its merge risk, after reading the verdict: its verified head merges
+ * at that risk on the next pass (once everything else is cleared). Only the head the verdict was given for: a push
+ * after it is verified afresh and held again if it is still too risky. The answer says what happened, for the log.
+ */
+export function greenlight(a: AutopilotState, repo: string, by: string, now: number): { ok: true; state: AutopilotState; text: string } | { ok: false; error: string } {
+  const hold = a.holds?.find((h) => h.repo === repo);
+  const x = a.verify?.[repo];
+  if (!hold || !x?.done?.approved || x.head !== hold.head) return { ok: false, error: `Autopilot is not holding ${repo}'s PR for its risk (anymore).` };
+  const greenlit = { risk: x.done.risk, by, at: new Date(now).toISOString() };
+  const holds = a.holds!.filter((h) => h.repo !== repo);
+  const rest = { ...a, verify: { ...a.verify, [repo]: { ...x, greenlit } } };
+  delete rest.holds;
+  return {
+    ok: true,
+    state: { ...rest, ...(holds.length ? { holds } : {}) },
+    text: `${repo} #${hold.pr} greenlit by ${by} at ${RISK_MARK[x.done.risk]} merge risk${x.done.riskReason ? ` (${x.done.riskReason})` : ""}: it merges once everything else is cleared.`,
+  };
 }
 
 /**
@@ -450,12 +475,20 @@ export function fixVerifyMessage(x: { pr: number; summary: string; fixes: string
   ].join("\n");
 }
 
-/** The state a pass computed, with a verdict that came in meanwhile (a verifier answers while a pass is under way) kept. */
+/** The state a pass computed, with a verdict that came in meanwhile (a verifier answers while a pass is under way), or a greenlight the user gave meanwhile, kept. */
 export function keepVerdicts(state: AutopilotState, latest: AutopilotState | undefined): AutopilotState {
   let out = state;
   for (const [repo, x] of Object.entries(latest?.verify ?? {})) {
     const mine = state.verify?.[repo];
     if (x.done && mine && !mine.done && mine.chatId === x.chatId && mine.head === x.head) out = { ...out, verify: { ...out.verify, [repo]: { ...mine, done: x.done } } };
+    // Greenlit by the user meanwhile: kept for the same verified head, and no longer held.
+    const now = out.verify?.[repo];
+    if (x.greenlit && now && !now.greenlit && now.head === x.head && now.done?.risk === x.done?.risk) {
+      out = { ...out, verify: { ...out.verify, [repo]: { ...now, greenlit: x.greenlit } } };
+      const holds = out.holds?.filter((h) => h.repo !== repo);
+      const { holds: _h, ...rest } = out;
+      out = holds?.length ? { ...rest, holds } : rest;
+    }
   }
   return out;
 }

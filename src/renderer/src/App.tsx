@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StackedTabs } from "./StackedTabs.tsx";
 import { ArchiveIcon, CodaIcon, HandIcon, PlaneIcon, PullRequestIcon } from "./Icons.tsx";
+import { AutopilotHolds } from "./AutopilotHolds.tsx";
 import { AutopilotWaiting, autopilotWaitingTitle } from "./AutopilotWaiting.tsx";
 import { WishlistView } from "./Wishlist.tsx";
 import { usageText } from "../../shared/linernotes.ts";
@@ -2156,6 +2157,7 @@ function FeatureView(props: {
                     {fighting ? "🥊" : <PlaneIcon />}
                     {f.autopilot.waitingKind ? <AutopilotWaiting a={f.autopilot} /> : f.autopilot.waitingFor ? "…" : ""}
                   </span>
+                  {!fighting && f.autopilot.holds?.length ? <AutopilotHolds featureId={f.id} holds={f.autopilot.holds} /> : null}
                   <button onClick={() => void api.stopAutopilot(f.id)} aria-label="Manual control" title={`Manual control: turn ${fighting ? "the fight" : "autopilot"} off, the feature is yours again`}>
                     <HandIcon />
                   </button>

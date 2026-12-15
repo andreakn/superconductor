@@ -1943,6 +1943,21 @@ button.attachment-chip:hover { border-color: var(--accent); }
 .autopilot-wait.compact .btn-icon { width: 14px; height: 14px; }
 .autopilot-ci { font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1; }
 .autopilot-setting { display: inline-flex; align-items: center; gap: 4px; }
+/* A PR autopilot holds for its merge risk (AutopilotHolds.tsx): the risk on a button in its bar, what the verifier said and Greenlight under it. */
+.autopilot-hold { font-size: 12px; padding: 2px 8px; border-radius: 6px; font-weight: 600; }
+.autopilot-hold.risk-medium { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 60%, var(--border)); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.autopilot-hold.risk-high { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 60%, var(--border)); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.menu.autopilot-holds { z-index: 50; width: 400px; max-width: calc(100vw - 16px); max-height: 70vh; overflow: auto; padding: 10px 12px; gap: 10px; font-size: 12.5px; }
+.autopilot-holds-head { font-weight: 600; }
+.autopilot-held { display: flex; flex-direction: column; gap: 4px; padding-left: 8px; border-left: 3px solid var(--border); }
+.autopilot-held.risk-medium { border-left-color: var(--warn); }
+.autopilot-held.risk-high { border-left-color: var(--danger); }
+.autopilot-held.risk-medium .autopilot-held-risk { color: var(--warn); font-weight: 600; }
+.autopilot-held.risk-high .autopilot-held-risk { color: var(--danger); font-weight: 600; }
+.autopilot-held-summary { white-space: pre-wrap; }
+.menu.autopilot-holds button.autopilot-greenlight { align-self: flex-start; margin-top: 4px; text-align: center; background: var(--ok); border: 1px solid var(--ok); color: #fff; padding: 4px 12px; }
+.menu.autopilot-holds button.autopilot-greenlight:hover { filter: brightness(1.1); background: var(--ok); }
+.menu.autopilot-holds button.autopilot-greenlight:disabled { opacity: 0.6; }
 /* 🥊 Fight: autopilot up to a human reviewer. A blinking glove in the sidebar and by the title; its bar in the header. */
 .fight-mini { animation: autopilot-blink 1.2s ease-in-out infinite; margin-left: 4px; font-size: 0.9em; }
 .autopilot-head.fight-mini { margin-left: 8px; font-size: 0.7em; }
