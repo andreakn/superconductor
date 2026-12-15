@@ -6,7 +6,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { Playbill } from "../src/main/core/playbill.ts";
-import { environmentStages, gapLabel, githubRepoUrl, newestTags, parseChange, parseLog, pointTag, tagActionsUrl, tagStage } from "../src/shared/playbill.ts";
+import {
+  environmentStages,
+  gapKey,
+  gapLabel,
+  githubRepoUrl,
+  hasWaiting,
+  isGapIgnored,
+  newestTags,
+  parseChange,
+  parseIgnores,
+  parseLog,
+  type PlaybillGap,
+  pointTag,
+  tagActionsUrl,
+  tagStage,
+} from "../src/shared/playbill.ts";
 import { isIgnoredTag, parseStages } from "../src/shared/stages.ts";
 import { iconsShown } from "../src/renderer/src/iconsFit.ts";
 
@@ -146,4 +161,29 @@ test("a chip's tag: tags and running tags, never the main line or a bare commit"
   assert.equal(pointTag({ stage: "prod", kind: "prod", version: "1.148", ref: "0123456789abcdef0123456789abcdef01234567", from: "running" }), undefined);
   assert.equal(pointTag({ stage: "", kind: "main", version: "abc1234", ref: "origin/main", from: "main" }), undefined);
   assert.equal(pointTag({ stage: "test", kind: "test" }), undefined);
+});
+
+test("an ignored gap stays ignored until a newer change comes, per component", () => {
+  const change = (sha: string) => ({ sha, title: sha, author: "a", date: "2026-12-01T00:00:00Z" });
+  const gap: PlaybillGap = { from: "", to: "test", changes: [change("bbb"), change("aaa")], total: 2 };
+  const ignores = { [gapKey("mi", "301-5", gap)]: "bbb" };
+  assert.equal(isGapIgnored(ignores, "mi", "301-5", gap), true);
+  assert.equal(isGapIgnored(ignores, "mi", "301-1", gap), false, "another component of the repo still counts");
+  assert.equal(isGapIgnored(ignores, "mi", "301-5", { ...gap, to: "prod" }), false, "another gap still counts");
+  const newer = { ...gap, changes: [change("ccc"), ...gap.changes], total: 3 };
+  assert.equal(isGapIgnored(ignores, "mi", "301-5", newer), false, "a newer change shows it again");
+  const deployed = { ...gap, changes: [change("bbb")], total: 1 };
+  assert.equal(isGapIgnored(ignores, "mi", "301-5", deployed), true, "older ones reaching the stage leave it ignored");
+  assert.equal(isGapIgnored(ignores, "mi", "301-5", { ...gap, changes: [], total: 0 }), false);
+
+  const c = { name: "301-5", points: [], gaps: [gap] };
+  assert.equal(hasWaiting(c), true);
+  assert.equal(hasWaiting(c, (g) => isGapIgnored(ignores, "mi", "301-5", g)), false);
+});
+
+test("kept ignores: anything unreadable is none", () => {
+  assert.deepEqual(parseIgnores(null), {});
+  assert.deepEqual(parseIgnores("not json"), {});
+  assert.deepEqual(parseIgnores("[1]"), {});
+  assert.deepEqual(parseIgnores(JSON.stringify({ a: "x", b: 2 })), { a: "x" });
 });

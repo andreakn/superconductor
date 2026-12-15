@@ -2985,6 +2985,14 @@ html.browser body { overscroll-behavior: none; }
 .playbill-at { font-size: 11px; }
 .playbill-arrow { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .playbill-arrow.waiting { color: var(--warn); font-weight: 700; }
+.playbill-view .playbill-arrow.link { padding: 0 4px; border-radius: 4px; font: inherit; font-size: 12px; }
+.playbill-view .playbill-arrow.link.waiting { color: var(--warn); font-weight: 700; }
+.playbill-view .playbill-arrow.link.ignored { color: var(--muted); font-weight: 400; }
+.playbill-view .playbill-arrow.link:hover { text-decoration: underline; }
+.playbill-view .playbill-arrow.link[aria-expanded="true"] { background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.playbill-view .playbill-arrow.link.ignored[aria-expanded="true"] { background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.playbill-gap.ignored { border-left-color: var(--border); }
+.playbill-view .playbill-ignore.link { padding: 0; margin-left: 4px; font-weight: 400; }
 .playbill-release { margin-left: 6px; font-family: var(--mono); }
 .playbill-gap { margin: 6px 0 2px 4px; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--warn) 50%, var(--border)); }
 .playbill-gap-head { font-weight: 600; }
