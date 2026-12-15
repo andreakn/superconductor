@@ -159,3 +159,18 @@ export function gapLabel(g: PlaybillGap, mainLine?: string): string {
   const from = g.from === "" ? `Merged to ${(mainLine ?? "the main line").replace(/^origin\//, "")}` : `In ${g.from}`;
   return `${from}, not in ${g.to}`;
 }
+
+/** The repo on GitHub, for a GitHub slug ("owner/name"). */
+export const githubRepoUrl = (slug: string | undefined): string | undefined => (slug ? `https://github.com/${slug}` : undefined);
+
+/** The repo's GitHub Actions runs for a tag: a tag-triggered run records the tag as its branch. */
+export const tagActionsUrl = (slug: string | undefined, tag: string | undefined): string | undefined =>
+  slug && tag ? `https://github.com/${slug}/actions?query=${encodeURIComponent(`branch:${tag}`)}` : undefined;
+
+/** The tag a stage's chip shows, when it shows one: not the main line, and not a bare commit running.sh or a deployment gave. */
+export function pointTag(p: PlaybillPoint): string | undefined {
+  if (p.kind === "main" || !p.ref) return undefined;
+  if (p.from === "tag") return p.ref;
+  if (p.from === "running" && !/^[0-9a-f]{7,40}$/i.test(p.ref)) return p.ref;
+  return undefined;
+}
