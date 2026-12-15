@@ -93,6 +93,7 @@ test("from a real repo: the versions in test and prod, and what is merged but no
     ],
   );
   assert.equal(c.release?.tag, "shop_v1.002");
+  assert.equal(c.release?.deployed, true, "shop_TEST_v1.002 is on its commit: in test, not 'not deployed yet'");
   const [toTest, toProd] = c.gaps;
   assert.deepEqual(
     toTest.changes.map((x) => [x.title, x.pr]),
@@ -143,6 +144,13 @@ test("from a real repo: the versions in test and prod, and what is merged but no
   asked.length = 0;
   await withRuns.repo({ name: "shop", path: gh }, true);
   assert.deepEqual(asked.sort(), ["shop_TEST_v1.002", "shop_v1.002"], "the finished run is kept, the waiting one asked again");
+
+  // A release tag no stage has yet is not deployed.
+  sh(origin, "tag", "shop_v1.003");
+  sh(clone, "fetch", "-q", "--tags", "origin");
+  const ahead = (await new Playbill({ stagesFor: () => STAGES }).repo({ name: "shop", path: clone })).components[0];
+  assert.equal(ahead.release?.tag, "shop_v1.003");
+  assert.equal(ahead.release?.deployed, undefined);
 
   // No stages, no tags of them: a note, not an error.
   const none = await new Playbill({ stagesFor: () => [] }).repo({ name: "shop", path: clone });

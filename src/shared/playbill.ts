@@ -68,7 +68,7 @@ export type PlaybillComponent = {
   /** The main line, then each environment, in the order changes travel. */
   points: PlaybillPoint[];
   /** The newest release tag (a stage that is no environment, e.g. cda_v1.457). */
-  release?: { tag: string; at?: string; run?: PlaybillRun };
+  release?: { tag: string; at?: string; run?: PlaybillRun; /** A stage already has its commit (its own tag, a stage tag on it, or later). */ deployed?: boolean };
   gaps: PlaybillGap[];
   /** Its newest tag is old (a legacy prefix). */
   stale?: boolean;

@@ -89,6 +89,20 @@ export class Playbill {
     }
   }
 
+  /** Whether a stage (not the main line) has `ref`'s commit: is it, or comes after it. */
+  private async inAnyStage(source: string, ref: string, points: PlaybillPoint[]): Promise<boolean> {
+    for (const p of points) {
+      if (p.kind === "main" || !p.ref) continue;
+      if (p.ref === ref) return true;
+      const has = await this.git(source, "merge-base", "--is-ancestor", ref, p.ref).then(
+        () => true,
+        () => false,
+      );
+      if (has) return true;
+    }
+    return false;
+  }
+
   /**
    * Each shown tag's Actions run, so its chip opens the release or deploy rather than the tag: the tag's own run, else
    * the first of its release tags' (`candidates`) that has one.
@@ -247,11 +261,14 @@ export class Playbill {
             gaps.push({ ...ends, changes: [], total: 0, unknown: (e as Error).message.split("\n")[0] });
           }
         }
+        // The release is on stage once a stage has its commit: the same tag, a stage tag on its commit
+        // (idp_TEST_v1.217 on idp_v1.217's), or anything after it.
+        const releaseDeployed = releaseTag ? await this.inAnyStage(source, releaseTag, points) : false;
         const lastAt = [...(tags?.values() ?? [])].map((t) => tagAt.get(t) ?? "").sort().at(-1);
         return {
           name,
           points,
-          ...(releaseTag ? { release: { tag: releaseTag, ...(tagAt.get(releaseTag) ? { at: tagAt.get(releaseTag) } : {}) } } : {}),
+          ...(releaseTag ? { release: { tag: releaseTag, ...(tagAt.get(releaseTag) ? { at: tagAt.get(releaseTag) } : {}), ...(releaseDeployed ? { deployed: true as const } : {}) } } : {}),
           gaps,
           ...(isStale(lastAt || undefined) && !live.some((x) => x.component === name) ? { stale: true as const } : {}),
         };

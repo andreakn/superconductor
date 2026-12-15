@@ -290,7 +290,7 @@ function ComponentBill(props: { c: PlaybillComponent; bill: PlaybillRepo; named:
             </span>
           );
         })}
-        {c.release && !c.points.some((p) => p.ref === c.release!.tag) && (
+        {c.release && !c.release.deployed && !c.points.some((p) => p.ref === c.release!.tag) && (
           <span className="muted small playbill-release" title={`The newest release tag, not deployed to any stage${c.release.at ? `\n${new Date(c.release.at).toLocaleString()}` : ""}`}>
             🏷{" "}
             {c.release.run ? (
