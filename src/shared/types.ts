@@ -1862,6 +1862,10 @@ export type SuperconductorApi = {
   tuningOverview(line?: string, force?: boolean): Promise<Result<TuningOverview>>;
   /** The Playbill: a repo's version in each environment and the changes still on their way there (`fresh`: fetch origin and read again). */
   playbillRepo(repo: string, fresh?: boolean): Promise<Result<PlaybillRepo>>;
+  /** For a repo whose releases are tags, from the Playbill (no feature): origin's main line and each prefix's next tag. */
+  playbillReleasePlan(repo: string): Promise<Result<{ base: string; commit: string; subject: string; prefixes: { prefix: string; latest: string; next: string }[] }>>;
+  /** From the Playbill: tags origin's main line as the prefix's next version and pushes the tag. */
+  playbillTagRelease(repo: string, prefix: string): Promise<Result<{ tag: string; previous: string; commit: string }>>;
   /**
    * Tunes a repo up: a sketch that fixes its open alerts (those of the given packages, else all not being tuned
    * already), on autopilot where allowed, else fighting until a human can review. The feature and which it is on.

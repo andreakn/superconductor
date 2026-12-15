@@ -127,6 +127,7 @@ import { GitHub } from "./core/github.ts";
 import { Jira } from "./core/jira.ts";
 import { RunningCache } from "./core/running.ts";
 import { Playbill } from "./core/playbill.ts";
+import { mainLineRef } from "./core/mainline.ts";
 import { pickTagRun, type PlaybillChange, type PlaybillFeature } from "../shared/playbill.ts";
 import { Components, deployedVersions, withDeployments } from "./core/components.ts";
 import { readIgnoreFile, strategyOf, tagNextRelease, tagPlan } from "./core/tagging.ts";
@@ -2715,11 +2716,38 @@ const playbill = new Playbill({
   tagRun: async (slug, tag) =>
     pickTagRun((JSON.parse(await run("gh", ["api", `repos/${slug}/actions/runs?branch=${encodeURIComponent(tag)}&per_page=20`], undefined, undefined, 20_000)) as { workflow_runs?: [] }).workflow_runs ?? []),
 });
+const playbillEntry = (repo: string) => {
+  const entry = localConfig.repos.find((r) => r.name === repo);
+  if (!entry) throw new Error(`There is no repo ${repo}.`);
+  return entry;
+};
 handle("playbill:repo", (_e, repo: string, fresh?: boolean) =>
+  attempt(async () => {
+    const entry = playbillEntry(repo);
+    const bill = await playbill.repo(entry, Boolean(fresh));
+    return releaseStrategy(entry.name, entry.path) === "tag" ? { ...bill, tagging: true } : bill;
+  }),
+);
+// Tagging the next release from the Playbill: on origin's main line in the repo's main checkout, as from a feature.
+const playbillTagSource = (repo: string) => {
+  const entry = playbillEntry(repo);
+  const baseRef = mainLineRef(entry.path);
+  if (!baseRef) throw new Error(`${repo} has no main line on origin (origin/HEAD, main or master).`);
+  return { entry, baseRef };
+};
+handle("playbill:releasePlan", (_e, repo: string) =>
   attempt(() => {
-    const entry = localConfig.repos.find((r) => r.name === repo);
-    if (!entry) throw new Error(`There is no repo ${repo}.`);
-    return playbill.repo(entry, Boolean(fresh));
+    const { entry, baseRef } = playbillTagSource(repo);
+    return tagPlan(entry.path, baseRef, ignoredTags(entry.name, entry.path));
+  }),
+);
+handle("playbill:tagRelease", (_e, repo: string, prefix: string) =>
+  attempt(async () => {
+    const { entry, baseRef } = playbillTagSource(repo);
+    if (releaseStrategy(entry.name, entry.path) !== "tag") throw new Error(`${repo}'s releases are not made by tagging (see its release strategy in Configure).`);
+    const out = await tagNextRelease(entry.path, baseRef, prefix, ignoredTags(entry.name, entry.path));
+    prDetails.forget();
+    return out;
   }),
 );
 

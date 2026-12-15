@@ -80,6 +80,8 @@ export type PlaybillRepo = {
   slug?: string;
   mainLine?: string;
   components: PlaybillComponent[];
+  /** Its releases are made by tagging the next version (release strategy "tag"): the Playbill can cut one. */
+  tagging?: boolean;
   /** Why there is nothing to show (no stages, no tags…). */
   note?: string;
   error?: string;
@@ -214,6 +216,9 @@ export function parseIgnores(raw: string | null): PlaybillIgnores {
 
 /** Whether a component has anything waiting anywhere (gaps `ignored` says to skip left out). */
 export const hasWaiting = (c: PlaybillComponent, ignored?: (g: PlaybillGap) => boolean) => c.gaps.some((g) => g.total > 0 && !ignored?.(g));
+
+/** Whether a gap's changes reach their stage by tagging the next release: a tagging repo's main line not yet in the first stage. */
+export const canTagGap = (bill: Pick<PlaybillRepo, "tagging">, g: PlaybillGap): boolean => Boolean(bill.tagging) && g.from === "" && g.total > 0;
 
 /** The gap's heading: "Merged to master, not in test" / "In test, not in prod". */
 export function gapLabel(g: PlaybillGap, mainLine?: string): string {

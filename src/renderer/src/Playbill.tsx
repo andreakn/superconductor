@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { linesOf } from "../../shared/lines.ts";
 import {
+  canTagGap,
   gapHead,
   gapKey,
   gapLabel,
@@ -28,6 +29,7 @@ import { stageEmoji } from "../../shared/stages.ts";
 import type { RepoEntry } from "../../shared/types.ts";
 import { useInstanceEpoch } from "./instance.ts";
 import { repoLabel } from "./labels.ts";
+import { PlaybillTagDialog } from "./TagRelease.tsx";
 
 const api = window.superconductor;
 
@@ -241,14 +243,14 @@ function RepoBill(props: IgnoreProps & { bill: PlaybillRepo; now: number; loadin
         <p className="muted small playbill-hint">Each component is tagged on its own, but the changes are the whole repo's: some may not touch it. Ignore them there until a newer change comes.</p>
       )}
       {live.map((c) => (
-        <ComponentBill key={c.name} c={c} bill={bill} named={several} now={props.now} ignores={props.ignores} onIgnore={props.onIgnore} onOpenFeature={props.onOpenFeature} />
+        <ComponentBill key={c.name} c={c} bill={bill} named={several} now={props.now} ignores={props.ignores} onIgnore={props.onIgnore} onTagged={props.onRefresh} onOpenFeature={props.onOpenFeature} />
       ))}
       {stale.length > 0 && (
         <>
           <button className="link small muted" onClick={() => setShowStale(!showStale)} title="Components whose newest tag is more than half a year old">
             {showStale ? "Hide" : "Show"} {stale.length} old component{stale.length === 1 ? "" : "s"} ({stale.map((c) => c.name).join(", ")})
           </button>
-          {showStale && stale.map((c) => <ComponentBill key={c.name} c={c} bill={bill} named now={props.now} ignores={props.ignores} onIgnore={props.onIgnore} onOpenFeature={props.onOpenFeature} />)}
+          {showStale && stale.map((c) => <ComponentBill key={c.name} c={c} bill={bill} named now={props.now} ignores={props.ignores} onIgnore={props.onIgnore} onTagged={props.onRefresh} onOpenFeature={props.onOpenFeature} />)}
         </>
       )}
         </>
@@ -307,8 +309,10 @@ function PointChip({ p, bill, now }: { p: PlaybillPoint; bill: PlaybillRepo; now
   );
 }
 
-function ComponentBill(props: IgnoreProps & { c: PlaybillComponent; bill: PlaybillRepo; named: boolean; now: number; onOpenFeature: (f: PlaybillFeature) => void }) {
+function ComponentBill(props: IgnoreProps & { c: PlaybillComponent; bill: PlaybillRepo; named: boolean; now: number; onTagged: () => void; onOpenFeature: (f: PlaybillFeature) => void }) {
   const { c, bill } = props;
+  /** The tag dialog for this component is open. */
+  const [tagging, setTagging] = useState(false);
   /** The gaps whose changes are listed ("from>to"); none at first, the arrow's count unfolds one. */
   const [open, setOpen] = useState<Set<string>>(new Set());
   const end = (g: PlaybillGap) => `${g.from}>${g.to}`;
@@ -320,6 +324,7 @@ function ComponentBill(props: IgnoreProps & { c: PlaybillComponent; bill: Playbi
   const ignored = (g: PlaybillGap) => isGapIgnored(props.ignores, bill.repo, c.name, g);
   return (
     <div className={`playbill-component${c.stale ? " stale" : ""}`}>
+      {tagging && <PlaybillTagDialog repo={bill.repo} component={c.name} onClose={() => setTagging(false)} onDone={props.onTagged} />}
       <div className="playbill-pipeline">
         {props.named && <span className="playbill-component-name">{c.name || "(no prefix)"}</span>}
         {c.points.map((p, i) => {
@@ -359,6 +364,7 @@ function ComponentBill(props: IgnoreProps & { c: PlaybillComponent; bill: Playbi
               // Ignoring folds the list away; stopping keeps it open.
               if (on) toggle(g);
             }}
+            onTag={canTagGap(bill, g) ? () => setTagging(true) : undefined}
             onOpenFeature={props.onOpenFeature}
           />
         ))}
@@ -380,7 +386,7 @@ function GapArrow(props: { g: PlaybillGap; bill: PlaybillRepo; ignored: boolean;
   );
 }
 
-function Gap(props: { g: PlaybillGap; bill: PlaybillRepo; now: number; ignored: boolean; onIgnore: (on: boolean) => void; onOpenFeature: (f: PlaybillFeature) => void }) {
+function Gap(props: { g: PlaybillGap; bill: PlaybillRepo; now: number; ignored: boolean; onIgnore: (on: boolean) => void; onTag?: () => void; onOpenFeature: (f: PlaybillFeature) => void }) {
   const { g, bill } = props;
   const [all, setAll] = useState(false);
   const list = all ? g.changes : g.changes.slice(0, SHOWN);
@@ -398,6 +404,11 @@ function Gap(props: { g: PlaybillGap; bill: PlaybillRepo; now: number; ignored: 
         ) : (
           <button className="link small playbill-ignore" onClick={() => props.onIgnore(true)} title="None of these touch this component: stop counting them as waiting until a newer change comes">
             Ignore
+          </button>
+        )}
+        {props.onTag && (
+          <button className="link small playbill-tag" onClick={props.onTag} title={`Tag the next release on ${(bill.mainLine ?? "the main line").replace(/^origin\//, "")} to bring these to ${g.to}`}>
+            🏷
           </button>
         )}
       </div>

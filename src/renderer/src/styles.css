@@ -3011,6 +3011,7 @@ html.browser body { overscroll-behavior: none; }
 .playbill-view .playbill-arrow.link.ignored[aria-expanded="true"] { background: color-mix(in srgb, var(--muted) 14%, transparent); }
 .playbill-gap.ignored { border-left-color: var(--border); }
 .playbill-view .playbill-ignore.link { padding: 0; margin-left: 4px; font-weight: 400; }
+.playbill-view .playbill-tag.link { padding: 0; margin-left: 8px; font-weight: 400; text-decoration: none; }
 .playbill-release { margin-left: 6px; font-family: var(--mono); }
 .playbill-gap { margin: 6px 0 2px 4px; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--warn) 50%, var(--border)); }
 .playbill-gap-head { font-weight: 600; }
