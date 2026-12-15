@@ -2,7 +2,7 @@
 // base branch's tip is, each tag prefix's latest and next version, the ones
 // this feature touches ticked; then tag and push.
 import { useEffect, useState } from "react";
-import type { Feature, RepoOverview } from "../../shared/types.ts";
+import type { Feature, RepoOverview, Result } from "../../shared/types.ts";
 import { repoLabel } from "./labels.ts";
 import { DialogTitle } from "./Dialog.tsx";
 
@@ -15,6 +15,46 @@ const touches = (prefix: string, components: string[]) =>
   components.some((c) => prefix.toLowerCase() === c.toLowerCase() || prefix.toLowerCase().startsWith(c.toLowerCase()));
 
 export function TagReleaseDialog({ f, repo, ov, onClose, onDone }: { f: Feature; repo: string; ov?: RepoOverview; onClose: () => void; onDone: () => void }) {
+  const components = ov?.components ?? [];
+  return (
+    <TagDialog
+      repo={repo}
+      loadPlan={() => api.releasePlan(f.id, repo)}
+      tag={(prefix) => api.tagRelease(f.id, repo, prefix)}
+      mine={(prefix) => touches(prefix, components)}
+      warning={ov?.pr?.state === "MERGED" ? undefined : "This feature's PR is not merged yet, so the release would not have its change."}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  );
+}
+
+/** From the Playbill: tag the next release of a repo's component (a tag prefix; "" for a repo with one). */
+export function PlaybillTagDialog({ repo, component, onClose, onDone }: { repo: string; component: string; onClose: () => void; onDone: () => void }) {
+  return (
+    <TagDialog
+      repo={repo}
+      loadPlan={() => api.playbillReleasePlan(repo)}
+      tag={(prefix) => api.playbillTagRelease(repo, prefix)}
+      mine={(prefix) => component !== "" && prefix.toLowerCase() === component.toLowerCase()}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  );
+}
+
+type TagDialogProps = {
+  repo: string;
+  loadPlan: () => Promise<Result<Plan>>;
+  tag: (prefix: string) => Promise<Result<{ tag: string }>>;
+  /** The prefixes ticked at first (and marked); none of them: the only prefix, if there is one. */
+  mine: (prefix: string) => boolean;
+  warning?: string;
+  onClose: () => void;
+  onDone: () => void;
+};
+
+function TagDialog({ repo, loadPlan, tag, mine: isMine, warning, onClose, onDone }: TagDialogProps) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -22,22 +62,21 @@ export function TagReleaseDialog({ f, repo, ov, onClose, onDone }: { f: Feature;
   const [done, setDone] = useState<string[]>([]);
 
   useEffect(() => {
-    void api.releasePlan(f.id, repo).then((r) => {
+    void loadPlan().then((r) => {
       if (!r.ok) return setError(r.error);
       setPlan(r.value);
-      // Preselect: the prefixes of the components this feature touches, else the only one.
-      const mine = r.value.prefixes.filter((p) => touches(p.prefix, ov?.components ?? []));
+      // Preselect: the prefixes of the components at hand, else the only one.
+      const mine = r.value.prefixes.filter((p) => isMine(p.prefix));
       setPicked(new Set((mine.length ? mine : r.value.prefixes.length === 1 ? r.value.prefixes : []).map((p) => p.prefix)));
     });
-  }, [f.id, repo]);
+  }, [repo]);
 
-  const merged = ov?.pr?.state === "MERGED";
   const go = async () => {
     if (!plan) return;
     const tagged: string[] = [];
     for (const p of plan.prefixes.filter((x) => picked.has(x.prefix))) {
       setBusy(`Tagging ${p.next}…`);
-      const r = await api.tagRelease(f.id, repo, p.prefix);
+      const r = await tag(p.prefix);
       if (!r.ok) {
         setBusy(null);
         setDone(tagged);
@@ -62,13 +101,13 @@ export function TagReleaseDialog({ f, repo, ov, onClose, onDone }: { f: Feature;
             <p>
               On <code>origin/{plan.base}</code> at <code>{plan.commit.slice(0, 8)}</code>: {plan.subject}
             </p>
-            {!merged && <p className="del small">This feature's PR is not merged yet, so the release would not have its change.</p>}
+            {warning && <p className="del small">{warning}</p>}
             {plan.prefixes.length === 0 ? (
               <p className="muted">No release tags like &lt;name&gt;_v1.234 here yet to count up from. Tag the first one by hand.</p>
             ) : (
               <div className="tag-prefixes">
                 {plan.prefixes.map((p) => (
-                  <label key={p.prefix} className={touches(p.prefix, ov?.components ?? []) ? "mine" : ""}>
+                  <label key={p.prefix} className={isMine(p.prefix) ? "mine" : ""}>
                     <input
                       type="checkbox"
                       checked={picked.has(p.prefix)}
