@@ -3,7 +3,7 @@
 // waits here to be read, trimmed and posted (or is posted by itself where the repo says so). Its chat sits beside the
 // draft, to steer it: drop a comment, look again, be stricter.
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { type AuditionAutopilot, auditionCount, auditionKey, type AuditionPostpone, type AuditionRequest, type AuditionRun, type PostedAudition, POSTPONE_DAYS, postponedNow } from "../../shared/auditions.ts";
+import { type AuditionAutopilot, auditionCount, auditionKey, type AuditionPostpone, type AuditionRequest, type AuditionRun, type PostedAudition, postedDone, POSTPONE_DAYS, postponedNow, sortPosted } from "../../shared/auditions.ts";
 import type { Chat } from "../../shared/chat.ts";
 import { agoText } from "../../shared/slack.ts";
 import type { AuditionsOverview, Feature } from "../../shared/types.ts";
@@ -280,12 +280,12 @@ export function AuditionsScreen(props: {
         </section>
       )}
       <section>
-        <h2>Requested from you</h2>
+        <h2>Requested of you</h2>
         {mine.length ? mine.map(row) : <p className="muted small">{view ? "No reviews requested of you." : ""}</p>}
       </section>
       {byTeam.size > 0 && (
         <section>
-          <h2>Requested from your teams</h2>
+          <h2>Requested of your teams</h2>
           {[...byTeam.entries()].map(([team, list]) => (
             <div key={team} className="audition-team">
               <h3>{team}</h3>
@@ -302,8 +302,8 @@ export function AuditionsScreen(props: {
       {(view?.posted.length ?? 0) > 0 && (
         <section>
           <h2>Posted lately</h2>
-          {view!.posted.slice(0, 10).map((p) => (
-            <PostedRow key={`${key(p)}@${p.headSha}`} p={p} now={now} autopilot={p.verdict === "approve" ? autopilotButton(p, p.repo ? repoLabel(p.repo) : p.slug.split("/")[1]) : null} />
+          {sortPosted(view!.posted.slice(0, 10)).map((p) => (
+            <PostedRow key={`${key(p)}@${p.headSha}`} p={p} now={now} autopilot={p.verdict === "approve" && !postedDone(p) ?autopilotButton(p, p.repo ? repoLabel(p.repo) : p.slug.split("/")[1]) : null} />
           ))}
         </section>
       )}
@@ -348,8 +348,9 @@ function AutopilotButton({ offer, busy, onClick }: { offer: AuditionAutopilot; b
 
 function PostedRow({ p, now, autopilot }: { p: PostedAudition; now: number; autopilot: ReactNode }) {
   return (
-    <div className="audition-row posted">
+    <div className={`audition-row posted${postedDone(p) ? " is-done" : ""}`}>
       <span className="chip audition-posted">{p.verdict === "approve" ? "approved" : `${p.comments} comment${p.comments === 1 ? "" : "s"}`}</span>
+      {p.state && <span className={`chip audition-pr-state state-${p.state.toLowerCase()}`}>{p.state.toLowerCase()}</span>}
       <button className="link audition-title" onClick={() => void api.openUrl(p.url)}>
         {p.slug.split("/")[1]} #{p.number} {p.title}
       </button>

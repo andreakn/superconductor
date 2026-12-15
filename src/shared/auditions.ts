@@ -122,7 +122,30 @@ export type PostedAudition = {
   by: "you" | "itself";
   repo?: string;
   author?: string;
+  /** The PR's state now, when GitHub could be asked (absent: unknown, shown as open). Not kept in the file. */
+  state?: PrState;
 };
+
+export type PrState = "OPEN" | "MERGED" | "CLOSED";
+
+/** A PR state from GitHub's answer; anything else is unknown. */
+export const asPrState = (s: string | undefined): PrState | undefined => (s === "OPEN" || s === "MERGED" || s === "CLOSED" ? s : undefined);
+
+/** Whether a posted PR is done (merged or closed); unknown counts as open. */
+export const postedDone = (p: Pick<PostedAudition, "state">): boolean => p.state === "MERGED" || p.state === "CLOSED";
+
+/** The posted entries with their PR's state from `states` (by auditionKey); unknown ones are left as they are. */
+export function withPrStates(posted: PostedAudition[], states: Record<string, string>): PostedAudition[] {
+  return posted.map((p) => {
+    const state = asPrState(states[auditionKey(p)]);
+    return state ? { ...p, state } : p;
+  });
+}
+
+/** Open (or unknown) PRs first, merged and closed after; each group keeps its order (newest first). */
+export function sortPosted(posted: PostedAudition[]): PostedAudition[] {
+  return [...posted.filter((p) => !postedDone(p)), ...posted.filter(postedDone)];
+}
 
 /** The posted entry for a run's review (shared by Post and posting by itself). */
 export function postedOf(

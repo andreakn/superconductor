@@ -18,9 +18,12 @@ import {
   auditionCount,
   type AuditionRun,
   parsePrStates,
+  postedDone,
   prOver,
   postedOf,
   prStatesQuery,
+  sortPosted,
+  withPrStates,
   DEFAULT_REVIEW_INSTRUCTIONS,
   diffLines,
   emptyDraft,
@@ -311,6 +314,24 @@ test("posted reviews are remembered, newest first, once per commit", () => {
       [2, "2026-12-10T10:00:00Z"],
     ],
   );
+});
+
+test("posted PRs: states mapped on, merged and closed sorted after open and unknown, order kept", () => {
+  const base = { title: "t", url: "u", headSha: "s", verdict: "approve" as const, comments: 0, postedAt: "2026-12-10T10:00:00Z", by: "you" as const };
+  const prs = [1, 2, 3, 4, 5].map((n) => ({ ...base, slug: "acme/api", number: n }));
+  const json = JSON.stringify({ data: { p0: { pullRequest: { state: "MERGED" } }, p1: { pullRequest: { state: "OPEN" } }, p2: null, p3: { pullRequest: { state: "CLOSED" } }, p4: { pullRequest: { state: "WEIRD" } } } });
+  const states = parsePrStates(json, prs);
+  const withStates = withPrStates(prs, states);
+  assert.deepEqual(
+    withStates.map((p) => p.state),
+    ["MERGED", "OPEN", undefined, "CLOSED", undefined],
+  );
+  assert.deepEqual(
+    sortPosted(withStates).map((p) => p.number),
+    [2, 3, 5, 1, 4],
+  );
+  assert.equal(postedDone(withStates[0]), true);
+  assert.equal(postedDone(withStates[2]), false);
 });
 
 test("a run folder: a detached checkout of the PR's head, its description and diff, the base's review.md; cleaned up after", async () => {
