@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { GitHub, normalizePr, pushedName, remoteBranch } from "../src/main/core/github.ts";
-import { checksSummary, createPrMessage, mergeBackMessage } from "../src/shared/github.ts";
+import { checksSummary, createPrMessage, humanAtGlance, humanReview, humanSummary, mergeBackMessage, type PrDetails } from "../src/shared/github.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-gh-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -288,4 +288,44 @@ test("mergeBackMessage: a PR from the support branch into the default one, a mer
   assert.match(m, /Never delete hotfix\/v1\.0 and never force-push it/);
   assert.match(m, /How I want PRs written, where the repo's own rules do not say otherwise \(.*win over this\):\nKeep it short\./);
   assert.doesNotMatch(mergeBackMessage("web", "hotfix/v1.0", "master"), /How I want PRs written/);
+});
+
+test("humanAtGlance: only open or draft PRs a person is involved in, most urgent first", () => {
+  const pr = (number: number, state: PrDetails["state"], human?: PrDetails["human"]) => ({ number, state, human }) as PrDetails;
+  const asked = humanReview([], [{ login: "ann" }], "h2");
+  const approved = humanReview([{ login: "bob", state: "APPROVED", commit: "h2" }], [], "h2");
+  const changes = humanReview([{ login: "cat", state: "CHANGES_REQUESTED", commit: "h1" }], [], "h2");
+  const commented = humanReview([{ login: "dan", state: "COMMENTED", commit: "h2" }], [], "h2");
+  const none = humanReview([], [], "h2");
+
+  assert.deepEqual(humanAtGlance([]), []);
+  assert.deepEqual(humanAtGlance([{ name: "web" }, { name: "api", pr: null }]), []);
+  assert.deepEqual(humanAtGlance([{ name: "web", pr: pr(1, "OPEN") }]), [], "no human field");
+  assert.deepEqual(humanAtGlance([{ name: "web", pr: pr(1, "OPEN", none) }]), [], "nobody asked");
+  assert.deepEqual(humanAtGlance([{ name: "web", pr: pr(1, "MERGED", approved) }, { name: "api", pr: pr(2, "CLOSED", changes) }]), []);
+
+  for (const h of [asked, approved, changes, commented]) {
+    assert.deepEqual(humanAtGlance([{ name: "web", pr: pr(4, "DRAFT", h) }]), [{ repo: "web", number: 4, human: h }], h.state);
+  }
+
+  const all = humanAtGlance([
+    { name: "a", pr: pr(1, "OPEN", approved) },
+    { name: "b", pr: pr(2, "OPEN", asked) },
+    { name: "c", pr: pr(3, "OPEN", changes) },
+    { name: "d", pr: pr(4, "DRAFT", commented) },
+    { name: "e", pr: pr(5, "OPEN", none) },
+  ]);
+  assert.deepEqual(all.map((x) => [x.repo, x.human.state]), [["c", "changes"], ["d", "commented"], ["b", "requested"], ["a", "approved"]]);
+  assert.equal(all[0].human.current, false, "a review on an older commit is kept as such, for the ↻");
+});
+
+test("humanSummary: who stands where, and who is still pending", () => {
+  assert.equal(humanSummary(humanReview([], [], "h")), "No person is asked to review");
+  assert.equal(humanSummary(humanReview([], [{ login: "ann" }, { login: "Core", team: true }], "h")), "Waiting for ann, Core to review");
+  assert.equal(humanSummary(humanReview([{ login: "bob", state: "APPROVED", commit: "h" }], [], "h")), "Approved by bob");
+  assert.equal(
+    humanSummary(humanReview([{ login: "cat", state: "CHANGES_REQUESTED", commit: "old" }, { login: "bob", state: "APPROVED", commit: "h" }], [{ login: "ann" }], "h")),
+    "Changes requested by cat (on an older commit); waiting for ann",
+  );
+  assert.equal(humanSummary(humanReview([{ login: "dan", state: "COMMENTED" }], [], "h")), "Commented on by dan");
 });

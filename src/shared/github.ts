@@ -251,6 +251,39 @@ export function humanReview(
   return { state: waiting.length ? "requested" : "none", current: true, requested: waiting, people, reviewers };
 }
 
+/** A human review state as a glyph, beside the 👤 (the PR tab's icon and the sidebar's mark). */
+export const HUMAN_GLYPH = { none: "❓", requested: "💤", approved: "🟢", changes: "🔴", commented: "💬" } as const;
+
+/** What a human state says, for a tooltip. */
+export function humanSummary(h: HumanReview): string {
+  const who = (state: string) => h.reviewers.filter((r) => r.state === state).map((r) => r.login).join(", ");
+  const stale = h.current ? "" : " (on an older commit)";
+  const waiting = h.requested.length ? `; waiting for ${h.requested.join(", ")}` : "";
+  return {
+    none: "No person is asked to review",
+    requested: `Waiting for ${h.requested.join(", ")} to review`,
+    approved: `Approved by ${who("APPROVED")}${stale}${waiting}`,
+    changes: `Changes requested by ${who("CHANGES_REQUESTED")}${stale}${waiting}`,
+    commented: `Commented on by ${who("COMMENTED")}${stale}${waiting}`,
+  }[h.state];
+}
+
+/** A human state is decided: someone reviewed (so it can be on an older commit). */
+export const humanDecided = (h: HumanReview): boolean => h.state === "approved" || h.state === "changes" || h.state === "commented";
+
+const HUMAN_URGENCY: HumanReview["state"][] = ["changes", "commented", "requested", "approved"];
+
+/**
+ * A feature's open (or draft) PRs that a person is involved in (asked, or has
+ * reviewed), most urgent first: changes, commented, requested, approved. The
+ * sidebar's 👤 mark; empty when no person is involved.
+ */
+export function humanAtGlance(repos: { name: string; pr?: PrDetails | null }[]): { repo: string; number: number; human: HumanReview }[] {
+  return repos
+    .flatMap((r) => (r.pr && (r.pr.state === "OPEN" || r.pr.state === "DRAFT") && r.pr.human && r.pr.human.state !== "none" ? [{ repo: r.name, number: r.pr.number, human: r.pr.human }] : []))
+    .sort((a, b) => HUMAN_URGENCY.indexOf(a.human.state) - HUMAN_URGENCY.indexOf(b.human.state));
+}
+
 /** A person or a team that can be asked to review (a team by its slug, in the repo's own organization). */
 export type ReviewerEntity = { kind: "user"; login: string; name?: string } | { kind: "team"; slug: string; name?: string };
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Chat } from "../../shared/chat.ts";
-import { type PrDetails, type ReviewerEntity, reviewerKey } from "../../shared/github.ts";
+import { HUMAN_GLYPH, humanDecided, humanSummary, type PrDetails, type ReviewerEntity, reviewerKey } from "../../shared/github.ts";
 import {
   checksSummary,
   createPrMessage,
@@ -795,22 +795,7 @@ function CopilotIcon({ pr, busy, onRequest }: { pr: PrDetails; busy: boolean; on
   );
 }
 
-const HUMAN_GLYPH = { none: "❓", requested: "💤", approved: "🟢", changes: "🔴", commented: "💬" } as const;
 const NO_HUMAN: NonNullable<PrDetails["human"]> = { state: "none", current: true, requested: [], people: [], reviewers: [] };
-
-/** What a human state says, for the icon's tooltip. */
-function humanSummary(h: NonNullable<PrDetails["human"]>): string {
-  const who = (state: string) => h.reviewers.filter((r) => r.state === state).map((r) => r.login).join(", ");
-  const stale = h.current ? "" : " (on an older commit)";
-  const waiting = h.requested.length ? `; waiting for ${h.requested.join(", ")}` : "";
-  return {
-    none: "No person is asked to review",
-    requested: `Waiting for ${h.requested.join(", ")} to review`,
-    approved: `Approved by ${who("APPROVED")}${stale}${waiting}`,
-    changes: `Changes requested by ${who("CHANGES_REQUESTED")}${stale}${waiting}`,
-    commented: `Commented on by ${who("COMMENTED")}${stale}${waiting}`,
-  }[h.state];
-}
 
 const reviewerLabel = (e: ReviewerEntity) => (e.kind === "user" ? `@${e.login}` : `👥 ${e.name ?? e.slug}`);
 
@@ -822,7 +807,7 @@ const reviewerLabel = (e: ReviewerEntity) => (e.kind === "user" ? `@${e.login}` 
 function HumanReviewIcon({ pr, busy, featureId, repo, onDone }: { pr: PrDetails; busy: boolean; featureId: string; repo: string; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const h = pr.human ?? NO_HUMAN;
-  const decided = h.state === "approved" || h.state === "changes" || h.state === "commented";
+  const decided = humanDecided(h);
   return (
     <span className="info-wrap">
       <button className={`human-icon link v-${h.state}`} disabled={busy} title={`${humanSummary(h)}. Click to ask someone to review.`} onClick={() => setOpen(!open)}>
