@@ -57,6 +57,7 @@ import {
   type PostedAudition,
   postedOf,
   postingOf,
+  prOver,
   reviewInstructions,
 } from "../shared/auditions.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
@@ -1579,9 +1580,19 @@ async function auditionsOverview(force: boolean): Promise<AuditionsOverview> {
   const before = auditions.last();
   const list = await auditions.list(await auditionRepoOf(), cwd, force);
   if (list !== before && !force) auditionsChanged();
-  const posted = auditions.posted();
+  // A PR merged or closed needs no review: the reviews waiting on it are discarded, and the ones posted of it leave the view.
+  let runs = auditionHosts().map(auditionRun);
+  let posted = auditions.posted();
+  const requested = new Set(list.requests.map(auditionKey));
+  const asked = new Map<string, { slug: string; number: number }>();
+  for (const r of [...runs.filter((r) => r.stage === "ready" || r.stage === "failed"), ...posted]) if (!requested.has(auditionKey(r))) asked.set(auditionKey(r), { slug: r.slug, number: r.number });
+  const states = await auditions.prStates([...asked.values()], cwd, force).catch(() => ({}) as Record<string, string>);
+  const over = runs.filter((r) => (r.stage === "ready" || r.stage === "failed") && prOver(states, r));
+  for (const r of over) await endAudition(auditionHost(r.id), false).catch(() => {});
+  if (over.length) runs = runs.filter((r) => !over.includes(r));
+  posted = posted.filter((p) => !prOver(states, p));
   const autopilot = await auditionAutopilots(list, posted, cwd, force).catch(() => ({}));
-  return { list, runs: auditionHosts().map(auditionRun), posted, postponed: auditions.postponed(), autopilot };
+  return { list, runs, posted, postponed: auditions.postponed(), autopilot };
 }
 handle("auditions:overview", (_e, force?: boolean) => attempt(() => auditionsOverview(Boolean(force))));
 /** Whether a live feature took over PR #number of the repo already (its branch is in that feature). */

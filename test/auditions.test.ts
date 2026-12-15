@@ -18,6 +18,7 @@ import {
   auditionCount,
   type AuditionRun,
   parsePrStates,
+  prOver,
   postedOf,
   prStatesQuery,
   DEFAULT_REVIEW_INSTRUCTIONS,
@@ -483,6 +484,14 @@ test("PR states: one aliased query, odd slugs left out; the answer by key", () =
   assert.equal(prStatesQuery([{ slug: "x", number: 1 }]), null);
   const states = parsePrStates(JSON.stringify({ data: { p0: { pullRequest: { state: "OPEN" } }, p2: { pullRequest: null } } }), prs);
   assert.deepEqual(states, { "acme/api#7": "OPEN" });
+});
+
+test("a PR that is merged or closed is over; open and unknown ones are not", () => {
+  const states = { "acme/api#1": "OPEN", "acme/api#2": "MERGED", "acme/api#3": "CLOSED" };
+  assert.equal(prOver(states, { slug: "acme/api", number: 1 }), false);
+  assert.equal(prOver(states, { slug: "acme/api", number: 2 }), true);
+  assert.equal(prOver(states, { slug: "acme/api", number: 3 }), true);
+  assert.equal(prOver(states, { slug: "acme/api", number: 4 }), false, "state not read: kept");
 });
 
 test("Auditions.prStates: read once and kept, read again when a PR is new or forced; each on its own when the batch fails", async () => {
