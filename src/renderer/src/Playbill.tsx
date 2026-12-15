@@ -15,6 +15,16 @@ const api = window.superconductor;
 /** The orchestra shown, kept across restarts; "" = repos in none. */
 const LINE_KEY = "superconductor-playbill-line";
 const WAITING_KEY = "superconductor-playbill-waiting";
+/** Repo names whose card is collapsed (JSON array); unknown names are harmless. */
+const COLLAPSED_KEY = "superconductor-playbill-collapsed";
+const parseCollapsed = (raw: string | null): Set<string> => {
+  try {
+    const v: unknown = JSON.parse(raw ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+};
 /** Changes listed per gap before "Show all". */
 const SHOWN = 8;
 
@@ -43,6 +53,16 @@ export function PlaybillView(props: { repos: RepoEntry[]; onOpenFeature: (f: Pla
   const setOnlyWaiting = (on: boolean) => {
     localStorage.setItem(WAITING_KEY, on ? "1" : "0");
     setOnlyWaitingRaw(on);
+  };
+  const [collapsed, setCollapsedRaw] = useState<Set<string>>(() => parseCollapsed(localStorage.getItem(COLLAPSED_KEY)));
+  const setCollapsed = (next: Set<string>) => {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+    setCollapsedRaw(next);
+  };
+  const toggleCollapsed = (name: string) => {
+    const next = new Set(collapsed);
+    if (!next.delete(name)) next.add(name);
+    setCollapsed(next);
   };
   const [filter, setFilter] = useState("");
   const [, setTick] = useState(0);
@@ -79,6 +99,13 @@ export function PlaybillView(props: { repos: RepoEntry[]; onOpenFeature: (f: Pla
   const unread = read.filter(({ entry, bill }) => !bill && !errors[entry.name]);
   const failed = read.filter(({ entry, bill }) => !bill && errors[entry.name]);
   const busy = loading.size > 0;
+  const cards = [...waiting, ...(onlyWaiting ? [] : caughtUp)].map(({ entry }) => entry.name);
+  const allCollapsed = cards.length > 0 && cards.every((n) => collapsed.has(n));
+  const setAll = () => {
+    const next = new Set(collapsed);
+    for (const n of cards) allCollapsed ? next.delete(n) : next.add(n);
+    setCollapsed(next);
+  };
 
   return (
     <div className="settings playbill-view">
@@ -93,6 +120,9 @@ export function PlaybillView(props: { repos: RepoEntry[]; onOpenFeature: (f: Pla
         <label className="small playbill-toggle" title="Hide the repos where test and prod have everything merged">
           <input type="checkbox" checked={onlyWaiting} onChange={(e) => setOnlyWaiting(e.target.checked)} /> Only with changes waiting
         </label>
+        <button onClick={setAll} disabled={!cards.length} title="Fold or unfold every repo card shown">
+          {allCollapsed ? "Expand all" : "Collapse all"}
+        </button>
         <button onClick={() => load(shown.map((r) => r.name), true)} disabled={busy} title="Fetch every repo's main line and tags from origin and read them again">
           {busy ? "Reading…" : "Refresh"}
         </button>
@@ -116,11 +146,11 @@ export function PlaybillView(props: { repos: RepoEntry[]; onOpenFeature: (f: Pla
         </div>
       )}
       {waiting.map(({ entry, bill }) => (
-        <RepoBill key={entry.name} bill={bill!} now={now} loading={loading.has(entry.name)} onRefresh={() => load([entry.name], true)} onOpenFeature={props.onOpenFeature} />
+        <RepoBill key={entry.name} bill={bill!} now={now} loading={loading.has(entry.name)} collapsed={collapsed.has(entry.name)} onToggle={() => toggleCollapsed(entry.name)} onRefresh={() => load([entry.name], true)} onOpenFeature={props.onOpenFeature} />
       ))}
       {!onlyWaiting &&
         caughtUp.map(({ entry, bill }) => (
-          <RepoBill key={entry.name} bill={bill!} now={now} loading={loading.has(entry.name)} onRefresh={() => load([entry.name], true)} onOpenFeature={props.onOpenFeature} />
+          <RepoBill key={entry.name} bill={bill!} now={now} loading={loading.has(entry.name)} collapsed={collapsed.has(entry.name)} onToggle={() => toggleCollapsed(entry.name)} onRefresh={() => load([entry.name], true)} onOpenFeature={props.onOpenFeature} />
         ))}
       {onlyWaiting && caughtUp.length > 0 && (
         <p className="muted small playbill-caught-up">
@@ -148,7 +178,7 @@ export function PlaybillView(props: { repos: RepoEntry[]; onOpenFeature: (f: Pla
   );
 }
 
-function RepoBill(props: { bill: PlaybillRepo; now: number; loading: boolean; onRefresh: () => void; onOpenFeature: (f: PlaybillFeature) => void }) {
+function RepoBill(props: { bill: PlaybillRepo; now: number; loading: boolean; collapsed: boolean; onToggle: () => void; onRefresh: () => void; onOpenFeature: (f: PlaybillFeature) => void }) {
   const { bill } = props;
   const [showStale, setShowStale] = useState(false);
   const live = bill.components.filter((c) => !c.stale);
@@ -157,6 +187,9 @@ function RepoBill(props: { bill: PlaybillRepo; now: number; loading: boolean; on
   return (
     <section className="playbill-repo">
       <div className="playbill-repo-head">
+        <button className="link playbill-repo-toggle" aria-expanded={!props.collapsed} onClick={props.onToggle} title={props.collapsed ? "Expand" : "Collapse"}>
+          {props.collapsed ? "▸" : "▾"}
+        </button>
         <b>
           <RepoName bill={bill} />
         </b>
@@ -168,6 +201,8 @@ function RepoBill(props: { bill: PlaybillRepo; now: number; loading: boolean; on
           Refresh
         </button>
       </div>
+      {!props.collapsed && (
+        <>
       {several && live.some(hasWaiting) && <p className="muted small playbill-hint">Each component is tagged on its own, but the changes are the whole repo's: some may not touch it.</p>}
       {live.map((c) => (
         <ComponentBill key={c.name} c={c} bill={bill} named={several} now={props.now} onOpenFeature={props.onOpenFeature} />
@@ -178,6 +213,8 @@ function RepoBill(props: { bill: PlaybillRepo; now: number; loading: boolean; on
             {showStale ? "Hide" : "Show"} {stale.length} old component{stale.length === 1 ? "" : "s"} ({stale.map((c) => c.name).join(", ")})
           </button>
           {showStale && stale.map((c) => <ComponentBill key={c.name} c={c} bill={bill} named now={props.now} onOpenFeature={props.onOpenFeature} />)}
+        </>
+      )}
         </>
       )}
     </section>
