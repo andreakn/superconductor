@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { Playbill } from "../src/main/core/playbill.ts";
-import { environmentStages, gapLabel, newestTags, parseChange, parseLog, tagStage } from "../src/shared/playbill.ts";
+import { environmentStages, gapLabel, githubRepoUrl, newestTags, parseChange, parseLog, pointTag, tagActionsUrl, tagStage } from "../src/shared/playbill.ts";
 import { isIgnoredTag, parseStages } from "../src/shared/stages.ts";
 import { iconsShown } from "../src/renderer/src/iconsFit.ts";
 
@@ -130,4 +130,20 @@ test("from a real repo: the versions in test and prod, and what is merged but no
   assert.match(none.note ?? "", /No release stages/);
   const missing = await new Playbill({ stagesFor: () => STAGES }).repo({ name: "gone", path: join(tmp, "nowhere") });
   assert.match(missing.error ?? "", /not there/);
+});
+
+test("GitHub links: the repo, and a tag's Actions runs (its deploy); none without a slug", () => {
+  assert.equal(githubRepoUrl("o/r"), "https://github.com/o/r");
+  assert.equal(tagActionsUrl("o/r", "cda_TEST_v1.457"), "https://github.com/o/r/actions?query=branch%3Acda_TEST_v1.457");
+  assert.equal(githubRepoUrl(undefined), undefined);
+  assert.equal(tagActionsUrl(undefined, "cda_TEST_v1.457"), undefined);
+  assert.equal(tagActionsUrl("o/r", undefined), undefined);
+});
+
+test("a chip's tag: tags and running tags, never the main line or a bare commit", () => {
+  assert.equal(pointTag({ stage: "test", kind: "test", version: "cda_TEST_v1.457", ref: "cda_TEST_v1.457", from: "tag" }), "cda_TEST_v1.457");
+  assert.equal(pointTag({ stage: "prod", kind: "prod", version: "1.148", ref: "cda_PROD_v1.148", from: "running" }), "cda_PROD_v1.148");
+  assert.equal(pointTag({ stage: "prod", kind: "prod", version: "1.148", ref: "0123456789abcdef0123456789abcdef01234567", from: "running" }), undefined);
+  assert.equal(pointTag({ stage: "", kind: "main", version: "abc1234", ref: "origin/main", from: "main" }), undefined);
+  assert.equal(pointTag({ stage: "test", kind: "test" }), undefined);
 });
