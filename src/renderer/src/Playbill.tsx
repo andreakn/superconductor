@@ -3,7 +3,7 @@
 // in test but not in prod yet (core/playbill.ts reads it from git).
 import { useEffect, useRef, useState } from "react";
 import { linesOf } from "../../shared/lines.ts";
-import { gapLabel, hasWaiting, type PlaybillChange, type PlaybillComponent, type PlaybillFeature, type PlaybillGap, type PlaybillPoint, type PlaybillRepo } from "../../shared/playbill.ts";
+import { gapLabel, githubRepoUrl, hasWaiting, pointTag, tagActionsUrl, type PlaybillChange, type PlaybillComponent, type PlaybillFeature, type PlaybillGap, type PlaybillPoint, type PlaybillRepo } from "../../shared/playbill.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { stageEmoji } from "../../shared/stages.ts";
 import type { RepoEntry } from "../../shared/types.ts";
@@ -124,7 +124,13 @@ export function PlaybillView(props: { repos: RepoEntry[]; onOpenFeature: (f: Pla
         ))}
       {onlyWaiting && caughtUp.length > 0 && (
         <p className="muted small playbill-caught-up">
-          <span className="ok">All on stage ✓</span> {caughtUp.map(({ entry }) => repoLabel(entry.name)).join(", ")}
+          <span className="ok">All on stage ✓</span>{" "}
+          {caughtUp.map(({ entry, bill }, i) => (
+            <span key={entry.name}>
+              {i > 0 && ", "}
+              <RepoName bill={bill!} />
+            </span>
+          ))}
         </p>
       )}
       {unread.length > 0 && <p className="muted small">Reading {unread.map(({ entry }) => repoLabel(entry.name)).join(", ")}…</p>}
@@ -151,7 +157,9 @@ function RepoBill(props: { bill: PlaybillRepo; now: number; loading: boolean; on
   return (
     <section className="playbill-repo">
       <div className="playbill-repo-head">
-        <b>{repoLabel(bill.repo)}</b>
+        <b>
+          <RepoName bill={bill} />
+        </b>
         <span className="muted small" title={`Read ${new Date(bill.checkedAt).toLocaleString()}`}>
           {props.loading ? "reading…" : `read ${ago(bill.checkedAt, props.now)} ago`}
         </span>
@@ -176,6 +184,29 @@ function RepoBill(props: { bill: PlaybillRepo; now: number; loading: boolean; on
   );
 }
 
+/** The repo's name: a link to it on GitHub when it is there. */
+function RepoName({ bill }: { bill: PlaybillRepo }) {
+  const url = githubRepoUrl(bill.slug);
+  return url ? (
+    <button className="link playbill-repo-link" onClick={() => void api.openUrl(url)} title="The repo on GitHub">
+      {repoLabel(bill.repo)}
+    </button>
+  ) : (
+    <>{repoLabel(bill.repo)}</>
+  );
+}
+
+/** A tag's GitHub Actions runs (its deploy), as a small button; nothing off GitHub. */
+function ActionsLink({ bill, tag }: { bill: PlaybillRepo; tag: string | undefined }) {
+  const url = tagActionsUrl(bill.slug, tag);
+  if (!url) return null;
+  return (
+    <button className="link playbill-actions" onClick={() => void api.openUrl(url)} title={`The GitHub Actions runs for ${tag} (deploy)`}>
+      ▶
+    </button>
+  );
+}
+
 /** A stage's chip: where it is and what version is there. */
 function PointChip({ p, bill, now }: { p: PlaybillPoint; bill: PlaybillRepo; now: number }) {
   const label = p.kind === "main" ? `🎼 ${(bill.mainLine ?? "main line").replace(/^origin\//, "")}` : `${stageEmoji(p.stage)} ${p.stage}`;
@@ -195,6 +226,7 @@ function PointChip({ p, bill, now }: { p: PlaybillPoint; bill: PlaybillRepo; now
       ) : (
         <span className="playbill-version muted">—</span>
       )}
+      {p.version && <ActionsLink bill={bill} tag={pointTag(p)} />}
       {p.at && <span className="muted playbill-at">{ago(p.at, now)}</span>}
       {p.next && <span className="playbill-next" title={`${p.next.version}: ${p.next.state.toLowerCase()}`}>⏳</span>}
     </span>
@@ -222,7 +254,7 @@ function ComponentBill(props: { c: PlaybillComponent; bill: PlaybillRepo; named:
         })}
         {c.release && !c.points.some((p) => p.ref === c.release!.tag) && (
           <span className="muted small playbill-release" title={`The newest release tag, not deployed to any stage${c.release.at ? `\n${new Date(c.release.at).toLocaleString()}` : ""}`}>
-            🏷 {c.release.tag} not deployed yet
+            🏷 {c.release.tag} not deployed yet <ActionsLink bill={bill} tag={c.release.tag} />
           </span>
         )}
       </div>
