@@ -122,6 +122,15 @@ test("deployments: the newest successful one per component and environment, a ne
   );
 });
 
+test("deployments: environments that are neither test nor prod (apps-registry) do not say what runs, unless there are no others", () => {
+  const dep = (env: string, ref: string, at: string): Deployment => ({ env, ref, commit: "c", at, state: "SUCCESS" });
+  assert.deepEqual(
+    deployedVersions([dep("prod", "idp_v1.214", "2026-12-11T12:40:23Z"), dep("apps-registry", "idp_v1.167", "2026-09-25T08:44:08Z")]).map((v) => [v.env, v.version]),
+    [["prod", "idp_v1.214"]],
+  );
+  assert.deepEqual(deployedVersions([dep("apps-registry", "idp_v1.167", "2026-09-25T08:44:08Z")]).map((v) => v.env), ["apps-registry"]);
+});
+
 test("deployed: every tracked component has the change in that environment; others do not block, unknown is not deployed, pre-merge builds do not count", () => {
   const v = (component: string, env: string, contains?: boolean, extra = {}) => ({ component, env, version: `${component}_v1`, ...(contains !== undefined ? { contains } : {}), ...extra });
   const running = { versions: [v("cri", "test", true), v("cri", "prod", true), v("301-1", "test", false), v("301-1", "prod", false)] };

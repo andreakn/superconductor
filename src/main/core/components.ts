@@ -13,6 +13,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { areaOf, componentOfTag, componentOfTagFilter, isStale, suggestComponents } from "../../shared/components.ts";
+import { stageKind } from "../../shared/stages.ts";
 import type { ComponentSource, RepoComponent, RepoComponents, RunningVersion } from "../../shared/types.ts";
 import { REPO_DIR } from "./config.ts";
 import { mainLineRef, repoFile } from "./mainline.ts";
@@ -98,10 +99,16 @@ export function parseWorkflowPush(text: string): { tags: string[]; paths: string
   return out;
 }
 
-/** The newest successful deployment per component and environment, with a newer one that has not succeeded (yet) as `next`. */
+/**
+ * The newest successful deployment per component and environment, with a newer one that has not succeeded (yet) as `next`.
+ * Only test and prod environments say what runs: others (an `apps-registry` that records image pushes, say) are
+ * left out, unless the repo has no test or prod environment at all (then its own names are all there is).
+ */
 export function deployedVersions(deployments: Deployment[]): RunningVersion[] {
   const ok = new Set(["SUCCESS", "ACTIVE", "INACTIVE"]);
-  const sorted = [...deployments].sort((a, b) => b.at.localeCompare(a.at));
+  const runs = (env: string) => stageKind(env) !== "release";
+  const onlyRuns = deployments.some((d) => runs(d.env));
+  const sorted = deployments.filter((d) => !onlyRuns || runs(d.env)).sort((a, b) => b.at.localeCompare(a.at));
   const done = new Set<string>();
   const next = new Map<string, NonNullable<RunningVersion["next"]>>();
   const out: RunningVersion[] = [];
