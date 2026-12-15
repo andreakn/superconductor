@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { Playbill } from "../src/main/core/playbill.ts";
 import { environmentStages, gapLabel, newestTags, parseChange, parseLog, tagStage } from "../src/shared/playbill.ts";
-import { parseStages } from "../src/shared/stages.ts";
+import { isIgnoredTag, parseStages } from "../src/shared/stages.ts";
 import { iconsShown } from "../src/renderer/src/iconsFit.ts";
 
 const STAGES = parseStages("release = *_v*\ntest = *_TEST_v*\nprod = *_PROD_v*");
@@ -30,6 +30,15 @@ test("the newest tag per component and stage, ignored tags left out", () => {
   const m = newestTags(tags, STAGES, ["cda_PROD_v9.000"]);
   assert.deepEqual(Object.fromEntries(m.get("cda")!), { release: "cda_v1.458", test: "cda_TEST_v1.458", prod: "cda_PROD_v1.457" });
   assert.deepEqual(Object.fromEntries(m.get("csa")!), { test: "csa_TEST_v1.2" });
+});
+
+test("ignoring a root tag also ignores its TEST and PROD derivatives", () => {
+  const tags = ["cla_TEST_v49.4", "cla_v49.4", "cla_PROD_v49.4", "cla_TEST_v1.472", "cla_v1.472"];
+  const m = newestTags(tags, STAGES, ["cla_v49.4"]);
+  assert.deepEqual(Object.fromEntries(m.get("cla")!), { release: "cla_v1.472", test: "cla_TEST_v1.472" });
+  assert.equal(isIgnoredTag("cla_TEST_v49.4", ["cla_v49.4"]), true);
+  assert.equal(isIgnoredTag("cla_TEST_v49.5", ["cla_v49.4"]), false);
+  assert.equal(isIgnoredTag("cla_v49.4", ["cla_TEST_v49.4"]), false, "a derivative does not ignore its root");
 });
 
 test("main-line commits as changes: merged PRs (merge, squash, Azure DevOps), branches, plain commits", () => {

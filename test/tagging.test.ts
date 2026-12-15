@@ -15,6 +15,7 @@ test("the next version: the minor bumped, zero padding kept, a patch dropped, ig
   assert.deepEqual(nextTag(tags, "orders", ["orders_v11.001"]), { latest: "orders_v1.10", next: "orders_v1.11" }, "numeric, not text, order; a mistyped tag ignored");
   assert.deepEqual(nextTag(tags, "stock"), { latest: "stock_v2.099.1", next: "stock_v2.100" }, "the patch goes, the minor grows (past 99 too)");
   assert.deepEqual(nextTag(["a_v1.005", "a_v1.006"], "a", ["a_v1.007"]), { latest: "a_v1.006", next: "a_v1.008" }, "an ignored version is never produced");
+  assert.deepEqual(nextTag(["a_v1.005", "a_TEST_v1.006", "a_v1.006"], "a", ["a_v1.006"]), { latest: "a_v1.005", next: "a_v1.007" }, "an ignored root rules out its derivatives too");
   assert.equal(nextTag(tags, "nope"), null);
   assert.deepEqual(tagPrefixes(["stock_v2.099", "orders_TEST_v1.5", "orders_v1.10", "stock_v2.098", "v3.0"]), ["stock", "orders"], "stage tags are not release prefixes");
   assert.equal(strategyOf({ name: "x", path: "/x", releaseStrategy: "merge" }, { releaseStrategy: "tag" }), "merge", "this machine's setting wins");
