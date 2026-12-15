@@ -127,7 +127,7 @@ import { GitHub } from "./core/github.ts";
 import { Jira } from "./core/jira.ts";
 import { RunningCache } from "./core/running.ts";
 import { Playbill } from "./core/playbill.ts";
-import type { PlaybillChange, PlaybillFeature } from "../shared/playbill.ts";
+import { pickTagRun, type PlaybillChange, type PlaybillFeature } from "../shared/playbill.ts";
 import { Components, deployedVersions, withDeployments } from "./core/components.ts";
 import { readIgnoreFile, strategyOf, tagNextRelease, tagPlan } from "./core/tagging.ts";
 import { archivedChatEvents, archivedDocs, listArchived } from "./core/archived.ts";
@@ -2711,6 +2711,9 @@ const playbill = new Playbill({
   },
   ignored: ignoredTags,
   featureOf: playbillFeature,
+  // A tag-triggered run records the tag as its branch.
+  tagRun: async (slug, tag) =>
+    pickTagRun((JSON.parse(await run("gh", ["api", `repos/${slug}/actions/runs?branch=${encodeURIComponent(tag)}&per_page=20`], undefined, undefined, 20_000)) as { workflow_runs?: [] }).workflow_runs ?? []),
 });
 handle("playbill:repo", (_e, repo: string, fresh?: boolean) =>
   attempt(() => {

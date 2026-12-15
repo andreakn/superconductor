@@ -17,11 +17,15 @@ import {
   parseChange,
   parseIgnores,
   parseLog,
+  pickTagRun,
   type PlaybillGap,
   pointTag,
+  runState,
+  siblingTags,
   tagActionsUrl,
   tagStage,
 } from "../src/shared/playbill.ts";
+import { git } from "../src/main/core/run.ts";
 import { isIgnoredTag, parseStages } from "../src/shared/stages.ts";
 import { iconsShown } from "../src/renderer/src/iconsFit.ts";
 
@@ -116,6 +120,7 @@ test("from a real repo: the versions in test and prod, and what is merged but no
     ],
   );
   assert.equal(c.release?.tag, "shop_v1.002");
+  assert.equal(c.release?.deployed, true, "shop_TEST_v1.002 is on its commit: in test, not 'not deployed yet'");
   const [toTest, toProd] = c.gaps;
   assert.deepEqual(
     toTest.changes.map((x) => [x.title, x.pr]),
@@ -139,6 +144,41 @@ test("from a real repo: the versions in test and prod, and what is merged but no
   assert.equal(prod.ref, "shop_v1.002");
   assert.equal(live.gaps[1].total, 0);
 
+  // On GitHub, each shown tag links to the Actions run it started, or its release tag's (a workflow pushed the stage
+  // tag); a finished run is asked for once.
+  const gh = join(tmp, "gh-clone");
+  sh(tmp, "clone", "-q", origin, gh);
+  sh(gh, "remote", "set-url", "origin", "https://github.com/o/shop.git");
+  const asked: string[] = [];
+  const withRuns = new Playbill({
+    stagesFor: () => STAGES,
+    git: (cwd, ...a) => (a[0] === "fetch" ? Promise.resolve("") : git(cwd, ...a)),
+    tagRun: async (slug, tag) => {
+      asked.push(tag);
+      if (tag === "shop_v1.002") return { url: `https://github.com/${slug}/actions/runs/2`, name: "Release", status: "waiting" };
+      if (tag === "shop_PROD_v1.001") return { url: `https://github.com/${slug}/actions/runs/1`, name: "Deploy", status: "completed", conclusion: "success" };
+      return undefined;
+    },
+  });
+  const ran = await withRuns.repo({ name: "shop", path: gh });
+  assert.equal(ran.slug, "o/shop");
+  const [rc] = ran.components;
+  assert.equal(rc.points[0].run, undefined, "the main line has no tag");
+  assert.equal(rc.points.find((p) => p.stage === "test")?.run?.url, "https://github.com/o/shop/actions/runs/2", "shop_TEST_v1.002 has no run: its release tag's");
+  assert.equal(rc.points.find((p) => p.stage === "prod")?.run?.url, "https://github.com/o/shop/actions/runs/1", "its own run first");
+  assert.equal(rc.release?.run?.url, "https://github.com/o/shop/actions/runs/2");
+  assert.deepEqual(asked.sort(), ["shop_PROD_v1.001", "shop_TEST_v1.002", "shop_v1.002"], "each tag asked once");
+  asked.length = 0;
+  await withRuns.repo({ name: "shop", path: gh }, true);
+  assert.deepEqual(asked.sort(), ["shop_TEST_v1.002", "shop_v1.002"], "the finished run is kept, the waiting one asked again");
+
+  // A release tag no stage has yet is not deployed.
+  sh(origin, "tag", "shop_v1.003");
+  sh(clone, "fetch", "-q", "--tags", "origin");
+  const ahead = (await new Playbill({ stagesFor: () => STAGES }).repo({ name: "shop", path: clone })).components[0];
+  assert.equal(ahead.release?.tag, "shop_v1.003");
+  assert.equal(ahead.release?.deployed, undefined);
+
   // No stages, no tags of them: a note, not an error.
   const none = await new Playbill({ stagesFor: () => [] }).repo({ name: "shop", path: clone });
   assert.equal(none.components.length, 0);
@@ -153,6 +193,25 @@ test("GitHub links: the repo, and a tag's Actions runs (its deploy); none withou
   assert.equal(githubRepoUrl(undefined), undefined);
   assert.equal(tagActionsUrl(undefined, "cda_TEST_v1.457"), undefined);
   assert.equal(tagActionsUrl("o/r", undefined), undefined);
+});
+
+test("a tag's siblings: the same version in the other stages", () => {
+  assert.deepEqual(siblingTags("idp_TEST_v1.217", STAGES, ["release"]), ["idp_v1.217"]);
+  assert.deepEqual(siblingTags("idp_TEST_v1.217", STAGES), ["idp_v1.217", "idp_PROD_v1.217"]);
+  assert.deepEqual(siblingTags("idp_v1.217", STAGES, ["release"]), []);
+  assert.deepEqual(siblingTags("v2", parseStages("test = test-v*\nprod = v*")), ["test-v2"]);
+  assert.deepEqual(siblingTags("bff@1.0.23", STAGES), []);
+});
+
+test("a tag's run: the release or deploy workflow, else the newest; how it is doing", () => {
+  const ci = { html_url: "https://g/runs/3", name: "CI", path: ".github/workflows/ci.yml", status: "completed", conclusion: "success" };
+  const rel = { html_url: "https://g/runs/2", name: "Build", path: ".github/workflows/release-sweden-central.yaml", status: "waiting", conclusion: null };
+  assert.deepEqual(pickTagRun([ci, rel]), { url: "https://g/runs/2", name: "Build", status: "waiting" });
+  assert.equal(pickTagRun([ci])?.url, "https://g/runs/3");
+  assert.equal(pickTagRun([]), undefined);
+  assert.equal(runState({ url: "u", name: "Release (Sweden Central)", status: "waiting" }), "Release (Sweden Central), waiting");
+  assert.equal(runState({ url: "u", name: "Deploy", status: "completed", conclusion: "failure" }), "Deploy, failure");
+  assert.equal(runState({ url: "u", name: "Deploy", status: "in_progress" }), "Deploy, in progress");
 });
 
 test("a chip's tag: tags and running tags, never the main line or a bare commit", () => {
