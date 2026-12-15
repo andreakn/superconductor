@@ -84,7 +84,7 @@ import { BrandIcons } from "./BrandIcons.tsx";
 import { ArchivedView } from "./Archived.tsx";
 import { jiraBeforePrs, taskKeyFor } from "./jiraCheck.ts";
 import { alignmentLines, JiraTab } from "./JiraTab.tsx";
-import { allCanCreatePr, allCanMerge, createPrsMessage, type FeatureRepoPr, fixCiMessage, type MergeMethod, pickMergeMethod, prsToCreate } from "../../shared/github.ts";
+import { allCanCreatePr, allCanMerge, createPrsMessage, type FeatureRepoPr, fixCiMessage, HUMAN_GLYPH, humanAtGlance, humanDecided, humanSummary, type MergeMethod, pickMergeMethod, prsToCreate } from "../../shared/github.ts";
 import { TodoView } from "./Todos.tsx";
 import { useViewHistory } from "./viewHistory.ts";
 import { repoLabel, setRepoLabels } from "./labels.ts";
@@ -1558,6 +1558,19 @@ function FeatureRow(props: { f: Feature; activity?: Activity; run?: RunSummary; 
               🤖💭
             </span>
           ) : null;
+        })()}
+        {(() => {
+          // A person is asked to review an open PR, or has reviewed one: 👤 and each state's glyph, most urgent first.
+          const involved = humanAtGlance(ov?.repos ?? []);
+          if (!involved.length) return null;
+          const glyphs = [...new Set(involved.map((x) => HUMAN_GLYPH[x.human.state]))].join("");
+          const stale = involved.some((x) => humanDecided(x.human) && !x.human.current);
+          return (
+            <span className={`human-ind v-${involved[0].human.state}`} title={involved.map((x) => `${repoLabel(x.repo)} #${x.number}: ${humanSummary(x.human)}`).join("\n")}>
+              👤{glyphs}
+              {stale ? "↻" : ""}
+            </span>
+          );
         })()}
         {ov && ov.todosOpen > 0 && (
           <span className="todo-ind" title={`${ov.todosOpen} step${ov.todosOpen === 1 ? "" : "s"} waiting for you (the To do tab)`}>

@@ -1606,6 +1606,9 @@ button.copilot-review { white-space: nowrap; }
 .copilot-ind { margin-left: 6px; font-size: 11px; animation: copilot-think 1.6s ease-in-out infinite; }
 @keyframes copilot-think { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .copilot-ind { animation: none; } }
+/* The sidebar: where the people stand on the feature's open PRs (asked, or reviewed). */
+.human-ind { margin-left: 6px; font-size: 11px; white-space: nowrap; padding: 0 3px; border-radius: 5px; }
+.human-ind.v-changes { background: color-mix(in srgb, var(--danger) 18%, transparent); }
 
 /* Feature sizes: sketch, piece, symphony. */
 .size-picker { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
