@@ -17,6 +17,9 @@ import {
   type PlaybillGap,
   type PlaybillPoint,
   type PlaybillRepo,
+  type PlaybillRun,
+  pointTag,
+  siblingTags,
   tagStage,
 } from "../../shared/playbill.ts";
 import { stageKind } from "../../shared/stages.ts";
@@ -34,6 +37,8 @@ export type PlaybillDeps = {
   ignored?: (repo: string, source: string) => string[];
   /** The feature a change came from, when Superconductor knows it. */
   featureOf?: (repo: string, c: PlaybillChange) => PlaybillFeature | undefined;
+  /** The Actions run a tag started on GitHub ("owner/name"); undefined: none (yet). */
+  tagRun?: (slug: string, tag: string) => Promise<PlaybillRun | undefined>;
   /** Runs git (tests: a stub). */
   git?: (cwd: string, ...args: string[]) => Promise<string>;
 };
@@ -51,6 +56,8 @@ export class Playbill {
   private git: (cwd: string, ...args: string[]) => Promise<string>;
   private kept = new Map<string, { at: number; value: Promise<PlaybillRepo> }>();
   private fetchedAt = new Map<string, number>();
+  /** Finished runs per "slug tag": they no longer change, so GitHub is asked once. */
+  private finishedRuns = new Map<string, PlaybillRun>();
   private running = 0;
   private waiting: (() => void)[] = [];
 
@@ -80,6 +87,51 @@ export class Playbill {
       this.running--;
       this.waiting.shift()?.();
     }
+  }
+
+  /**
+   * Each shown tag's Actions run, so its chip opens the release or deploy rather than the tag: the tag's own run, else
+   * the first of its release tags' (`candidates`) that has one.
+   */
+  private async attachRuns(slug: string, components: PlaybillComponent[], candidates: (tag: string) => string[]): Promise<void> {
+    const lookup = this.d.tagRun;
+    if (!lookup) return;
+    const asked = new Map<string, Promise<PlaybillRun | undefined>>();
+    const runOf = (tag: string) => {
+      const key = `${slug} ${tag}`;
+      const done = this.finishedRuns.get(key);
+      if (done) return Promise.resolve(done);
+      let p = asked.get(tag);
+      if (!p) {
+        p = lookup(slug, tag)
+          .then((r) => {
+            if (r?.status === "completed") this.finishedRuns.set(key, r);
+            return r;
+          })
+          .catch(() => undefined);
+        asked.set(tag, p);
+      }
+      return p;
+    };
+    const firstRun = async (tag: string | undefined) => {
+      for (const t of tag ? candidates(tag) : []) {
+        const run = await runOf(t);
+        if (run) return run;
+      }
+      return undefined;
+    };
+    await Promise.all(
+      components.flatMap((c) => [
+        ...c.points.map(async (p) => {
+          const run = await firstRun(pointTag(p));
+          if (run) p.run = run;
+        }),
+        (async () => {
+          const run = await firstRun(c.release?.tag);
+          if (run && c.release) c.release.run = run;
+        })(),
+      ]),
+    );
   }
 
   private async read(entry: RepoEntry, fresh: boolean): Promise<PlaybillRepo> {
@@ -205,6 +257,7 @@ export class Playbill {
         };
       }),
     );
+    if (slug) await this.attachRuns(slug, components, (tag) => [tag, ...siblingTags(tag, stages, releaseStages).filter((t) => tagAt.has(t))]);
     // Live components first, legacy prefixes last.
     components.sort((a, b) => Number(Boolean(a.stale)) - Number(Boolean(b.stale)));
     return { ...base, components };

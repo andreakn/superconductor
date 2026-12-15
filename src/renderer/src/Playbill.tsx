@@ -3,7 +3,7 @@
 // in test but not in prod yet (core/playbill.ts reads it from git).
 import { useEffect, useRef, useState } from "react";
 import { linesOf } from "../../shared/lines.ts";
-import { gapLabel, githubRepoUrl, hasWaiting, pointTag, tagActionsUrl, type PlaybillChange, type PlaybillComponent, type PlaybillFeature, type PlaybillGap, type PlaybillPoint, type PlaybillRepo } from "../../shared/playbill.ts";
+import { gapLabel, githubRepoUrl, hasWaiting, pointTag, runState, tagActionsUrl, type PlaybillChange, type PlaybillComponent, type PlaybillFeature, type PlaybillGap, type PlaybillPoint, type PlaybillRepo, type PlaybillRun } from "../../shared/playbill.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { stageEmoji } from "../../shared/stages.ts";
 import type { RepoEntry } from "../../shared/types.ts";
@@ -233,9 +233,9 @@ function RepoName({ bill }: { bill: PlaybillRepo }) {
   );
 }
 
-/** A tag's GitHub Actions runs (its deploy), as a small button; nothing off GitHub. */
-function ActionsLink({ bill, tag }: { bill: PlaybillRepo; tag: string | undefined }) {
-  const url = tagActionsUrl(bill.slug, tag);
+/** A tag's GitHub Actions runs (its deploy), as a small button; nothing off GitHub, nor once the tag itself opens its run. */
+function ActionsLink({ bill, tag, run }: { bill: PlaybillRepo; tag: string | undefined; run?: PlaybillRun }) {
+  const url = run ? undefined : tagActionsUrl(bill.slug, tag);
   if (!url) return null;
   return (
     <button className="link playbill-actions" onClick={() => void api.openUrl(url)} title={`The GitHub Actions runs for ${tag} (deploy)`}>
@@ -247,14 +247,15 @@ function ActionsLink({ bill, tag }: { bill: PlaybillRepo; tag: string | undefine
 /** A stage's chip: where it is and what version is there. */
 function PointChip({ p, bill, now }: { p: PlaybillPoint; bill: PlaybillRepo; now: number }) {
   const label = p.kind === "main" ? `🎼 ${(bill.mainLine ?? "main line").replace(/^origin\//, "")}` : `${stageEmoji(p.stage)} ${p.stage}`;
-  const url = p.ref && p.kind !== "main" && p.from !== "running" ? ghUrl(bill.slug, `releases/tag/${encodeURIComponent(p.ref)}`) : undefined;
+  // The tag opens the release or deploy it started; without one, the tag on GitHub.
+  const url = p.run?.url ?? (p.ref && p.kind !== "main" && p.from !== "running" ? ghUrl(bill.slug, `releases/tag/${encodeURIComponent(p.ref)}`) : undefined);
   const how = p.from === "running" ? "what runs there (running.sh or a GitHub deployment)" : p.from === "tag" ? "the newest tag of this stage" : "origin's default branch";
   return (
     <span className={`playbill-point kind-${p.kind}${p.version ? "" : " none"}`} title={p.version ? `${p.version}\nFrom ${how}${p.at ? `\n${new Date(p.at).toLocaleString()}` : ""}${p.next ? `\nNext: ${p.next.version} (${p.next.state.toLowerCase()})` : ""}` : "No version found"}>
       <span className="playbill-stage">{label}</span>
       {p.version ? (
         url ? (
-          <button className="link playbill-version" onClick={() => void api.openUrl(url)}>
+          <button className="link playbill-version" onClick={() => void api.openUrl(url)} title={p.run ? `Open its GitHub Actions run: ${runState(p.run)}` : "The tag on GitHub"}>
             {p.version}
           </button>
         ) : (
@@ -263,7 +264,7 @@ function PointChip({ p, bill, now }: { p: PlaybillPoint; bill: PlaybillRepo; now
       ) : (
         <span className="playbill-version muted">—</span>
       )}
-      {p.version && <ActionsLink bill={bill} tag={pointTag(p)} />}
+      {p.version && <ActionsLink bill={bill} tag={pointTag(p)} run={p.run} />}
       {p.at && <span className="muted playbill-at">{ago(p.at, now)}</span>}
       {p.next && <span className="playbill-next" title={`${p.next.version}: ${p.next.state.toLowerCase()}`}>⏳</span>}
     </span>
@@ -291,7 +292,15 @@ function ComponentBill(props: { c: PlaybillComponent; bill: PlaybillRepo; named:
         })}
         {c.release && !c.points.some((p) => p.ref === c.release!.tag) && (
           <span className="muted small playbill-release" title={`The newest release tag, not deployed to any stage${c.release.at ? `\n${new Date(c.release.at).toLocaleString()}` : ""}`}>
-            🏷 {c.release.tag} not deployed yet <ActionsLink bill={bill} tag={c.release.tag} />
+            🏷{" "}
+            {c.release.run ? (
+              <button className="link" onClick={() => void api.openUrl(c.release!.run!.url)} title={`Open its GitHub Actions run: ${runState(c.release.run)}`}>
+                {c.release.tag}
+              </button>
+            ) : (
+              c.release.tag
+            )}{" "}
+            not deployed yet <ActionsLink bill={bill} tag={c.release.tag} run={c.release.run} />
           </span>
         )}
       </div>

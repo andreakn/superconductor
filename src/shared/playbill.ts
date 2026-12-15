@@ -22,6 +22,17 @@ export type PlaybillChange = {
   feature?: PlaybillFeature;
 };
 
+/** The GitHub Actions run a tag started (its release or deploy). */
+export type PlaybillRun = {
+  url: string;
+  /** The workflow's name ("Release (Sweden Central)"). */
+  name: string;
+  /** queued, in_progress, waiting, completed… */
+  status: string;
+  /** success, failure, cancelled… once completed. */
+  conclusion?: string;
+};
+
 /** Where a component stands in one environment (or the main line, `stage` ""). */
 export type PlaybillPoint = {
   stage: string;
@@ -36,6 +47,8 @@ export type PlaybillPoint = {
   from?: "tag" | "running" | "main";
   /** A newer deploy that has not succeeded (yet). */
   next?: { version: string; state: string };
+  /** The Actions run its tag started, when GitHub has one. */
+  run?: PlaybillRun;
 };
 
 /** What is in `from` but not in `to` yet. */
@@ -55,7 +68,7 @@ export type PlaybillComponent = {
   /** The main line, then each environment, in the order changes travel. */
   points: PlaybillPoint[];
   /** The newest release tag (a stage that is no environment, e.g. cda_v1.457). */
-  release?: { tag: string; at?: string };
+  release?: { tag: string; at?: string; run?: PlaybillRun };
   gaps: PlaybillGap[];
   /** Its newest tag is old (a legacy prefix). */
   stale?: boolean;
@@ -95,6 +108,24 @@ export function tagStage(tag: string, stages: ReleaseStage[]): { stage: string; 
     if (m) return { stage: stages[i].name, component: m.length > 2 ? (m[1] ?? "") : "" };
   }
   return undefined;
+}
+
+/**
+ * The same version's tags in the other stages, by filling their patterns with what the tag's stage pattern captured
+ * (idp_TEST_v1.217 under *_TEST_v* → idp_v1.217 under *_v*): a stage tag a workflow pushed points at its release tag's run.
+ */
+export function siblingTags(tag: string, stages: ReleaseStage[], only?: string[]): string[] {
+  const own = tagStage(tag, stages);
+  if (!own) return [];
+  const m = captureRegex(stages.findLast((s) => s.name === own.stage)!.pattern).exec(tag)!;
+  const parts = m.slice(1);
+  return stages
+    .filter((s) => s.name !== own.stage && (!only || only.includes(s.name)) && (s.pattern.match(/\*/g) ?? []).length === parts.length)
+    .map((s) => {
+      let i = 0;
+      return s.pattern.replace(/\*/g, () => parts[i++]);
+    })
+    .filter((t, i, all) => !t.includes("?") && t !== tag && all.indexOf(t) === i && tagStage(t, stages)?.component === own.component);
 }
 
 /** The stages that are environments (test, prod…): those not named like a mere release; all of them when none is. */
@@ -166,6 +197,20 @@ export const githubRepoUrl = (slug: string | undefined): string | undefined => (
 /** The repo's GitHub Actions runs for a tag: a tag-triggered run records the tag as its branch. */
 export const tagActionsUrl = (slug: string | undefined, tag: string | undefined): string | undefined =>
   slug && tag ? `https://github.com/${slug}/actions?query=${encodeURIComponent(`branch:${tag}`)}` : undefined;
+
+/**
+ * Of the Actions runs a tag started (GitHub's list for `branch=<tag>`, newest first), the one that releases or deploys it:
+ * the newest whose workflow is named or filed like a release or deploy, else the newest.
+ */
+export function pickTagRun(runs: { html_url?: string; name?: string; path?: string; status?: string; conclusion?: string | null }[]): PlaybillRun | undefined {
+  const usable = runs.filter((r) => r.html_url);
+  const r = usable.find((x) => /release|deploy/i.test(`${x.name ?? ""} ${x.path ?? ""}`)) ?? usable[0];
+  if (!r) return undefined;
+  return { url: r.html_url!, name: r.name ?? "", status: r.status ?? "", ...(r.conclusion ? { conclusion: r.conclusion } : {}) };
+}
+
+/** How a run is doing, in a few words: "Release (Sweden Central), waiting" / "…, failure". */
+export const runState = (r: PlaybillRun): string => `${r.name || "Actions run"}, ${(r.status === "completed" ? (r.conclusion ?? "completed") : r.status).replace(/_/g, " ")}`;
 
 /** The tag a stage's chip shows, when it shows one: not the main line, and not a bare commit running.sh or a deployment gave. */
 export function pointTag(p: PlaybillPoint): string | undefined {
