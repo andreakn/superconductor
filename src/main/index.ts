@@ -57,6 +57,7 @@ import {
   postedOf,
   postingOf,
   reviewInstructions,
+  withPrStates,
 } from "../shared/auditions.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
 import { identity } from "../shared/claims.ts";
@@ -1560,7 +1561,12 @@ async function auditionsOverview(force: boolean): Promise<AuditionsOverview> {
   const before = auditions.last();
   const list = await auditions.list(await auditionRepoOf(), cwd, force);
   if (list !== before && !force) auditionsChanged();
-  const posted = auditions.posted();
+  const stored = auditions.posted();
+  // The state of the posted PRs shown (requested ones are open): read first so ✈ Autopilot's question below is answered from the same cache.
+  const requestedKeys = new Set(list.requests.map((r) => auditionKey(r)));
+  const shown = stored.slice(0, 10).filter((p) => !requestedKeys.has(auditionKey(p)));
+  const states = await auditions.prStates(shown, cwd, force).catch(() => ({}) as Record<string, string>);
+  const posted = withPrStates(stored, { ...states, ...Object.fromEntries([...requestedKeys].map((k) => [k, "OPEN"])) });
   const autopilot = await auditionAutopilots(list, posted, cwd, force).catch(() => ({}));
   return { list, runs: auditionHosts().map(auditionRun), posted, postponed: auditions.postponed(), autopilot };
 }
