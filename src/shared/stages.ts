@@ -110,3 +110,14 @@ export function repoDeploy(repo: ProgressRepo): { reached?: string; lines: strin
   });
   return { ...(reached ? { reached } : {}), lines };
 }
+
+/**
+ * Whether a tag is on the ignore list: itself, or a stage tag derived from an ignored root
+ * (cla_v49.4 ignored also rules out cla_TEST_v49.4 and cla_PROD_v49.4).
+ */
+export function isIgnoredTag(tag: string, ignore: readonly string[]): boolean {
+  if (!ignore.length) return false;
+  if (ignore.includes(tag)) return true;
+  const m = /^(.+)_(?:TEST|PROD|STAGING|QA)_v(.+)$/i.exec(tag);
+  return Boolean(m) && ignore.includes(`${m![1]}_v${m![2]}`);
+}
