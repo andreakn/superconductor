@@ -57,6 +57,7 @@ import {
   type PostedAudition,
   postedOf,
   postingOf,
+  prOver,
   reviewInstructions,
   withPrStates,
 } from "../shared/auditions.ts";
@@ -1580,14 +1581,20 @@ async function auditionsOverview(force: boolean): Promise<AuditionsOverview> {
   const before = auditions.last();
   const list = await auditions.list(await auditionRepoOf(), cwd, force);
   if (list !== before && !force) auditionsChanged();
+  // A PR merged or closed needs no review: the reviews waiting on it are discarded; posted ones stay, shown with the PR's state.
+  let runs = auditionHosts().map(auditionRun);
   const stored = auditions.posted();
-  // The state of the posted PRs shown (requested ones are open): read first so ✈ Autopilot's question below is answered from the same cache.
+  // The state of the PRs of waiting reviews and of the posted ones shown (requested ones are open): read first so ✈ Autopilot's question below is answered from the same cache.
   const requestedKeys = new Set(list.requests.map((r) => auditionKey(r)));
-  const shown = stored.slice(0, 10).filter((p) => !requestedKeys.has(auditionKey(p)));
-  const states = await auditions.prStates(shown, cwd, force).catch(() => ({}) as Record<string, string>);
+  const asked = new Map<string, { slug: string; number: number }>();
+  for (const r of [...runs.filter((r) => r.stage === "ready" || r.stage === "failed"), ...stored.slice(0, 10)]) if (!requestedKeys.has(auditionKey(r))) asked.set(auditionKey(r), { slug: r.slug, number: r.number });
+  const states = await auditions.prStates([...asked.values()], cwd, force).catch(() => ({}) as Record<string, string>);
+  const over = runs.filter((r) => (r.stage === "ready" || r.stage === "failed") && prOver(states, r));
+  for (const r of over) await endAudition(auditionHost(r.id), false).catch(() => {});
+  if (over.length) runs = runs.filter((r) => !over.includes(r));
   const posted = withPrStates(stored, { ...states, ...Object.fromEntries([...requestedKeys].map((k) => [k, "OPEN"])) });
   const autopilot = await auditionAutopilots(list, posted, cwd, force).catch(() => ({}));
-  return { list, runs: auditionHosts().map(auditionRun), posted, postponed: auditions.postponed(), autopilot };
+  return { list, runs, posted, postponed: auditions.postponed(), autopilot };
 }
 handle("auditions:overview", (_e, force?: boolean) => attempt(() => auditionsOverview(Boolean(force))));
 /** Whether a live feature took over PR #number of the repo already (its branch is in that feature). */

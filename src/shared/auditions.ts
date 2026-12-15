@@ -195,6 +195,12 @@ export function parsePrStates(json: string, prs: { slug: string; number: number 
   return out;
 }
 
+/** Whether a PR is over (merged or closed) by its state from prStatesQuery; a PR whose state is unknown is not. */
+export const prOver = (states: Record<string, string>, r: { slug: string; number: number }): boolean => {
+  const s = states[auditionKey(r)];
+  return s === "MERGED" || s === "CLOSED";
+};
+
 /** A review request put off: until a moment (ISO), or indefinitely (no `until`). Kept in dataDir/auditions-postponed.json. */
 export type AuditionPostpone = { slug: string; number: number; title?: string; until?: string };
 
