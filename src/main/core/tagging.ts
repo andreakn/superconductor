@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ReleaseStrategy, RepoConfig, RepoEntry } from "../../shared/types.ts";
+import { isIgnoredTag } from "../../shared/stages.ts";
 import { expandHome } from "./config.ts";
 import { git } from "./run.ts";
 
@@ -52,7 +53,7 @@ const parts = (t: string) => {
 
 /** The latest release tag of a prefix and the one after it, or null when the prefix has none. */
 export function nextTag(tags: string[], prefix: string, ignore: string[] = []): { latest: string; next: string } | null {
-  const mine = tags.filter((t) => VERSION_RE.exec(t)?.[1] === prefix && !ignore.includes(t));
+  const mine = tags.filter((t) => VERSION_RE.exec(t)?.[1] === prefix && !isIgnoredTag(t, ignore));
   if (!mine.length) return null;
   const latest = mine.sort((a, b) => {
     const [x, y] = [parts(a), parts(b)];
@@ -65,7 +66,7 @@ export function nextTag(tags: string[], prefix: string, ignore: string[] = []): 
   do {
     minor++;
     next = `${prefix}_v${m[2]}.${String(minor).padStart(width, "0")}`;
-  } while (ignore.includes(next) || tags.includes(next));
+  } while (isIgnoredTag(next, ignore) || tags.includes(next));
   return { latest, next };
 }
 

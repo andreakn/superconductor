@@ -4,7 +4,7 @@
 // repo's release stages (tag patterns), and, where it has one, what its
 // running.sh or its GitHub deployments say runs where (core/playbill.ts).
 import type { ReleaseStage } from "./types.ts";
-import { stageKind } from "./stages.ts";
+import { isIgnoredTag, stageKind } from "./stages.ts";
 
 /** A feature a change came from, when Superconductor made it. */
 export type PlaybillFeature = { id: string; name: string; title?: string; ended?: boolean };
@@ -107,7 +107,7 @@ export function environmentStages(stages: ReleaseStage[]): string[] {
 export function newestTags(tagsNewestFirst: string[], stages: ReleaseStage[], ignore: string[] = []): Map<string, Map<string, string>> {
   const out = new Map<string, Map<string, string>>();
   for (const t of tagsNewestFirst) {
-    if (ignore.includes(t)) continue;
+    if (isIgnoredTag(t, ignore)) continue;
     const s = tagStage(t, stages);
     if (!s) continue;
     const byStage = out.get(s.component) ?? new Map<string, string>();
