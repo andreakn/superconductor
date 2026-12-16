@@ -34,3 +34,12 @@ test("other repos' chats are left out", () => {
   assert.deepEqual(repoChatTabs([central, a1, b1], "b"), [central, b1]);
   assert.deepEqual(repoChatTabs([central, a1], "b"), [central]);
 });
+
+test("check again names the repo, the old report and asks for a fresh ReportStatus", async () => {
+  const { checkAgainMessage } = await import("../src/shared/repochat.ts");
+  const m = checkAgainMessage("cust-customer-loyalty-api", "blocked", "waits for the lib\nsecond line");
+  assert.match(m, /cust-customer-loyalty-api/);
+  assert.match(m, /"blocked": waits for the lib/);
+  assert.doesNotMatch(m, /second line/);
+  assert.match(m, /ReportStatus/);
+});

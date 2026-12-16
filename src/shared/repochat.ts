@@ -15,3 +15,9 @@ export function repoChatTabs<C extends RepoChat>(chats: C[], repo: string): C[] 
 export function defaultRepoChat<C extends RepoChat>(chats: C[], repo: string): C | undefined {
   return chats.find((c) => c.repo === repo) ?? centralChat(chats);
 }
+
+/** What "check again" asks a repo's chat when its last report (blocked, needs-input) may be stale: look at the facts, then report afresh. */
+export function checkAgainMessage(repo: string, status: string, text: string): string {
+  const first = text.split("\n")[0].slice(0, 200);
+  return `Your last status report for ${repo} was "${status}": ${first}\nPlease check again whether that still holds (is the package published, the PR open, the CI green?). Then report your current status with ReportStatus (working, ready, in-review, done, or blocked/needs-input with the reason that holds now), whatever it is, so the feature's overview is up to date.`;
+}
