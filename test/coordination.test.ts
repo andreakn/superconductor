@@ -211,6 +211,20 @@ test("the central chat and repo chats get their own system notes", () => {
   assert.match(repo, /catch up with mcp__superconductor__GetCentralChat/);
 });
 
+test("the central chat is told what its repo chats are, how to read them, and that they act on their own", () => {
+  const claude = superconductorInstructions(feature, "claude");
+  assert.match(claude, /Each repo of the feature \(web, api\) has its own chat/);
+  assert.match(claude, /ListAgents/);
+  assert.match(claude, /mcp__superconductor__GetRepoChat/);
+  assert.match(claude, /deferred tools: load them with ToolSearch \(query "select:mcp__superconductor__GetRepoChat,mcp__superconductor__MessageRepoChat"\)/);
+  assert.match(claude, /without you asking[\s\S]*you get a message from Superconductor[\s\S]*did not make is therefore most likely its repo chat's/);
+  const copilot = superconductorInstructions(feature, "copilot");
+  assert.match(copilot, /superconductor_get_repo_chat/);
+  assert.doesNotMatch(copilot, /ToolSearch/, "Copilot's tools are not deferred");
+  assert.doesNotMatch(superconductorInstructions({ ...feature, repos: [] }, "claude"), /has its own chat/, "no repos, no repo chats");
+  assert.doesNotMatch(superconductorInstructions(feature, "claude", { id: "c", featureId: "f1", repo: "api", title: "api", model: "default", effort: "high", mode: "acceptEdits", createdAt: "" }), /has its own chat/, "a repo chat is not told this");
+});
+
 test("repo proposals: shown as a card, only real repos, answered with confirm / correct / decline", async () => {
   const { chats, coord, agent, added } = setup();
   const central = chats.create("f1");

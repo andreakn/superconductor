@@ -1154,6 +1154,8 @@ const name = (agent: "claude" | "copilot", claude: string) => {
   const t = TOOLS.find((x) => x.claude === claude)!;
   return agent === "claude" ? `mcp__superconductor__${t.claude}` : t.copilot;
 };
+/** A Superconductor tool's name as the given agent knows it (given its Claude name, e.g. "GetRepoChat"). */
+export const toolName = name;
 
 /** Appended to the agent's system prompt for every Superconductor chat (the central chat, or a repo chat). */
 /** A linked feature as the agents get it: where its files are, and whether it is still live. */
@@ -1270,7 +1272,24 @@ export function superconductorInstructions(
     ...f.repos.map((r) => lessonsText(r.name, lessonsOf(r.name))),
     lawsText(laws),
     `You can do the work here yourself, across repos. When some repos need a lot of focused work or follow-up, break out a chat for a repo with ${n("StartRepoChat")} (give it a task that stands alone), then follow it with ${n("GetRepoChat")} / ${n("GetFeatureStatus")} and steer it with ${n("MessageRepoChat")}. The user can see and talk to every chat. When you plan cross-repo work, write brief.md, plan.md and briefs/<repo>.md first.`,
+    ...(f.repos.length ? [repoChatsText(f, agent, n)] : []),
     ...common,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * What the central chat is told about the feature's repo chats: they show up as anonymous peer sessions (the agent's own
+ * session list, e.g. Claude Code's ListAgents, names them after the worktree folder only), act on their own when
+ * Superconductor hands them Copilot's comments, failing CI or a reviewer's comments, and are read with GetRepoChat.
+ */
+export function repoChatsText(f: Feature, agent: "claude" | "copilot", n: (claude: string) => string): string {
+  const repos = f.repos.map((r) => r.name).join(", ");
+  return [
+    `Each repo of the feature (${repos}) has its own chat: the user sees them in the Chat tab. In your list of peer sessions (such as ListAgents) they are only named after the repo's folder, with a number, and nothing there says which feature they belong to or what they did: read what one is doing and its last reply with ${n("GetRepoChat")} (repo), each repo's commits and PR with ${n("GetFeatureStatus")}, and steer one with ${n("MessageRepoChat")}.`,
+    agent === "claude" ? `${n("GetRepoChat")} and ${n("MessageRepoChat")} are deferred tools: load them with ToolSearch (query "select:${n("GetRepoChat")},${n("MessageRepoChat")}") before you need them, not after.` : "",
+    `Repo chats can commit, push and reply on PR threads without you asking: Superconductor hands them Copilot's comments, failing CI and (on autopilot) reviewers' comments on the feature's PRs, in the repos that allow it. When one finishes such a task you get a message from Superconductor with the commits, whether they were pushed and its last reply. A commit or push in a repo's worktree that you did not make is therefore most likely its repo chat's: check ${n("GetRepoChat")} before you tell the user you do not know where it came from, and if the change is not what the user wants, say so before building on it.`,
   ]
     .filter(Boolean)
     .join("\n");

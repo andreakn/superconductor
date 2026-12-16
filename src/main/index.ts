@@ -16,7 +16,7 @@ import { hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsIn
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
-import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
+import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureRepo, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
@@ -27,7 +27,7 @@ import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVe
 import { auditionAutopilotAllowed, autopilotAllowed, autopilotOffer, autopilotStage, featureAutopilotAllowed, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
 import { normalize as normalizeSidebar, statusOf } from "../shared/sidebar.ts";
-import { agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProfileName, emptyView, localIdOf, type ModelChoice, profileModel } from "../shared/chat.ts";
+import { agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProfileName, emptyView, localIdOf, type ModelChoice, profileModel, toolFlavor } from "../shared/chat.ts";
 import { type Ask, describeAsk, openAsk } from "../shared/asks.ts";
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
@@ -71,6 +71,7 @@ import type { AgentProvider } from "./core/agents/types.ts";
 import { copilotEnv, CopilotProvider } from "./core/agents/copilot.ts";
 import { Chats, type SentBy } from "./core/chats.ts";
 import { Coordinator } from "./core/coordination.ts";
+import { handoverNotice, Handovers, outcomeOf } from "./core/handovers.ts";
 import { addTodo, appendLog, readDocs, setTask, setTodo, writeDoc, writeRepoBrief } from "./core/docs.ts";
 import { appendNote, cleanName, createNote, deleteNote, listNotes, NOTE_TO_SELF, readNote, writeNote } from "./core/scratchpad.ts";
 import { Coda, makeLaw, unmakeLaw } from "./core/coda.ts";
@@ -134,7 +135,7 @@ import { readIgnoreFile, strategyOf, tagNextRelease, tagPlan } from "./core/tagg
 import { archivedChatEvents, archivedDocs, listArchived } from "./core/archived.ts";
 import { DEFAULT_LOCAL_FILES, scanLocalFiles } from "./core/localfiles.ts";
 import { LocalSync } from "./core/localsync.ts";
-import { auditionInstructionsFile, type LinkedContext, type StartFeatureInput, superconductorCopilotTools, superconductorInstructions, superconductorMcp } from "./core/mcp.ts";
+import { auditionInstructionsFile, type LinkedContext, type StartFeatureInput, superconductorCopilotTools, superconductorInstructions, superconductorMcp, toolName } from "./core/mcp.ts";
 import { featureOverview } from "./core/overview.ts";
 import { Blessings } from "./core/blessings.ts";
 import { PrDetailsCache, slugOf } from "./core/prdetails.ts";
@@ -465,6 +466,8 @@ const chats = new Chats(
       if (host?.codaFor) setImmediate(() => finishCoda(host.id));
       // An audition's turn ended: its review waits in the view, or is posted now where the repo says so.
       if (host?.auditionFor) setImmediate(() => void auditionTurnEnded(host.id));
+      // A repo chat finished work Superconductor handed it on its own: the central chat is told what came of it.
+      if (handovers.has(chatId)) setImmediate(() => void handoverFinished(chatId));
     } else if (e.t === "status" && featureById(store.get().chats.find((c) => c.id === chatId)?.featureId ?? "")?.auditionFor) auditionsChanged();
   },
   () => ({
@@ -2838,7 +2841,8 @@ async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: st
       if (s.kind === "ci") message = fixCiMessage([{ repo: s.repo, pr: s.pr, checks: s.checks }]);
       else if (s.kind === "reviews") message = blessedCommentsMessage(s.pr, s.comments, s.notes, ov.repos.find((x) => x.name === s.repo)?.pr?.me);
       else message = copilotCommentsMessage(s.pr, s.comments);
-      const sent = chats.send(made.value.id, message);
+      const what = s.kind === "ci" ? `fix the failing CI on PR #${s.pr}` : `answer ${s.kind === "reviews" ? "reviewers'" : "Copilot's"} comments on PR #${s.pr}`;
+      const sent = await handOver(f, r, made.value.id, what, message);
       if (!sent.ok) {
         appendLog(f.folder, { from: "superconductor", text: `${s.repo}: could not hand over a revision: ${sent.error}` });
         continue;
@@ -2852,6 +2856,29 @@ async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: st
     }
     appendLog(f.folder, { from: "superconductor", text: `Revision: ${text}` });
     toWindow("feature:revision", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), repo: s.repo, kind: s.kind, text });
+  }
+}
+/** Repo chats that were handed work by Superconductor itself (core/handovers.ts): when they finish, the central chat is told. */
+const handovers = new Handovers();
+async function handOver(f: Feature, r: FeatureRepo, chatId: string, what: string, message: string): Promise<Result<void>> {
+  await handovers.track({ chatId, featureId: f.id, repo: r.name, path: r.path, branch: r.branch, what });
+  const sent = chats.send(chatId, message);
+  if (!sent.ok) handovers.finish(chatId);
+  return sent;
+}
+async function handoverFinished(chatId: string): Promise<void> {
+  const h = handovers.finish(chatId);
+  const f = h && featureById(h.featureId);
+  const central = f && centralChat(f.id);
+  if (!h || !f || !central) return;
+  try {
+    const o = await outcomeOf(h, chats.state(chatId).lastText);
+    const agent = toolFlavor(central.agent ?? "claude");
+    const notice = handoverNotice(h, o, { getRepoChat: toolName(agent, "GetRepoChat"), messageRepoChat: toolName(agent, "MessageRepoChat") });
+    chats.send(central.id, notice);
+    appendLog(f.folder, { from: "superconductor", text: `${h.repo}: its chat finished ${h.what}; the central chat was told (${o.commits.length ? `${o.commits.length} new commit(s)${o.unpushed ? `, ${o.unpushed} not pushed` : ", pushed"}` : "no new commits"}).` });
+  } catch (e) {
+    appendLog(f.folder, { from: "superconductor", text: `${h.repo}: could not tell the central chat what its chat did: ${(e as Error).message.split("\n")[0]}` });
   }
 }
 setTimeout(() => void revise(), 45_000);
@@ -2978,13 +3005,15 @@ async function autopilot(featureId: string, ov: FeatureOverview, fresh = false):
     } else if (x.kind === "fixVerify") {
       const c = repoChat(x.repo) ?? orCreate(() => chats.create(f.id, undefined, x.repo));
       if (!c) throw new Error(`could not start a chat for ${x.repo}`);
-      const sent = chats.send(c.id, fixVerifyMessage(x));
+      const r = f.repos.find((y) => y.name === x.repo)!;
+      const sent = await handOver(f, r, c.id, `fix what the verifier found in PR #${x.pr}`, fixVerifyMessage(x));
       if (!sent.ok) throw new Error(`could not hand ${x.repo} what the verifier found: ${sent.error}`);
       log(`the verifier found problems in ${x.repo}'s PR #${x.pr}; asked its chat to fix them.`);
     } else if (x.kind === "resolve" || x.kind === "changes") {
       const c = repoChat(x.repo) ?? orCreate(() => chats.create(f.id, undefined, x.repo));
       if (!c) throw new Error(`could not start a chat for ${x.repo}`);
-      const sent = chats.send(c.id, x.kind === "resolve" ? resolveMessage(x) : changesMessage(x));
+      const r = f.repos.find((y) => y.name === x.repo)!;
+      const sent = await handOver(f, r, c.id, x.kind === "resolve" ? `bring PR #${x.pr} up to date with ${x.base}` : `make the changes ${x.reviewers.join(", ")} requested on PR #${x.pr}`, x.kind === "resolve" ? resolveMessage(x) : changesMessage(x));
       if (!sent.ok) throw new Error(`could not hand ${x.repo} its task: ${sent.error}`);
       if (x.kind === "resolve") log(`${x.repo}'s PR #${x.pr} ${x.behind ? "is behind" : "conflicts with"} ${x.base}; asked its chat to bring it up to date (try ${x.n}).`);
       else log(`${x.reviewers.join(", ")} requested changes on ${x.repo}'s PR #${x.pr}; asked its chat to make them.`);
