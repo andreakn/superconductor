@@ -778,6 +778,8 @@ textarea.wide:focus { outline: none; border-color: var(--accent); }
 /* Needs you, repo chats, dialog */
 .needs-you { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; padding: 6px 10px; border: 1px solid var(--danger); border-radius: var(--radius); background: color-mix(in srgb, var(--danger) 10%, transparent); font-size: 13px; }
 .needs-you .link { color: var(--text); font-size: 13px; text-decoration: underline dotted; }
+.needs-you-item { display: inline-flex; gap: 6px; align-items: baseline; }
+.needs-you .link:disabled { opacity: 0.6; cursor: default; }
 .repo-tab { font-weight: 500; }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.35); display: flex; align-items: flex-start; justify-content: center; padding-top: 14vh; box-sizing: border-box; }
 .dialog { width: min(560px, 90vw); background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35); display: grid; gap: 10px; max-height: calc(100vh - 14vh - 24px); overflow-y: auto; }

@@ -120,7 +120,7 @@ import { SongName } from "./SongName.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { NowPlaying } from "./NowPlaying.tsx";
 import { lastMovementReleases, movementName, roman } from "../../shared/movements.ts";
-import { defaultRepoChat, repoChatTabs } from "../../shared/repochat.ts";
+import { checkAgainMessage, defaultRepoChat, repoChatTabs } from "../../shared/repochat.ts";
 
 const api = window.superconductor;
 /**
@@ -2264,7 +2264,7 @@ function FeatureView(props: {
         />
       )}
 
-      <NeedsYou f={f} chats={props.chats} reported={reported} onOpenChat={(id) => dispatch(`openChat:${id}`)} />
+      <NeedsYou f={f} chats={props.chats} reported={reported} merged={new Set((overview.ov?.repos ?? []).filter((r) => r.pr?.state === "MERGED").map((r) => r.name))} onOpenChat={(id) => dispatch(`openChat:${id}`)} />
 
       <StackedTabs activeIndex={scopeRepo ? 1 + visibleRepos.findIndex((r) => r.name === scopeRepo.name) : 0}>
         <button
@@ -2878,10 +2878,12 @@ function WorkingList({ list, at, onOpen }: { list: WorkingChat[]; at: { left: nu
 }
 
 /** Only what waits for you: chats with a question or approval, repos that reported needs-input or blocked. */
-function NeedsYou(props: { f: Feature; chats: Chat[]; reported: Record<string, LogEntry | undefined>; onOpenChat: (id: string) => void }) {
+function NeedsYou(props: { f: Feature; chats: Chat[]; reported: Record<string, LogEntry | undefined>; merged: Set<string>; onOpenChat: (id: string) => void }) {
   useActivityVersion();
+  // The report (by its time) each repo was last asked about: a newer report enables the button again.
+  const [askedAgain, setAskedAgain] = useState<Record<string, string>>({});
   const waiting = props.chats.filter((c) => activityOf([c.id]).waiting > 0);
-  const stuck = Object.entries(props.reported).filter(([, e]) => e && (e.status === "needs-input" || e.status === "blocked"));
+  const stuck = Object.entries(props.reported).filter(([repo, e]) => e && (e.status === "needs-input" || (e.status === "blocked" && !props.merged.has(repo))));
   if (!waiting.length && !stuck.length) return null;
   return (
     <div className="needs-you">
@@ -2893,10 +2895,28 @@ function NeedsYou(props: { f: Feature; chats: Chat[]; reported: Record<string, L
       ))}
       {stuck.map(([repo, e]) => {
         const chat = props.chats.filter((c) => c.repo === repo).at(-1);
+        const asked = askedAgain[repo] === e!.at;
+        const checkAgain = async () => {
+          const target = defaultRepoChat(props.chats, repo);
+          if (!target) return void tell(`${repoLabel(repo)} has no chat to ask.`);
+          const r = await api.send(target.id, checkAgainMessage(repo, e!.status!, e!.text));
+          if (!r.ok) return void tell(r.error);
+          setAskedAgain((a) => ({ ...a, [repo]: e!.at }));
+        };
         return (
-          <button key={repo} className="link" title={e!.text} onClick={() => chat && props.onOpenChat(chat.id)}>
-            {repo}: {e!.status} — {e!.text.split("\n")[0].slice(0, 80)}
-          </button>
+          <span key={repo} className="needs-you-item">
+            <button className="link" title={e!.text} onClick={() => chat && props.onOpenChat(chat.id)}>
+              {repo}: {e!.status} — {e!.text.split("\n")[0].slice(0, 80)}
+            </button>
+            <button
+              className="link"
+              disabled={asked}
+              onClick={() => void checkAgain()}
+              title="Ask this repo's chat to check whether that still holds and report its current status; the warning goes away when it does"
+            >
+              {asked ? "asked…" : "check again"}
+            </button>
+          </span>
         );
       })}
     </div>

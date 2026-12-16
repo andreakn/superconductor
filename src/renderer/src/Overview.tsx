@@ -49,7 +49,9 @@ export type Health = "attention" | "busy" | "good" | "merged" | "done" | "idle";
 export function repoHealth(r: RepoOverview): { health: Health; why: string } {
   const pr = r.pr;
   const s = r.reported?.status;
-  if (s === "needs-input" || s === "blocked") return { health: "attention", why: `${s}: ${r.reported!.text.split("\n")[0]}` };
+  // A merged PR settles it: a "blocked" the agent never replaced (its later work reported nothing) is stale.
+  const stale = s === "blocked" && pr?.state === "MERGED";
+  if ((s === "needs-input" || s === "blocked") && !stale) return { health: "attention", why: `${s}: ${r.reported!.text.split("\n")[0]}` };
   if (pr && (pr.state === "OPEN" || pr.state === "DRAFT")) {
     if (pr.checks.state === "failing") return { health: "attention", why: `${pr.checks.failed.length} failing check(s)` };
     if (pr.mergeable === "CONFLICTING") return { health: "attention", why: "merge conflicts" };
