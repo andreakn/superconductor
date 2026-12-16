@@ -108,7 +108,7 @@ const central = { id: "x", featureId: "w1", agent: "claude" } as never;
 const repoChat = { id: "y", featureId: "w1", agent: "claude", repo: "app" } as never;
 
 test("a standalone chat gets its title and adding repos; a feature's chats never get SetChatTitle and keep their tools", () => {
-  assert.deepEqual(toolNamesFor(standalone, central), ["ProposeRepos", "AddRepo", "SetChatTitle", "PromoteChat"]);
+  assert.deepEqual(toolNamesFor(standalone, central), ["ProposeRepos", "AddRepo", "SetChatTitle", "PromoteChat", "StartFeature"]);
   const c = toolNamesFor(feature, central);
   const r = toolNamesFor(feature, repoChat);
   for (const names of [c, r]) assert.ok(!names.includes("SetChatTitle") && !names.includes("PromoteChat"));
@@ -207,7 +207,7 @@ test("PromoteChat: promotes the standalone chat with the size asked for, sets th
   assert.match(h.promoteChat({}), /cannot be done from here/);
 });
 
-test("StartFeature: starts a separate feature with the description, checks the input, offered to a feature's chats only", async () => {
+test("StartFeature: starts a separate feature with the description, checks the input, offered to a feature's chats and standalone chats", async () => {
   const started: [string, unknown][] = [];
   const made: Feature = { id: "w2", name: "harvest-moon", title: "Retry flaky uploads", folder: "/f/harvest-moon", createdAt: "", archived: false, port: 41200, repos: [{ ...feature.repos[0], name: "app" }] };
   const startFeature = async (from: string, input: unknown) => (started.push([from, input]), { ok: true as const, value: made });
@@ -230,7 +230,16 @@ test("StartFeature: starts a separate feature with the description, checks the i
   assert.match(await h.startFeature({ text: "x" }), /cannot be done from here/);
 
   assert.ok(toolNamesFor(feature, central).includes("StartFeature") && toolNamesFor(feature, repoChat).includes("StartFeature"));
-  assert.ok(!toolNamesFor(standalone, central).includes("StartFeature"), "not in a standalone chat");
+  assert.ok(toolNamesFor(standalone, central).includes("StartFeature"), "a standalone chat starts features too");
+  const coda = { ...standalone, codaFor: { name: "finse", folder: repo, archived: false, repos: [] } };
+  assert.ok(!toolNamesFor(coda, central).includes("StartFeature"), "not in a Coda run");
+  assert.ok(!toolNamesFor({ ...standalone, auditionFor: { repo: "app", slug: "o/app", number: 1, url: "" } } as Feature, central).includes("StartFeature"), "not in an audition");
+  const fromChat = superconductorHandlers(() => standalone, comments, undefined, { chat: () => central, startFeature });
+  assert.match(await fromChat.startFeature({ text: "One of many issues" }), /linked to this chat/);
+  assert.match(answer, /linked to this feature/);
+  const cs = superconductorInstructions(standalone, "claude");
+  assert.match(cs, /offer to start each as its own feature with mcp__superconductor__StartFeature, one call per feature.*only when the user asks for it or agrees/);
+  assert.match(superconductorInstructions(standalone, "copilot"), /superconductor_start_feature/);
   const s = superconductorInstructions(feature, "claude", central, [{ name: "web", path: "/src/web" }]);
   assert.match(s, /offer to start it as its own feature with mcp__superconductor__StartFeature.*instead of writing a description for the user to pass on; start it only when the user asks for it or agrees/);
   assert.match(superconductorInstructions(feature, "copilot", central), /superconductor_start_feature/);

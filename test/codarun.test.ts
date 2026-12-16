@@ -116,7 +116,7 @@ test("the input is gathered into the run's folder; a repo whose PRs cannot be re
 test("a Coda run gets the lesson tools for the feature it learns from, and only proposes lessons", () => {
   const host = feature({ id: "c", kind: "chat", name: "blue-moon", repos: [], codaFor: { name: "finse", title: "Demo", folder: root, archived: true, repos: ["web", "api"], startedAt: "2026-11-19T10:00:00Z" } });
   assert.deepEqual(toolNamesFor(host), ["ListLessons", "RecordLesson", "UpdateLesson", "GetRepoFeedback"], "no retiring: that is the user's Forget");
-  assert.deepEqual(toolNamesFor(feature({ kind: "chat" })), ["ProposeRepos", "AddRepo", "SetChatTitle", "PromoteChat"], "other standalone chats do not get them, but can add repos and be promoted");
+  assert.deepEqual(toolNamesFor(feature({ kind: "chat" })), ["ProposeRepos", "AddRepo", "SetChatTitle", "PromoteChat", "StartFeature"], "other standalone chats do not get them, but can add repos, be promoted and start features");
   const text = superconductorInstructions(host, "claude", undefined, [{ name: "web", path: "/src/web" } as never]);
   assert.match(text, /You run the coda of the feature "Demo" \(finse\), which has ended/);
   assert.match(text, /People over Copilot/);
