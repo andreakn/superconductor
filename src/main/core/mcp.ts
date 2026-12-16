@@ -573,7 +573,7 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       const f = r.value;
       return [
         `Started the feature ${f.name}${f.title ? ` (${f.title})` : ""}, a ${sizeOf(f)}, in ${f.folder}${f.repos.length ? ` with ${f.repos.map((x) => x.name).join(", ")}` : ""}.`,
-        "Its central chat has started on your description; the user finds it in the sidebar. It is linked to this feature, so its agents can read this one's files and chats.",
+        `Its central chat has started on your description; the user finds it in the sidebar. It is linked to this ${isChat(feature()) ? "chat" : "feature"}, so its agents can read this one's files and chats.`,
       ].join(" ");
     },
 
@@ -937,7 +937,7 @@ const TOOLS: ToolDef[] = [
     claude: "StartFeature",
     copilot: "superconductor_start_feature",
     description:
-      "Starts a new, separate feature (in the same hall), as the user's \"New feature\" does: its central chat starts at once on your description, and it is linked to this feature. Use it when the work turns up a separate piece of work, and only when the user asks for it or agrees to it, never on your own judgement: it starts a real agent session. Write the description so it stands alone (the new chat has not seen this conversation): the goal, the context and what was found, the repos, links and paths.",
+      "Starts a new, separate feature (in the same hall), as the user's \"New feature\" does: its central chat starts at once on your description, and it is linked to this feature (or standalone chat). Use it when the work turns up a separate piece of work, and only when the user asks for it or agrees to it, never on your own judgement: it starts a real agent session. One feature per call: when several separate pieces of work turn up (say, a list of issues to handle apart), call it once for each the user wants started. Write the description so it stands alone (the new chat has not seen this conversation): the goal, the context and what was found, the repos, links and paths.",
     shape: {
       text: z.string().describe("The new feature's first message: goal, context, findings, repos, links and paths, standing alone"),
       repos: z.array(z.string()).optional().describe("Configured repos to add to it right away, by name (leave out to let its chat propose them)"),
@@ -949,6 +949,7 @@ const TOOLS: ToolDef[] = [
       agent: z.enum(["claude", "copilot"]).optional().describe("Which agent runs its chat (default: the same as this chat)"),
     },
     run: (h, a: { text: string; repos?: string[]; size?: FeatureSize; title?: string; agent?: Agent }) => h.startFeature(a),
+    standaloneToo: true,
   },
   {
     claude: "SetComponents",
@@ -1361,7 +1362,7 @@ function standaloneInstructions(f: Feature, available: RepoEntry[], agent: "clau
     `Put output worth keeping (notes, reports, analyses, diagrams, data you gathered) in ${join(f.folder, "artifacts")}/, with a clear file name (markdown for text): the user sees it in the chat's Artifacts tab, and it is kept with the chat.`,
     `Files the user attaches to a message are listed after it under "${ATTACHED_MARK}", by path: read them.`,
     `Give this chat a very short title (2-5 words) with ${name(agent, "SetChatTitle")} as soon as its topic is clear, usually in your first reply: the user finds the chat in the sidebar by it (instead of the song). Call it again whenever the conversation's subject clearly shifts, not every turn. If it says the user chose the title, leave it.`,
-    `The user may promote this chat to a feature (it keeps this folder and this conversation, and gets repos as git worktrees), archive it or delete it. When they ask you to promote it, do it with ${name(agent, "PromoteChat")} (the size they named, else piece); never promote it on your own. If what they ask for turns into code changes in a repo, add that repo to this chat first: with ${name(agent, "AddRepo")} when you are sure which one it is, else suggest it with ${name(agent, "ProposeRepos")} and wait for the user's answer. Then work in its worktree. Never change a main checkout, and never work around this with a clone elsewhere or a patch for the user to apply.`,
+    `The user may promote this chat to a feature (it keeps this folder and this conversation, and gets repos as git worktrees), archive it or delete it. When they ask you to promote it, do it with ${name(agent, "PromoteChat")} (the size they named, else piece); never promote it on your own. When the talk turns up separate pieces of work (say, several issues that should be handled apart), offer to start each as its own feature with ${name(agent, "StartFeature")}, one call per feature, with a description that stands alone (it is linked to this chat); start them only when the user asks for it or agrees, and this chat stays as it is. If what they ask for turns into code changes in a repo, add that repo to this chat first: with ${name(agent, "AddRepo")} when you are sure which one it is, else suggest it with ${name(agent, "ProposeRepos")} and wait for the user's answer. Then work in its worktree. Never change a main checkout, and never work around this with a clone elsewhere or a patch for the user to apply.`,
   ]
     .filter(Boolean)
     .join("\n");

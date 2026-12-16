@@ -1244,19 +1244,19 @@ async function createFeature(input: NewFeature, opts: { by?: SentBy; prepare?: (
   return r.ok ? { ok: true, value: featureById(r.value.id) ?? r.value } : r;
 }
 /**
- * A new, separate feature started by a feature's agent when the user asked or agreed (the StartFeature tool): in the
- * same hall, linked back to the feature that started it, and noted in both logs.
+ * A new, separate feature started by the agent of a feature or standalone chat when the user asked or agreed (the
+ * StartFeature tool): in the same hall, linked back to the feature or chat that started it, and noted in both logs.
  */
 async function startFeatureFrom(fromId: string, input: StartFeatureInput): Promise<Result<Feature>> {
   const from = featureById(fromId);
   if (!from) return { ok: false, error: "Unknown feature." };
-  const origin = `${from.name}${from.title ? ` (${from.title})` : ""}`;
+  const origin = `${isChat(from) ? "chat" : "feature"} ${from.name}${from.title ? ` (${from.title})` : ""}`;
   const r = await createFeature(
     { text: input.text, ...(input.repos?.length ? { repos: input.repos } : {}), ...(input.size ? { size: input.size } : {}), ...(input.title ? { title: input.title } : {}), ...(input.agent ? { agent: input.agent } : {}), hall: store.hallOf(from.id) },
     {
       by: "superconductor",
       prepare: (f) => {
-        appendLog(f.folder, { from: "superconductor", text: `Started by the feature ${origin}, whose agent started it as you asked.` });
+        appendLog(f.folder, { from: "superconductor", text: `Started by the ${origin}, whose agent started it as you asked.` });
         features.setLink(f.id, { featureId: from.id, name: from.name, ...(from.title ? { title: from.title } : {}) }, true);
       },
     },
