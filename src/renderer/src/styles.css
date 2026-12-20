@@ -1043,6 +1043,9 @@ button.repo-open:hover { color: var(--accent); text-decoration: underline; }
 .update-modes .working-popover button.working-row:hover { background: var(--accent-soft); }
 div.working-row { cursor: default; }
 .chip.merged-chip { background: color-mix(in srgb, var(--merged) 20%, transparent); color: var(--merged); }
+.chip.overlap-chip { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--text); white-space: nowrap; }
+.chip.overlap-chip.clickable { cursor: pointer; }
+.chip.overlap-chip.clickable:hover { background: color-mix(in srgb, var(--warn) 30%, transparent); }
 
 /* Tabs that look like tabs. Two levels, each a panel of its own shade:
    the bar (Feature | repos) opens onto the level's panel, its tabs (Chat,

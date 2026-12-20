@@ -80,6 +80,7 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "feature:restore": one,
   "feature:setupLog": featRepo,
   "feature:overview": t(s, opt(b)),
+  "overlaps:get": none,
   "feature:copyLocalFiles": featRepo,
   "feature:syncLocalFiles": t(s, s, strs, z.enum(["take", "send", "keep"])),
   "feature:localFilePair": featRepoPath,

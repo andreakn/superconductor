@@ -21,7 +21,7 @@ The left pane lists the live features by folder (**+ Folder** makes one; feature
 
 ## The Board
 
-The **Board** shows every feature at a glance: a dot per repo, badges only for what needs you. A feature's repo rows are one line each with the action that matters now, and its **Pull requests** and **Activity** tabs gather every PR and every chat in one place.
+The **Board** shows every feature at a glance: a dot per repo, badges only for what needs you. A feature that changes some of the same files as another live feature, in a worktree of the same repo, says so (**shares 3 files with …**, or **shares files with 2 features**); hover it for each repo and file. Superconductor looks over every live feature's changes (what its Changes view shows) every 90 seconds, so you see the overlap before either PR is rebased onto the other. A feature's repo rows are one line each with the action that matters now, and its **Pull requests** and **Activity** tabs gather every PR and every chat in one place.
 
 ![The Board](../../../assets/screenshots/board-dark.png)
 

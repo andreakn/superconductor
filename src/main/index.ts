@@ -122,6 +122,7 @@ import { appIconPath, availableApps, openIn, openVsCodeAt, realMachine } from ".
 import { conductorImport, conductorRules } from "./core/conductor.ts";
 import { commitFiles, commitPatch, listCommits } from "./core/commits.ts";
 import { changes, discardHunk, filePatch, mergeBase } from "./core/diff.ts";
+import { Overlaps } from "./core/overlaps.ts";
 import { listDir, listFiles, readFileAt, readRepoFile, writeRepoFile } from "./core/files.ts";
 import { ARTIFACTS_DIR, type AttachmentInput, artifactPath, listArtifacts, listAttachments, saveAttachments } from "./core/artifacts.ts";
 import { doctor } from "./core/doctor.ts";
@@ -2715,6 +2716,21 @@ function keepFeedback(featureId: string, ov: FeatureOverview): void {
   }
 }
 handle("feature:overview", (_e, featureId: string, fresh?: boolean) => overviewOf(featureId, Boolean(fresh)));
+// Overlaps (core/overlaps.ts): live features, in every hall, that change the same files in the same repo; the Board,
+// the feature header and autopilot's resolve message name them. Its own pass, since the window only reads the open feature.
+const overlaps = new Overlaps();
+handle("overlaps:get", () => overlaps.all());
+async function refreshOverlaps(): Promise<void> {
+  try {
+    if (await overlaps.refresh(store.get().features)) toWindow("overlaps:changed", overlaps.all());
+  } catch (e) {
+    appLog.debug("main.overlaps", "refresh failed (ignored)", e);
+  }
+}
+if (stateOk) {
+  setTimeout(() => void refreshOverlaps(), 30_000);
+  setInterval(() => void refreshOverlaps(), 90_000);
+}
 /**
  * Blesses or dismisses a comment of someone else's on one of the feature's PRs, as it reads now (`hash`: of its whole text,
  * from what the user was shown). A comment edited since has another hash and is not found: it has to be looked at again.
@@ -3076,7 +3092,7 @@ async function autopilot(featureId: string, ov: FeatureOverview, fresh = false):
       const c = repoChat(x.repo) ?? orCreate(() => chats.create(f.id, undefined, x.repo));
       if (!c) throw new Error(`could not start a chat for ${x.repo}`);
       const r = f.repos.find((y) => y.name === x.repo)!;
-      const sent = await handOver(f, r, c.id, x.kind === "resolve" ? `bring PR #${x.pr} up to date with ${x.base}` : `make the changes ${x.reviewers.join(", ")} requested on PR #${x.pr}`, x.kind === "resolve" ? resolveMessage(x) : changesMessage(x));
+      const sent = await handOver(f, r, c.id, x.kind === "resolve" ? `bring PR #${x.pr} up to date with ${x.base}` : `make the changes ${x.reviewers.join(", ")} requested on PR #${x.pr}`, x.kind === "resolve" ? resolveMessage(x, overlaps.of(f.id, x.repo)) : changesMessage(x));
       if (!sent.ok) throw new Error(`could not hand ${x.repo} its task: ${sent.error}`);
       if (x.kind === "resolve") log(`${x.repo}'s PR #${x.pr} ${x.behind ? "is behind" : "conflicts with"} ${x.base}; asked its chat to bring it up to date (try ${x.n}).`);
       else log(`${x.reviewers.join(", ")} requested changes on ${x.repo}'s PR #${x.pr}; asked its chat to make them.`);
