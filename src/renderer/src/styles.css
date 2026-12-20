@@ -454,6 +454,9 @@ pre code { background: none; padding: 0; }
 .wish-banner { padding: 6px 14px; border-top: 1px solid var(--border); font-size: 13px; }
 .wish-banner.waiting { border-top-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); display: flex; flex-direction: column; gap: 3px; }
 .wish-banner .error, .wish-outcome.error { color: var(--danger); }
+/* A chat the usage limit stopped: when it resets, and whether it carries on by itself (core/quotaresume.ts). */
+.quota-banner { padding: 6px 14px; border-top: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.quota-actions { gap: 10px; align-items: center; flex-wrap: wrap; }
 .wish-questions { margin: 2px 0 0; padding-left: 22px; }
 .wish-outcome { max-width: 860px; margin: 6px auto 0; }
 .composer-bar.answering { flex-wrap: wrap; row-gap: 6px; }
