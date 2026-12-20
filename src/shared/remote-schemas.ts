@@ -196,8 +196,10 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "files:dir": featRepoPath,
   "files:read": featRepoPath,
   "files:readBase": featRepoPath,
+  "files:write": t(s, s, s, s, s), // (featureId, repo, path, text, expected); the path stays inside the repo (core/files.ts)
   "diff:changes": featRepo,
   "diff:patch": featRepoPath,
+  "diff:discardHunk": t(s, s, s, z.number().int().nonnegative(), s),
   "commits:list": featRepo,
   "commits:files": featRepoPath,
   "commits:patch": t(s, s, s, s),

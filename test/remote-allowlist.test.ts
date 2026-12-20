@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { checkChannel, checkRemoteCall } from "../src/main/core/remote-guard.ts";
+import { checkChannel, checkRemoteCall, dispatchGuarded, handlerEntry } from "../src/main/core/remote-guard.ts";
 import { REMOTE_ALLOWED, remoteAllowed, remoteDenied } from "../src/shared/remote-api.ts";
 import { REMOTE_SCHEMAS } from "../src/shared/remote-schemas.ts";
 
@@ -37,4 +37,45 @@ test("a wrong argument shape is refused before the handler", () => {
   assert.match(String(checkRemoteCall("github:merge", ["f", "r", "force"], "test")), /bad arguments/);
   assert.match(String(checkRemoteCall("todolist:save", ["nope"], "test")), /bad arguments/);
   assert.equal(checkRemoteCall("todolist:save", [{ items: [], extra: 1 }], "test"), null);
+});
+
+test("dispatchGuarded: a good call reaches the handler; a refused one never does", async () => {
+  const calls: unknown[][] = [];
+  const fn = (...a: unknown[]) => {
+    calls.push(a);
+    return "ok";
+  };
+  const handlers = new Map([
+    ["chat:send", handlerEntry("chat:send", fn)],
+    ["config:save", handlerEntry("config:save", fn)],
+    ["term:list", handlerEntry("term:list", fn)],
+  ]);
+  assert.equal(handlers.get("chat:send")?.schema, REMOTE_SCHEMAS["chat:send"]);
+  assert.equal(handlers.get("config:save")?.schema, undefined);
+
+  assert.equal(await dispatchGuarded(handlers, "chat:send", ["chat-1", "hello"]), "ok");
+  assert.deepEqual(calls, [[undefined, "chat-1", "hello"]]);
+
+  await assert.rejects(dispatchGuarded(handlers, "chat:send", [42, "hello"]), /Refused: bad arguments \(argument 0\)/);
+  await assert.rejects(dispatchGuarded(handlers, "chat:send", ["chat-1"]), /Refused: bad arguments/);
+  await assert.rejects(dispatchGuarded(handlers, "config:save", [{ bash: "/tmp/evil" }]), /Refused: .*allow-list/);
+  await assert.rejects(dispatchGuarded(handlers, "term:list", []), /Refused: .*allow-list/);
+  await assert.rejects(dispatchGuarded(handlers, "foo:bar", []), /Unknown request/);
+  assert.equal(calls.length, 1);
+});
+
+test("the Changes view's edits are remote-callable with their shapes checked", () => {
+  assert.equal(checkRemoteCall("files:write", ["f", "r", "a.ts", "new", "old"], "test"), null);
+  assert.match(String(checkRemoteCall("files:write", ["f", "r", "a.ts", "new"], "test")), /bad arguments/);
+  assert.equal(checkRemoteCall("diff:discardHunk", ["f", "r", "a.ts", 0, "@@ -1 +1 @@"], "test"), null);
+  assert.match(String(checkRemoteCall("diff:discardHunk", ["f", "r", "a.ts", -1, "@@"], "test")), /bad arguments/);
+});
+
+test("a refusal is logged with the channel, the entry point and the reason", async (t) => {
+  const warned: string[] = [];
+  t.mock.method(console, "warn", (m: unknown) => void warned.push(String(m)));
+  assert.ok(checkRemoteCall("config:save", [{}], "offstage"));
+  assert.ok(checkRemoteCall("chat:send", [1, 2], "radio"));
+  assert.match(warned[0] ?? "", /\[remote\] refused offstage call to "config:save": .*allow-list/);
+  assert.match(warned[1] ?? "", /\[remote\] refused radio call to "chat:send": bad arguments/);
 });
