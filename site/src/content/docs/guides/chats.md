@@ -48,6 +48,12 @@ Permission prompts show in the chat and on the phone ([Offstage](../remote-acces
 
 Text, thinking, tool calls and their results stream in as they happen. Stop a chat with Cmd/Ctrl+. (or Esc in the message box); what you type while it works is queued. Chats resume by session id after a restart, and every chat's transcript is kept on disk in Superconductor's own format. Attach files with 📎, a drop or a paste.
 
+## When the usage limit stops a chat
+
+When the agent's usage limit (Claude's 5-hour window, a weekly limit, a Copilot rate limit) stops a chat, a banner under it says when the limit resets. With **Resume when it resets** the chat carries on by itself once it does; **Resume now** tells it to carry on at once.
+
+Each feature, and each standalone chat, has a budget of such automatic resumes: the **auto-resume** chip in its header (none by default). Set it before you walk away, or from the banner after a stop. One reset resumes all the feature's stopped chats and uses one. A wish worked unsupervised waits while one of its chats is stopped, instead of moving on.
+
 ## The Plan tab
 
 The feature's plan is plain files in the feature folder, which both you and the agents edit:
