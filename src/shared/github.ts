@@ -115,7 +115,11 @@ export const isCopilotLogin = (login: string, bot?: boolean): boolean => COPILOT
  * `trust` and `hash` (of the comment's whole text) are set where the PR is read (core/prdetails.ts); without `trust` it is
  * Copilot's only by its login. `editedBy`: someone else edited the comment after its author.
  */
-export type PrThread = { id?: string; path: string; line: number | null; outdated: boolean; author: string; body: string; url: string; replies: number; bot?: boolean; trust?: Trust; hash?: string; editedBy?: string };
+/**
+ * An open review thread. `line` is where it sits now (null when GitHub no longer places it: outdated); `side` which side
+ * of the diff (RIGHT: "new", LEFT: "old"); `originalLine` the line it was written on.
+ */
+export type PrThread = { id?: string; path: string; line: number | null; side?: "new" | "old"; originalLine?: number; outdated: boolean; author: string; body: string; url: string; replies: number; bot?: boolean; trust?: Trust; hash?: string; editedBy?: string };
 
 /** Text on a PR that is not in a thread: the body of a review (`state` says which), or a comment on the PR. */
 export type PrNote = { kind: "review" | "comment"; url: string; author: string; body: string; at?: string; state?: string; bot?: boolean; trust?: Trust; hash?: string; editedBy?: string };

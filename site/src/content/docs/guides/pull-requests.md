@@ -9,6 +9,7 @@ A repo's **Changes** tab shows its diff against the base branch (committed, stag
 
 - **Unified or split**: old and new side by side, remembered per machine.
 - **Comments**: leave a comment on a line and it goes to the agent; agents can leave comments too, which you see inline.
+- **PR review threads**: once the repo has a PR, its open review threads on GitHub show at their lines, marked PR, with who wrote them, their replies and a link to GitHub. The file list counts them (PR💬). An outdated thread (or one on a line the diff does not show) is listed under the file, marked *outdated*, with the line it was written on. **Send to chat** hands a thread, quoted in full, to the repo's chat; **Send N PR threads to the chat** sends them all. Only Copilot's threads, your own and those you blessed can be sent: anyone else's shows ✋ *bless first*, with **Bless** and **Dismiss** (a dismissed one is no longer shown). A thread resolved on GitHub disappears at the next look at the PR (every 30 seconds, or when the window gets focus).
 - **Discard** a hunk (after a confirmation), or **Edit** a file in place and save with Cmd/Ctrl+S. Double-click opens the file in VS Code.
 - **Commits** lists the branch's commits; **Files** is the worktree as a navigable tree.
 

@@ -1,6 +1,8 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type ChangesDir, changesTree } from "../../shared/changestree.ts";
 import { changeBlocks, type DiffComment, type DiffLine, type FileChange, lineMarks, markStops, nextStop, parsePatch, sideBySide, type WorkspaceChanges } from "../../shared/diff.ts";
+import { type PrDetails, type PrThread, threadTrust } from "../../shared/github.ts";
+import { sendableThread, threadsForFile } from "../../shared/prthreads.ts";
 import type { Feature, FeatureRepo, FileContent, Result } from "../../shared/types.ts";
 import { ContentView, VsCodeButton } from "./Files.tsx";
 import { highlightLines, languageFor } from "./highlight.ts";
@@ -83,8 +85,27 @@ export function ChangesView(props: {
   onSendComments: () => void;
   /** A file to show first (from the Files tab's "Show changes"). */
   selectedPath?: string | null;
+  /** The repo's PR as the overview last read it: its open review threads show at their lines. */
+  pr?: PrDetails | null;
+  /** After the user blessed or dismissed a thread here: read the PR again. */
+  onPrChanged?: () => void;
+  /** Sends the PR's threads with these URLs (all the sendable ones, without) to the repo's chat. */
+  onSendPrThreads?: (urls?: string[]) => Promise<void>;
 }) {
   const { ws, repo, changes, comments } = props;
+  // The PR's open threads (resolved ones are not read; dismissed ones are not shown), while the PR is open.
+  const prThreads = props.pr && (props.pr.state === "OPEN" || props.pr.state === "DRAFT") ? props.pr.threads.filter((t) => threadTrust(t) !== "dismissed") : [];
+  const sendable = prThreads.filter(sendableThread).length;
+  const [sending, setSending] = useState(false);
+  const sendThreads = async (urls?: string[]) => {
+    if (sending || !props.onSendPrThreads) return;
+    setSending(true);
+    try {
+      await props.onSendPrThreads(urls);
+    } finally {
+      setSending(false);
+    }
+  };
   const [selected, setSelected] = useState<string | null>(props.selectedPath ?? null);
   // Folders the user closed in tree mode.
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -140,6 +161,7 @@ export function ChangesView(props: {
 
   const fileRow = (f: FileChange, depth?: number) => {
     const n = comments.filter((c) => c.file === f.path && !c.resolved).length;
+    const onPr = prThreads.filter((t) => t.path === f.path).length;
     const name = f.path.split("/").pop();
     return (
       <li key={f.path}>
@@ -155,6 +177,11 @@ export function ChangesView(props: {
             {depth === undefined && <span className="file-dir">{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</span>}
           </span>
           {n > 0 && <span className="comment-count">💬{n}</span>}
+          {onPr > 0 && (
+            <span className="comment-count pr-count" title={`${onPr} open review thread${onPr === 1 ? "" : "s"} on the PR on GitHub`}>
+              PR💬{onPr}
+            </span>
+          )}
           <span className="add">+{f.additions}</span>
           <span className="del">−{f.deletions}</span>
         </button>
@@ -217,6 +244,16 @@ export function ChangesView(props: {
             Send {props.unsent} comment{props.unsent === 1 ? "" : "s"} to the chat
           </button>
         )}
+        {sendable > 0 && props.onSendPrThreads && (
+          <button
+            className="primary"
+            disabled={sending}
+            onClick={() => void sendThreads()}
+            title="Copilot's, your own and the blessed open review threads on the PR, quoted in full, to the repo's chat"
+          >
+            Send {sendable} PR thread{sendable === 1 ? "" : "s"} to the chat
+          </button>
+        )}
       </div>
       {props.error && <div className="banner error">{props.error}</div>}
       {!changes && !props.error && <div className="changes-empty muted">Loading…</div>}
@@ -235,6 +272,10 @@ export function ChangesView(props: {
             changes={changes}
             comments={comments.filter((c) => c.file === file.path)}
             refresh={props.refresh}
+            prThreads={prThreads.filter((t) => t.path === file.path)}
+            onPrChanged={props.onPrChanged}
+            onSendThread={props.onSendPrThreads ? (url) => void sendThreads([url]) : undefined}
+            sending={sending}
           />
         </div>
       )}
@@ -250,7 +291,18 @@ export const STATUS_LETTER: Record<FileChange["status"], string> = {
   untracked: "U",
 };
 
-function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes: WorkspaceChanges; comments: DiffComment[]; refresh: () => void }) {
+function FileDiff(props: {
+  ws: Feature;
+  repo: string;
+  file: FileChange;
+  changes: WorkspaceChanges;
+  comments: DiffComment[];
+  refresh: () => void;
+  prThreads: PrThread[];
+  onPrChanged?: () => void;
+  onSendThread?: (url: string) => void;
+  sending: boolean;
+}) {
   const { ws, repo, file, changes, comments } = props;
   const [patch, setPatch] = useState<string | null>(null);
   // Editing the worktree file in place: the text as read (to refuse a save over a change made meanwhile), the text
@@ -390,6 +442,18 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
   const shown = new Set(hunks.flatMap((h) => h.lines.map(keyOf)));
   const commentsAt = (key: string) => comments.filter((c) => `${c.side}:${c.line}` === key);
   const outdated = comments.filter((c) => !shown.has(`${c.side}:${c.line}`));
+  // The PR's threads: at their line when the diff shows it (a context line is on both sides), else under the file.
+  const threadKeys = (l: DiffLine) => (l.type === "ctx" ? [`new:${l.new}`, `old:${l.old}`] : [keyOf(l)]);
+  const placed = threadsForFile(props.prThreads, file.path);
+  const threadShown = new Set(hunks.flatMap((h) => h.lines.flatMap(threadKeys)));
+  const threadsAt = (l: DiffLine) => {
+    const keys = threadKeys(l);
+    return placed.anchored.filter((a) => keys.includes(a.key)).map((a) => a.thread);
+  };
+  const looseThreads = [...placed.loose, ...placed.anchored.filter((a) => !threadShown.has(a.key)).map((a) => a.thread)];
+  const threadCard = (t: PrThread, showLine?: boolean) => (
+    <PrThreadCard key={t.url} t={t} featureId={ws.id} showLine={showLine} onSend={props.onSendThread} sending={props.sending} onChanged={props.onPrChanged} />
+  );
   /** Where VS Code opens: the first changed line (or the line you double-click). */
   const firstChange = hunks.flatMap((h) => h.lines).find((l) => l.type !== "ctx");
   const openLine = mode === "diff" ? (firstChange?.new ?? firstChange?.old ?? 1) : 1;
@@ -464,10 +528,12 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
   const commentsRow = (l: DiffLine, colSpan: number) => {
     const key = keyOf(l);
     const here = commentsAt(key);
-    if (here.length === 0 && composing !== key) return null;
+    const onPr = threadsAt(l);
+    if (here.length === 0 && onPr.length === 0 && composing !== key) return null;
     return (
       <tr className="comments-row" key={`comments:${key}`}>
         <td colSpan={colSpan}>
+          {onPr.map((t) => threadCard(t))}
           {here.map((c) => (
             <CommentCard key={c.id} c={c} />
           ))}
@@ -600,9 +666,10 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
           missing={mode === "original" ? "Not in the base: a new file." : "Not in the worktree."}
         />
       )}
-      {!editing && mode === "diff" && outdated.length > 0 && (
+      {!editing && mode === "diff" && outdated.length + looseThreads.length > 0 && (
         <div className="outdated">
           <div className="muted">Comments on lines not in the diff:</div>
+          {looseThreads.map((t) => threadCard(t, true))}
           {outdated.map((c) => (
             <CommentCard key={c.id} c={c} showLine />
           ))}
@@ -821,6 +888,71 @@ function CommentCard({ c, showLine }: { c: DiffComment; showLine?: boolean }) {
       </div>
       {showLine && c.lineText && <pre className="comment-line">{c.lineText}</pre>}
       <div className="comment-body">{c.body}</div>
+    </div>
+  );
+}
+
+/**
+ * An open review thread of the PR: its first comment, who wrote it, its replies and a link to it on GitHub. Copilot's,
+ * the user's own and blessed ones can be sent to the chat; anyone else's has to be blessed first (Bless here does it).
+ */
+function PrThreadCard(props: { t: PrThread; featureId: string; showLine?: boolean; onSend?: (url: string) => void; sending: boolean; onChanged?: () => void }) {
+  const { t } = props;
+  const [busy, setBusy] = useState(false);
+  const trust = threadTrust(t);
+  const line = t.outdated ? (t.originalLine ?? t.line) : (t.line ?? t.originalLine);
+  const decide = async (decision: "bless" | "dismiss") => {
+    setBusy(true);
+    const r = await api.blessComment(props.featureId, t.url, t.hash ?? "", decision);
+    setBusy(false);
+    if (!r.ok) void tell(r.error);
+    props.onChanged?.();
+  };
+  return (
+    <div className={`comment pr-thread trust-${trust}`}>
+      <div className="comment-head">
+        <span className="pr-badge" title="A review thread on the PR on GitHub">
+          PR
+        </span>
+        <b>{t.author || "someone"}</b>
+        {t.bot && <span className="muted">bot</span>}
+        {props.showLine && line ? <code>{t.side === "old" ? "old " : ""}line {line}</code> : null}
+        {t.outdated && (
+          <span className="outdated-badge" title="The code changed since this was written: GitHub no longer places it at a line">
+            outdated
+          </span>
+        )}
+        {t.replies > 0 && (
+          <span className="muted">
+            {t.replies} repl{t.replies === 1 ? "y" : "ies"}
+          </span>
+        )}
+        {t.editedBy && <span className="muted">edited by {t.editedBy}</span>}
+        <span className="spacer" />
+        <a href="#" onClick={(e) => (e.preventDefault(), void api.openUrl(t.url))} title="Open the thread on GitHub">
+          GitHub ↗
+        </a>
+        {sendableThread(t) ? (
+          props.onSend && (
+            <button className="link" disabled={props.sending} onClick={() => props.onSend!(t.url)} title="Send this thread, quoted in full, to the repo's chat">
+              Send to chat
+            </button>
+          )
+        ) : (
+          <>
+            <span className="bless-first" title="Written by someone else: no agent reads it unless you bless it">
+              ✋ bless first
+            </span>
+            <button className="link" disabled={busy} onClick={() => void decide("bless")} title="Hand this to the agents like your own comments">
+              Bless
+            </button>
+            <button className="link" disabled={busy} onClick={() => void decide("dismiss")} title="No agent will ever read this one">
+              Dismiss
+            </button>
+          </>
+        )}
+      </div>
+      <div className="comment-body">{t.body}</div>
     </div>
   );
 }

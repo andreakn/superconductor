@@ -23,7 +23,8 @@ import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
-import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, reviseEach, reviseState, revisionSteps } from "./core/revise.ts";
+import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, reviewThreadsMessage, reviseEach, reviseState, revisionSteps } from "./core/revise.ts";
+import { threadsToSend } from "../shared/prthreads.ts";
 import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, greenlight, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
 import { auditionAutopilotAllowed, autopilotAllowed, autopilotOffer, autopilotStage, featureAutopilotAllowed, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
@@ -3353,6 +3354,27 @@ handle("comments:send", (_e, featureId: string, chatId: string) => {
   if (r.ok) comments.markSent(unsent.map((c) => c.id));
   return r;
 });
+// The PR's open review threads, sent to a chat from the Changes view: read again from GitHub (never the window's text),
+// and only Copilot's, the user's own and blessed ones (shared/prthreads.ts).
+handle("prthreads:send", (_e, featureId: string, repo: string, chatId: string, urls?: string[] | null) =>
+  attempt(async () => {
+    const { r } = liveRepo(featureId, repo);
+    const chat = store.get().chats.find((c) => c.id === chatId);
+    if (!chat || chat.featureId !== featureId) throw new Error("That chat is not this feature's.");
+    const slug = await slugOf(r.source);
+    if (!slug) throw new Error(`${r.name} is not on GitHub.`);
+    const b = await github.branchStatus(r.path, r.baseRef, false);
+    const branch = remoteBranch(b.upstream) ?? b.head ?? r.branch;
+    const res = await prDetails.get([{ repo: r.name, slug, branch }], true);
+    if (res.error) throw new Error(`GitHub: ${res.error}`);
+    const pr = res.prs[r.name];
+    if (!pr) throw new Error(`${r.name} has no PR.`);
+    const picked = threadsToSend(pr, urls ?? undefined);
+    if (!picked.ok) throw new Error(picked.error);
+    const sent = chats.send(chatId, reviewThreadsMessage(pr.number, picked.value, pr.me), "you");
+    if (!sent.ok) throw new Error(sent.error);
+  }),
+);
 
 // --- github
 handle("github:status", (_e, featureId: string, repo: string) =>

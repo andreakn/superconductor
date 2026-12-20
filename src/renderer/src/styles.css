@@ -595,6 +595,12 @@ table.diff.split { table-layout: fixed; }
 .comment { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--card); padding: 8px 10px; margin-bottom: 6px; max-width: 760px; }
 .comment.by-claude { border-left-color: var(--ok); }
 .comment.resolved { opacity: 0.55; }
+.comment.pr-thread { border-left-color: var(--muted); }
+.comment.pr-thread.trust-other { border-left-color: var(--danger); }
+.pr-badge { font: 600 10px var(--mono); padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); }
+.outdated-badge { font-size: 11px; padding: 0 5px; border-radius: 4px; background: var(--warn); color: #fff; }
+.bless-first { font-size: 11px; color: var(--danger); font-weight: 600; }
+.comment-count.pr-count { color: var(--muted); }
 .comment-head { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
 .comment-body { white-space: pre-wrap; }
 .comment-line { margin: 4px 0; font: 12px var(--mono); color: var(--muted); white-space: pre-wrap; }
