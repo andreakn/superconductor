@@ -21,7 +21,7 @@ macOS, Windows and Linux, from a clone (`npm ci && npm start`). Every feature is
 
 ### Why is everything named after songs and orchestras?
 
-Because features need names that are easy to tell apart, and a song title is more memorable than a branch name. The window's vocabulary follows: orchestras, conductors, musicians, movements, the repertoire, the playbill, the coda. Buttons that do something keep plain words (Merge, Create PR, Run, Archive), and nothing a repo sees carries the app's name. See [the vocabulary](../getting-started/vocabulary/).
+Superconductor started as a replacement for Conductor, an app with a train theme. A conductor also leads an orchestra, so this one took music instead, and features need names that are easy to tell apart: a song title is more memorable than a branch name. The name itself is a homage to Conductor and to superconductivity, current with no resistance; [Why Superconductor](../why/#how-it-started) tells the story. The window's vocabulary follows: orchestras, conductors, musicians, movements, the repertoire, the playbill, the coda. Buttons that do something keep plain words (Merge, Create PR, Run, Archive), and nothing a repo sees carries the app's name. See [the vocabulary](../getting-started/vocabulary/).
 
 ### Does it run several agents at once?
 

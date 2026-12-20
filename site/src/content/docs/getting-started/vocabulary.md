@@ -5,6 +5,16 @@ description: Superconductor speaks music. Here is what each word means.
 
 The window's vocabulary is music. Buttons that do something keep plain words (Merge, Create PR, Run, Archive); the nouns are the orchestra's.
 
+Why music? Superconductor started as a replacement for Conductor, an app with a train theme. A conductor also leads an orchestra, so this app took music, orchestras and concerts instead, and its name is a tongue-in-cheek homage to that app and to superconductivity, a current with no resistance at all. [How it started](../../why/#how-it-started) has the whole story.
+
+## How the words fit together
+
+Every piece of work is a **feature**, played by an **orchestra**: the repos that belong together. Its central chat is the **conductor**, who reads the whole score and hands parts to the **musicians**, a chat per repo. A small feature is a **sketch**, an ordinary one a **piece**, and work that comes in waves is a **symphony** in **movements**. Features live in a concert **hall**: a root folder with its own features, archive and lessons.
+
+A change goes from rehearsal (🎧 a test environment) to the stage (🎭 prod), and the **Playbill** shows what is on each. **Tuning** gets the orchestra's dependencies back in tune. Once the music stops, the feature joins the **repertoire**, where an **encore** can play it again, and the **coda** keeps what it taught for the next one. **Liner notes** tell its story.
+
+## The words
+
 | Term | What it is |
 | --- | --- |
 | **Feature** | The unit of work: a folder named after a song, with a worktree per repo, a central chat, a plan and its PRs. |
