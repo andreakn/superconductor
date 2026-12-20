@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PrThread } from "../src/shared/github.ts";
+import { awaitingBless, blessableThread, type PrThread } from "../src/shared/github.ts";
 import { sendableThread, threadsForFile, threadsToSend } from "../src/shared/prthreads.ts";
 
 const t = (over: Partial<PrThread> = {}): PrThread => ({ path: "src/a.ts", line: 3, outdated: false, author: "copilot-pull-request-reviewer", body: "Hm", url: "u", replies: 0, trust: "copilot", ...over });
@@ -44,4 +44,17 @@ test("sending: the asked-for threads as read now, all sendable ones without a li
   assert.match(gone.error, /not open/);
   assert.ok(!threadsToSend(pr, []).ok);
   assert.ok(!threadsToSend({ threads: [t({ trust: "other" })] }).ok, "nothing sendable");
+});
+
+test("only someone else's unanswered thread still at a line can be blessed, as awaitingBless offers (and main accepts)", () => {
+  const threads = [
+    t({ url: "open", author: "alice", trust: "other", hash: "h1" }),
+    t({ url: "answered", author: "alice", trust: "other", hash: "h2", replies: 1 }),
+    t({ url: "outdated", author: "alice", trust: "other", hash: "h3", outdated: true }),
+    t({ url: "copilot" }),
+    t({ url: "blessed", author: "alice", trust: "blessed", hash: "h4" }),
+  ];
+  assert.deepEqual(threads.filter(blessableThread).map((x) => x.url), ["open"]);
+  assert.deepEqual(awaitingBless({ threads }).map((b) => b.url), ["open"], "the Changes view offers Bless on exactly what can be blessed");
+  assert.equal(sendableThread(threads[1]!) || blessableThread(threads[1]!), false, "an answered thread of someone else's: neither sent nor blessed");
 });

@@ -235,7 +235,7 @@ export function reviewThreadsMessage(pr: number, threads: PrThread[], me?: strin
   const replies = (t: PrThread) => (t.replies ? `, ${t.replies} ${t.replies === 1 ? "reply" : "replies"} so far` : "");
   return [
     `Please answer ${n === 1 ? "this review thread" : `these ${n} review threads`} on PR #${pr}. Each is Copilot's, my own, or one I read and blessed in Superconductor:`,
-    ...threads.map((t) => `- ${whose(t.author)} on ${where(t)} (${t.url}${replies(t)}):\n${quote(t.body)}`),
+    ...threads.map((t) => `- ${whose(t.author)} on ${where(t)} (${t.url}${replies(t)}):\n${quote(t.body)}${t.clipped ? "\n    [The comment goes on: only its first part is quoted here. Read the rest on its thread.]" : ""}`),
     "",
     ...REPLY_RULES(pr),
     TRUST_RULE,

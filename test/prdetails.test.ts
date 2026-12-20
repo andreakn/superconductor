@@ -280,5 +280,8 @@ test("a thread's whole body is kept up to 4000 characters, whoever wrote it (it 
   const long = "z".repeat(5000);
   const p = shape("web", { number: 1, url: "pr", state: "OPEN", reviewThreads: { nodes: [{ isResolved: false, path: "a", line: 1, comments: { totalCount: 1, nodes: [{ author: { __typename: "Bot", login: "copilot-pull-request-reviewer" }, body: long, url: "u" }] } }] } });
   assert.equal(p.threads[0].body.length, 4000);
+  assert.equal(p.threads[0].clipped, true, "marked as cut, so nobody takes it for the whole comment");
   assert.equal(p.threads[0].hash, textHash(long));
+  const short = shape("web", { number: 1, url: "pr", state: "OPEN", reviewThreads: { nodes: [{ isResolved: false, path: "a", line: 1, comments: { totalCount: 1, nodes: [{ body: "ok", url: "u" }] } }] } });
+  assert.equal(short.threads[0].clipped, undefined);
 });

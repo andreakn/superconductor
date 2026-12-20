@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type ChangesDir, changesTree } from "../../shared/changestree.ts";
 import { changeBlocks, type DiffComment, type DiffLine, type FileChange, lineMarks, markStops, nextStop, parsePatch, sideBySide, type WorkspaceChanges } from "../../shared/diff.ts";
-import { type PrDetails, type PrThread, threadTrust } from "../../shared/github.ts";
+import { blessableThread, type PrDetails, type PrThread, threadTrust } from "../../shared/github.ts";
 import { sendableThread, threadsForFile } from "../../shared/prthreads.ts";
 import type { Feature, FeatureRepo, FileContent, Result } from "../../shared/types.ts";
 import { ContentView, VsCodeButton } from "./Files.tsx";
@@ -894,7 +894,8 @@ function CommentCard({ c, showLine }: { c: DiffComment; showLine?: boolean }) {
 
 /**
  * An open review thread of the PR: its first comment, who wrote it, its replies and a link to it on GitHub. Copilot's,
- * the user's own and blessed ones can be sent to the chat; anyone else's has to be blessed first (Bless here does it).
+ * the user's own and blessed ones can be sent to the chat; anyone else's has to be blessed first (Bless here does it),
+ * which only an unanswered one still at a line can be (shared/github.ts blessableThread): the rest are just shown.
  */
 function PrThreadCard(props: { t: PrThread; featureId: string; showLine?: boolean; onSend?: (url: string) => void; sending: boolean; onChanged?: () => void }) {
   const { t } = props;
@@ -938,6 +939,13 @@ function PrThreadCard(props: { t: PrThread; featureId: string; showLine?: boolea
               Send to chat
             </button>
           )
+        ) : !blessableThread(t) || !t.hash ? (
+          <span
+            className="muted"
+            title="Written by someone else, and already answered or outdated: it cannot be blessed, so no agent is sent it from here"
+          >
+            someone else's, {t.replies > 0 ? "already answered" : "outdated"}: not sent
+          </span>
         ) : (
           <>
             <span className="bless-first" title="Written by someone else: no agent reads it unless you bless it">
@@ -952,7 +960,10 @@ function PrThreadCard(props: { t: PrThread; featureId: string; showLine?: boolea
           </>
         )}
       </div>
-      <div className="comment-body">{t.body}</div>
+      <div className="comment-body">
+        {t.body}
+        {t.clipped && <span className="muted"> … (longer on GitHub)</span>}
+      </div>
     </div>
   );
 }
