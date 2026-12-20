@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { backupPath, latestGoodBackup, restoreBackup, StateCorruptError, Store } from "../src/main/core/store.ts";
+import { archivePath, backupPath, latestGoodBackup, pruneState, restoreBackup, StateCorruptError, Store } from "../src/main/core/store.ts";
+import { EMPTY_SIDEBAR, type State, type StationVisit, type WishRun } from "../src/shared/types.ts";
 
 test("a repo's recent reviewers are kept across a restart", () => {
   const dir = mkdtempSync(join(tmpdir(), "superconductor-store-"));
@@ -142,5 +143,137 @@ test("a read-only store holds an empty state and never writes", () => {
     assert.equal(heard, 1);
     assert.equal(readFileSync(file, "utf8"), "garbage");
     assert.deepEqual(readdirSync(dir), ["state.json"]);
+  });
+});
+
+// --- Old history moved to state-archive.json, compact writes (wish #104).
+
+const NOW = Date.parse("2026-12-20T12:00:00Z");
+const daysAgo = (d: number) => new Date(NOW - d * 24 * 60 * 60 * 1000).toISOString();
+const run = (key: string, over: Partial<WishRun> = {}): WishRun => ({
+  key,
+  repo: "acme/web",
+  number: 1,
+  title: key,
+  url: `https://github.com/${key}`,
+  line: "",
+  stage: "merged",
+  rounds: 1,
+  startedAt: daysAgo(60),
+  updatedAt: daysAgo(40),
+  plan: "the plan",
+  ...over,
+});
+const visit = (featureId: string, endedDays: number): StationVisit => ({
+  station: `song-${featureId}`,
+  featureId,
+  repos: ["web"],
+  createdAt: daysAgo(endedDays + 5),
+  endedAt: daysAgo(endedDays),
+  ended: "archived",
+  merged: true,
+});
+const stateWith = (wishRuns: WishRun[], visits: StationVisit[]): State => ({ features: [], chats: [], comments: [], visits, sidebar: EMPTY_SIDEBAR, wishRuns });
+
+test("pruneState moves old unheld runs (without their plan) and old visits; keeps held, recent and newer ones", () => {
+  const s = stateWith(
+    [
+      run("old-merged"),
+      run("old-handed-off", { stage: "pr", handedOff: { at: daysAgo(40), to: "other" } }),
+      run("old-held", { stage: "needs-human", updatedAt: daysAgo(400) }),
+      run("recent-merged", { updatedAt: daysAgo(5) }),
+    ],
+    [visit("old", 100), visit("new", 10)],
+  );
+  const { kept, moved } = pruneState(s, NOW);
+  assert.deepEqual(moved.wishRuns.map((r) => r.key), ["old-merged", "old-handed-off"]);
+  assert.ok(moved.wishRuns.every((r) => !("plan" in r)));
+  assert.deepEqual(kept.wishRuns?.map((r) => r.key), ["old-held", "recent-merged"]);
+  assert.equal(kept.wishRuns?.[0].plan, "the plan");
+  assert.deepEqual(moved.visits.map((v) => v.featureId), ["old"]);
+  assert.deepEqual(kept.visits.map((v) => v.featureId), ["new"]);
+});
+
+test("pruneState leaves a state with nothing old as it is", () => {
+  const s = stateWith([run("recent", { updatedAt: daysAgo(1) })], [visit("new", 1)]);
+  const { kept, moved } = pruneState(s, NOW);
+  assert.equal(kept, s);
+  assert.deepEqual(moved, { wishRuns: [], visits: [] });
+});
+
+/** A state file written as a Store would, with entries old by the real clock. */
+const writeOld = (file: string, runs: WishRun[], visits: StationVisit[]) => writeFileSync(file, JSON.stringify(stateWith(runs, visits)));
+const ago = (d: number) => new Date(Date.now() - d * 24 * 60 * 60 * 1000).toISOString();
+const realVisit = (id: string, d: number): StationVisit => ({ ...visit(id, 0), endedAt: ago(d) });
+const realRun = (key: string, d: number, over: Partial<WishRun> = {}): WishRun => run(key, { updatedAt: ago(d), ...over });
+
+test("a load moves old entries into state-archive.json beside the state file, once", () => {
+  inTmp((_dir, file) => {
+    writeOld(file, [realRun("old", 40), realRun("held", 400, { stage: "implementing" })], [realVisit("old", 200), realVisit("new", 1)]);
+    const s = new Store(file);
+    assert.deepEqual(s.get().wishRuns?.map((r) => r.key), ["held"]);
+    assert.deepEqual(s.get().visits.map((v) => v.featureId), ["new"]);
+    const onDisk = JSON.parse(readFileSync(file, "utf8")) as State;
+    assert.deepEqual(onDisk.visits.map((v) => v.featureId), ["new"]);
+    assert.deepEqual(onDisk.wishRuns?.map((r) => r.key), ["held"]);
+    const archive = JSON.parse(readFileSync(archivePath(file), "utf8"));
+    assert.deepEqual(archive.wishRuns.map((r: WishRun) => r.key), ["old"]);
+    assert.equal(archive.wishRuns[0].plan, undefined);
+    assert.deepEqual(archive.visits.map((v: StationVisit) => v.featureId), ["old"]);
+    assert.deepEqual(s.archived().visits.map((v) => v.featureId), ["old"]);
+    // The old file again (a restored backup, say): the archive does not hold them twice.
+    writeOld(file, [realRun("old", 40)], [realVisit("old", 200)]);
+    new Store(file);
+    const again = JSON.parse(readFileSync(archivePath(file), "utf8"));
+    assert.equal(again.wishRuns.length, 1);
+    assert.equal(again.visits.length, 1);
+    // A fresh store reads the archive from disk.
+    assert.deepEqual(new Store(file).archived().wishRuns.map((r) => r.key), ["old"]);
+  });
+});
+
+test("an existing archive is appended to", () => {
+  inTmp((_dir, file) => {
+    writeFileSync(archivePath(file), JSON.stringify({ wishRuns: [realRun("before", 100)], visits: [realVisit("before", 300)] }));
+    writeOld(file, [realRun("old", 40)], [realVisit("old", 200)]);
+    const s = new Store(file);
+    const archive = JSON.parse(readFileSync(archivePath(file), "utf8"));
+    assert.deepEqual(archive.wishRuns.map((r: WishRun) => r.key), ["before", "old"]);
+    assert.deepEqual(archive.visits.map((v: StationVisit) => v.featureId), ["before", "old"]);
+    assert.deepEqual(s.archived().visits.map((v) => v.featureId), ["before", "old"]);
+  });
+});
+
+test("a corrupt archive: the load succeeds, nothing is pruned, the archive is left as it was", () => {
+  inTmp((_dir, file) => {
+    writeFileSync(archivePath(file), "{ not json");
+    writeOld(file, [realRun("old", 40)], [realVisit("old", 200)]);
+    const s = new Store(file);
+    assert.deepEqual(s.get().visits.map((v) => v.featureId), ["old"]);
+    assert.deepEqual(s.get().wishRuns?.map((r) => r.key), ["old"]);
+    assert.equal(readFileSync(archivePath(file), "utf8"), "{ not json");
+    assert.deepEqual(s.archived(), { wishRuns: [], visits: [] });
+  });
+});
+
+test("the state file is written compact and reads back the same", () => {
+  inTmp((_dir, file) => {
+    const s = new Store(file);
+    const next = s.update((x) => ({ ...x, visits: [realVisit("new", 1)], recentReviewers: { "acme/web": [{ kind: "user", login: "ann" }] } }));
+    const text = readFileSync(file, "utf8");
+    assert.equal(text.includes("\n  "), false);
+    assert.equal(text.includes("\n"), false);
+    assert.deepEqual(JSON.parse(text), next);
+  });
+});
+
+test("a read-only store never writes an archive", () => {
+  inTmp((_dir, file) => {
+    writeOld(file, [realRun("old", 40)], [realVisit("old", 200)]);
+    const before = readFileSync(file, "utf8");
+    const s = Store.readOnly(file);
+    assert.deepEqual(s.archived(), { wishRuns: [], visits: [] });
+    assert.equal(existsSync(archivePath(file)), false);
+    assert.equal(readFileSync(file, "utf8"), before);
   });
 });

@@ -667,6 +667,8 @@ let remoteTarget: string | null = null;
 /** What the window sees of the state: the hall it shows. */
 const shownState = () => store.of(store.active);
 handle("state:get", () => shownState());
+// The shown hall's visits moved out of its state file (state-archive.json), for the timeline.
+handle("state:archivedVisits", () => store.archived(store.active).visits);
 handle("sidebar:save", (_e, sidebar: Sidebar) => store.update((s) => ({ ...s, sidebar })));
 handle("todolist:get", () => todoList.get());
 handle("todolist:save", (e, list: TodoList) => {
@@ -2080,7 +2082,8 @@ if (stateOk) {
   setTimeout(() => void supervisor.tick(), 20_000);
   setInterval(() => void supervisor.tick(), 30_000);
 }
-handle("supervisor:runs", () => store.get().wishRuns ?? []);
+// The Unsupervised history: the live runs, then the ones moved to the archive (state-archive.json).
+handle("supervisor:runs", () => [...(store.get().wishRuns ?? []), ...store.archived().wishRuns]);
 handle("features:usage", (_e, featureId: string) => featureUsage(featureId));
 // A wish with a budget: its chats stop (the SDK's maxBudgetUsd) at what is left of it when a session starts.
 chats.budgetFor = (featureId) => {

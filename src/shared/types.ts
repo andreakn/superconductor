@@ -1504,6 +1504,8 @@ export type SuperconductorApi = {
   /** Set only in a browser: the desktop UI as Offstage serves it to a tablet (renderer/src/webapi.ts), not a window. */
   browser?: true;
   getState(): Promise<State>;
+  /** The shown hall's ended features moved out of its state file (state-archive.json, decision in docs/DECISIONS.md): the timeline shows them too. */
+  archivedVisits(): Promise<StationVisit[]>;
   onStateChanged(listener: (state: State) => void): () => void;
 
   config(): Promise<ConfigInfo>;

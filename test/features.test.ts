@@ -12,7 +12,8 @@ import { GitHub } from "../src/main/core/github.ts";
 import { DEFAULT_HALL_ID, hallPaths } from "../src/main/core/halls.ts";
 import { HallStores } from "../src/main/core/hallstores.ts";
 import type { Jira } from "../src/main/core/jira.ts";
-import { Store } from "../src/main/core/store.ts";
+import { archivePath, Store } from "../src/main/core/store.ts";
+import { SONGS } from "../src/shared/songs.ts";
 import { featureMetrics } from "../src/shared/linernotes.ts";
 import { branchTag } from "../src/main/core/naming.ts";
 
@@ -1228,4 +1229,24 @@ test("a feature moves to another hall: folder, worktrees (uncommitted work and a
   assert.ok(existsSync(join(c.value.folder, ".context")));
   assert.ok(!existsSync(chat.value.folder));
   assert.equal(store.hallOf(chat.value.id), "work");
+});
+
+test("a song only in the archive (state-archive.json) is not picked again", () => {
+  const dir = join(tmp, "archived-names");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "state.json");
+  const visit = (station: string, endedAt: string) => ({ station, featureId: `v-${station}`, repos: [], createdAt: endedAt, endedAt, ended: "archived" as const, merged: true });
+  const [archived, free, ...rest] = SONGS.map((s) => s.slug);
+  const recent = new Date().toISOString();
+  writeFileSync(file, JSON.stringify({ features: [], chats: [], comments: [], visits: rest.map((s) => visit(s, recent)) }));
+  writeFileSync(archivePath(file), JSON.stringify({ wishRuns: [], visits: [visit(archived, "2025-01-01T00:00:00Z")] }));
+  const store = new Store(file);
+  const features = new Features(store, config({ featuresRoot: join(dir, "features") }), join(dir, "logs"));
+  for (let i = 0; i < 5; i++) {
+    const r = features.createChat();
+    assert.ok(r.ok);
+    assert.equal(r.value.name, free);
+    store.update((s) => ({ ...s, features: [] }));
+    rmSync(join(dir, "features"), { recursive: true, force: true });
+  }
 });
