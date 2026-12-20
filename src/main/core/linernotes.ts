@@ -29,6 +29,7 @@ import {
 } from "../../shared/linernotes.ts";
 import { type Feature, type PastPlatform, type RetirePlan, sizeOf } from "../../shared/types.ts";
 import { listArchived } from "./archived.ts";
+import { noPromptEnv } from "./run.ts";
 import { readWatch } from "./watching.ts";
 
 /** Everything a note is made from: an archived feature's folder, or a live feature at the end of a movement. */
@@ -67,7 +68,7 @@ export function ghNotes(prText: NotesGitHub["prText"], issueBody: NotesGitHub["i
         execFile(
           "gh",
           ["api", `repos/${slug}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`, "-H", "Accept: application/vnd.github.raw"],
-          { cwd: homedir(), encoding: "buffer", maxBuffer: 32 * 1024 * 1024, windowsHide: true, timeout: 60_000 },
+          { cwd: homedir(), encoding: "buffer", maxBuffer: 32 * 1024 * 1024, windowsHide: true, timeout: 60_000, env: noPromptEnv() },
           (err, stdout) => (err ? fail(err) : ok(stdout)),
         ),
       ),

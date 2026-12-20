@@ -1,7 +1,7 @@
 // A workspace's branch and PR status, and the GitHub actions Superconductor runs
 // itself, through the git and gh command lines (gh owns the GitHub login).
 import { type BranchStatus, type Check, type CheckState, type GitHubStatus, isMachine, latestRuns, type MergeMethod, type MergeOutcome, type PullRequest, type ReviewerEntity, type SyncWay } from "../../shared/github.ts";
-import { git, run } from "./run.ts";
+import { git, gitLong, LONG_RUN_TIMEOUT_MS, run } from "./run.ts";
 
 export type Runner = (file: string, args: string[], cwd: string) => Promise<string>;
 
@@ -63,7 +63,7 @@ export class GitHub {
   private async fetchSometimes(wsPath: string, force = false): Promise<void> {
     if (!force && Date.now() - (this.fetchedAt.get(wsPath) ?? 0) < 120_000) return;
     this.fetchedAt.set(wsPath, Date.now());
-    const fetch = run("git", ["fetch", "--quiet", "origin"], wsPath, { GIT_TERMINAL_PROMPT: "0" }).catch(() => "");
+    const fetch = run("git", ["fetch", "--quiet", "origin"], wsPath, undefined, LONG_RUN_TIMEOUT_MS).catch(() => "");
     await Promise.race([fetch, new Promise((r) => setTimeout(r, 20_000))]);
   }
 
@@ -92,14 +92,14 @@ export class GitHub {
     }
     if (how === "merge") return this.mergeRef(wsPath, baseRef);
     try {
-      await git(wsPath, "rebase", "--autostash", baseRef);
+      await gitLong(wsPath, "rebase", "--autostash", baseRef);
     } catch (e) {
       const conflicts = (await git(wsPath, "diff", "--name-only", "--diff-filter=U").catch(() => "")).split("\n").filter(Boolean);
       await git(wsPath, "rebase", "--abort").catch(() => "");
       if (!conflicts.length) throw e;
       return { conflicts };
     }
-    if (forcePush) await git(wsPath, "push", "--force-with-lease");
+    if (forcePush) await gitLong(wsPath, "push", "--force-with-lease");
     return { conflicts: [] };
   }
 
@@ -118,7 +118,7 @@ export class GitHub {
   /** Pushes to the branch's name on origin: its own, or the one it was first pushed under. */
   async push(wsPath: string, branch: string): Promise<void> {
     const remote = await pushedName(wsPath, branch);
-    await git(wsPath, "push", "-u", "origin", remote === branch ? branch : `${branch}:${remote}`);
+    await gitLong(wsPath, "push", "-u", "origin", remote === branch ? branch : `${branch}:${remote}`);
   }
 
   /** Merges on GitHub. The branch is kept: the worktree still has it checked out. */
@@ -187,7 +187,7 @@ export class GitHub {
 
   /** Deletes a branch on origin. */
   async deleteRemoteBranch(wsPath: string, name: string): Promise<void> {
-    await git(wsPath, "push", "origin", "--delete", name);
+    await gitLong(wsPath, "push", "origin", "--delete", name);
   }
 
   /**

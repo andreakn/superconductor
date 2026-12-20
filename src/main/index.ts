@@ -23,7 +23,7 @@ import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
-import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
+import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, reviseEach, reviseState, revisionSteps } from "./core/revise.ts";
 import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, greenlight, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
 import { auditionAutopilotAllowed, autopilotAllowed, autopilotOffer, autopilotStage, featureAutopilotAllowed, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
@@ -2835,29 +2835,33 @@ const revisionAllowed = (repo: string) => {
   return { copilot: Boolean(e?.autoCopilot), ci: Boolean(e?.autoCi) };
 };
 let revising = false;
+const revisingState = reviseState();
 async function revise(): Promise<void> {
   if (revising) return;
   revising = true;
   try {
-    for (const f of store.get().features) {
-      if (f.archived) continue;
-      // A wish worked unsupervised, or a feature on autopilot, has its PRs revised whatever its repos say:
-      // nobody else would. Autopilot also hands over others' review comments; fight (🥊) leaves those to the
-      // human reviewer. The feature's ✈️/🧞 menu can leave CI or PR feedback to the user (Feature.autoSteps).
-      const feedback = autoOn(f, "feedback");
-      const fight = f.autopilot?.goal === "review";
-      const allowed = (repo: string) =>
-        f.autopilot ? { copilot: feedback, ci: autoOn(f, "ci"), reviews: !fight && feedback } : f.wish ? { copilot: feedback, ci: autoOn(f, "ci") } : revisionAllowed(repo);
-      const revisions = (f.revisions ?? DEFAULT_REVISIONS) > 0 && f.repos.some((r) => allowed(r.name).copilot || allowed(r.name).ci);
-      if (!revisions && !f.autopilot) continue;
-      const ov = await overviewOf(f.id).catch(() => null);
-      if (!ov) continue;
-      if (revisions) await reviseFeature(f, ov, allowed);
-      if (f.autopilot) await autopilot(f.id, ov).catch((e: Error) => appendLog(f.folder, { from: "superconductor", text: `${fight ? "Fight" : "Autopilot"}: ${e.message.split("\n")[0]} (trying again)` }));
-    }
+    // Each feature gets REVISE_STEP_MS: one that hangs (a git or gh call that never answers) is logged and
+    // skipped, and the others' revisions and autopilot go on in the same round.
+    await reviseEach(store.get().features.filter((f) => !f.archived), reviseOne, { log: (f, text) => appendLog(f.folder, { from: "superconductor", text }), state: revisingState });
   } finally {
     revising = false;
   }
+}
+/** One feature's revisions and autopilot for this round. */
+async function reviseOne(f: Feature): Promise<void> {
+  // A wish worked unsupervised, or a feature on autopilot, has its PRs revised whatever its repos say:
+  // nobody else would. Autopilot also hands over others' review comments; fight (🥊) leaves those to the
+  // human reviewer. The feature's ✈️/🧞 menu can leave CI or PR feedback to the user (Feature.autoSteps).
+  const feedback = autoOn(f, "feedback");
+  const fight = f.autopilot?.goal === "review";
+  const allowed = (repo: string) =>
+    f.autopilot ? { copilot: feedback, ci: autoOn(f, "ci"), reviews: !fight && feedback } : f.wish ? { copilot: feedback, ci: autoOn(f, "ci") } : revisionAllowed(repo);
+  const revisions = (f.revisions ?? DEFAULT_REVISIONS) > 0 && f.repos.some((r) => allowed(r.name).copilot || allowed(r.name).ci);
+  if (!revisions && !f.autopilot) return;
+  const ov = await overviewOf(f.id).catch(() => null);
+  if (!ov) return;
+  if (revisions) await reviseFeature(f, ov, allowed);
+  if (f.autopilot) await autopilot(f.id, ov).catch((e: Error) => appendLog(f.folder, { from: "superconductor", text: `${fight ? "Fight" : "Autopilot"}: ${e.message.split("\n")[0]} (trying again)` }));
 }
 async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: string) => { copilot: boolean; ci: boolean; reviews?: boolean }): Promise<void> {
   const busy = (repo: string) => {
