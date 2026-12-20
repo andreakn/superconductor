@@ -50,7 +50,7 @@ const REMOTE_ALLOWED_LIST = [
   "files:list", "files:dir", "files:read", "files:readBase", "files:write",
   "diff:changes", "diff:patch", "diff:discardHunk",
   "commits:list", "commits:files", "commits:patch",
-  "comments:add", "comments:remove", "comments:resolve", "comments:send",
+  "comments:add", "comments:remove", "comments:resolve", "comments:send", "prthreads:send",
   "run:overview", "run:summary", "run:start", "run:startAll", "run:stop", "run:stopAll", "run:stopHolder",
   "azure:status", "azure:subscribe",
 ] as const;

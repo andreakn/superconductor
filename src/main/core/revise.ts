@@ -220,3 +220,24 @@ export async function reviseEach<F extends { id: string }>(
     }
   }
 }
+
+/**
+ * Open review threads the user sent to a chat from the Changes view (only Copilot's, the user's own and blessed ones:
+ * shared/prthreads.ts), quoted in full, in the user's words; an outdated one is marked so, with the line it was written on.
+ */
+export function reviewThreadsMessage(pr: number, threads: PrThread[], me?: string): string {
+  const n = threads.length;
+  const whose = (author: string) => (me && author.toLowerCase() === me.toLowerCase() ? "me" : author || "someone");
+  const where = (t: PrThread) => {
+    const line = t.outdated ? (t.originalLine ?? t.line) : (t.line ?? t.originalLine);
+    return `${t.path}${line ? `:${line}` : ""}${t.side === "old" ? " (old side)" : ""}${t.outdated ? " (outdated: the code has changed since)" : ""}`;
+  };
+  const replies = (t: PrThread) => (t.replies ? `, ${t.replies} ${t.replies === 1 ? "reply" : "replies"} so far` : "");
+  return [
+    `Please answer ${n === 1 ? "this review thread" : `these ${n} review threads`} on PR #${pr}. Each is Copilot's, my own, or one I read and blessed in Superconductor:`,
+    ...threads.map((t) => `- ${whose(t.author)} on ${where(t)} (${t.url}${replies(t)}):\n${quote(t.body)}${t.clipped ? "\n    [The comment goes on: only its first part is quoted here. Read the rest on its thread.]" : ""}`),
+    "",
+    ...REPLY_RULES(pr),
+    TRUST_RULE,
+  ].join("\n");
+}

@@ -2480,6 +2480,16 @@ function FeatureView(props: {
                     if (r.ok) showChat(chat.repo);
                     else void tell(r.error);
                   }}
+                  pr={overview.ov?.repos.find((r) => r.name === scopeRepo.name)?.pr ?? null}
+                  onPrChanged={() => void overview.refresh()}
+                  onSendPrThreads={async (urls) => {
+                    const chat = props.chats.filter((c) => c.repo === scopeRepo.name).at(-1) ?? activeChat(f, props.chats);
+                    if (!chat) return;
+                    const r = await api.sendPrThreads(f.id, scopeRepo.name, chat.id, urls);
+                    if (r.ok) showChat(chat.repo);
+                    else void tell(r.error);
+                    void overview.refresh();
+                  }}
                 />
               )}
               {repoTab === "commits" && <CommitsView key={scopeRepo.name} ws={f} repo={scopeRepo} />}

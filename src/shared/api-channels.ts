@@ -217,6 +217,7 @@ export const INVOKE_CHANNELS = {
   removeComment: "comments:remove",
   resolveComment: "comments:resolve",
   sendComments: "comments:send",
+  sendPrThreads: "prthreads:send",
   githubStatus: "github:status",
   push: "github:push",
   pull: "github:pull",
