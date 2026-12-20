@@ -39,7 +39,7 @@ function deps(name: string, more: Partial<RemoteDeps> = {}): RemoteDeps {
     wishRepos: async () => [],
     wishAgents: async () => ({ agents: [] }),
     addWish: async () => ({ ok: false, error: "no" }),
-    invoke: async (channel, args) => (channel === "echo" ? { from: name, args } : null),
+    invoke: async (channel, args) => (channel === "state:get" ? { from: name, args } : null),
     ...more,
   };
 }
@@ -60,7 +60,7 @@ const b = new RemoteServer(
     send: (chatId, text) => (sent.push(`${chatId}:${text}`), { ok: true, value: undefined }),
     // B's window channels the update goes through (what A's radio invoke reaches).
     invoke: async (channel, args) => {
-      if (channel === "echo") return { from: "bee", args };
+      if (channel === "state:get") return { from: "bee", args };
       if (channel === "app:updateStart") return (radioStarts.push("start"), null);
       if (channel === "app:updateStatus") return radioStarts.length ? { state: "running", startedAt: 1, log: ["pulling"] } : null;
       if (channel === "app:checkForUpdate") return { ok: true, value: { branch: "main", commit: "abc1234", behind: 1, ahead: 0, dirty: false, newer: [], commits: ["abc1234 News"], note: "" } };
@@ -125,7 +125,7 @@ test("a paired device gets the peer's own page and API through this instance", a
   const r = await post(`peer/${slug}/api/chats/c-bee/send`, { text: "hello from the phone" });
   assert.equal(r.status, 200);
   assert.deepEqual(sent, ["c-bee:hello from the phone"]);
-  const echo = (await (await post(`peer/${slug}/api/invoke`, { channel: "echo", args: [1] })).json()) as { value: { from: string } };
+  const echo = (await (await post(`peer/${slug}/api/invoke`, { channel: "state:get", args: [1] })).json()) as { value: { from: string } };
   assert.equal(echo.value.from, "bee", "the desktop layout's calls run on the peer");
 });
 

@@ -43,7 +43,8 @@ const updateReport = (info: UpdateInfo, run: ReturnType<typeof brief>) => {
 import { REMOTE_PAGE } from "./remote-page.ts";
 import { noteFile } from "./linernotes.ts";
 import { type Channel, FailureLimiter, packBytes, RadioGate, unpackBytes } from "./radio.ts";
-import { PAGE_REQUEST_HEADERS, PAGE_RESPONSE_HEADERS, type PageRequest, type PageResponse, pickHeaders, REMOTE_API_VERSION, remoteDenied } from "../../shared/remote-api.ts";
+import { PAGE_REQUEST_HEADERS, PAGE_RESPONSE_HEADERS, type PageRequest, type PageResponse, pickHeaders, REMOTE_API_VERSION } from "../../shared/remote-api.ts";
+import { checkChannel } from "./remote-guard.ts";
 import { Readable } from "node:stream";
 
 /** Events kept for peers that follow with a cursor (the newest ones; an older cursor reloads). */
@@ -763,7 +764,7 @@ export class RemoteServer {
     if (op.op === "invoke") {
       ch.viewed();
       const channel = String(op.channel ?? "");
-      if (remoteDenied(channel)) return { status: 403, body: { error: "That only works on the instance it runs on." } };
+      if (checkChannel(channel, "radio")) return { status: 403, body: { error: "That only works on the instance it runs on." } };
       if (!this.d.invoke) return { status: 501, body: { error: "This instance takes no calls." } };
       try {
         const args = unpackBytes(Array.isArray(op.args) ? op.args : []) as unknown[];
@@ -989,7 +990,7 @@ export class RemoteServer {
       if (!this.d.invoke) return this.json(res, 404, { error: "Not found." });
       const b = await this.body(req, RADIO_CALL_MAX);
       const channel = String(b.channel ?? "");
-      if (!channel || remoteDenied(channel)) return this.json(res, 403, { error: "That only works on the machine Superconductor runs on." });
+      if (!channel || checkChannel(channel, "offstage")) return this.json(res, 403, { error: "That only works on the machine Superconductor runs on." });
       try {
         const args = unpackBytes(Array.isArray(b.args) ? b.args : []) as unknown[];
         return this.json(res, 200, { value: packBytes(await this.d.invoke(channel, args)) });

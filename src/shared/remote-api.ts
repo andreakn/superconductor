@@ -5,24 +5,60 @@
 export const REMOTE_API_VERSION = 2;
 
 /**
- * Channels that act on the machine they run on, through its window, shell or terminals. A peer may not call
- * them (the window does not send them to a peer either). Stage 3 makes them remote-aware one by one.
+ * The ONLY channels a remote caller (a radio peer, Offstage's phone and desktop layouts) may invoke: an allow-list.
+ * Everything else is refused, so a channel added to the window later is local until it is listed here (and given a
+ * schema in remote-schemas.ts). Left out on purpose: terminals (term:*), opening things on this machine (shell:*,
+ * apps:*, artifacts:open, pickers, linernotes:openFolder), this instance's own controls (radio:*, remote:*,
+ * spotify:*, halls:*, app:update, app:updateWhenIdle, azure:login), reading or probing this machine's disk
+ * (config:checkRepo, config:scanRepos, config:previewLocalFiles, config:repoRules, conductor:import) and settings
+ * (config:save sets the bash path and repo scripts: remote code execution; config:setJiraToken; localLlm:test sends
+ * a key to any URL). See docs/DECISIONS.md.
  */
-const LOCAL_ONLY = new Set([
-  "shell:openPath",
-  "shell:openUrl",
-  "artifacts:open",
-  "apps:open",
-  "apps:vscodeAt",
-  "chat:pickFiles",
-  "config:pickFolder",
-  "config:terminalFont",
-  "agents:logins",
-  "run:browse",
-  "azure:login",
-  "app:update",
-  "app:updateWhenIdle",
-]);
+const REMOTE_ALLOWED_LIST = [
+  "state:get",
+  "sidebar:save",
+  "todolist:get", "todolist:save", "todolist:toChat",
+  "worklog:get",
+  "config:get", "config:setFavouriteYear",
+  "song:trivia", "song:extract", "song:preview", "song:spotify",
+  "jira:test", "jira:issue", "jira:mine", "jira:feature", "jira:setTask", "jira:planTaskChange", "jira:applyTaskChange", "jira:previewRekey", "jira:planning", "jira:planningCurrent", "jira:setSubtask", "jira:createStory", "jira:createTask", "jira:setConcert", "jira:align", "jira:subtasksForPrs", "jira:createSubtask",
+  "feature:details", "feature:updateBlurb", "feature:components", "feature:addable", "feature:scripts", "feature:create", "feature:link", "feature:unlink", "feature:setRepoModel", "feature:addRepo", "feature:dropRepo", "feature:setRevisions", "feature:startAutopilot", "feature:bless", "feature:stopAutopilot", "feature:greenlightAutopilot", "feature:setAutoSteps", "feature:archive", "feature:retirePlan", "feature:retire", "feature:restore", "feature:setupLog", "feature:overview", "feature:copyLocalFiles", "feature:syncLocalFiles", "feature:localFilePair",
+  "standalone:create", "standalone:promote",
+  "release:plan", "release:tag",
+  "github:approval", "github:copilotReview", "github:reviewerSuggestions", "github:searchReviewers", "github:requestReviewers", "github:status", "github:push", "github:pull", "github:syncBase", "github:merge", "github:rename",
+  "slack:reviewInfo", "slack:searchPeople", "slack:linkPerson", "slack:send", "slack:nudge",
+  "wishes:list", "wishes:me", "wishes:repos", "wishes:create",
+  "tuning:overview", "tuning:tuneUp", "tuning:mute",
+  "auditions:overview", "auditions:autopilot", "auditions:postpone", "auditions:start", "auditions:edit", "auditions:post", "auditions:discard",
+  "commissions:status",
+  "supervisor:runs", "supervisor:takeOver", "supervisor:release", "supervisor:answer", "supervisor:answerFromChat", "supervisor:acceptRisk", "supervisor:pauseAll", "supervisor:setEnabled",
+  "features:usage",
+  "repo:starts",
+  "linernotes:rebuild", "linernotes:info", "linernotes:ofArchived",
+  "archived:list", "archived:chat", "archived:docs", "archived:continue",
+  "platform:next", "platform:supersede",
+  "app:logPath", "app:doctor", "app:checkForUpdate", "app:updateStart", "app:updateStatus", "app:agentsWorking", "app:agentsWorkingList", "app:agentsOverview", "app:stopSubagent",
+  "chat:create", "chat:startRepo", "chat:answerProposal", "chat:models", "chat:commands", "chat:remove", "chat:events", "chat:activity", "chat:send", "chat:sendUser", "chat:attach", "chat:interrupt", "chat:cancelQueued", "chat:steerQueued", "chat:answerPermission", "chat:answerQuestion", "chat:mcpSignIn", "chat:configure",
+  "docs:get", "docs:write", "docs:writeRepoBrief", "docs:tick", "docs:todo", "docs:addTodo", "docs:note", "docs:status",
+  "scratch:list", "scratch:read", "scratch:write", "scratch:create", "scratch:delete", "scratch:noteToSelf",
+  "attachments:list",
+  "artifacts:list", "artifacts:read",
+  "lessons:list", "lessons:chat", "lessons:retire", "lessons:laws", "lessons:makeLaw", "lessons:unmakeLaw",
+  "coda:run", "coda:runArchived", "coda:overview", "coda:learn", "coda:forget", "coda:dismissRun",
+  "playbill:repo", "playbill:releasePlan", "playbill:tagRelease",
+  "files:list", "files:dir", "files:read", "files:readBase",
+  "diff:changes", "diff:patch",
+  "commits:list", "commits:files", "commits:patch",
+  "comments:add", "comments:remove", "comments:resolve", "comments:send",
+  "run:overview", "run:summary", "run:start", "run:startAll", "run:stop", "run:stopAll", "run:stopHolder",
+  "azure:status", "azure:subscribe",
+] as const;
+export const REMOTE_ALLOWED: ReadonlySet<string> = new Set<string>(REMOTE_ALLOWED_LIST);
+
+/** May a remote caller invoke this channel? */
+export function remoteAllowed(channel: string): boolean {
+  return !localChannel(channel) && REMOTE_ALLOWED.has(channel);
+}
 
 /** Local to this window: the radio station's own controls, the remote-access switch, this machine's halls and Spotify playlist, never sent. */
 export function localChannel(channel: string): boolean {
@@ -37,9 +73,14 @@ export function runsHere(channel: string): boolean {
   return localChannel(channel) || channel === "shell:openUrl" || channel === "chat:pickFiles";
 }
 
-/** A channel a peer may not call: local-only ones, the terminals (term:*), and this instance's own controls. */
+/** A channel a peer may not call: every one not in REMOTE_ALLOWED. */
 export function remoteDenied(channel: string): boolean {
-  return localChannel(channel) || channel.startsWith("term:") || LOCAL_ONLY.has(channel);
+  return !remoteAllowed(channel);
+}
+
+/** Why a remote call was refused (logged by the caller; the remote caller gets a short message). */
+export function refusalReason(channel: string): string {
+  return `channel "${channel}" is not in the remote allow-list`;
 }
 
 /**

@@ -45,7 +45,7 @@ const server = new RemoteServer({
   addWish: async () => ({ ok: false, error: "no" }),
   invoke: async (channel, args) => {
     calls.push([channel, args]);
-    if (channel === "boom:now") throw new Error("It broke.");
+    if (channel === "run:summary") throw new Error("It broke.");
     if (channel === "chat:attach") return { ok: true, value: [`got ${(args[1] as { data: Uint8Array }[])[0].data.length} bytes`] };
     return { channel, echo: args, bytes: new Uint8Array([1, 2, 3]) };
   },
@@ -133,7 +133,7 @@ test("api/invoke runs a window channel for a paired device, bytes both ways, and
   }
   assert.deepEqual(calls.map((c) => c[0]), ["docs:get", "chat:attach"], "nothing refused reached the handlers");
 
-  const boom = await invoke(base, h, { channel: "boom:now", args: [] });
+  const boom = await invoke(base, h, { channel: "run:summary", args: [] });
   assert.equal(boom.status, 500);
   assert.equal(((await boom.json()) as { error: string }).error, "It broke.");
 });

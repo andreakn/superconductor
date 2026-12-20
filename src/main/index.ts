@@ -40,6 +40,7 @@ import { stationScalars } from "./core/radio.ts";
 import { Pager, pagerInstanceId, parsePagerUrl } from "./core/pager.ts";
 import { normalizeStation } from "../shared/radio.ts";
 import { remoteDenied, runsHere } from "../shared/remote-api.ts";
+import { checkRemoteCall, refuseRemote } from "./core/remote-guard.ts";
 import { TrustedLogin } from "./core/trust.ts";
 import { cleanWishAgents, listedWishRepos, Wishes, wishRepoChoices } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
@@ -3707,7 +3708,10 @@ function routed(channel: string, local: () => unknown, args: unknown[]): unknown
   if (!target || runsHere(channel)) return local();
   // "New version" while a peer is shown: the peer's update (started there, followed through its restart).
   if (channel === "app:update") return updatePeer(target);
-  if (remoteDenied(channel)) throw new Error("That stays on the instance it runs on (terminals, opening files, pickers and previews do not work on a peer yet).");
+  if (remoteDenied(channel)) {
+    refuseRemote(channel, "not in the remote allow-list", "window-to-peer");
+    throw new Error("That stays on the instance it runs on (terminals, opening files, pickers and previews do not work on a peer yet).");
+  }
   // Attachments picked or dropped here are files on this machine: they go to the peer as their bytes.
   if (channel === "chat:attach") {
     let files: AttachmentInput[];
@@ -3735,6 +3739,9 @@ function filesAsBytes(files: AttachmentInput[]): AttachmentInput[] {
 function dispatchRemote(channel: string, args: unknown[]): Promise<unknown> {
   const fn = handlers.get(channel);
   if (!fn) return Promise.reject(new Error("Unknown request."));
+  // Remote calls are gated here (allow-list + zod schema, core/remote-guard.ts); the window's own ipcMain calls are trusted and not checked.
+  const refused = checkRemoteCall(channel, args, "remote");
+  if (refused) return Promise.reject(new Error(`Refused: ${refused}.`));
   return Promise.resolve().then(() => fn(undefined, ...args));
 }
 

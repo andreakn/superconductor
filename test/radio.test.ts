@@ -156,8 +156,8 @@ const server = new RemoteServer({
   wishAgents: async () => ({ agents: [] }),
   addWish: async () => ({ ok: false, error: "no" }),
   invoke: async (channel, args) => {
-    if (channel === "echo") return args;
-    if (channel === "boom") throw new Error("the handler failed");
+    if (channel === "state:get") return args;
+    if (channel === "run:summary") throw new Error("the handler failed");
     return null;
   },
 });
@@ -279,6 +279,8 @@ test("only the window's channels a peer may call: the terminals, the shell and t
   assert.equal(remoteDenied("remote:setEnabled"), true);
   assert.equal(remoteDenied("state:get"), false);
   assert.equal(remoteDenied("chat:send"), false);
+  assert.equal(remoteDenied("config:save"), true, "settings set scripts: not remote");
+  assert.equal(remoteDenied("foo:bar"), true, "an allow-list: unknown is refused");
   assert.equal(localChannel("radio:status"), true);
   assert.equal(localChannel("chat:send"), false);
 });
@@ -291,9 +293,9 @@ test("over HTTP: a peer reads the version, calls a channel, and is refused the l
   assert.ok(r.ok);
   const overview = await r.session.request<{ status: number; body: { api: number } }>({ op: "overview" });
   assert.equal(overview?.body.api, REMOTE_API_VERSION);
-  const echo = await r.session.request<{ status: number; body: unknown }>({ op: "invoke", channel: "echo", args: [1, "a"] });
+  const echo = await r.session.request<{ status: number; body: unknown }>({ op: "invoke", channel: "state:get", args: [1, "a"] });
   assert.deepEqual(echo, { status: 200, body: [1, "a"] });
-  const boom = await r.session.request<{ status: number; body: { error: string } }>({ op: "invoke", channel: "boom", args: [] });
+  const boom = await r.session.request<{ status: number; body: { error: string } }>({ op: "invoke", channel: "run:summary", args: [] });
   assert.equal(boom?.status, 500);
   assert.equal(boom?.body.error, "the handler failed");
   const term = await r.session.request<{ status: number }>({ op: "invoke", channel: "term:list", args: [] });
@@ -398,7 +400,7 @@ test("over HTTP: many requests at once with no session share one handshake, so n
   const id = `127.0.0.1:${port}`;
   // As when a window opens a peer, or every request redials after the peer closed the channel: each one
   // dialed before, the peer kept only four handshakes per caller, and the others failed as "not on this station".
-  const results = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => peers.invoke(id, "echo", [i])));
+  const results = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => peers.invoke(id, "state:get", [i])));
   assert.deepEqual(
     results.map((r) => (r.status === "fulfilled" ? r.value : (r.reason as Error).message)),
     Array.from({ length: 20 }, (_, i) => [i]),
@@ -419,7 +421,7 @@ test("over HTTP: a call needs its open session before its body is read; who is c
   const mine = server.radio.connections().find((c) => c.label === "Superconductor on studio");
   assert.ok(mine, "it is listed, under its own name");
   assert.equal(mine.viewing, false, "a heartbeat is not viewing");
-  const echo = await r.session.request<{ status: number; body: unknown }>({ op: "invoke", channel: "echo", args: packBytes([new Uint8Array([1, 2, 3])]) });
+  const echo = await r.session.request<{ status: number; body: unknown }>({ op: "invoke", channel: "state:get", args: packBytes([new Uint8Array([1, 2, 3])]) });
   assert.deepEqual(echo?.body, [{ $bytes: "AQID" }], "bytes go in and come back");
   assert.equal(server.radio.connections().find((c) => c.label === "Superconductor on studio")?.viewing, true, "a call is viewing");
 });
