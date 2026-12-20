@@ -33,6 +33,13 @@ function fakeQuery() {
         n++;
         if (text === "slow") await gate;
         if (text === "crash") throw new Error("boom");
+        // The usage limit, as Claude Code reports it: a rejection with its reset (unix seconds), a reply marked rate_limit, a failed result.
+        if (text === "limit") {
+          yield { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1_798_000_000, rateLimitType: "five_hour" }, uuid: "rl", session_id: "sess-1" } as unknown as SDKMessage;
+          yield { type: "assistant", uuid: `l${n}`, parent_tool_use_id: null, error: "rate_limit", message: { content: [{ type: "text", text: "You've hit your 5-hour limit · resets 3:30am (Europe/Oslo)" }] } } as unknown as SDKMessage;
+          yield { type: "result", subtype: "success", is_error: true, uuid: `r${n}`, duration_ms: 5, num_turns: 1, result: "You've hit your 5-hour limit · resets 3:30am (Europe/Oslo)" } as unknown as SDKMessage;
+          continue;
+        }
         yield {
           type: "stream_event",
           parent_tool_use_id: null,
@@ -809,4 +816,37 @@ test("the summary is read from the transcript once: a file changed behind its ba
   assert.equal(chats.state(chatId).turns, 1, "kept, not re-read");
   appendFileSync(file, "\n");
   assert.equal(chats.state(chatId).turns, 0, "a new size: read again");
+});
+
+test("a turn the usage limit stops is kept on the chat with its reset, the resumer is told, and the next message clears it", async () => {
+  const { store, chats, events, chatId } = setup();
+  const told: string[] = [];
+  chats.onQuotaStop = (id) => told.push(id);
+  chats.send(chatId, "limit");
+  await until(() => events.some((e) => e.t === "result"));
+  const result = events.find((e) => e.t === "result");
+  assert.ok(result && result.t === "result");
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.quota, { resetsAt: new Date(1_798_000_000_000).toISOString() }, "the SDK's reset time (seconds) wins over the text");
+  const stop = store.get().chats[0].quotaStop;
+  assert.equal(stop?.resetsAt, new Date(1_798_000_000_000).toISOString());
+  assert.ok(stop?.at);
+  assert.deepEqual(told, [chatId]);
+  assert.equal(chats.state(chatId).quota, true);
+  // Anything sent to it resumes it: it no longer waits on the limit.
+  chats.send(chatId, "hi");
+  assert.equal(store.get().chats[0].quotaStop, undefined);
+  assert.equal(chats.state(chatId).quota, undefined);
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  assert.equal(store.get().chats[0].quotaStop, undefined, "a good turn leaves no stop");
+});
+
+test("an ordinary failed turn is no quota stop", async () => {
+  const { quotaOf } = await import("../src/main/core/agents/claude.ts");
+  assert.equal(quotaOf(undefined, "API Error: 500 Internal server error"), undefined);
+  assert.equal(quotaOf(undefined, undefined), undefined);
+  assert.deepEqual(quotaOf({ resetsAt: 5 }, "anything"), { resetsAt: 5 });
+  assert.deepEqual(quotaOf({}, "Claude stopped."), {}, "marked by the SDK, with no time said");
+  const now = Date.parse("2026-12-19T21:58:45Z");
+  assert.deepEqual(quotaOf(undefined, "You've hit your 5-hour limit · resets 3:30am (Europe/Oslo)", now), { resetsAt: Date.parse("2026-12-20T02:30:00Z") }, "the time read from the words");
 });
