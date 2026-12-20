@@ -32,7 +32,7 @@ import { auditTakeover } from "../../shared/takeover-audit.ts";
 import type { TakeoverEvidence } from "./wishes.ts";
 import { type PrDetails, unansweredCopilotThreads } from "../../shared/github.ts";
 import { isHeld } from "../../shared/wishchat.ts";
-import { wishFeatureTitle, wishHome, wishKey } from "../../shared/wishes.ts";
+import { runIsOf, wishFeatureTitle, wishHome, wishKey } from "../../shared/wishes.ts";
 import { money, type TurnUsage } from "../../shared/linernotes.ts";
 import { allowedRisk, enforceRubric, maxRisk, RISK_MARK, riskWithin, rubricMarkdown, verifierRubricLines } from "../../shared/verdict.ts";
 import {
@@ -213,10 +213,10 @@ export function pickWishes(o: Orchestra, wishes: Wish[], runs: WishRun[], me: In
   const active = runs.filter((r) => r.line === o.line && isActive(r));
   let room = s.parallel - active.length;
   const out: Wish[] = [];
-  const known = new Set(runs.filter((r) => !r.handedOff || r.handedOff.released).map((r) => r.key));
+  const known = runs.filter((r) => !r.handedOff || r.handedOff.released);
   for (const w of [...wishes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     if (room <= 0) break;
-    if (known.has(wishKey(w)) || !mayTake(w, me, now, repoNeeds(w.repo))) continue;
+    if (known.some((r) => runIsOf(r, w)) || !mayTake(w, me, now, repoNeeds(w.repo))) continue;
     const cap = o.repos.find((r) => r.name === w.repo)?.parallel;
     const inRepo = active.filter((r) => r.repo === w.repo).length + out.filter((x) => x.repo === w.repo).length;
     if (cap !== undefined && inRepo >= cap) continue;
