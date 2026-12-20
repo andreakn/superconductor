@@ -1936,6 +1936,8 @@ export type SuperconductorApi = {
   repoDir(featureId: string, repo: string, dir: string): Promise<Result<{ files: string[]; dirs: string[]; truncated: boolean }>>;
   /** One file of a repo's worktree. */
   readRepoFile(featureId: string, repo: string, path: string): Promise<Result<FileContent>>;
+  /** Writes a text file of a repo's worktree; refused when it no longer holds `expected` (what the editor opened). */
+  writeRepoFile(featureId: string, repo: string, path: string, text: string, expected: string): Promise<Result<void>>;
   /** A file as it was at the branch's base (what Changes compares with); null when it did not exist there. */
   readBaseFile(featureId: string, repo: string, path: string): Promise<Result<FileContent | null>>;
   /** VS Code on the feature folder, with this file of a repo open at `line`. */

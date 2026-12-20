@@ -120,7 +120,7 @@ import { appIconPath, availableApps, openIn, openVsCodeAt, realMachine } from ".
 import { conductorImport, conductorRules } from "./core/conductor.ts";
 import { commitFiles, commitPatch, listCommits } from "./core/commits.ts";
 import { changes, discardHunk, filePatch, mergeBase } from "./core/diff.ts";
-import { listDir, listFiles, readFileAt, readRepoFile } from "./core/files.ts";
+import { listDir, listFiles, readFileAt, readRepoFile, writeRepoFile } from "./core/files.ts";
 import { ARTIFACTS_DIR, type AttachmentInput, artifactPath, listArtifacts, listAttachments, saveAttachments } from "./core/artifacts.ts";
 import { doctor } from "./core/doctor.ts";
 import { checkRepo, Features, movePath, type RekeyOptions, scanRepos } from "./core/features.ts";
@@ -3275,6 +3275,9 @@ handle("files:list", (_e, featureId: string, repo: string) => attempt(() => list
 handle("files:dir", (_e, featureId: string, repo: string, dir: string) => attempt(() => listDir(liveRepo(featureId, repo).r.path, dir)));
 handle("files:read", (_e, featureId: string, repo: string, path: string) =>
   attempt(() => readRepoFile(liveRepo(featureId, repo).r.path, path)),
+);
+handle("files:write", (_e, featureId: string, repo: string, path: string, text: string, expected: string) =>
+  attempt(() => writeRepoFile(liveRepo(featureId, repo).r.path, path, text, expected)),
 );
 handle("files:readBase", (_e, featureId: string, repo: string, path: string) =>
   attempt(async () => {

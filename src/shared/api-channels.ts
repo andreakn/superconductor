@@ -132,6 +132,7 @@ export const INVOKE_CHANNELS = {
   repoFiles: "files:list",
   repoDir: "files:dir",
   readRepoFile: "files:read",
+  writeRepoFile: "files:write",
   readBaseFile: "files:readBase",
   openInVsCode: "apps:vscodeAt",
   retirePlan: "feature:retirePlan",

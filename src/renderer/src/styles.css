@@ -568,6 +568,20 @@ table.diff { border-collapse: collapse; width: 100%; font: 12px/1.55 var(--mono)
 .diff .hunk-header { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diff .hunk-discard { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12px; opacity: 0.7; }
 .diff .hunk-discard:hover { opacity: 1; color: var(--danger); }
+/* Editing a file in place: a textarea with invisible text over the same text highlighted, same metrics, same scroll */
+.file-diff.editing { display: flex; flex-direction: column; overflow: hidden; padding-right: 12px; }
+.file-head .edit-hint { font-size: 12px; margin-right: auto; }
+.file-editor { position: relative; flex: 1; min-height: 160px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg); }
+.file-editor pre, .file-editor textarea {
+  position: absolute; inset: 0; box-sizing: border-box; margin: 0; border: 0; border-radius: 0;
+  padding: 8px 10px; font: 12px/1.55 var(--mono); letter-spacing: 0; tab-size: 4; white-space: pre; overflow-wrap: normal; word-break: normal;
+}
+/* Room to scroll as far as the textarea (whose scrollbars take space) */
+.file-editor pre { overflow: hidden; color: var(--text); pointer-events: none; padding: 8px 40px 40px 10px; }
+.file-editor pre code { font: inherit; }
+.file-editor textarea { overflow: auto; resize: none; outline: none; background: transparent; color: transparent; caret-color: var(--text); }
+.file-editor textarea::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: transparent; }
+.file-editor:focus-within { border-color: var(--accent); }
 /* Split: old | new side by side, each half wrapping inside its own column so a long line never widens the table */
 table.diff.split { table-layout: fixed; }
 .diff.split col.ln-col { width: 52px; }
