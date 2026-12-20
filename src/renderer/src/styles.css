@@ -564,6 +564,15 @@ table.diff { border-collapse: collapse; width: 100%; font: 12px/1.55 var(--mono)
   opacity: 0;
 }
 .diff tr.line:hover .add-comment { opacity: 1; }
+/* Split: old | new side by side, each half wrapping inside its own column so a long line never widens the table */
+table.diff.split { table-layout: fixed; }
+.diff.split col.ln-col { width: 52px; }
+.diff.split td.ln { width: auto; min-width: 0; }
+.diff.split td.code { overflow-wrap: anywhere; }
+.diff.split td.code.del, .diff.split td.ln.del { background: color-mix(in srgb, var(--danger) 13%, transparent); }
+.diff.split td.code.add, .diff.split td.ln.add { background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.diff.split td.filler { background: color-mix(in srgb, var(--muted) 9%, transparent); }
+.diff.split td.code + td.ln { border-left: 1px solid var(--border); }
 .comments-row td { padding: 6px 8px 8px 60px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13px; }
 .comment { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--card); padding: 8px 10px; margin-bottom: 6px; max-width: 760px; }
 .comment.by-claude { border-left-color: var(--ok); }

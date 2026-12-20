@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type ChangesDir, changesTree } from "../../shared/changestree.ts";
-import { changeBlocks, type DiffComment, type DiffLine, type FileChange, lineMarks, markStops, nextStop, parsePatch, type WorkspaceChanges } from "../../shared/diff.ts";
+import { changeBlocks, type DiffComment, type DiffLine, type FileChange, lineMarks, markStops, nextStop, parsePatch, sideBySide, type WorkspaceChanges } from "../../shared/diff.ts";
 import type { Feature, FeatureRepo, FileContent, Result } from "../../shared/types.ts";
 import { ContentView, VsCodeButton } from "./Files.tsx";
 import { highlightLines, languageFor } from "./highlight.ts";
@@ -11,6 +11,7 @@ const api = window.superconductor;
 const MAX_LINES = 4000;
 const WIDTH_KEY = "superconductor-changes-list-width";
 const MODE_KEY = "superconductor-changes-list-mode";
+const LAYOUT_KEY = "superconductor-diff-layout";
 /** The file list's width, kept between the bounds whatever the window size. */
 const clampWidth = (w: number) => Math.max(160, Math.min(window.innerWidth - 300, w));
 
@@ -259,6 +260,12 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
     setModeRaw(m);
     localStorage.setItem("superconductor-diff-mode", m);
   };
+  // The diff as one column (Unified) or the old and new file side by side (Split).
+  const [layout, setLayoutRaw] = useState<"unified" | "split">(() => (localStorage.getItem(LAYOUT_KEY) === "split" ? "split" : "unified"));
+  const setLayout = (l: "unified" | "split") => {
+    setLayoutRaw(l);
+    localStorage.setItem(LAYOUT_KEY, l);
+  };
   const [other, setOther] = useState<{ content?: FileContent | null; error?: string }>({});
   const isNew = file.status === "added" || file.status === "untracked";
   const isGone = file.status === "deleted";
@@ -381,6 +388,40 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
     const r = await api.openInVsCode(ws.id, repo, isGone ? (file.oldPath ?? file.path) : file.path, line);
     if (!r.ok) void tell(r.error);
   };
+  /** Each diff line's change (by keyOf), for the split layout, whose rows do not follow the hunks' line order. */
+  const blockByKey = useMemo(() => new Map(hunks.flatMap((h) => h.lines).map((l, i) => [keyOf(l), blockOf[i]!] as const)), [hunks, blockOf]);
+  /** The comments on a line, and the box to write one, in a row under it spanning the table. */
+  const commentsRow = (l: DiffLine, colSpan: number) => {
+    const key = keyOf(l);
+    const here = commentsAt(key);
+    if (here.length === 0 && composing !== key) return null;
+    return (
+      <tr className="comments-row" key={`comments:${key}`}>
+        <td colSpan={colSpan}>
+          {here.map((c) => (
+            <CommentCard key={c.id} c={c} />
+          ))}
+          {composing === key && (
+            <CommentComposer
+              onCancel={() => setComposing(null)}
+              onSave={async (body) => {
+                await api.addComment({
+                  featureId: ws.id,
+                  repo,
+                  file: file.path,
+                  side: l.type === "del" ? "old" : "new",
+                  line: (l.type === "del" ? l.old : l.new)!,
+                  lineText: l.text,
+                  body,
+                });
+                setComposing(null);
+              }}
+            />
+          )}
+        </td>
+      </tr>
+    );
+  };
 
   return (
     <div className="file-diff" ref={rootRef}>
@@ -414,6 +455,16 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
             Changed
           </button>
         </div>
+        {mode === "diff" && (
+          <div className="segmented small" role="tablist" title="The diff in one column, or the old and new file side by side">
+            <button className={layout === "unified" ? "active" : ""} onClick={() => setLayout("unified")}>
+              Unified
+            </button>
+            <button className={layout === "split" ? "active" : ""} onClick={() => setLayout("split")}>
+              Split
+            </button>
+          </div>
+        )}
         {targets.length > 0 && (
           <div className="change-nav">
             <button className="icon" onClick={() => go(-1)} disabled={cur <= 0} title="Previous change (P, K or Alt+↑)">
@@ -468,6 +519,60 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
         <div className="changes-empty muted">Loading…</div>
       ) : lineCount > MAX_LINES ? (
         <div className="changes-empty muted">This diff has {lineCount} lines, too many to show.</div>
+      ) : layout === "split" ? (
+        <table className="diff split">
+          <colgroup>
+            <col className="ln-col" />
+            <col />
+            <col className="ln-col" />
+            <col />
+          </colgroup>
+          <tbody>
+            {hunks.map((h, hi) => (
+              <Fragment key={hi}>
+                <tr className="hunk">
+                  <td colSpan={4}>{h.header}</td>
+                </tr>
+                {sideBySide([h]).map((row) => {
+                  const keys = [row.left, row.right].filter((l): l is DiffLine => !!l).map(keyOf);
+                  const rowKey = [...new Set(keys)].join("|");
+                  const block = blockByKey.get(keys[0]!) ?? -1;
+                  const lines = [row.left, row.right].filter((l, i, a): l is DiffLine => !!l && a.indexOf(l) === i);
+                  const side = (l: DiffLine | undefined, which: "old" | "new") => {
+                    if (!l) {
+                      return [<td key="ln" className="ln filler" />, <td key="code" className="code filler" />];
+                    }
+                    const html = htmlOf(l);
+                    // A context line is one line on both sides: it takes its comments on the new side, as in Unified.
+                    const commentable = l.type !== "ctx" || which === "new";
+                    return [
+                      <td key="ln" className={`ln ${l.type}`}>
+                        {commentable && (
+                          <button className="add-comment" title="Comment on this line" onClick={() => setComposing(keyOf(l))}>
+                            +
+                          </button>
+                        )}
+                        {which === "old" ? l.old : l.new}
+                      </td>,
+                      <td key="code" className={`code ${l.type}`} onDoubleClick={() => !isGone && void openAt(l.new ?? l.old ?? 1)}>
+                        {html !== undefined ? <span dangerouslySetInnerHTML={{ __html: html }} /> : l.text}
+                      </td>,
+                    ];
+                  };
+                  return (
+                    <Fragment key={`${hi}:${rowKey}`}>
+                      <tr className="line" data-block={block >= 0 ? block : undefined} title="Double-click to open this line in VS Code">
+                        {side(row.left, "old")}
+                        {side(row.right, "new")}
+                      </tr>
+                      {lines.map((l) => commentsRow(l, 4))}
+                    </Fragment>
+                  );
+                })}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
       ) : (
         <table className="diff">
           <tbody>
@@ -478,7 +583,6 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
                 </tr>
                 {h.lines.map((l, li) => {
                   const key = keyOf(l);
-                  const here = commentsAt(key);
                   const block = blockOf[hunkStart[hi]! + li]!;
                   const html = htmlOf(l);
                   return (
@@ -501,32 +605,7 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
                           {html !== undefined ? <span dangerouslySetInnerHTML={{ __html: html }} /> : l.text}
                         </td>
                       </tr>
-                      {(here.length > 0 || composing === key) && (
-                        <tr className="comments-row">
-                          <td colSpan={3}>
-                            {here.map((c) => (
-                              <CommentCard key={c.id} c={c} />
-                            ))}
-                            {composing === key && (
-                              <CommentComposer
-                                onCancel={() => setComposing(null)}
-                                onSave={async (body) => {
-                                  await api.addComment({
-                                    featureId: ws.id,
-                                    repo,
-                                    file: file.path,
-                                    side: l.type === "del" ? "old" : "new",
-                                    line: (l.type === "del" ? l.old : l.new)!,
-                                    lineText: l.text,
-                                    body,
-                                  });
-                                  setComposing(null);
-                                }}
-                              />
-                            )}
-                          </td>
-                        </tr>
-                      )}
+                      {commentsRow(l, 3)}
                     </Fragment>
                   );
                 })}

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { changes, filePatch, fullPatch } from "../src/main/core/diff.ts";
-import { parsePatch } from "../src/shared/diff.ts";
+import { type DiffLine, type Hunk, parsePatch, sideBySide } from "../src/shared/diff.ts";
 
 const repo = mkdtempSync(join(tmpdir(), "superconductor-diff-"));
 const sh = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
@@ -188,4 +188,38 @@ test("next stop: steps through the changes and holds at both ends instead of wra
   assert.equal(nextStop(stops, 2, -1), 1);
   assert.equal(nextStop(stops, 0, -1), 0, "held at the first");
   assert.equal(nextStop([], -1, 1), -1, "no changes: nowhere to go");
+});
+
+// sideBySide: lines written as "-a", "+b", " c"
+const hunkOf = (...ls: string[]): Hunk => {
+  let o = 1;
+  let n = 1;
+  const lines: DiffLine[] = ls.map((s) =>
+    s[0] === "-" ? { type: "del", old: o++, text: s.slice(1) } : s[0] === "+" ? { type: "add", new: n++, text: s.slice(1) } : { type: "ctx", old: o++, new: n++, text: s.slice(1) },
+  );
+  return { header: "@@ -1 +1 @@", lines };
+};
+const show = (rows: ReturnType<typeof sideBySide>) => rows.map((r) => `${r.left ? (r.left.type === "del" ? "-" : " ") + r.left.text : "."}|${r.right ? (r.right.type === "add" ? "+" : " ") + r.right.text : "."}`);
+
+test("sideBySide: a context line fills both sides", () => {
+  const rows = sideBySide([hunkOf(" a", " b")]);
+  assert.deepEqual(show(rows), [" a| a", " b| b"]);
+  assert.equal(rows[0]!.left, rows[0]!.right);
+});
+
+test("sideBySide: removed and added lines are paired in order", () => {
+  assert.deepEqual(show(sideBySide([hunkOf(" a", "-b", "-c", "+B", "+C", " d")])), [" a| a", "-b|+B", "-c|+C", " d| d"]);
+});
+
+test("sideBySide: more removed than added leaves the new side empty", () => {
+  assert.deepEqual(show(sideBySide([hunkOf("-a", "-b", "-c", "+A", " d")])), ["-a|+A", "-b|.", "-c|.", " d| d"]);
+});
+
+test("sideBySide: more added than removed leaves the old side empty", () => {
+  assert.deepEqual(show(sideBySide([hunkOf(" x", "-a", "+A", "+B", "+C")])), [" x| x", "-a|+A", ".|+B", ".|+C"]);
+});
+
+test("sideBySide: each change in a hunk, and each hunk, is paired on its own", () => {
+  const rows = sideBySide([hunkOf("-a", " b", "+c", " d", "-e", "+E"), hunkOf("+z")]);
+  assert.deepEqual(show(rows), ["-a|.", " b| b", ".|+c", " d| d", "-e|+E", ".|+z"]);
 });
