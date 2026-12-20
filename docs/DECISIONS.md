@@ -3992,3 +3992,9 @@ A chat stopped by the agent's usage limit (Claude's 5-hour window, a weekly limi
 - **Unsupervised wishes wait** while one of their chats is stopped (`Chats.state().quota`): no nudge into a stopped triage or verify chat, no verification of a half-done implementation, no "none is there" escalation for the PR; `waitingFor` says "the usage limit to reset (or to be resumed)".
 
 Deferred: a default budget in Settings, the remote page (it shows the transcript's error but has no banner or chip), and resuming a subagent the limit cut off (the resume message asks the agent to). Nothing Linux-specific.
+
+## A wish's run is matched to its issue by key and date, not by key alone
+
+A run's key is `repo#number`. When a repo's issues are recreated (or its numbers restart), a new issue gets the number of an old one and met the old issue's run, long `merged`: `pickWishes` took it as already worked and never started it, and the Wishlist showed the old run's stage and feature on it (superconductor #103, #104, #109, #116 after the repo was recreated on 2026-12-20, their runs from November).
+
+`runIsOf` / `runOfWish` (`shared/wishes.ts`) say a run is a wish's when the key matches and the run did not start before the issue was created (60 s of clock skew allowed; unreadable dates leave the key to decide). `pickWishes` and the Wishlist (`App.tsx`'s `featureOf`/`runOf`, which also matched by repo and number without the carrier) use it. A run that started before the issue is no longer the issue's: the wish starts, and `start` replaces the stale run under the same key. Nothing Linux-specific.

@@ -1,6 +1,6 @@
 // The sidebar's wish tally: how many open wishes are not handled, in triage, underway and in QA
 // (plus those that need the user). Pure, shared by the window and the tests.
-import type { Wish, WishCarrier, WishStage } from "./types.ts";
+import type { Wish, WishCarrier, WishRun, WishStage } from "./types.ts";
 
 export type WishTally = { new: number; triage: number; underway: number; qa: number; needsHuman: number };
 
@@ -44,6 +44,25 @@ type WishPlace = { repo: string; number: number; carrier?: WishCarrier };
 
 /** A wish's key (WishRun.key): "<repo>#<number>" for an issue, "<repo>~<number>" for a Commission, so the two never meet. */
 export const wishKey = (w: WishPlace): string => (w.carrier === "slack" ? `${w.repo}~${w.number}` : `${w.repo}#${w.number}`);
+
+/** How far a run's start may precede its issue's creation (clock skew between GitHub and this machine) and still be that issue's run. */
+const RUN_SKEW_MS = 60_000;
+
+/**
+ * Whether a stored run is of this wish. The key (repo#number) alone is not enough: a repo whose issues were
+ * recreated (or whose numbers restarted) reuses numbers, and the old issue's run (merged long ago) would
+ * make the new one look done. A run that started before its issue existed cannot be that issue's.
+ * Without readable dates the key decides.
+ */
+export function runIsOf(run: Pick<WishRun, "key" | "startedAt">, w: WishPlace & { createdAt: string }): boolean {
+  if (run.key !== wishKey(w)) return false;
+  const started = Date.parse(run.startedAt);
+  const created = Date.parse(w.createdAt);
+  return !Number.isFinite(started) || !Number.isFinite(created) || started >= created - RUN_SKEW_MS;
+}
+
+/** The run of this wish among `runs`, if it has one (see runIsOf). */
+export const runOfWish = <R extends Pick<WishRun, "key" | "startedAt">>(runs: readonly R[], w: WishPlace & { createdAt: string }): R | undefined => runs.find((r) => runIsOf(r, w));
 
 /** The title of a wish's feature: "#12 Title" for an issue; a Commission's number means nothing to a person, so its title alone. */
 export const wishFeatureTitle = (w: WishPlace & { title: string }): string => (w.carrier === "slack" ? w.title : `#${w.number} ${w.title}`);

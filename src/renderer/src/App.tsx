@@ -21,7 +21,7 @@ import { HallSwitcher } from "./Halls.tsx";
 import { RadioSwitcher } from "./Radio.tsx";
 import { instanceSwitched, useInstanceEpoch } from "./instance.ts";
 import { updateBlockedHint, updateCount, updateHintMode } from "../../shared/update.ts";
-import { TALLY_BUCKETS, tallyText, type WishTally, wishTally } from "../../shared/wishes.ts";
+import { runOfWish, TALLY_BUCKETS, tallyText, type WishTally, wishTally } from "../../shared/wishes.ts";
 import { anyAutoHandled, type Pane, paneOf, withoutCodaRuns } from "../../shared/panes.ts";
 import { attentionTitle } from "../../shared/attention.ts";
 import { UnsupervisedIndicator } from "./Unsupervised.tsx";
@@ -1025,8 +1025,8 @@ export function App() {
             onOpenFeature={select}
             onAdd={() => setWishing(true)}
             reload={wishesAdded}
-            featureOf={(w) => state.wishRuns?.find((r) => r.repo === w.repo && r.number === w.number)?.featureId}
-            runOf={(w) => state.wishRuns?.find((r) => r.repo === w.repo && r.number === w.number)}
+            featureOf={(w) => runOfWish(state.wishRuns ?? [], w)?.featureId}
+            runOf={(w) => runOfWish(state.wishRuns ?? [], w)}
             onLoaded={(v) => {
               tallySeq.current++; // this answer is newer than any fetch still under way
               tallyFrom(v);

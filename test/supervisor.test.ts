@@ -27,6 +27,15 @@ test("new wishes start oldest first, within the orchestra's and each repo's limi
   assert.deepEqual(pickWishes(o, [wish(1)], [{ key: "web#1", line: "chn", stage: "needs-human" } as WishRun]), [], "one it already knows (paused) is not started again");
 });
 
+test("a merged run of an older issue with the same number does not keep the new issue from starting", () => {
+  const o = { line: "chn", settings: { enabled: true, parallel: 2 }, repos: [{ name: "web", path: "/w" }] };
+  const w = wish(1, "web", "new", "2026-12-20T09:19:03Z");
+  const stale = { key: "web#1", line: "chn", stage: "merged", startedAt: "2026-11-19T12:43:42Z" } as WishRun;
+  assert.deepEqual(pickWishes(o, [w], [stale]).map((x) => x.number), [1], "the run began before the issue did");
+  const own = { ...stale, startedAt: "2026-12-20T10:00:00Z" } as WishRun;
+  assert.deepEqual(pickWishes(o, [w], [own]), [], "its own run still keeps it from starting again");
+});
+
 /** What an approving verifier gives besides its words: every criterion passed, low risk. */
 const PASS = { grade: "pass" as const, note: "checked" };
 const GOOD = { rubric: { requirements: PASS, builds: PASS, tests: PASS, coverage: PASS, testQuality: PASS, codeQuality: PASS, scope: PASS }, risk: "low" as const, riskReason: "small and tested" };
