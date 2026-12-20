@@ -40,6 +40,7 @@ import { stationScalars } from "./core/radio.ts";
 import { Pager, pagerInstanceId, parsePagerUrl } from "./core/pager.ts";
 import { normalizeStation } from "../shared/radio.ts";
 import { remoteDenied, runsHere } from "../shared/remote-api.ts";
+import { dispatchGuarded, type HandlerEntry, handlerEntry, refuseRemote } from "./core/remote-guard.ts";
 import { TrustedLogin } from "./core/trust.ts";
 import { cleanWishAgents, listedWishRepos, Wishes, wishRepoChoices } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
@@ -651,11 +652,13 @@ function liveRepo(featureId: string, repo: string) {
 // Every IPC channel is registered through handle(): the same handlers serve the window and, for a peer on the
 // radio station, its calls (dispatchRemote). While the window looks at a peer (radio:select), the window's calls
 // go to that peer instead (routed); the radio's own channels and the remote-access switch always stay here.
-// Declared before the first registration below: handle() runs while the module loads.
+// Declared before the first registration below: handle() runs while the module loads. Each handler is stored with
+// its channel's argument schema (shared/remote-schemas.ts), which dispatchRemote checks; the window's own ipcMain
+// calls are trusted and not checked.
 type Handler = (...args: any[]) => unknown;
-const handlers = new Map<string, Handler>();
+const handlers = new Map<string, HandlerEntry>();
 function handle(channel: string, fn: Handler): void {
-  handlers.set(channel, fn);
+  handlers.set(channel, handlerEntry(channel, fn));
   ipcMain.handle(channel, (e, ...args: unknown[]) => routed(channel, () => fn(e, ...args), args));
 }
 /** The peer the window is looking at (null: this instance). */
@@ -3707,7 +3710,10 @@ function routed(channel: string, local: () => unknown, args: unknown[]): unknown
   if (!target || runsHere(channel)) return local();
   // "New version" while a peer is shown: the peer's update (started there, followed through its restart).
   if (channel === "app:update") return updatePeer(target);
-  if (remoteDenied(channel)) throw new Error("That stays on the instance it runs on (terminals, opening files, pickers and previews do not work on a peer yet).");
+  if (remoteDenied(channel)) {
+    refuseRemote(channel, "not in the remote allow-list", "window-to-peer");
+    throw new Error("That stays on the instance it runs on (terminals, opening files, pickers and previews do not work on a peer yet).");
+  }
   // Attachments picked or dropped here are files on this machine: they go to the peer as their bytes.
   if (channel === "chat:attach") {
     let files: AttachmentInput[];
@@ -3733,9 +3739,8 @@ function filesAsBytes(files: AttachmentInput[]): AttachmentInput[] {
 }
 /** A peer's call: the channel's own handler, run here (never sent on to another peer). */
 function dispatchRemote(channel: string, args: unknown[]): Promise<unknown> {
-  const fn = handlers.get(channel);
-  if (!fn) return Promise.reject(new Error("Unknown request."));
-  return Promise.resolve().then(() => fn(undefined, ...args));
+  // Remote calls are gated here (allow-list + zod schema, core/remote-guard.ts); the window's own ipcMain calls are trusted and not checked.
+  return dispatchGuarded(handlers, channel, args);
 }
 
 /** A wish waiting for the user, as the remote page shows it (its feature only while live). */
