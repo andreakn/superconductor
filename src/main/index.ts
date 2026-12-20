@@ -17,7 +17,7 @@ import { hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsIn
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
-import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureRepo, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
+import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureRepo, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, Hall, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
@@ -76,7 +76,7 @@ import { handoverNotice, Handovers, outcomeOf } from "./core/handovers.ts";
 import { addTodo, appendLog, readDocs, setTask, setTodo, writeDoc, writeRepoBrief } from "./core/docs.ts";
 import { appendNote, cleanName, createNote, deleteNote, listNotes, NOTE_TO_SELF, readNote, writeNote } from "./core/scratchpad.ts";
 import { Coda, makeLaw, unmakeLaw } from "./core/coda.ts";
-import { activate, activeHall, addHall, allHalls, DEFAULT_HALL_ID, ensureHall, hallPaths, hallsFile, moveHall, readHalls, removeHall, renameHall, writeHalls } from "./core/halls.ts";
+import { activate, activeHall, addHall, allHalls, DEFAULT_HALL_ID, ensureHall, hallPaths, type HallPaths, hallsFile, moveHall, readHalls, removeHall, renameHall, writeHalls } from "./core/halls.ts";
 import { TodoListStore } from "./core/todolist.ts";
 import { workedMusic } from "./core/worklog.ts";
 import { normalize as normalizeTodoList, type TodoList } from "../shared/todolist.ts";
@@ -141,6 +141,8 @@ import { featureOverview } from "./core/overview.ts";
 import { Blessings } from "./core/blessings.ts";
 import { PrDetailsCache, slugOf } from "./core/prdetails.ts";
 import { HallStores } from "./core/hallstores.ts";
+import { StateCorruptError, Store } from "./core/store.ts";
+import { recoverCorrupt, type RecoverUi } from "./core/statefile.ts";
 import { ReleaseWatch, visitReleases } from "./core/releasewatch.ts";
 import { PlanningWatch, type PlanningSetup } from "./core/planning.ts";
 import { retire, retirePlan, transcriptMarkdown } from "./core/retire.ts";
@@ -202,6 +204,12 @@ const hallsAtStart = readHalls(hallsPath);
  * each kept in its own hall's state file (the default hall's is <userData>/state.json, as it always was).
  * The window shows one hall, `store.active`; switching changes only that.
  */
+/**
+ * State files that are there but do not parse (core/store.ts): each stands in as an empty state that is never
+ * written, nothing in the background starts (`stateOk`), and at ready the user is asked what to do instead of
+ * the window opening (core/statefile.ts).
+ */
+const corruptStates: StateCorruptError[] = [];
 const store = new HallStores(
   allHalls(hallsAtStart, settings).map((hall) => {
     const paths = hallPaths(hall, settings, dataDir);
@@ -209,7 +217,37 @@ const store = new HallStores(
     return { hall, paths };
   }),
   activeHall(hallsAtStart, settings).id,
+  (file) => {
+    try {
+      return new Store(file);
+    } catch (e) {
+      if (!(e instanceof StateCorruptError)) throw e;
+      appLog.error("main.state", `corrupt state file ${file}; not loaded, not written`, e);
+      corruptStates.push(e);
+      return Store.readOnly(file);
+    }
+  },
 );
+/** Every state file loaded: what runs in the background may start. */
+const stateOk = corruptStates.length === 0;
+/** The corrupt-state dialog, Electron's own (no renderer). */
+const recoverUi = (): RecoverUi => ({
+  showMessageBox: (o) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, o) : dialog.showMessageBox(o)),
+  relaunch: () => app.relaunch(),
+  exit: (code) => app.exit(code),
+  showItemInFolder: (p) => shell.showItemInFolder(p),
+});
+/** A hall's state read while running (halls:add, halls:move): a corrupt file is offered for restore, else the error reaches the caller and nothing is written. */
+async function putHall(hall: Hall, paths: HallPaths): Promise<void> {
+  try {
+    store.put(hall, paths);
+  } catch (e) {
+    if (!(e instanceof StateCorruptError)) throw e;
+    appLog.error("main.state", `corrupt state file ${e.file} in hall ${hall.name}; not loaded, not written`, e);
+    if ((await recoverCorrupt([e], recoverUi(), { atStart: false })) !== "restored") throw e;
+    store.put(hall, paths);
+  }
+}
 /** A hall's settings: the machine-wide ones with its folders laid over them. */
 const configOf = (hall: string) => applyHall(settings, store.paths(hall));
 /** The settings of the hall a feature is in (its archive, Coda, liner notes). */
@@ -805,7 +843,7 @@ store.subscribe(() => {
   spotifySongs = key;
   scheduleSpotify();
 });
-void app.whenReady().then(() => scheduleSpotify());
+if (stateOk) void app.whenReady().then(() => scheduleSpotify());
 handle("config:setFavouriteYear", (_e, year: number | null) =>
   attempt(() => {
     const stored = readLocalConfig(configDir);
@@ -856,12 +894,13 @@ function hallIdle(id: string, name: string): void {
 }
 handle("halls:list", () => hallsView());
 handle("halls:add", (_e, name: string, root: string) =>
-  attempt(() => {
+  attempt(async () => {
     const r = addHall(readHalls(hallsPath), settings, name, root);
     const paths = hallPaths(r.hall, settings, dataDir);
     ensureHall(paths);
+    // Its state first: a corrupt one stops the hall being added (halls.json is not written).
+    await putHall(r.hall, paths);
     writeHalls(hallsPath, r.halls);
-    store.put(r.hall, paths);
     return hallsView();
   }),
 );
@@ -875,15 +914,15 @@ handle("halls:rename", (_e, id: string, name: string) =>
   }),
 );
 handle("halls:move", (_e, id: string, root: string) =>
-  attempt(() => {
+  attempt(async () => {
     const v = moveHall(activate(readHalls(hallsPath), store.active), settings, id, root);
     const h = v.halls.find((x) => x.id === id)!;
     hallIdle(id, h.name);
     const paths = hallPaths(h, settings, dataDir);
     ensureHall(paths);
+    // Its state is read again from the new folder (what was in the old one stays there); a corrupt one stops the move.
+    await putHall(h, paths);
     writeHalls(hallsPath, v);
-    // Its state is read again from the new folder (what was in the old one stays there).
-    store.put(h, paths);
     return hallsView();
   }),
 );
@@ -1919,7 +1958,7 @@ function applyCommissions(): void {
     slackSocket.start();
   }
 }
-void keychainReady.then(applyCommissions);
+if (stateOk) void keychainReady.then(applyCommissions);
 handle("commissions:status", async () => {
   await Promise.race([commissionsAuth, new Promise((r) => setTimeout(r, 5_000))]);
   return commissionsStatus();
@@ -2034,8 +2073,10 @@ const supervisor = new Supervisor({
 });
 // Wish features whose runs were lost (kept across restarts only since decision 243): paused for the user.
 supervisor.restore(store.get().features, (featureId) => store.get().chats.find((c) => c.featureId === featureId && c.title === "Triage")?.id);
-setTimeout(() => void supervisor.tick(), 20_000);
-setInterval(() => void supervisor.tick(), 30_000);
+if (stateOk) {
+  setTimeout(() => void supervisor.tick(), 20_000);
+  setInterval(() => void supervisor.tick(), 30_000);
+}
 handle("supervisor:runs", () => store.get().wishRuns ?? []);
 handle("features:usage", (_e, featureId: string) => featureUsage(featureId));
 // A wish with a budget: its chats stop (the SDK's maxBudgetUsd) at what is left of it when a session starts.
@@ -2288,7 +2329,7 @@ handle("linernotes:openFolder", () => {
 const watching = new Watching({ dir: (featureId) => store.paths(store.hallOf(featureId)).watchDir, idleSeconds: () => powerMonitor.getSystemIdleTime() });
 // The window says which feature it shows (null: none, or it is hidden or not focused); a peer's features are not this instance's.
 ipcMain.on("watch:report", (_e, featureId: string | null) => watching.report(remoteTarget ? null : featureId));
-setInterval(() => watching.tick(), 60_000);
+if (stateOk) setInterval(() => watching.tick(), 60_000);
 
 /** A sketch once merged, a piece once in prod: archived, when nobody is working on it (see autoarchive.ts). */
 async function archiveIfDone(f: Feature, ov: FeatureOverview): Promise<void> {
@@ -2308,7 +2349,7 @@ async function archiveIfDone(f: Feature, ov: FeatureOverview): Promise<void> {
 handle("feature:copyLocalFiles", (_e, featureId: string, repo: string) => features.copyLocalFilesAgain(featureId, repo));
 // Local files out of step with the main checkouts, both ways: offered in the feature (core/localsync.ts).
 const localSync = new LocalSync({ store, patterns: (repo, root) => features.localFilePatterns(repo, root) });
-localSync.start();
+if (stateOk) localSync.start();
 handle("feature:syncLocalFiles", (_e, featureId: string, repo: string, paths: string[], how: "take" | "send" | "keep") =>
   localSync.sync(featureId, repo, paths, how),
 );
@@ -2697,7 +2738,7 @@ const releaseWatch = new ReleaseWatch({
     return withDeployments(report, deployedVersions(deployments));
   },
 });
-releaseWatch.start();
+if (stateOk) releaseWatch.start();
 
 // The Playbill (core/playbill.ts): per repo, the version in each environment and the changes still on their way there.
 /** The feature a main-line change came from: by its PR (as overviews saw it), its merge commit (ended features, earlier platforms) or its branch. */
@@ -2778,11 +2819,11 @@ function planningSetups(): PlanningSetup[] {
   });
 }
 const planningWatch = new PlanningWatch({ store, setups: planningSetups, notify: (news) => toWindow("planning:new", news) });
-planningWatch.start();
+if (stateOk) planningWatch.start();
 handle("jira:planning", () => planningWatch.load());
 handle("jira:planningCurrent", (_e, url: string, on: boolean) => planningWatch.setCurrent(url, on));
 // Taken-over branches named locally otherwise than on origin get origin's name (see Features.matchAdoptedNames).
-void features.matchAdoptedNames().catch((e) => appLog.debug("main.matchAdoptedNames", "failed (ignored)", e));
+if (stateOk) void features.matchAdoptedNames().catch((e) => appLog.debug("main.matchAdoptedNames", "failed (ignored)", e));
 
 // Revisions (see core/revise.ts): Copilot's unanswered comments and failing CI handed to the
 // repo's chat by itself, in the repos that allow it, at most `revisions` rounds each.
@@ -2890,8 +2931,10 @@ async function handoverFinished(chatId: string): Promise<void> {
     appendLog(f.folder, { from: "superconductor", text: `${h.repo}: could not tell the central chat what its chat did: ${(e as Error).message.split("\n")[0]}` });
   }
 }
-setTimeout(() => void revise(), 45_000);
-setInterval(() => void revise(), 90_000);
+if (stateOk) {
+  setTimeout(() => void revise(), 45_000);
+  setInterval(() => void revise(), 90_000);
+}
 
 // Autopilot (core/autopilot.ts): a feature's PRs opened, kept up to date, revised and merged by themselves.
 const chatNow = (chatId: string): ChatNow => {
@@ -4021,7 +4064,7 @@ const pager = new Pager({
     });
   },
 });
-pager.start();
+if (stateOk) pager.start();
 let lastPageFetch = 0;
 let remoteError: string | undefined;
 let remoteNotify: ReturnType<typeof setTimeout> | undefined;
@@ -4093,7 +4136,7 @@ async function applyRemote(): Promise<void> {
     remoteError = (e as Error).message;
   }
 }
-void applyRemote();
+if (stateOk) void applyRemote();
 const remoteStatus = (): RemoteStatus => {
   const relay = etherRelay();
   // The ether address is shown once a key is read (applyRemote reads it while on ether): looking at the settings makes none.
@@ -4170,7 +4213,7 @@ const radioPeers = new RadioPeers({
   label: () => instanceLabel,
   manual: () => localConfig.radio?.peers ?? [],
 });
-radioPeers.start();
+if (stateOk) radioPeers.start();
 const radioStatus = (): RadioStatus => {
   const r = localConfig.radio;
   const stored = storedStation();
@@ -4337,6 +4380,11 @@ app.whenReady().then(async () => {
   });
   // Run from a clone, Superconductor is Electron itself: give it its own icon in the Dock.
   if (process.platform === "darwin" && existsSync(APP_ICON)) app.dock?.setIcon(nativeImage.createFromPath(APP_ICON));
+  // A corrupt state file: the user decides (restore and relaunch, or quit) before anything opens.
+  if (!stateOk) {
+    await recoverCorrupt(corruptStates, recoverUi());
+    return;
+  }
   installMenu(() => win);
   createWindow();
   // Coda runs under way when Superconductor quit carry on in the background.
