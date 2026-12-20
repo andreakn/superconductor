@@ -112,7 +112,7 @@ function world(
   const comments: string[] = [];
   const stages: WishStage[] = [];
   const sent: { chat: string; text: string }[] = [];
-  const chats: (Chat & { turns: number; running: boolean; waiting?: string | Ask; lastText?: string })[] = [];
+  const chats: (Chat & { turns: number; running: boolean; waiting?: string | Ask; lastText?: string; quota?: boolean })[] = [];
   let baseMerged = true;
   let feature: Feature | undefined;
   let thePr: PrDetails | null = null;
@@ -183,7 +183,7 @@ function world(
       rename: (id, title) => void (chats.find((x) => x.id === id)!.title = title),
       state: (id) => {
         const c = chats.find((x) => x.id === id)!;
-        return { running: c.running, waiting: Boolean(c.waiting), turns: c.turns, ...(c.lastText ? { lastText: c.lastText } : {}) };
+        return { running: c.running, waiting: Boolean(c.waiting), turns: c.turns, ...(c.lastText ? { lastText: c.lastText } : {}), ...(c.quota ? { quota: true } : {}) };
       },
       waitingOn: (id) => {
         const c = chats.find((x) => x.id === id);
@@ -1878,4 +1878,30 @@ test("a failing issue write during release is logged under its name and the rele
   assert.ok(scopes.includes("supervisor.setStage"), scopes.join());
   assert.ok(scopes.includes("supervisor.unclaim"), scopes.join());
   assert.match(String((entries.find((e) => e.scope === "supervisor.setStage")!.err as Error).message), /boom setStage/);
+});
+
+test("a wish whose chat the usage limit stopped waits for the limit: no verification, no nudge, no escalation", async () => {
+  const w = world();
+  await w.s.tick();
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  // Triage stopped by the limit before its verdict: not nudged, it waits.
+  Object.assign(w.finish("Triage"), { quota: true });
+  const asked = w.sent.length;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging");
+  assert.equal(w.runs()[0].waitingFor, "the usage limit to reset (or to be resumed)");
+  assert.equal(w.sent.length, asked, "no nudge into a stopped chat");
+  delete (triage as { quota?: boolean }).quota;
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "x" });
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  // The implementer stopped by the limit mid-work: no verification yet.
+  const main = Object.assign(w.finish("New chat"), { quota: true });
+  await w.s.tick();
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.equal(w.runs()[0].waitingFor, "the usage limit to reset (or to be resumed)");
+  delete (main as { quota?: boolean }).quota;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "verifying", "resumed and finished: on to verification");
 });

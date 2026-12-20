@@ -40,6 +40,7 @@ import { AUTO_STEPS } from "../../shared/types.ts";
 import { type Effective, featureRoots, forLine, loadRepoConfig, type ResolvedLocalConfig } from "./config.ts";
 import type { Agent, ModelChoice } from "../../shared/chat.ts";
 import { movementName, roman } from "../../shared/movements.ts";
+import { MAX_QUOTA_RESUMES } from "../../shared/quota.ts";
 import { addPlatformToPlan, appendLog } from "./docs.ts";
 import * as g from "./git.ts";
 import { currentPlatform, endedPlatform, platformBlockers } from "./platforms.ts";
@@ -1361,6 +1362,17 @@ export class Features {
     this.patch(featureId, (x) => {
       const { revisions: _r, ...rest } = x;
       return n === null ? rest : { ...rest, revisions: n };
+    });
+    return ok(undefined);
+  }
+
+  /** How many more automatic resumes after the usage limit (0: none, the default). */
+  setQuotaResumes(featureId: string, n: number): Result<void> {
+    if (!this.get(featureId)) return fail("Unknown feature.");
+    if (!Number.isInteger(n) || n < 0 || n > MAX_QUOTA_RESUMES) return fail(`Automatic resumes: a whole number from 0 to ${MAX_QUOTA_RESUMES}.`);
+    this.patch(featureId, (x) => {
+      const { quotaResumes: _q, ...rest } = x;
+      return n ? { ...rest, quotaResumes: n } : rest;
     });
     return ok(undefined);
   }

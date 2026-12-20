@@ -69,6 +69,8 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "feature:addRepo": t(s, s, opt(o)),
   "feature:dropRepo": t(s, s, retireMode),
   "feature:setRevisions": t(s, orNull(n)),
+  "feature:setQuotaResumes": t(s, n),
+  "feature:resumeQuotaNow": one,
   "feature:startAutopilot": t(s, opt(s), opt(o)),
   "feature:bless": t(s, s, s, z.enum(["bless", "dismiss"])),
   "feature:stopAutopilot": one,

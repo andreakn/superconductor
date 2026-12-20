@@ -13,6 +13,7 @@ import type {
 import { CLAUDE_MODELS, type Chat, type ChatCommand, type ClaudeModelInfo, claudeModelOptions, type Effort, type ModelOption, type Question } from "../../../shared/chat.ts";
 import { homedir } from "node:os";
 import { type ModelUse, type TurnUsage, usageDelta } from "../../../shared/linernotes.ts";
+import { isQuotaText, parseResetsAt } from "../../../shared/quota.ts";
 import type { Feature } from "../../../shared/types.ts";
 import { ASK_TIMEOUT_MS, type AgentHost, type AgentProvider, type AgentSession, chatCwd, clip, errorText } from "./types.ts";
 import type { LocalTarget } from "./local.ts";
@@ -249,6 +250,8 @@ export const budgetOption = (left: number | undefined): { maxBudgetUsd?: number 
 async function consume(q: QueryLike, host: AgentHost, usageBefore?: TurnUsage, subagents?: SubagentTracker): Promise<string | undefined> {
   let draft: { kind: "text" | "thinking"; text: string } | undefined;
   let totals = usageBefore;
+  // This turn's sign of the usage limit: the SDK's rejection (with when it resets), or a reply marked as one.
+  let limit: { resetsAt?: number } | undefined;
   try {
     for await (const m of q) {
       // Subagents' own messages stay out of the main transcript; their report comes back as the Agent tool's
@@ -278,8 +281,12 @@ async function consume(q: QueryLike, host: AgentHost, usageBefore?: TurnUsage, s
           }
           break;
         }
+        case "rate_limit_event":
+          if (m.rate_limit_info.status === "rejected") limit = { resetsAt: epochMs(m.rate_limit_info.resetsAt) };
+          break;
         case "assistant":
           draft = undefined;
+          if (m.error === "rate_limit") limit ??= {};
           m.message.content.forEach((b, i) => {
             const id = `${m.uuid}:${i}`;
             if (b.type === "text" && b.text) host.text(id, b.text);
@@ -307,7 +314,9 @@ async function consume(q: QueryLike, host: AgentHost, usageBefore?: TurnUsage, s
           const zeroed = !now.costUsd && !now.models;
           const usage = zeroed ? {} : usageDelta(totals, now);
           if (!zeroed) totals = now;
-          host.turnEnd({ ok, durationMs: m.duration_ms, turns: m.num_turns, error, ...usage });
+          const quota = ok ? undefined : quotaOf(limit, error);
+          limit = undefined;
+          host.turnEnd({ ok, durationMs: m.duration_ms, turns: m.num_turns, error, ...(quota ? { quota } : {}), ...usage });
           break;
         }
       }
@@ -316,6 +325,20 @@ async function consume(q: QueryLike, host: AgentHost, usageBefore?: TurnUsage, s
   } catch (e) {
     return errorText(e);
   }
+}
+
+/** The SDK's reset time (unix seconds; milliseconds taken as they are). */
+const epochMs = (t: number | undefined): number | undefined => (typeof t === "number" && t > 0 ? (t < 1e12 ? t * 1000 : t) : undefined);
+
+/**
+ * A failed turn that was the usage limit: the SDK said so (a rejection, a reply marked rate_limit), or its error reads
+ * like it ("You've hit your 5-hour limit · resets 3:30am (Europe/Oslo)"). When it resets: the SDK's time, else the
+ * one the error names.
+ */
+export function quotaOf(limit: { resetsAt?: number } | undefined, error: string | undefined, now = Date.now()): { resetsAt?: number } | undefined {
+  if (!limit && !isQuotaText(error)) return undefined;
+  const resetsAt = limit?.resetsAt ?? (error ? parseResetsAt(error, now) : undefined);
+  return resetsAt ? { resetsAt } : {};
 }
 
 /**

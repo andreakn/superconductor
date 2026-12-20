@@ -66,6 +66,8 @@ export class Chats {
    * it); the agent stops its session there. None: no cap. Set by the app (index.ts), which knows the wishes.
    */
   budgetFor?: (featureId: string) => number | undefined;
+  /** A chat's turn ended on the agent's usage limit (Chat.quotaStop is set): core/quotaresume.ts plans its resume. */
+  onQuotaStop?: (chatId: string) => void;
 
   constructor(
     store: StateStore,
@@ -194,11 +196,11 @@ export class Chats {
     return [...this.live.entries()].filter(([, l]) => l.running || l.queue.length > 0).map(([chatId, l]) => ({ chatId, queued: !l.running }));
   }
 
-  /** What a chat is doing, from its transcript's summary and live state. */
-  state(chatId: string): { running: boolean; waiting: boolean; lastText?: string; lastAt?: string; turns: number } {
+  /** What a chat is doing, from its transcript's summary and live state. `quota`: its last turn ended on the usage limit, and it waits for the limit to reset (Chat.quotaStop). */
+  state(chatId: string): { running: boolean; waiting: boolean; lastText?: string; lastAt?: string; turns: number; quota?: boolean } {
     const s = this.summary(chatId).s;
     const live = this.live.get(chatId);
-    return { running: live ? live.running : s.running, waiting: s.openAsks.size > 0, lastText: s.lastText, turns: s.turns };
+    return { running: live ? live.running : s.running, waiting: s.openAsks.size > 0, lastText: s.lastText, turns: s.turns, ...(this.chat(chatId)?.quotaStop ? { quota: true } : {}) };
   }
 
   models(agent: Agent): Promise<ModelOption[]> {
@@ -500,11 +502,18 @@ export class Chats {
       toolResult: (id, content, isError) => {
         if (current()) this.record(chatId, { t: "tool_result", id, content, isError });
       },
-      turnEnd: ({ ok, durationMs, turns, error, costUsd, tokens, models }) => {
+      turnEnd: ({ ok, durationMs, turns, error, quota, costUsd, tokens, models }) => {
         if (!current()) return;
         live.draft = undefined;
         const usage = { ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(models && Object.keys(models).length ? { models } : {}) };
-        this.record(chatId, { t: "result", id: randomUUID(), ok, durationMs, turns, ...(error ? { error } : {}), ...usage });
+        const resetsAt = quota?.resetsAt && Number.isFinite(quota.resetsAt) ? new Date(quota.resetsAt).toISOString() : undefined;
+        const at = new Date().toISOString();
+        this.record(chatId, { t: "result", id: randomUUID(), ok, durationMs, turns, ...(error ? { error } : {}), ...(quota ? { quota: resetsAt ? { resetsAt } : {} } : {}), ...usage, at });
+        // Stopped by the usage limit: kept on the chat (it outlives a restart) until something is sent to it.
+        if (quota) {
+          this.patch(chatId, { quotaStop: { at, ...(resetsAt ? { resetsAt } : {}) } });
+          this.onQuotaStop?.(chatId);
+        } else if (ok && this.chat(chatId)?.quotaStop) this.clearQuotaStop(chatId);
         live.running = false;
         // A foreground subagent cannot outlive its turn: one still shown as running was cut short.
         for (const [id, s] of live.subagents) if (s.status === "running" && !s.background) live.subagents.set(id, { ...s, status: "stopped", endedAt: Date.now() });
@@ -598,6 +607,8 @@ export class Chats {
 
   private deliver(chat: Chat, live: Live, text: string, by: SentBy): void {
     if (chat.title === "New chat") this.patch(chat.id, { title: titleFrom(text) });
+    // Whoever sends it something resumes it: it no longer waits for the limit (if the limit holds, it stops again).
+    if (this.chat(chat.id)?.quotaStop) this.clearQuotaStop(chat.id);
     this.record(chat.id, { t: "user", id: randomUUID(), text, at: new Date().toISOString(), by });
     live.running = true;
     this.status(chat.id, live);
@@ -702,6 +713,10 @@ export class Chats {
     return this.store.get().chats.find((c) => c.id === chatId);
   }
 
+  private clearQuotaStop(chatId: string): void {
+    this.store.update((s) => ({ ...s, chats: s.chats.map((c) => (c.id === chatId && c.quotaStop ? withoutQuotaStop(c) : c)) }));
+  }
+
   private patch(chatId: string, p: Partial<Chat>): void {
     this.store.update((s) => ({ ...s, chats: s.chats.map((c) => (c.id === chatId ? { ...c, ...p } : c)) }));
   }
@@ -775,6 +790,7 @@ function sizeOf(file: string): number {
 }
 
 const withoutSession = ({ sessionId: _s, ...c }: Chat): Chat => c;
+const withoutQuotaStop = ({ quotaStop: _q, ...c }: Chat): Chat => c;
 
 function titleFrom(text: string): string {
   const line = text.trim().split("\n")[0];

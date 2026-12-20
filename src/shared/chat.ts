@@ -1,6 +1,7 @@
 // The chat transcript format. The main process turns SDK messages into these
 // events, saves the lasting ones as JSONL, and the renderer folds them into
 // items with `applyEvent`. One format for live streaming and for replay.
+import type { QuotaStop } from "./quota.ts";
 import type { TurnUsage } from "./linernotes.ts";
 
 /** Which coding agent runs a chat. */
@@ -144,6 +145,8 @@ export type Chat = {
   effort: Effort;
   mode: Mode;
   createdAt: string;
+  /** Its last turn ended on the agent's usage limit, and nothing was sent to it since (core/quotaresume.ts resumes it). */
+  quotaStop?: QuotaStop;
 };
 
 /** Events that are saved and replayed. */
@@ -163,7 +166,8 @@ export type LastingEvent =
   | { t: "proposal"; id: string; repos: { name: string; reason: string }[] }
   | { t: "proposal_answer"; id: string; added: string[]; declined: string[]; failed?: string[] }
   /** A turn's end, with what it used when the agent says (this turn's share, not the session's running total). */
-  | ({ t: "result"; id: string; ok: boolean; durationMs: number; turns: number; error?: string; at?: string } & TurnUsage)
+  /** `quota`: it ended on the agent's usage limit, which resets then (ISO) when the agent said (see shared/quota.ts). */
+  | ({ t: "result"; id: string; ok: boolean; durationMs: number; turns: number; error?: string; quota?: { resetsAt?: string }; at?: string } & TurnUsage)
   | { t: "error"; id: string; text: string }
   /** Above here: the conversation in the archived feature this one continues; the agent starts a new session. */
   | { t: "continued"; id: string; from: string; archivedAt: string; history?: string; at?: string };

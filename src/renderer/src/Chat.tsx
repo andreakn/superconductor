@@ -32,6 +32,7 @@ import { setChatShow, useChatShow } from "./prefs.ts";
 import { askConfirm, askText, tell } from "./Dialog.tsx";
 import { MenuButton } from "./Menu.tsx";
 import { repoLabel } from "./labels.ts";
+import { QuotaBanner } from "./Quota.tsx";
 import { ModelOptions } from "./Profiles.tsx";
 import { findKey, findMatches, locate, searchedKeys, step } from "./chatSearch.ts";
 
@@ -394,6 +395,7 @@ function ChatPanel({ chat, ws }: { chat: Chat; ws: Feature }) {
       </div>
       {view.mcpAuth && view.mcpAuth.length > 0 && <McpSignInStrip chatId={chat.id} servers={view.mcpAuth} />}
       <WishBanner ws={ws} wish={wish} chatId={chat.id} />
+      <QuotaBanner chat={chat} ws={ws} />
       <Composer
         chat={chat}
         running={view.running}

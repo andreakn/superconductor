@@ -20,8 +20,11 @@ export interface AgentHost {
   thinking(id: string, text: string): void;
   tool(id: string, name: string, input: unknown): void;
   toolResult(id: string, content: string, isError: boolean): void;
-  /** The turn is over (also after an interrupt), with what this turn used when the agent reports it. */
-  turnEnd(r: { ok: boolean; durationMs: number; turns: number; error?: string } & TurnUsage): void;
+  /**
+   * The turn is over (also after an interrupt), with what this turn used when the agent reports it. `quota`: it
+   * failed on the agent's usage limit, which resets at `resetsAt` (epoch ms) when the agent says.
+   */
+  turnEnd(r: { ok: boolean; durationMs: number; turns: number; error?: string; quota?: { resetsAt?: number } } & TurnUsage): void;
   /** What the chat's turns recorded so far since it last started over: a resumed Claude session's running totals start from there. */
   usageSoFar?(): TurnUsage;
   /** The most the session may spend, in dollars, when it starts (a wish's budget that is left); none: no cap. */

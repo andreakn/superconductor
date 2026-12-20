@@ -133,7 +133,8 @@ export type SupervisorDeps = {
     send(chatId: string, text: string): Result<void>;
     rename(chatId: string, title: string): void;
     /** `lastText`: the chat's latest message, if it is text. */
-    state(chatId: string): { running: boolean; waiting: boolean; turns: number; lastText?: string };
+    /** `quota`: its last turn ended on the agent's usage limit, and it waits for the limit to reset (or to be resumed). */
+    state(chatId: string): { running: boolean; waiting: boolean; turns: number; lastText?: string; quota?: boolean };
     /** The question or permission request it waits on, in words (in one line and in full), and the chat's title. */
     waitingOn(chatId: string): (Ask & { title?: string }) | undefined;
     /** The feature's main chat (the implementer). */
@@ -175,6 +176,8 @@ const oneLine = (s: string, max = 300) => {
 
 /** What a wish waits for while opening its PR is left to the user. */
 const PR_LEFT = "you to open the PR (auto-create is off)";
+/** What a wish waits for while one of its chats is stopped by the agent's usage limit. */
+const QUOTA_WAIT = "the usage limit to reset (or to be resumed)";
 const ACTIVE: WishStage[] = ["triaging", "implementing", "verifying", "pr"];
 export const isActive = (r: WishRun) => ACTIVE.includes(r.stage) && !r.handedOff;
 export { isHeld };
@@ -716,6 +719,7 @@ ${note}`);
         if (!main) return this.escalate(r, "Its main chat is gone.");
         const st = this.d.chat.state(main.id);
         if (st.waiting) return this.chatAsks(r, main.id, "The implementer");
+        if (st.quota) return this.waiting(r, QUOTA_WAIT);
         if (st.running || st.turns <= (r.waitTurns ?? 0)) return this.waiting(r, "the implementer");
         // It was to merge the base in: if the base is not in its history, it gave up on the merge (git merge
         // --abort, as it is told to when it cannot resolve it). Something major: the user, at once, with its reason.
@@ -811,6 +815,7 @@ ${note}`);
             this.update(r.key, { prLeft: undefined, waitTurns: at });
             return this.waiting(r, "the PR to be opened");
           }
+          if (main && this.d.chat.state(main.id).quota) return this.waiting(r, QUOTA_WAIT);
           if (main && !this.d.chat.state(main.id).running && this.d.chat.state(main.id).turns > (r.waitTurns ?? 0)) return this.escalate(r, "It was asked to open the PR, and none is there.");
           return this.waiting(r, "the PR to be opened");
         }
@@ -1023,6 +1028,8 @@ ${note}`);
     if (!chatId) return this.escalate(r, "Its chat is gone.");
     const st = this.d.chat.state(chatId);
     if (st.waiting) return this.chatAsks(r, chatId, r.stage === "triaging" ? "Triage" : "The verifier");
+    // Stopped by the usage limit: no verdict could come; it waits for the limit (the feature's automatic resumes, or the user).
+    if (st.quota) return this.waiting(r, QUOTA_WAIT);
     if (st.running || st.turns <= (r.waitTurns ?? 0)) return this.waiting(r, r.stage === "triaging" ? "triage" : "the verifier");
     if (r.nudged && r.stage === "verifying") {
       // A verifier that ended twice without a verdict most likely crashed or was cut off: a fresh chat, once, before the user.

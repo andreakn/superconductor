@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { QuotaResumesChip } from "./Quota.tsx";
 import { StackedTabs } from "./StackedTabs.tsx";
 import { ArchiveIcon, CodaIcon, HandIcon, PlaneIcon, PullRequestIcon } from "./Icons.tsx";
 import { AutopilotHolds } from "./AutopilotHolds.tsx";
@@ -1424,6 +1425,7 @@ function StandaloneChatView(props: {
           </div>
         </div>
         <div className="row standalone-actions">
+          <QuotaResumesChip f={f} />
           <OpenAppButton path={f.folder} what="the chat's folder" />
           <button className="primary" onClick={props.onPromote} title="Make it a feature, in place: the folder and this conversation stay, and you add repos to it">
             Promote to feature…
@@ -2081,6 +2083,7 @@ function FeatureView(props: {
               </select>{" "}
               <ProfileChip f={f} profiles={config.config.agentProfiles?.length ? config.config.agentProfiles : DEFAULT_PROFILES} />
               <RevisionsChip f={f} repos={config.config.repos ?? []} />
+              <QuotaResumesChip f={f} />
               {!f.archived && <OverlapChips featureId={f.id} open={(id) => dispatch(`openFeature:${id}`)} />}
               {lines.length > 0 && (
                 <select

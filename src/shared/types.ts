@@ -256,6 +256,11 @@ export type Feature = {
    * repos that allow them; 0: none. Absent: DEFAULT_REVISIONS.
    */
   revisions?: number;
+  /**
+   * How many more times its chats are resumed by themselves after the agent's usage limit stopped them (Claude's
+   * 5-hour window…), once the limit resets: one per reset, for all its stopped chats (core/quotaresume.ts). Absent: 0.
+   */
+  quotaResumes?: number;
   /** Where each repo's revisions stand (see core/revise.ts). */
   revision?: Record<string, RevisionState>;
   /** Other features (live or archived) linked to this one for context: the agents read their files and chats. */
@@ -1761,6 +1766,10 @@ export type SuperconductorApi = {
   setRepoModel(featureId: string, repo: string, choice: (ModelChoice & { agent: Agent }) | null): Promise<Result<void>>;
   /** At most how many revisions per repo (0: none); null: the default. */
   setRevisions(featureId: string, n: number | null): Promise<Result<void>>;
+  /** How many more times its chats resume by themselves after the usage limit (0: none). */
+  setQuotaResumes(featureId: string, n: number): Promise<Result<void>>;
+  /** Resumes its chats the usage limit stopped, now (no automatic resume used); the titles of those resumed. */
+  resumeQuotaNow(featureId: string): Promise<Result<string[]>>;
   /**
    * Puts the feature on autopilot. With `message` (Create PRs' request), it goes to its central chat (that chat's
    * id comes back); without, autopilot takes the feature on from where it stands (null). `fight`: 🥊, only until a
