@@ -1,0 +1,42 @@
+---
+title: "Remote access: Offstage"
+description: Your running Superconductor on a phone or another computer, over Tailscale, the local network or Ether.
+---
+
+**Offstage** is your running Superconductor on a phone or another computer. It is off by default; only paired devices get in.
+
+## Turn it on
+
+Configure → System → Remote access: pick the medium to **listen on**.
+
+| Medium | When |
+| --- | --- |
+| **Tailscale** | Your machines and phone are on one tailnet. Nothing to deploy. |
+| **Local network** | Phone and machine on the same Wi-Fi. |
+| **Ether** | The machine may only make outbound connections (beside a work VPN, say). You deploy a small relay on Cloudflare yourself: see [Ether](../ether/). |
+
+Then scan the QR code with the phone and enter the one-time pairing code (6 digits, 5 tries). The page follows the sidebar's folders (open or closed as on the desktop; toggled on the phone only).
+
+## What you can do from the phone
+
+- See what needs you: questions, permissions (a wish's triage questions too: **Fully answered** removes `sc:needs-human` so it carries on), chats working or waiting.
+- Send messages, stop a chat, close a chat.
+- Add a wish (**+ Wish**, with **Needs** for the tags it requires), start a feature (**+ New feature**: pick its repos, optionally say what you want, choose a size), take over or let go of wishes.
+- Tap a feature for its PRs and its header's buttons, offered as on the desktop: ✈ Autopilot and Manual control, Create PR(s) (with the Jira keys it already has), Merge PRs, Archive or delete. The ones that apply also show above its chats.
+- Read, edit and post [auditions](../auditions/).
+- The **Todo** tab is your Todo list: add, rename, check off and delete items.
+- Browse the [liner notes](../liner-notes/).
+
+Offstage picks the concert hall it follows on its own (the desktop's stays). It wears the desktop's colour scheme and Light/Dark choice and can change them (🎨 **Look** on its home screen): the desktop window and every open Offstage page change with it.
+
+## Desktop layout on a tablet
+
+On a tablet (an iPad), 🖥 **Desktop layout** opens the desktop's own UI in the browser instead: every view (Changes, Files, Plan, Planning, Configure…), with long-press for right-click menus. Terminals, opening files on the machine and switching halls stay on the machine.
+
+## Several instances, one phone
+
+With the [radio](../several-machines/) on, Offstage also drives the other instances on your radio station: tap its title (host ▾), or the desktop layout's top-left switcher, and pick one. It is shown through the instance the device is paired with, over the radio, so you pair once.
+
+## Security
+
+The page needs pairing; its cookie is HttpOnly, SameSite=Strict and Secure; changes need a custom header, and the page has a strict content security policy. Over Ether, the relay can read the page but not the radio (see [Ether](../ether/) for the trade-offs).

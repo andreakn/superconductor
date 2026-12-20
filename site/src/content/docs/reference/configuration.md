@@ -1,0 +1,76 @@
+---
+title: Configuration file
+description: Every key of superconductor.local.json, and the environment variables that start the app.
+---
+
+Configure writes `superconductor.local.json` in the clone. It is gitignored and machine-wide (shared by every hall); `superconductor.local.example.json` in the repo is a starting point. Secrets (Jira, Slack, Spotify, the radio's station name) are sealed with the OS keychain and never reach the window.
+
+## Folders
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `featuresRoot` | `~/superconductor/features` | Where feature folders go |
+| `chatsRoot` | the features folder | Where standalone chats' folders go |
+| `archiveRoot` | `~/superconductor/archive` | Where archived features go |
+| `codaRoot` | `coda/` beside the features folder | Each repo's lessons and review feedback |
+| `linerNotesRoot` | `liner-notes/` beside the archive | The liner notes site |
+
+## Repos
+
+| Key | What it is |
+| --- | --- |
+| `branchPrefix` | Branch prefix for features (default `feature`) |
+| `repos[]` | Each repo: `name`, `path`, `label`, `line` (its orchestra), `scripts` (`setup`, `archive`, `run[]`), `localFiles` (patterns), `releaseStages`, `releaseStrategy`, `ignoreTags`, `ignoreTagsFile`, `azure`, `autoCopilot`, `autoCi`, `autopilot`, `autopilotCustomers`, `wishes` (`off`, `parallel`, `on`, `channel`), `tuningMute`, `auditions` |
+| `lines` | Each orchestra's own settings, by name: Jira, folders, branch prefix, PR instructions, release stages, Azure tenants, Slack, unsupervised work, autopilot |
+| `releaseStages[]` | For every repo: `{ name, pattern }`, e.g. test = `*_TEST_v*` |
+| `monikersFile` | A file with `moniker path description` per line |
+
+## Agents
+
+| Key | What it is |
+| --- | --- |
+| `defaultAgent` | Which agent new chats use: Claude Code or GitHub Copilot |
+| `defaultMode` | The permission mode new chats start in (default: bypass) |
+| `agentProfiles[]` | Profiles ("easy", "hard", "critical"…): which models a feature's chats start on |
+| `defaultProfile` | The profile Make music opens on, and wishes' features get |
+| `localLlms[]` | Local LLM servers, each an agent of its own |
+
+## Pull requests and reviews
+
+| Key | What it is |
+| --- | --- |
+| `prInstructions` | How PRs should be written; added to Create PR requests to the agent |
+| `reviewInstructions` | What auditions look for, instead of the built-in default |
+| `autopilotCustomers[]` | PR authors whose approved auditions may go on autopilot |
+
+## Integrations
+
+| Key | What it is |
+| --- | --- |
+| `jira` | `level` (`off`, `optional`, `expected`, `required`), `site`, `email`, `token`, `project`, `concerts`, `testerField` |
+| `commissions` | The Slack tokens and allowlist for Commissions |
+| `spotify` | The Spotify app's client id and the playlist |
+| `remote` | `enabled`, `bind` (`tailscale`, `lan`, `ether`), `port`, `etherUrl` |
+| `radio` | `enabled`, `station` (sealed), `peers[]`, `pagerUrl` |
+| `instance` | `name`, `tags[]`, `staleAfterMinutes` |
+
+## Terminals and look
+
+| Key | What it is |
+| --- | --- |
+| `shellPath` | Shell for terminals (default `$SHELL`, PowerShell on Windows) |
+| `bashPath` | bash for repo scripts (default: bash on PATH, or Git for Windows' bash) |
+| `terminalFont` | A Nerd Font your prompt needs |
+| `openWith` | Commands to open a folder in an app, `{path}` replaced |
+| `favouriteYear` | The year new features' songs are picked around |
+
+## Environment variables
+
+| Variable | What it does |
+| --- | --- |
+| `SUPERCONDUCTOR_DATA` | Where the app keeps its state and transcripts. A throwaway folder starts the window in the background. |
+| `SUPERCONDUCTOR_CONFIG_DIR` | The folder `superconductor.local.json` is read from, instead of the clone |
+| `SUPERCONDUCTOR_BACKGROUND` | `1` starts the window in the background, `0` brings it to the front |
+| `SUPERCONDUCTOR_VIEW` | The view to open on start |
+| `SUPERCONDUCTOR_SCREENSHOT` | Take a screenshot on start, for checks from a script |
+| `DEVTOOLS_*` | What repo scripts get: see [Repositories and scripts](../../guides/repositories/) |
