@@ -14,6 +14,7 @@
 // commit, and never on a PR a person signed off for its latest commit (shared/github.ts SIGN_OFF). This module only decides; core/index carries the steps out and keeps the state.
 import { blessedNotes, type PrDetails, type PrNote, type PrThread, signedOff, unansweredCopilotThreads, unansweredHandable } from "../../shared/github.ts";
 import { copilotPending, DEFAULT_REVISIONS, type Feature, type FeatureOverview, type RevisionState } from "../../shared/types.ts";
+import { TimeoutError, withTimeout } from "./timeout.ts";
 
 export type RevisionStep =
   | { kind: "copilot"; repo: string; pr: number; comments: PrThread[] }
@@ -175,4 +176,47 @@ export function blessedCommentsMessage(pr: number, threads: PrThread[], notes: P
     ...(notes.length ? [`For what was said on the PR itself (not on a line), answer with a comment on the PR (\`gh pr comment ${pr} --body ...\`).`] : []),
     TRUST_RULE,
   ].join("\n");
+}
+
+/** How long one feature's revisions (and autopilot) may take in a round before the others go on without it. */
+export const REVISE_STEP_MS = 2 * 60_000;
+
+/** What reviseEach keeps between rounds. */
+export type ReviseState = {
+  /** Features whose step timed out and is still running: skipped until it settles, so none runs twice at once. */
+  hung: Set<string>;
+  /** The last error logged per feature, so a lasting one is logged once, not every round. */
+  failed: Map<string, string>;
+};
+export const reviseState = (): ReviseState => ({ hung: new Set(), failed: new Map() });
+
+/**
+ * One round of revisions: `step` for each feature in turn, each given at most `timeoutMs`. A step that
+ * takes longer, or fails, is written to the feature's log and the round goes on with the next feature.
+ */
+export async function reviseEach<F extends { id: string }>(
+  features: F[],
+  step: (f: F) => Promise<void>,
+  o: { timeoutMs?: number; log: (f: F, text: string) => void; state: ReviseState },
+): Promise<void> {
+  const ms = o.timeoutMs ?? REVISE_STEP_MS;
+  const { hung, failed } = o.state;
+  for (const f of features) {
+    if (hung.has(f.id)) continue;
+    const work = Promise.resolve().then(() => step(f));
+    try {
+      await withTimeout(work, ms, "Revisions");
+      failed.delete(f.id);
+    } catch (e) {
+      if (e instanceof TimeoutError) {
+        hung.add(f.id);
+        void work.catch(() => {}).finally(() => hung.delete(f.id));
+        o.log(f, `${e.message}; skipped until the next round.`);
+      } else {
+        const text = `Revisions: ${String((e as Error)?.message ?? e).split("\n")[0]} (trying again next round)`;
+        if (failed.get(f.id) !== text) o.log(f, text);
+        failed.set(f.id, text);
+      }
+    }
+  }
 }

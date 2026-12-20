@@ -8,6 +8,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { noPromptEnv } from "./run.ts";
 
 const TTL_MS = 60_000;
 const FETCH_EVERY_MS = 120_000;
@@ -17,7 +18,7 @@ const refs = new Map<string, string | null>();
 const fetchedAt = new Map<string, number>();
 
 const gitSync = (root: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true, timeout: 10_000 });
+  execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true, timeout: 10_000, env: noPromptEnv() });
 
 /** The remote's default branch as a ref (origin/master), or null when there is none. */
 export function mainLineRef(root: string): string | null {
@@ -45,7 +46,7 @@ export function mainLineRef(root: string): string | null {
 function fetchSometimes(root: string): void {
   if (Date.now() - (fetchedAt.get(root) ?? 0) < FETCH_EVERY_MS) return;
   fetchedAt.set(root, Date.now());
-  execFile("git", ["fetch", "--quiet", "origin"], { cwd: root, windowsHide: true, timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err) => {
+  execFile("git", ["fetch", "--quiet", "origin"], { cwd: root, windowsHide: true, timeout: 30_000, env: noPromptEnv() }, (err) => {
     if (err) return;
     for (const key of cache.keys()) if (key.startsWith(`${root}\0`)) cache.delete(key);
   });
@@ -82,7 +83,7 @@ export function repoFile(root: string, rel: string): { text: string; from: "main
 export async function changedInFeature(worktree: string, baseRef: string, rel: string): Promise<boolean> {
   const run = (...args: string[]) =>
     new Promise<{ code: number; out: string }>((resolve) =>
-      execFile("git", args, { cwd: worktree, windowsHide: true, timeout: 10_000 }, (err, out) => resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out: String(out) })),
+      execFile("git", args, { cwd: worktree, windowsHide: true, timeout: 10_000, env: noPromptEnv() }, (err, out) => resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out: String(out) })),
     );
   const base = await run("merge-base", "HEAD", baseRef);
   if (base.code !== 0) return false;

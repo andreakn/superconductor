@@ -54,6 +54,7 @@ import {
   type VerifiedWork,
   type WishStage,
 } from "../../shared/types.ts";
+import { withTimeout as withStepTimeout } from "./timeout.ts";
 
 export type Orchestra = { line: string; settings: UnsupervisedSettings; repos: { name: string; path: string; parallel?: number }[] };
 
@@ -181,9 +182,8 @@ const MERGE_WAIT_MS = 15_000;
 /** How long a PR waits for CI to start; after that, no CI is taken to mean the repo has none on PRs. */
 const NO_CI_MS = 2 * 60_000;
 /** A step that takes longer than this (a hung call) is given up on until the next tick. */
-const STEP_MS = 2 * 60_000;
-const withTimeout = <T>(p: Promise<T>, what: string): Promise<T> =>
-  Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${what} took more than ${STEP_MS / 60_000} minutes`)), STEP_MS))]);
+export const STEP_MS = 2 * 60_000;
+const withTimeout = <T>(p: Promise<T>, what: string): Promise<T> => withStepTimeout(p, STEP_MS, what);
 
 const settingsWith = (s: UnsupervisedSettings) => ({ ...UNSUPERVISED_DEFAULTS, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) }) as Required<
   Pick<UnsupervisedSettings, "label" | "parallel" | "maxRounds" | "maxHours" | "maxMergeRisk">

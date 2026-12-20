@@ -21,7 +21,7 @@ import { join } from "node:path";
 import type { RunningVersion } from "../../shared/types.ts";
 import { REPO_DIR } from "./config.ts";
 import { changedInFeature, repoFile } from "./mainline.ts";
-import { git } from "./run.ts";
+import { git, gitLong } from "./run.ts";
 import { findBash } from "./scripts.ts";
 
 export const RUNNING_SCRIPT = `${REPO_DIR}/running.sh`;
@@ -120,7 +120,7 @@ export async function resolveRunning(source: string, versions: RunningVersion[],
   let tags = await list().catch(() => [] as string[]);
   // A release cut since the last fetch (or a commit not fetched yet): fetch once.
   if (versions.some((v) => !tagOf(v.version, tags))) {
-    await git(source, "fetch", "--quiet", "--tags", "origin").catch(() => "");
+    await gitLong(source, "fetch", "--quiet", "--tags", "origin").catch(() => "");
     tags = await list().catch(() => tags);
   }
   const has = (ref: string) =>

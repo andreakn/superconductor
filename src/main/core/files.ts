@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import type { FileContent, RepoFiles } from "../../shared/types.ts";
-import { git } from "./run.ts";
+import { DEFAULT_RUN_TIMEOUT_MS, git, noPromptEnv } from "./run.ts";
 
 const MAX_FILES = 50_000;
 const MAX_TEXT = 2 * 1024 * 1024;
@@ -106,7 +106,7 @@ function classify(buf: Buffer, path: string): FileContent {
 export function readFileAt(root: string, commit: string, path: string): Promise<FileContent | null> {
   if (isAbsolute(path) || path.split(/[\\/]/).includes("..")) return Promise.reject(new Error(`Not a path inside the repo: ${path}`));
   return new Promise((resolve, reject) => {
-    execFile("git", ["show", `${commit}:${path.replace(/\\/g, "/")}`], { cwd: root, encoding: "buffer", maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+    execFile("git", ["show", `${commit}:${path.replace(/\\/g, "/")}`], { cwd: root, encoding: "buffer", maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: DEFAULT_RUN_TIMEOUT_MS, env: noPromptEnv() }, (err, stdout, stderr) => {
       if (!err) return resolve(classify(stdout, path));
       const msg = String(stderr);
       if (/does not exist|exists on disk, but not in/.test(msg)) resolve(null);

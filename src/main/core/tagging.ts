@@ -10,7 +10,7 @@ import { resolve } from "node:path";
 import type { ReleaseStrategy, RepoConfig, RepoEntry } from "../../shared/types.ts";
 import { isIgnoredTag } from "../../shared/stages.ts";
 import { expandHome } from "./config.ts";
-import { git } from "./run.ts";
+import { git, gitLong } from "./run.ts";
 
 const VERSION_RE = /^(.+)_v(\d+)\.(\d+)(?:\.(\d+))?$/;
 
@@ -81,7 +81,7 @@ export type TagPlan = { base: string; commit: string; subject: string; prefixes:
 /** What tagging would do: origin's base after a fetch, and the next tag of each prefix. */
 export async function tagPlan(source: string, baseRef: string, ignore: string[] = []): Promise<TagPlan> {
   const base = baseBranch(baseRef);
-  await git(source, "fetch", "--quiet", "--tags", "origin", base);
+  await gitLong(source, "fetch", "--quiet", "--tags", "origin", base);
   const commit = await git(source, "rev-parse", `origin/${base}`);
   const subject = await git(source, "log", "-1", "--format=%s", commit);
   const tags = (await git(source, "tag", "--list", "--sort=-creatordate")).split("\n").filter(Boolean);
@@ -99,7 +99,7 @@ export async function tagNextRelease(source: string, baseRef: string, prefix: st
   if (!p) throw new Error(`No release tags with the prefix ${prefix}_v… to count up from. Create the first one by hand, e.g. git tag ${prefix}_v1.000`);
   await git(source, "tag", p.next, plan.commit);
   try {
-    await git(source, "push", "origin", `refs/tags/${p.next}`);
+    await gitLong(source, "push", "origin", `refs/tags/${p.next}`);
   } catch (e) {
     await git(source, "tag", "-d", p.next).catch(() => "");
     throw e;
