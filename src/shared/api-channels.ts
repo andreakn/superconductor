@@ -121,6 +121,8 @@ export const INVOKE_CHANNELS = {
   dropRepo: "feature:dropRepo",
   setRepoModel: "feature:setRepoModel",
   setRevisions: "feature:setRevisions",
+  setQuotaResumes: "feature:setQuotaResumes",
+  resumeQuotaNow: "feature:resumeQuotaNow",
   startAutopilot: "feature:startAutopilot",
   blessComment: "feature:bless",
   stopAutopilot: "feature:stopAutopilot",

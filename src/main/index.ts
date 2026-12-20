@@ -72,6 +72,7 @@ import QRCode from "qrcode";
 import type { AgentProvider } from "./core/agents/types.ts";
 import { copilotEnv, CopilotProvider } from "./core/agents/copilot.ts";
 import { Chats, type SentBy } from "./core/chats.ts";
+import { QuotaResumer } from "./core/quotaresume.ts";
 import { Coordinator } from "./core/coordination.ts";
 import { handoverNotice, Handovers, outcomeOf } from "./core/handovers.ts";
 import { addTodo, appendLog, readDocs, setTask, setTodo, writeDoc, writeRepoBrief } from "./core/docs.ts";
@@ -2088,6 +2089,33 @@ chats.budgetFor = (featureId) => {
   const cap = run && localConfig.lines[run.line]?.unsupervised?.maxUsd;
   return run && cap ? Math.max(0, cap - ((featureUsage(featureId).costUsd ?? 0) - (run.budgetBase ?? 0))) : undefined;
 };
+// Chats the usage limit stopped carry on once it resets, while their feature has automatic resumes left (DECISIONS.md, "Automatic resumes after the usage limit").
+const quotaResumer = new QuotaResumer({
+  state: () => store.get(),
+  send: (chatId, text) => chats.send(chatId, text),
+  setBudget: (featureId, n) => void features.setQuotaResumes(featureId, n),
+  log: (featureId, text) => {
+    const f = featureById(featureId);
+    if (f) appendLog(f.folder, { from: "superconductor", text });
+  },
+});
+chats.onQuotaStop = (chatId) => {
+  quotaResumer.plan();
+  const c = store.get().chats.find((x) => x.id === chatId);
+  const f = c && featureById(c.featureId);
+  if (c?.quotaStop && f && !f.codaFor && !f.auditionFor) {
+    const left = f.quotaResumes ?? 0;
+    const when = c.quotaStop.resetsAt ? `; it resets ${new Date(c.quotaStop.resetsAt).toLocaleString()}` : "";
+    appendLog(f.folder, { from: "superconductor", text: `“${c.title}” was stopped by the usage limit${when}. ${left ? `It resumes by itself then (${left} automatic resume${left === 1 ? "" : "s"} left).` : "No automatic resumes are left: it waits for you."}` });
+  }
+};
+setTimeout(() => quotaResumer.plan(), 5_000);
+handle("feature:setQuotaResumes", (_e, featureId: string, n: number) => {
+  const r = features.setQuotaResumes(featureId, n);
+  if (r.ok) quotaResumer.plan();
+  return r;
+});
+handle("feature:resumeQuotaNow", (_e, featureId: string) => quotaResumer.resumeNow(featureId));
 // A chat's request answered (in the window or on the remote page): a wish it paused carries on where it was.
 function answerPermission(chatId: string, id: string, answer: "allow" | "always" | "deny"): void {
   chats.answerPermission(chatId, id, answer);
@@ -4419,6 +4447,7 @@ app.on("before-quit", (e) => {
   watching.stop();
   void copilot.stop();
   chats.stopAll();
+  quotaResumer.stop();
   if (terminalsClosed || !terminals.anyRunning()) return;
   // Let the terminals' processes end first (a ConPTY closing during exit can hang it on Windows).
   e.preventDefault();
