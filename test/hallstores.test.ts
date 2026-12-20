@@ -268,3 +268,26 @@ test("every hall's state file is backed up on load", () => {
     assert.equal(readFileSync(backupPath(file, 1), "utf8"), readFileSync(file, "utf8"));
   }
 });
+
+test("archived(): every hall's old visits (or one hall's), and the Home hall's old wish runs", () => {
+  const ago = (d: number) => new Date(Date.now() - d * 24 * 60 * 60 * 1000).toISOString();
+  const visit = (featureId: string) => ({ station: featureId, featureId, repos: [], createdAt: ago(210), endedAt: ago(200), ended: "archived" as const, merged: true });
+  const run = { key: "acme/web#1", repo: "acme/web", number: 1, title: "t", url: "u", line: "", stage: "merged" as const, rounds: 1, startedAt: ago(60), updatedAt: ago(40) };
+  const h = setup({ [DEFAULT_HALL_ID]: { visits: [visit("home-old")], wishRuns: [run] }, work: { visits: [visit("work-old")] } });
+  const s = new HallStores(h.halls, "work");
+  assert.deepEqual(s.get().visits, []);
+  assert.deepEqual(s.get().wishRuns, []);
+  assert.deepEqual(
+    s.archived().visits.map((v) => v.featureId),
+    ["home-old", "work-old"],
+  );
+  assert.deepEqual(
+    s.archived("work").visits.map((v) => v.featureId),
+    ["work-old"],
+  );
+  assert.deepEqual(
+    s.archived("work").wishRuns.map((r) => r.key),
+    ["acme/web#1"],
+  );
+  assert.ok(existsSync(join(dirname(h.paths("work").stateFile), "state-archive.json")));
+});

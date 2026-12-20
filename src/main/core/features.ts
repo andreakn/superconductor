@@ -1611,7 +1611,9 @@ export class Features {
   private freeName(hall?: string): string {
     const s = this.store.get();
     // Songs of ended features too: each feature gets its own dot on the timeline, and names keep spreading from the favourite year.
-    const taken = new Set([...s.features.map((f) => f.name), ...s.visits.map((v) => v.station)]);
+    // Archived visits (state-archive.json) are on the timeline still: their names stay taken.
+    const visits = [...s.visits, ...(this.store.archived?.().visits ?? [])];
+    const taken = new Set([...s.features.map((f) => f.name), ...visits.map((v) => v.station)]);
     for (const root of featureRoots(this.configIn(hall))) if (existsSync(root)) for (const d of readdirSync(root)) taken.add(d);
     return pickSong(taken, this.config.favouriteYear);
   }

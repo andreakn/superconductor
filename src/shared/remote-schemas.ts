@@ -26,6 +26,7 @@ const orNull = <T extends z.ZodType>(x: T) => z.union([x, z.null()]);
 
 export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "state:get": none,
+  "state:archivedVisits": none,
   "sidebar:save": t(o),
   "todolist:get": none,
   "todolist:save": t(z.looseObject({ items: z.array(o).optional() })),

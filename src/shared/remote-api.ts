@@ -16,6 +16,7 @@ export const REMOTE_API_VERSION = 2;
  */
 const REMOTE_ALLOWED_LIST = [
   "state:get",
+  "state:archivedVisits",
   "sidebar:save",
   "todolist:get", "todolist:save", "todolist:toChat",
   "worklog:get",

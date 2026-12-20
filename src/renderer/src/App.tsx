@@ -57,6 +57,7 @@ import {
   type Result,
   type RetireMode,
   type State,
+  type StationVisit,
   type Terminal,
   type Wish,
   type WishRun,
@@ -144,6 +145,24 @@ export function App() {
   // Bumped once the window shows another instance (a radio peer, or this one again): what was loaded once loads again.
   const epoch = useInstanceEpoch();
   const coda = useCoda(codaRunsKey);
+  // Ended features moved out of the state file (state-archive.json): the timeline still draws them. Read again when
+  // a feature ends (the load may have moved more) or another hall or instance is shown.
+  const [archivedVisits, setArchivedVisits] = useState<StationVisit[]>([]);
+  useEffect(() => {
+    let live = true;
+    api
+      .archivedVisits()
+      .then((v) => live && setArchivedVisits(v))
+      // A radio peer from before the archive does not know the call: it has none.
+      .catch(() => live && setArchivedVisits([]));
+    return () => {
+      live = false;
+    };
+  }, [rawState.visits.length, rawState.sidebar, epoch]);
+  const timelineVisits = useMemo(() => {
+    const live = new Set(state.visits.map((v) => v.featureId));
+    return [...archivedVisits.filter((v) => !live.has(v.featureId)), ...state.visits];
+  }, [archivedVisits, state.visits]);
   // The agents at work in every hall (the Agents icon's count, and its screen).
   const agentRows = useAgentsOverview();
   const heavyAgents = (agentRows ?? []).filter(isHeavy).length;
@@ -1069,7 +1088,7 @@ export function App() {
         ) : screen === "timeline" ? (
           <TimelineView
             features={state.features}
-            visits={state.visits}
+            visits={timelineVisits}
             favourite={config.config.favouriteYear}
             onFavourite={(y) => void api.setFavouriteYear(y).then(loadConfig)}
             onOpen={select}
