@@ -269,6 +269,12 @@ export function FeatureTree(props: {
       <button className="link new-folder" onClick={() => void newFolder()} title="A folder to group features in; drag features and folders to arrange them">
         + Folder
       </button>
+      <MenuButton
+        className="folder-menu"
+        label="⋯"
+        title="More"
+        items={[{ label: "Open log file", title: "Opens app.log, where errors that are otherwise swallowed are written", onClick: () => void api.logPath().then((p) => api.openPath(p)) }]}
+      />
     </div>
   );
 }

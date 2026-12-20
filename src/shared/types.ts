@@ -1783,6 +1783,8 @@ export type SuperconductorApi = {
   /** Marks an earlier platform superseded (its releases stop counting), or counted again. */
   supersedePlatform(featureId: string, n: number, superseded: boolean): Promise<Result<void>>;
   openPath(path: string): Promise<void>;
+  /** Where the app log (app.log) is on this machine. */
+  logPath(): Promise<string>;
   setupLog(featureId: string, repo: string): Promise<string>;
 
   /** A chat in the feature folder (central), or in one repo's worktree. */

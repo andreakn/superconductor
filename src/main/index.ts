@@ -1,4 +1,5 @@
 // Electron glue: window, IPC and state wiring. The real work is in ./core.
+import { initLog, log as appLog, logPath } from "./core/log.ts";
 import { type HookCallback, query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { homedir, hostname } from "node:os";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, protocol, safeStorage, screen, shell, systemPreferences } from "electron";
@@ -183,6 +184,7 @@ app.on("second-instance", (_e, _argv, _cwd, data) => {
 });
 
 const dataDir = app.getPath("userData");
+initLog(dataDir);
 /** The commit this copy of Superconductor was started from (the checkout may move on while it runs). */
 const runningCommit = git(app.getAppPath(), "rev-parse", "HEAD").catch(() => undefined);
 /** The personal Todo list (core/todolist.ts): this machine only, in the data folder. */
@@ -232,7 +234,8 @@ function savedSecrets(): string[] {
   const of = (read: () => unknown) => {
     try {
       return sealedSecrets(read());
-    } catch {
+    } catch (e) {
+      appLog.debug("main.savedSecrets", "failed (ignored)", e);
       return []; // not valid JSON: said where the file is read
     }
   };
@@ -258,7 +261,7 @@ const github = new GitHub();
 const features = new Features(store, localConfig, store.paths(store.active).logsDir, jira, github);
 features.useHalls({ active: () => store.active, config: configOf, logDir: (hall) => store.paths(hall).logsDir, hallOf: (id) => store.hallOf(id), has: (id) => store.has(id), move: (id, hall) => store.move(id, hall) });
 // Worktrees and features thrown away while Superconductor was quitting (in any hall): finish deleting them.
-for (const root of new Set(store.ids().flatMap((h) => featureRoots(configOf(h))))) void rm(join(root, ".superconductor-trash"), { recursive: true, force: true }).catch(() => {});
+for (const root of new Set(store.ids().flatMap((h) => featureRoots(configOf(h))))) void rm(join(root, ".superconductor-trash"), { recursive: true, force: true }).catch((e) => appLog.debug("main.rm", "failed (ignored)", e));
 /** The app's icon (assets/icon.svg, rendered by scripts/make-icon.mjs). */
 const APP_ICON = join(app.getAppPath(), "assets", "icon.png");
 const featureById = (id: string) => store.get().features.find((f) => f.id === id);
@@ -518,7 +521,8 @@ function savedBounds(): Electron.Rectangle | undefined {
     const area = screen.getDisplayMatching(b).workArea;
     const visible = b.x < area.x + area.width - 100 && b.x + b.width > area.x + 100 && b.y >= area.y - 20 && b.y < area.y + area.height - 100;
     return visible ? b : undefined;
-  } catch {
+  } catch (e) {
+    appLog.debug("main.loadWindowBounds", "failed (ignored)", e);
     return undefined;
   }
 }
@@ -581,7 +585,7 @@ function createWindow() {
           mkdirSync(dirname(shot), { recursive: true });
           writeFileSync(shot, image.toPNG());
         } catch (e) {
-          console.error("screenshot failed:", e);
+          appLog.error("main.screenshot", "failed", e);
           process.exitCode = 1;
         }
         app.quit();
@@ -936,7 +940,7 @@ handle("halls:moveFeature", (_e, featureId: string, hallId: string) =>
         mkdirSync(dirname(to), { recursive: true });
         movePath(from, to);
       } catch (e) {
-        console.error(`moving ${from} to ${to}: ${(e as Error).message}`);
+        appLog.error("main.movePath", `moving ${from} to ${to}`, e);
       }
     };
     for (const [id, from] of transcripts) follow(from, chats.file(id));
@@ -968,7 +972,7 @@ handle("feature:details", (_e, featureId: string, details: FeatureDetails) => {
   const out = features.setDetails(featureId, details);
   // Un-pausing a feature whose wish waits for the user is the same as Carry on in 🔁.
   const run = wasPaused && details.status && details.status !== "paused" ? (store.get().wishRuns ?? []).find((r) => r.featureId === featureId && r.stage === "needs-human" && !r.handedOff) : undefined;
-  if (run) void supervisor.answer(run.key, [], true, "Superconductor (the feature un-paused)").catch(() => {});
+  if (run) void supervisor.answer(run.key, [], true, "Superconductor (the feature un-paused)").catch((e) => appLog.debug("main.answer", "failed (ignored)", e));
   return out;
 });
 /**
@@ -1003,7 +1007,8 @@ handle("feature:components", (_e, featureId: string, repo: string, components: s
 const repoOwn = (source: string) => {
   try {
     return loadRepoConfig(source);
-  } catch {
+  } catch (e) {
+    appLog.debug("main.repoOwn", "failed (ignored)", e);
     return {};
   }
 };
@@ -1365,7 +1370,7 @@ handle("feature:dropRepo", (_e, featureId: string, repo: string, mode: "archive"
     const pr = existsSync(r.path) ? await github.pr(r.path, r.branch).catch(() => null) : null;
     // Someone else's PR taken over is theirs to close.
     if (mode === "delete" && pr?.state === "OPEN" && !r.adopted?.byOther) await github.closePr(r.path, pr.number);
-    for (const t of terminals.list(featureId).filter((t) => t.repo === repo)) await terminals.stop(t.id, 3000).catch(() => {});
+    for (const t of terminals.list(featureId).filter((t) => t.repo === repo)) await terminals.stop(t.id, 3000).catch((e) => appLog.debug("main.list", "failed (ignored)", e));
     const out = await features.dropRepo(featureId, repo, mode, pr?.number);
     if (!out.ok) throw new Error(out.error);
     if (mode === "delete") for (const c of repoChats) chats.remove(c.id);
@@ -1433,7 +1438,7 @@ async function addWish(repo: string, title: string, body: string, agents?: WishA
       await wishes.claim(r.path, made.number, { by: name, at, beat: at });
       await wishes.setHolder(r.path, made.number, name, []);
     } catch (e) {
-      console.error(`wish ${repo}#${made.number}: could not claim it for ${name}: ${(e as Error).message}`);
+      appLog.error("main.claimWish", `wish ${repo}#${made.number}: could not claim it for ${name}`, e);
     }
   }
   return made;
@@ -1594,7 +1599,7 @@ async function auditionsOverview(force: boolean): Promise<AuditionsOverview> {
   for (const r of [...runs.filter((r) => r.stage === "ready" || r.stage === "failed"), ...stored.slice(0, 10)]) if (!requestedKeys.has(auditionKey(r))) asked.set(auditionKey(r), { slug: r.slug, number: r.number });
   const states = await auditions.prStates([...asked.values()], cwd, force).catch(() => ({}) as Record<string, string>);
   const over = runs.filter((r) => (r.stage === "ready" || r.stage === "failed") && prOver(states, r));
-  for (const r of over) await endAudition(auditionHost(r.id), false).catch(() => {});
+  for (const r of over) await endAudition(auditionHost(r.id), false).catch((e) => appLog.debug("main.endAudition", "failed (ignored)", e));
   if (over.length) runs = runs.filter((r) => !over.includes(r));
   const posted = withPrStates(stored, { ...states, ...Object.fromEntries([...requestedKeys].map((k) => [k, "OPEN"])) });
   const autopilot = await auditionAutopilots(list, posted, cwd, force).catch(() => ({}));
@@ -1747,7 +1752,7 @@ async function startAudition(repoName: string, number: number): Promise<Audition
     auditionsChanged();
     return auditionRun(featureById(host.id) ?? host);
   } catch (e) {
-    await auditions.cleanup(repo.path, checkout, folder).catch(() => {});
+    await auditions.cleanup(repo.path, checkout, folder).catch((e) => appLog.debug("main.cleanup", "failed (ignored)", e));
     throw new Error(`Audition of #${number} in ${repoName}: ${(e as Error).message}`);
   }
 }
@@ -1780,11 +1785,12 @@ async function endAudition(f: Feature, keep: boolean): Promise<void> {
   if (keep && chat) {
     try {
       writeFileSync(join(f.folder, "run.md"), transcriptMarkdown(chat, chats.events(chat.id).filter((e) => e.t !== "status")));
-    } catch {
+    } catch (e) {
+      appLog.debug("main.endAudition.writeTranscript", "failed (ignored)", e);
       // The transcript is a courtesy.
     }
   }
-  await auditions.cleanup(a.source, a.checkout, keep ? undefined : f.folder).catch(() => {});
+  await auditions.cleanup(a.source, a.checkout, keep ? undefined : f.folder).catch((e) => appLog.debug("main.cleanup", "failed (ignored)", e));
   chats.forgetFeature(f.id);
   features.forget(f.id);
 }
@@ -1830,7 +1836,7 @@ async function auditionTurnEnded(id: string): Promise<void> {
   const r = auditionRun(f);
   if (r.stage !== "ready" || f.auditionFor.post !== "auto" || f.auditionFor.postError) return;
   const done = await attempt(() => postAudition(id, "itself"));
-  if (!done.ok) console.error(done.error);
+  if (!done.ok) appLog.error("main.done", done.error);
 }
 /** Auditions under way when Superconductor last quit carry on; those that ended wait in the view (or post, where they would have). */
 function resumeAuditions(): void {
@@ -2041,11 +2047,11 @@ chats.budgetFor = (featureId) => {
 // A chat's request answered (in the window or on the remote page): a wish it paused carries on where it was.
 function answerPermission(chatId: string, id: string, answer: "allow" | "always" | "deny"): void {
   chats.answerPermission(chatId, id, answer);
-  void supervisor.chatAnswered(chatId).catch(() => {});
+  void supervisor.chatAnswered(chatId).catch((e) => appLog.debug("main.chatAnswered", "failed (ignored)", e));
 }
 function answerQuestion(chatId: string, id: string, answers: Record<string, string> | null): void {
   chats.answerQuestion(chatId, id, answers);
-  void supervisor.chatAnswered(chatId).catch(() => {});
+  void supervisor.chatAnswered(chatId).catch((e) => appLog.debug("main.chatAnswered", "failed (ignored)", e));
 }
 // Another instance's wish (or one nobody is on) taken by this one, by hand; one of this instance's let go.
 async function takeOverWish(repo: string, number: number, carrier?: WishCarrier): Promise<Result<string>> {
@@ -2093,7 +2099,7 @@ handle("repo:starts", (_e, repoName: string, query: string) =>
     if (!root) throw new Error(`${entry.path} is not a git repository.`);
     if (Date.now() - (startsFetched.get(root) ?? 0) > 60_000) {
       startsFetched.set(root, Date.now());
-      await Promise.race([fetchOrigin(root).then(() => fetchTags(root)).catch(() => {}), new Promise((r) => setTimeout(r, 8_000))]);
+      await Promise.race([fetchOrigin(root).then(() => fetchTags(root)).catch((e) => appLog.debug("main.fetchOrigin", "failed (ignored)", e)), new Promise((r) => setTimeout(r, 8_000))]);
     }
     const [base, list, trees, tags] = await Promise.all([defaultBaseRef(root), branchesLike(root, query), worktrees(root).catch(() => []), tagsLike(root, query).catch(() => [])]);
     const inFeature = (branch: string) => store.get().features.find((f) => !f.archived && f.repos.some((r) => r.source === root && r.branch === branch));
@@ -2219,7 +2225,7 @@ const notesGitHub = ghNotes(
   (slug, n) => github.prText(slug, n, homedir()),
   (slug, n) => github.issueBody(slug, n, homedir()),
 );
-const notesLog = (msg: string) => console.error(`liner notes: ${msg}`);
+const notesLog = (msg: string) => appLog.warn("main.linerNotes", msg);
 async function archiveNote(folder: string, root: string): Promise<void> {
   try {
     await notesForArchive(root, folder, { github: notesGitHub, log: notesLog });
@@ -2309,8 +2315,10 @@ handle("feature:syncLocalFiles", (_e, featureId: string, repo: string, paths: st
 handle("feature:localFilePair", (_e, featureId: string, repo: string, path: string) => localSync.pair(featureId, repo, path));
 handle("feature:restore", (_e, id: string) => features.restore(id));
 handle("feature:setupLog", (_e, id: string, repo: string) => features.setupLog(id, repo));
+handle("app:logPath", () => logPath(dataDir));
 handle("shell:openPath", (_e, path: string) => {
   // Only folders Superconductor knows about.
+  if (path === logPath(dataDir)) return shell.openPath(path); // the app log, exactly
   const known = store.get().features.some((f) => f.folder === path || f.repos.some((r) => r.path === path) || resolve(path).startsWith(f.folder + sep));
   if (known) return shell.openPath(path);
 });
@@ -2411,7 +2419,8 @@ function finishCoda(hostId: string): void {
   if (!outcome.ended) return;
   try {
     if (chat) writeFileSync(join(host.folder, "run.md"), transcriptMarkdown(chat, events.filter((e) => e.t !== "status")));
-  } catch {
+  } catch (e) {
+    appLog.debug("main.codaFinished.writeTranscript", "failed (ignored)", e);
     // The transcript is a courtesy.
   }
   const hostCoda = codaOfFeature(host);
@@ -2653,7 +2662,7 @@ function keepFeedback(featureId: string, ov: FeatureOverview): void {
     try {
       codaOfFeature(f).recordThreads(r.name, f.name, r.pr.number, readable);
     } catch (e) {
-      console.error(`coda: could not keep ${r.name}'s review feedback: ${(e as Error).message}`);
+      appLog.error("main.coda", `could not keep ${r.name}'s review feedback`, e);
     }
   }
 }
@@ -2773,7 +2782,7 @@ planningWatch.start();
 handle("jira:planning", () => planningWatch.load());
 handle("jira:planningCurrent", (_e, url: string, on: boolean) => planningWatch.setCurrent(url, on));
 // Taken-over branches named locally otherwise than on origin get origin's name (see Features.matchAdoptedNames).
-void features.matchAdoptedNames().catch(() => {});
+void features.matchAdoptedNames().catch((e) => appLog.debug("main.matchAdoptedNames", "failed (ignored)", e));
 
 // Revisions (see core/revise.ts): Copilot's unanswered comments and failing CI handed to the
 // repo's chat by itself, in the repos that allow it, at most `revisions` rounds each.
@@ -3159,7 +3168,7 @@ handle("chat:sendUser", (_e, chatId: string, m: ComposerMessage) =>
       send: (id, text) => chats.send(id, text, "you"),
       note: (id, text) => chats.note(id, text),
       answer: (key, text, fully) => supervisor.answer(key, [text], fully, FROM_CHAT),
-      sentToChat: (id) => void supervisor.chatAnswered(id).catch(() => {}),
+      sentToChat: (id) => void supervisor.chatAnswered(id).catch((e) => appLog.debug("main.chatAnswered", "failed (ignored)", e)),
     },
     chatId,
     m,
@@ -3502,7 +3511,8 @@ async function updatePeer(peer: string): Promise<{ ok: true; value: undefined } 
     let run: UpdateRun | null;
     try {
       run = (await radioPeers.invoke(peer, "app:updateStatus", [])) as UpdateRun | null;
-    } catch {
+    } catch (e) {
+      appLog.debug("main.updatePeer.poll", "failed (ignored)", e);
       continue; // restarting: not answering for a moment
     }
     // A run that is gone means a new process: the peer restarted into the new version.
@@ -3535,7 +3545,7 @@ function setLookFromRemote(scheme: unknown, theme: unknown): void {
   nativeTheme.themeSource = next.theme;
   win?.webContents.send("app:look", next);
 }
-ipcMain.on("app:rendererError", (_e, text: string) => console.error(`[renderer] ${String(text).slice(0, 4000)}`));
+ipcMain.on("app:rendererError", (_e, text: string) => appLog.error("renderer", String(text).slice(0, 4000)));
 ipcMain.on("window:focus", () => {
   if (win?.isMinimized()) win.restore();
   win?.show();
@@ -4135,7 +4145,8 @@ function storedStation(): string | null | undefined {
     try {
       // A bare string is an early build's: encrypted without the { enc } wrapper.
       radioNameMemo = { stored: key, name: normalizeStation(typeof s === "string" ? codec.decrypt(s) : unseal(s, codec)) };
-    } catch {
+    } catch (e) {
+      appLog.debug("main.radioName.decrypt", "failed (ignored)", e);
       return null;
     }
   }
@@ -4254,7 +4265,8 @@ async function sendRemoteState(peer: string): Promise<void> {
   try {
     const s = await radioPeers.invoke(peer, "state:get", []);
     if (remoteTarget === peer) win?.webContents.send("remote:state", s);
-  } catch {
+  } catch (e) {
+    appLog.debug("main.sendRemoteState", "failed (ignored)", e);
     // The peer is unreachable for now: the follow loop tries again.
   }
 }
@@ -4274,7 +4286,8 @@ handle("radio:peerLook", async () => {
     const l = o.look as { scheme?: unknown; theme?: unknown } | undefined;
     // An older peer does not tell its look: the window keeps its own.
     return l && typeof l === "object" ? cleanLook(l.scheme, l.theme) : null;
-  } catch {
+  } catch (e) {
+    appLog.debug("main.peerLook", "failed (ignored)", e);
     return null;
   }
 });

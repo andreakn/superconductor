@@ -140,6 +140,7 @@ export const INVOKE_CHANNELS = {
   nextPlatform: "platform:next",
   supersedePlatform: "platform:supersede",
   openPath: "shell:openPath",
+  logPath: "app:logPath",
   setupLog: "feature:setupLog",
   createChat: "chat:create",
   startRepoChat: "chat:startRepo",

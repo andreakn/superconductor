@@ -1852,3 +1852,21 @@ test("a 👍 never OKs high risk, and a hold at high does not offer it", async (
   assert.equal(h.runs()[0].acceptedRisk, undefined);
   assert.ok(!h.comments.some((c) => c.includes("React 👍 here.")));
 });
+
+test("a failing issue write during release is logged under its name and the release still resolves", async () => {
+  const { w } = await asked();
+  const entries: { scope: string; msg: string; err?: unknown }[] = [];
+  const note = (scope: string, msg: string, err?: unknown) => void entries.push({ scope, msg, err });
+  w.d.logger = { debug: note, info: note, warn: note, error: note };
+  w.d.issue.setStage = async () => {
+    throw new Error("boom setStage");
+  };
+  w.d.issue.unclaim = async () => {
+    throw new Error("boom unclaim");
+  };
+  assert.deepEqual(await w.s.release("web#1"), { ok: true, value: undefined });
+  const scopes = entries.map((e) => e.scope);
+  assert.ok(scopes.includes("supervisor.setStage"), scopes.join());
+  assert.ok(scopes.includes("supervisor.unclaim"), scopes.join());
+  assert.match(String((entries.find((e) => e.scope === "supervisor.setStage")!.err as Error).message), /boom setStage/);
+});
