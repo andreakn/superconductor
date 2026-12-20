@@ -24,6 +24,7 @@
 // bringing it up to date with its base, CI and PR feedback (the revisions), merging. A step that is off is
 // left to the user and the wish waits on it (waitingFor says so) instead of asking; done by hand or turned on
 // again, it carries on.
+import { type Logger, log as moduleLog } from "./log.ts";
 import type { Ask } from "../../shared/asks.ts";
 import type { Agent, Chat } from "../../shared/chat.ts";
 import { avoids, BEAT_MS, canTakeOver, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, MAX_TAKEOVERS, missingTags, needsOf } from "../../shared/claims.ts";
@@ -157,6 +158,8 @@ export type SupervisorDeps = {
   /** The feature is worked again (its status back from paused). */
   resume(featureId: string): void;
   log(featureId: string, text: string): void;
+  /** Where swallowed errors go (default: the app log); tests inject one. */
+  logger?: Logger;
   notify(text: string): void;
 };
 
@@ -349,6 +352,18 @@ export class Supervisor {
     this.d = d;
   }
 
+  private get logger(): Logger {
+    return this.d.logger ?? moduleLog;
+  }
+
+  /** A best-effort catch handler: the failure is logged (debug) under the operation's name and otherwise ignored. */
+  private swallow(op: string): (e: unknown) => undefined {
+    return (e) => {
+      this.logger.debug(`supervisor.${op}`, "failed", e);
+      return undefined;
+    };
+  }
+
   /** Where the wish lives: its issue, or its carrier's (a Commission's thread). Throws when this instance has no such carrier. */
   private io(w: { carrier?: WishCarrier }): WishIssue {
     if (!w.carrier || w.carrier === "github") return this.d.issue;
@@ -407,7 +422,7 @@ export class Supervisor {
           }
         }
       }
-      for (const o of this.d.orchestras()) await withTimeout(this.startNew(o), "Looking for new wishes").catch(() => {});
+      for (const o of this.d.orchestras()) await withTimeout(this.startNew(o), "Looking for new wishes").catch(this.swallow("startNew"));
     } finally {
       this.busy = false;
     }
@@ -427,7 +442,7 @@ export class Supervisor {
     const id = await this.io(w).claim(path, n, { by: me.name, at, beat: at, ...(over ? { over } : {}), ...(takeovers ? { n: takeovers } : {}) });
     const holder = holderOf(await this.io(w).claims(path, n));
     if (holder?.id === id) return { id, at };
-    await this.io(w).unclaim(path, id).catch(() => {});
+    await this.io(w).unclaim(path, id).catch(this.swallow("unclaim"));
     return { lost: holder };
   }
 
@@ -456,8 +471,8 @@ export class Supervisor {
       lifted = await this.capAnswered(w, path);
       if (!lifted) {
         const how = w.carrier === "slack" ? "reply in this thread" : "remove `sc:needs-human`";
-        await this.io(w).comment(path, w.number, `${CAPPED} ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${MAX_TAKEOVERS}); ${how} to let it go on (its takeovers then count afresh).`).catch(() => {});
-        await this.io(w).setStage(path, w.number, "needs-human").catch(() => {});
+        await this.io(w).comment(path, w.number, `${CAPPED} ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${MAX_TAKEOVERS}); ${how} to let it go on (its takeovers then count afresh).`).catch(this.swallow("comment"));
+        await this.io(w).setStage(path, w.number, "needs-human").catch(this.swallow("setStage"));
         return "capped";
       }
     }
@@ -467,7 +482,7 @@ export class Supervisor {
       claimId = c.id;
       beatAt = c.at;
     }
-    await this.io(w).setHolder(path, w.number, me.name).catch(() => {});
+    await this.io(w).setHolder(path, w.number, me.name).catch(this.swallow("setHolder"));
     const at = new Date(this.d.now()).toISOString();
     const f = await this.d.createFeature({ title: wishFeatureTitle(w), repos: [w.repo], line: o.line, size: "sketch", wish: { repo: w.repo, number: w.number, url: w.url, ...(w.carrier ? { carrier: w.carrier } : {}) } });
     if (!f.ok) {
@@ -496,13 +511,13 @@ export class Supervisor {
         resumeAt = a.resumeStage === "merged" ? "merged" : a.resumeStage === "triaging" || !plan ? "triaging" : "implementing";
         this.d.log(f.value.id, `Unsupervised: ${a.summary}`);
         if (a.rolledBackFrom) {
-          await this.io(w).setStage(path, w.number, a.resumeStage).catch(() => {});
-          await this.io(w).comment(path, w.number, `🎵 ${a.summary}`).catch(() => {});
+          await this.io(w).setStage(path, w.number, a.resumeStage).catch(this.swallow("setStage"));
+          await this.io(w).comment(path, w.number, `🎵 ${a.summary}`).catch(this.swallow("comment"));
         }
       }
     }
     if (resumeAt === "merged") {
-      await this.io(w).setStage(path, w.number, "merged").catch(() => {});
+      await this.io(w).setStage(path, w.number, "merged").catch(this.swallow("setStage"));
       this.update(key, { stage: "merged", note: "Its PR is merged already." });
       return true;
     }
@@ -540,7 +555,7 @@ ${note}`);
         return false;
       }
       this.update(r.key, { claimId: c.id, beatAt: c.at });
-      await this.io(r).setHolder(path, r.number, this.d.me().name).catch(() => {});
+      await this.io(r).setHolder(path, r.number, this.d.me().name).catch(this.swallow("setHolder"));
       return true;
     }
     const holder = holderOf(await this.io(r).claims(path, r.number));
@@ -558,7 +573,7 @@ ${note}`);
 
   /** The wish is no longer this instance's: its chats stopped, its feature paused and kept. */
   private async handOff(r: WishRun, to: string | undefined, released = false, reason?: string): Promise<void> {
-    for (const id of [r.triageChatId, r.verifyChatId, r.featureId ? this.d.chat.main(r.featureId)?.id : undefined]) if (id) await this.d.chat.interrupt(id).catch(() => {});
+    for (const id of [r.triageChatId, r.verifyChatId, r.featureId ? this.d.chat.main(r.featureId)?.id : undefined]) if (id) await this.d.chat.interrupt(id).catch(this.swallow("chat.interrupt"));
     this.update(r.key, { handedOff: { ...(to ? { to } : {}), at: new Date(this.d.now()).toISOString(), ...(released ? { released } : {}) }, waitingFor: undefined, verdict: undefined });
     const why = reason ?? (released ? "let go from here" : to ? `${to} has taken it over` : "its claim on the issue is gone");
     if (r.featureId) {
@@ -603,10 +618,10 @@ ${note}`);
     const body = v.ready
       ? `${intro}\n\nIts plan, for whoever takes it:\n\n${v.plan}`
       : `${ASKED_QUESTIONS}\n\n${(v.questions ?? []).map((q) => `- ${q}`).join("\n")}\n\n${intro}\n\n${answerHow(r)}: a Superconductor with ${needs.join(", ")} takes it from there.`;
-    await this.io(r).comment(path, r.number, body).catch(() => {});
-    if (r.claimId) await this.io(r).unclaim(path, r.claimId).catch(() => {});
-    await this.io(r).setHolder(path, r.number, undefined).catch(() => {});
-    await this.io(r).setStage(path, r.number, v.ready ? "new" : "needs-human").catch(() => {});
+    await this.io(r).comment(path, r.number, body).catch(this.swallow("comment"));
+    if (r.claimId) await this.io(r).unclaim(path, r.claimId).catch(this.swallow("unclaim"));
+    await this.io(r).setHolder(path, r.number, undefined).catch(this.swallow("setHolder"));
+    await this.io(r).setStage(path, r.number, v.ready ? "new" : "needs-human").catch(this.swallow("setStage"));
     await this.handOff(r, undefined, true, `it needs ${lacks.join(", ")}, which this instance lacks: let go for one that has ${lacks.length > 1 ? "them" : "it"}`);
   }
 
@@ -616,10 +631,10 @@ ${note}`);
     if (!r) return { ok: false, error: `${key} is not worked here.` };
     const path = this.d.repoPath(r.repo);
     if (path) {
-      if (r.claimId) await this.io(r).unclaim(path, r.claimId).catch(() => {});
-      await this.io(r).setHolder(path, r.number, undefined).catch(() => {});
-      await this.io(r).setStage(path, r.number, "new").catch(() => {});
-      await this.io(r).comment(path, r.number, `🎵 **${this.d.me().name}** has let this wish go: another Superconductor may take it.`).catch(() => {});
+      if (r.claimId) await this.io(r).unclaim(path, r.claimId).catch(this.swallow("unclaim"));
+      await this.io(r).setHolder(path, r.number, undefined).catch(this.swallow("setHolder"));
+      await this.io(r).setStage(path, r.number, "new").catch(this.swallow("setStage"));
+      await this.io(r).comment(path, r.number, `🎵 **${this.d.me().name}** has let this wish go: another Superconductor may take it.`).catch(this.swallow("comment"));
     }
     await this.handOff(r, undefined, true);
     return { ok: true, value: undefined };
@@ -815,7 +830,7 @@ ${note}`);
           const behind = pr.mergeable !== "CONFLICTING" && pr.mergeState !== "DIRTY";
           if (n > 3) return this.escalate(r, `PR #${pr.number} still ${behind ? `is behind ${pr.base}` : `conflicts with ${pr.base}`} after 3 consecutive attempts to bring it up to date; the implementer's resolutions did not clear it. Merge \`${pr.base}\` into the branch by hand, or tell it what to do.`);
           const what = behind ? `is behind \`${pr.base}\`` : `conflicts with \`${pr.base}\``;
-          await this.io(r).comment(path, r.number, `🔀 **PR #${pr.number} ${what}** (other work was merged meanwhile): bringing it up to date (attempt ${n} of 3), then verifying again.`).catch(() => {});
+          await this.io(r).comment(path, r.number, `🔀 **PR #${pr.number} ${what}** (other work was merged meanwhile): bringing it up to date (attempt ${n} of 3), then verifying again.`).catch(this.swallow("comment"));
           await this.io(r).setStage(path, r.number, "implementing");
           return this.implement(
             this.update(r.key, { conflicts: n, afterConflicts: true, conflictBase: pr.base, verdict: undefined, ...(pr.headOid ? { conflictFrom: pr.headOid } : {}) }),
@@ -855,8 +870,8 @@ ${note}`);
   private async merged(r: WishRun, path: string, pr: number, how?: string): Promise<void> {
     if (r.featureId) r = this.refreshUsage(r, r.featureId);
     const cost = r.usage?.costUsd;
-    await this.io(r).comment(path, r.number, `🎉 **Merged** in #${pr}${how ? ` (${how})` : ""}${cost ? `. It cost ${money(cost)} of Claude usage in ${r.rounds + 1} round(s)` : ""}.`).catch(() => {});
-    await this.io(r).setStage(path, r.number, "merged").catch(() => {});
+    await this.io(r).comment(path, r.number, `🎉 **Merged** in #${pr}${how ? ` (${how})` : ""}${cost ? `. It cost ${money(cost)} of Claude usage in ${r.rounds + 1} round(s)` : ""}.`).catch(this.swallow("comment"));
+    await this.io(r).setStage(path, r.number, "merged").catch(this.swallow("setStage"));
     this.update(r.key, { stage: "merged", pr, waitingFor: undefined });
     if (r.featureId) this.d.log(r.featureId, `Unsupervised: merged PR #${pr}; wish ${r.key} is done.`);
     this.d.notify(`${r.key} merged (#${pr}): ${r.title}`);
@@ -960,7 +975,7 @@ ${note}`);
     if (n > REVERIFY_MAX)
       return this.escalate(r, `Commits keep being pushed to PR #${pr.number} after it was verified (${REVERIFY_MAX} short re-verifications done; now at ${pr.headOid?.slice(0, 8) ?? "?"}, last approved ${from?.slice(0, 8) ?? "never"}). Look at it, then merge it or say what to do.`);
     const path = this.d.repoPath(r.repo)!;
-    await this.io(r).comment(path, r.number, `🔎 **Re-verifying** PR #${pr.number}: it moved on after it was verified${from ? ` (${from.slice(0, 8)} → ${pr.headOid?.slice(0, 8) ?? "now"})` : ""}, so what was pushed since is checked before it is merged.`).catch(() => {});
+    await this.io(r).comment(path, r.number, `🔎 **Re-verifying** PR #${pr.number}: it moved on after it was verified${from ? ` (${from.slice(0, 8)} → ${pr.headOid?.slice(0, 8) ?? "now"})` : ""}, so what was pushed since is checked before it is merged.`).catch(this.swallow("comment"));
     return this.verify(this.update(r.key, { reverifies: n }), f, { ...(from ? { from } : {}), ...(pr.headOid ? { to: pr.headOid } : {}) });
   }
 
@@ -977,7 +992,7 @@ ${note}`);
     if (!path) return { ok: false, error: `${r.repo} is not configured here.` };
     const settings = settingsWith(this.d.settingsOf(r.line));
     if (riskWithin("medium", settings.maxMergeRisk)) return { ok: true, value: "This orchestra already merges 🟠 Medium risk by itself." };
-    await this.io(r).comment(path, r.number, `👍 **Marked OK at ${RISK_MARK.medium} risk by ${by}**: only 🔴 High merge risk pauses it now; 🟢 Low and 🟠 Medium merge by themselves, in later rounds too.`).catch(() => {});
+    await this.io(r).comment(path, r.number, `👍 **Marked OK at ${RISK_MARK.medium} risk by ${by}**: only 🔴 High merge risk pauses it now; 🟢 Low and 🟠 Medium merge by themselves, in later rounds too.`).catch(this.swallow("comment"));
     this.update(r.key, { acceptedRisk: { risk: "medium", by, at: new Date(this.d.now()).toISOString() }, riskNoted: undefined });
     if (r.featureId) this.d.log(r.featureId, `Unsupervised: ${r.key} marked OK at 🟠 Medium risk by ${by}.`);
     return { ok: true, value: "Marked OK at 🟠 Medium risk. It merges within half a minute." };
@@ -988,7 +1003,7 @@ ${note}`);
     const risk = r.verified?.risk ?? "high";
     if (r.riskNoted !== risk) {
       const hint = risk === "medium" ? this.io(r).riskOkHint : undefined;
-      await this.io(r).comment(path, r.number, `⏸ **PR #${pr} waits for you to merge it**: ${why}.${hint ? `\n\n${hint}` : ""}`).catch(() => {});
+      await this.io(r).comment(path, r.number, `⏸ **PR #${pr} waits for you to merge it**: ${why}.${hint ? `\n\n${hint}` : ""}`).catch(this.swallow("comment"));
       this.update(r.key, { riskNoted: risk });
       if (r.featureId) this.d.log(r.featureId, `Unsupervised: PR #${pr} waits for you: ${why}.`);
       this.d.notify(`${r.key}: PR #${pr} waits for you to merge: ${why}`);
@@ -1039,7 +1054,7 @@ ${note}`);
    */
   private async pauseFor(r: WishRun, note: string, questions?: string[], opts: { chatId?: string; short?: string } = {}): Promise<void> {
     const path = this.d.repoPath(r.repo);
-    if (path) await this.io(r).setStage(path, r.number, "needs-human").catch(() => {});
+    if (path) await this.io(r).setStage(path, r.number, "needs-human").catch(this.swallow("setStage"));
     this.update(r.key, {
       stage: "needs-human",
       note,
@@ -1065,7 +1080,7 @@ ${note}`);
       : slack
         ? "Reply in this thread (or fix it first): it carries on from there."
         : "Answer in a comment (or fix it), then remove the `sc:needs-human` label: it carries on from there.";
-    if (path) await this.io(r).comment(path, r.number, `${ASKED_NEEDS_YOU} ${why}\n\n${how}`).catch(() => {});
+    if (path) await this.io(r).comment(path, r.number, `${ASKED_NEEDS_YOU} ${why}\n\n${how}`).catch(this.swallow("comment"));
     return this.pauseFor(r, why, opts.questions, opts);
   }
 
@@ -1117,7 +1132,7 @@ ${note}`);
     const r = this.d.runs().find((x) => isHeld(x) && x.stage === "needs-human" && x.askingChatId === chatId);
     if (!r || this.d.chat.state(chatId).waiting) return;
     this.update(r.key, { answeredInChat: true });
-    await this.resumeNow(this.run(r.key) ?? r).catch(() => {});
+    await this.resumeNow(this.run(r.key) ?? r).catch(this.swallow("resumeNow"));
   }
 
   /** Looks at a paused wish at once (unless a tick is under way: it does so within half a minute). Whether it looked. */
@@ -1126,8 +1141,8 @@ ${note}`);
     this.busy = true;
     try {
       await withTimeout(this.resumeIfAnswered(r), "Carrying on");
-    } catch {
-      // Tried again at the next tick.
+    } catch (e) {
+      this.logger.debug("supervisor.resumeNow", "failed; tried again at the next tick", e);
     } finally {
       this.busy = false;
     }
@@ -1220,7 +1235,7 @@ ${note}`);
   /** The stop switch: every wish in flight is paused (its chats stopped), and nothing new starts until it is switched on again. */
   async pauseAll(): Promise<void> {
     for (const r of this.d.runs().filter(isActive)) {
-      for (const id of [r.triageChatId, r.verifyChatId, r.featureId ? this.d.chat.main(r.featureId)?.id : undefined]) if (id) await this.d.chat.interrupt(id).catch(() => {});
+      for (const id of [r.triageChatId, r.verifyChatId, r.featureId ? this.d.chat.main(r.featureId)?.id : undefined]) if (id) await this.d.chat.interrupt(id).catch(this.swallow("chat.interrupt"));
       await this.pauseFor(r, "Paused from Superconductor (the stop switch).");
     }
   }
