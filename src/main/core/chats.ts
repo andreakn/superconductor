@@ -3,7 +3,7 @@
 // agent adapters in ./agents translate their SDKs. Electron-free.
 import { auditionReadRefusal } from "./auditions.ts";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type Agent, applyEvent, type Chat, closeOpen, type ChatCommand, type ChatEvent, type Effort, emptyView, type LastingEvent, type McpSignIn, type Mode, type Model, type ModelChoice, type ModelOption } from "../../shared/chat.ts";
 import { addUsage, type TurnUsage } from "../../shared/linernotes.ts";
@@ -11,6 +11,7 @@ import { type Subagent, visibleSubagents } from "../../shared/subagents.ts";
 import type { Feature, Result } from "../../shared/types.ts";
 import { type AgentHost, type AgentProvider, type AgentSession, chatCwd, type PermissionAnswer, type QuestionAnswer } from "./agents/types.ts";
 import type { StateStore } from "./hallstores.ts";
+import { log } from "./log.ts";
 
 /** Who sent a message to a chat: the user ("you"), or Superconductor (a cue: coordination, wishes, autopilot, PR and CI messages…). */
 export type SentBy = "you" | "superconductor";
@@ -54,8 +55,12 @@ export class Chats {
   private live = new Map<string, Live>();
 
   private defaults: () => ChatDefaults;
-  /** Each chat's usage so far (read from its transcript once, then kept up to date as its turns end). */
-  private usage = new Map<string, TurnUsage>();
+  /**
+   * Each chat's summary (state, usage), read from its transcript once and then kept up to date by record().
+   * `size`: the transcript's bytes it covers; a transcript of another size was written to elsewhere (an import,
+   * a hall move, a hand-written file) and is read again. `torn`: the transcript does not end in a newline.
+   */
+  private summaries = new Map<string, { s: ChatSummary; size: number; torn: boolean }>();
   /**
    * The most a feature's chats may still spend, in dollars, when one starts (a wish with a budget: what is left of
    * it); the agent stops its session there. None: no cap. Set by the app (index.ts), which knows the wishes.
@@ -189,17 +194,11 @@ export class Chats {
     return [...this.live.entries()].filter(([, l]) => l.running || l.queue.length > 0).map(([chatId, l]) => ({ chatId, queued: !l.running }));
   }
 
-  /** What a chat is doing, from its transcript and live state. */
+  /** What a chat is doing, from its transcript's summary and live state. */
   state(chatId: string): { running: boolean; waiting: boolean; lastText?: string; lastAt?: string; turns: number } {
-    const view = this.events(chatId).reduce(applyEvent, emptyView());
-    const texts = view.items.filter((i) => i.kind === "text");
-    const users = view.items.filter((i) => i.kind === "user");
-    return {
-      running: view.running,
-      waiting: view.items.some((i) => (i.kind === "permission" && i.answer === undefined) || (i.kind === "question" && !i.answered)),
-      lastText: texts.at(-1)?.kind === "text" ? (texts.at(-1) as { text: string }).text : undefined,
-      turns: users.length,
-    };
+    const s = this.summary(chatId).s;
+    const live = this.live.get(chatId);
+    return { running: live ? live.running : s.running, waiting: s.openAsks.size > 0, lastText: s.lastText, turns: s.turns };
   }
 
   models(agent: Agent): Promise<ModelOption[]> {
@@ -218,13 +217,7 @@ export class Chats {
 
   /** The saved transcript plus the live state, for (re)opening a chat. */
   events(chatId: string): ChatEvent[] {
-    const file = this.file(chatId);
-    const saved: ChatEvent[] = existsSync(file)
-      ? readFileSync(file, "utf8")
-          .split("\n")
-          .filter(Boolean)
-          .map((l) => JSON.parse(l) as ChatEvent)
-      : [];
+    const saved = this.readSaved(chatId).events;
     const live = this.live.get(chatId);
     if (live) {
       saved.push({ t: "status", running: live.running, queued: live.queue.map((q) => q.text) });
@@ -404,7 +397,7 @@ export class Chats {
   remove(chatId: string): void {
     this.stop(chatId);
     this.store.update((s) => ({ ...s, chats: s.chats.filter((c) => c.id !== chatId) }));
-    this.usage.delete(chatId);
+    this.summaries.delete(chatId);
     rmSync(this.file(chatId), { force: true });
   }
 
@@ -429,7 +422,7 @@ export class Chats {
     for (const id of ids) this.stop(id);
     this.store.update((s) => ({ ...s, chats: s.chats.filter((c) => c.featureId !== featureId) }));
     for (const id of ids) {
-      this.usage.delete(id);
+      this.summaries.delete(id);
       rmSync(this.file(id), { force: true });
     }
   }
@@ -641,30 +634,62 @@ export class Chats {
 
   /** What a chat's turns used since its conversation last started over (kept, not read from disk each time). */
   usageOf(chatId: string): TurnUsage {
-    let u = this.usage.get(chatId);
-    if (!u) this.usage.set(chatId, (u = this.usageSoFar(chatId)));
-    return u;
+    return this.summary(chatId).s.usage;
   }
 
   /** The usage the chat's turns recorded since its conversation last started over (a continued chat's new session starts at nothing). */
   usageSoFar(chatId: string): TurnUsage {
-    let sum: TurnUsage = {};
-    for (const e of this.events(chatId)) {
-      if (e.t === "continued") sum = {};
-      else if (e.t === "result") sum = addUsage(sum, { ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.tokens ? { tokens: e.tokens } : {}), ...(e.models ? { models: e.models } : {}) });
+    return this.usageOf(chatId);
+  }
+
+  /** The chat's summary: kept in memory, read from the transcript the first time and again when its size changed behind record()'s back. */
+  private summary(chatId: string): { s: ChatSummary; size: number; torn: boolean } {
+    const kept = this.summaries.get(chatId);
+    if (kept && kept.size === sizeOf(this.file(chatId))) return kept;
+    const read = this.readSaved(chatId);
+    const s = emptySummary();
+    for (const e of read.events) summarize(s, e);
+    const fresh = { s, size: read.size, torn: read.torn };
+    this.summaries.set(chatId, fresh);
+    return fresh;
+  }
+
+  /**
+   * The saved transcript's events. A line that does not parse (cut off by a crash mid-write, or mangled by hand)
+   * is skipped and logged, so one bad line never makes the chat unreadable.
+   */
+  private readSaved(chatId: string): { events: ChatEvent[]; size: number; torn: boolean } {
+    let buf: Buffer;
+    try {
+      buf = readFileSync(this.file(chatId));
+    } catch {
+      return { events: [], size: 0, torn: false };
     }
-    return sum;
+    const events: ChatEvent[] = [];
+    const bad: string[] = [];
+    for (const [i, line] of buf.toString("utf8").split("\n").entries()) {
+      if (!line) continue;
+      try {
+        events.push(JSON.parse(line) as ChatEvent);
+      } catch {
+        bad.push(`line ${i + 1}: ${JSON.stringify(line.slice(0, 60))}`);
+      }
+    }
+    if (bad.length) log.warn("chats", `chat ${chatId}: skipped ${bad.length} unparseable transcript line(s): ${bad.slice(0, 3).join("; ")}${bad.length > 3 ? "; …" : ""}`);
+    return { events, size: buf.length, torn: buf.length > 0 && buf[buf.length - 1] !== 0x0a };
   }
 
   /** Saves a lasting event (stamped with the time, for the activity feed) and sends it to the window. */
   private record(chatId: string, e: LastingEvent): void {
     const stamped = { ...e, at: (e as { at?: string }).at ?? new Date().toISOString() } as LastingEvent;
+    const kept = this.summary(chatId);
+    // A transcript cut off mid-line gets its newline first, so this event is a line of its own and not lost with the torn one.
+    const line = `${kept.torn ? "\n" : ""}${JSON.stringify(stamped)}\n`;
     mkdirSync(this.dirOf(chatId), { recursive: true });
-    appendFileSync(this.file(chatId), `${JSON.stringify(stamped)}\n`);
-    if (this.usage.has(chatId)) {
-      if (e.t === "continued") this.usage.set(chatId, {});
-      else if (e.t === "result") this.usage.set(chatId, addUsage(this.usage.get(chatId)!, { ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.tokens ? { tokens: e.tokens } : {}), ...(e.models ? { models: e.models } : {}) }));
-    }
+    appendFileSync(this.file(chatId), line);
+    summarize(kept.s, stamped);
+    kept.size += Buffer.byteLength(line);
+    kept.torn = false;
     this.emit(chatId, stamped);
   }
 
@@ -679,6 +704,73 @@ export class Chats {
 
   private patch(chatId: string, p: Partial<Chat>): void {
     this.store.update((s) => ({ ...s, chats: s.chats.map((c) => (c.id === chatId ? { ...c, ...p } : c)) }));
+  }
+}
+
+/**
+ * What the app asks of a chat often (the overview, the pager, archiving, a wish's cost), kept up to date event by
+ * event instead of replaying the transcript: the same answers state() and usage gave from applyEvent.
+ */
+export type ChatSummary = {
+  /** Only a live session runs a turn; a saved status line (never written, but replayed if there) still counts. */
+  running: boolean;
+  /** Unanswered approvals ("p:<id>") and questions ("q:<id>"). */
+  openAsks: Set<string>;
+  /** The last text block, in the transcript's order (a text re-sent under an earlier id stays where it was). */
+  lastText?: string;
+  lastTextId?: string;
+  textIds: Set<string>;
+  /** User messages. */
+  turns: number;
+  /** What the turns used since the conversation last started over. */
+  usage: TurnUsage;
+};
+
+export const emptySummary = (): ChatSummary => ({ running: false, openAsks: new Set(), textIds: new Set(), turns: 0, usage: {} });
+
+/** Folds one event into a summary (in place: a transcript can be long). */
+export function summarize(s: ChatSummary, e: ChatEvent): void {
+  switch (e.t) {
+    case "user":
+      s.turns++;
+      return;
+    case "text":
+      if (!s.textIds.has(e.id) || e.id === s.lastTextId) {
+        s.textIds.add(e.id);
+        s.lastTextId = e.id;
+        s.lastText = e.text;
+      }
+      return;
+    case "permission":
+      s.openAsks.add(`p:${e.id}`);
+      return;
+    case "permission_answer":
+      s.openAsks.delete(`p:${e.id}`);
+      return;
+    case "question":
+      s.openAsks.add(`q:${e.id}`);
+      return;
+    case "question_answer":
+      s.openAsks.delete(`q:${e.id}`);
+      return;
+    case "result":
+      s.usage = addUsage(s.usage, { ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.tokens ? { tokens: e.tokens } : {}), ...(e.models ? { models: e.models } : {}) });
+      return;
+    case "continued":
+      s.usage = {};
+      return;
+    case "status":
+      s.running = e.running;
+      return;
+  }
+}
+
+/** A file's size in bytes; 0 when it is not there. */
+function sizeOf(file: string): number {
+  try {
+    return statSync(file).size;
+  } catch {
+    return 0;
   }
 }
 
