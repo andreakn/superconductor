@@ -40,7 +40,7 @@ test("a rename counts under both its old and its new path", () => {
   assert.deepEqual(all.f2?.[0]?.files, ["old.ts"]);
 });
 
-const repo = (name: string, source: string, path = `/w/${name}`): FeatureRepo => ({ name, source, path, branch: "b", baseRef: "origin/main", setup: "done" }) as FeatureRepo;
+const repo = (name: string, source: string, path = `/w/${name}`): FeatureRepo => ({ name, source, path, branch: "b", baseRef: "origin/main", setup: "ok" }) as FeatureRepo;
 const feature = (id: string, repos: FeatureRepo[], more: Partial<Feature> = {}): Feature => ({ id, name: `song-${id}`, folder: `/f/${id}`, repos, archived: false, ...more }) as Feature;
 
 test("archived features and standalone chats are left out; a repo that cannot be read keeps its last files", async () => {
@@ -99,7 +99,7 @@ test("two worktrees of one repo that change the same file overlap on exactly tha
   writeFileSync(join(wb, "b-only.txt"), "b\n");
   writeFileSync(join(wb, "other.txt"), "y\n");
 
-  const r = (path: string): FeatureRepo => ({ name: "origin", source: origin, path, branch: "x", baseRef: "main", setup: "done" }) as FeatureRepo;
+  const r = (path: string): FeatureRepo => ({ name: "origin", source: origin, path, branch: "x", baseRef: "main", setup: "ok" }) as FeatureRepo;
   const o = new Overlaps();
   assert.equal(await o.refresh([feature("a", [r(wa)]), feature("b", [r(wb)])]), true);
   assert.deepEqual(o.of("a").map((x) => [x.other.featureId, x.files]), [["b", ["shared.txt"]]]);
