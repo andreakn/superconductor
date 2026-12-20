@@ -1,9 +1,10 @@
 // What a workspace has changed compared with its base: committed, staged,
 // unstaged and untracked, like a PR would show once everything is committed.
+import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { FileChange, FileStatus, WorkspaceChanges } from "../../shared/diff.ts";
-import { git } from "./run.ts";
+import { git, run } from "./run.ts";
 
 const MAX_TEXT_BYTES = 1024 * 1024;
 
@@ -106,7 +107,55 @@ export async function filePatch(wsPath: string, base: string, file: FileChange):
     ].join("\n");
   }
   const paths = file.oldPath ? [file.oldPath, file.path] : [file.path];
-  return git(wsPath, "diff", "-M", base, "--", ...paths);
+  // Not trimmed: a patch can end in a blank context line (" "), which belongs to its last hunk.
+  return run("git", ["diff", "-M", base, "--", ...paths], wsPath);
+}
+
+/**
+ * Reverts one hunk of a file's diff in the worktree (`git apply -R`, not the
+ * index): the hunk at `index`, which must still have the header the user saw.
+ * Both file headers name the current path, so a renamed file keeps its new
+ * name; a new file's only hunk keeps its "new file" header, so reverting it
+ * deletes the file. If git cannot apply it, the file is left as it was.
+ */
+export async function discardHunk(wsPath: string, base: string, file: FileChange, header: string, index: number): Promise<void> {
+  if (file.binary) throw new Error("A binary file has no hunks to discard.");
+  if (file.status === "deleted") throw new Error("A deleted file cannot be discarded a hunk at a time.");
+  const patch = await filePatch(wsPath, base, file);
+  const lines = patch.split("\n");
+  const starts = lines.flatMap((l, i) => (l.startsWith("@@ ") ? [i] : []));
+  const at = starts[index];
+  if (at === undefined || lines[at]!.replace(/\r$/, "") !== header.replace(/\r$/, "")) throw new Error("The diff has changed; look again.");
+  // The hunk's raw lines, "\ No newline at end of file" included, up to the next hunk (or the patch's end).
+  const hunk = lines.slice(at, starts[index + 1] ?? lines.length);
+  while (hunk.length > 1 && hunk.at(-1) === "") hunk.pop();
+  const head = lines.slice(0, starts[0]);
+  const isNew = /^@@ -0,0 /.test(header) && head.some((l) => l.startsWith("new file mode"));
+  const a = gitPath(`a/${file.path}`);
+  const b = gitPath(`b/${file.path}`);
+  const fileHeader = isNew
+    ? [`diff --git ${a} ${b}`, head.find((l) => l.startsWith("new file mode"))!, "--- /dev/null", `+++ ${b}`]
+    : [`diff --git ${a} ${b}`, `--- ${a}`, `+++ ${b}`];
+  await gitApplyReverse(wsPath, [...fileHeader, ...hunk, ""].join("\n"));
+}
+
+/** A path as a patch header names it: C-quoted, as git does, when it has a quote, backslash or control character. */
+function gitPath(p: string): string {
+  if (!/["\\\x00-\x1f]/.test(p)) return p;
+  const esc: Record<string, string> = { '"': '\\"', "\\": "\\\\", "\t": "\\t", "\n": "\\n", "\r": "\\r" };
+  return `"${p.replace(/["\\\x00-\x1f]/g, (c) => esc[c] ?? `\\${c.charCodeAt(0).toString(8).padStart(3, "0")}`)}"`;
+}
+
+/** `git apply -R` on the worktree with the patch on stdin (no shell, no temp file). */
+function gitApplyReverse(wsPath: string, patch: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = execFile("git", ["apply", "-R", "--whitespace=nowarn", "-"], { cwd: wsPath, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, _out, stderr) => {
+      if (err) reject(new Error(`Could not discard the change: ${String(stderr).trim() || err.message}`));
+      else resolve();
+    });
+    child.stdin?.on("error", () => {}); // git may exit before reading it all: its error is the one to report
+    child.stdin?.end(patch);
+  });
 }
 
 /** Every change as one patch, for Claude. */
@@ -114,7 +163,7 @@ export async function fullPatch(wsPath: string, baseRef: string, only?: string):
   const c = await changes(wsPath, baseRef);
   const files = only ? c.files.filter((f) => f.path === only || f.oldPath === only) : c.files;
   const parts = await Promise.all(
-    files.map(async (f) => (f.binary ? `Binary file ${f.path} (${f.status})` : await filePatch(wsPath, c.base, f))),
+    files.map(async (f) => (f.binary ? `Binary file ${f.path} (${f.status})` : (await filePatch(wsPath, c.base, f)).replace(/\n$/, ""))),
   );
   return parts.join("\n");
 }

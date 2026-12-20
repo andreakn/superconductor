@@ -207,6 +207,7 @@ export const INVOKE_CHANNELS = {
   answerQuestion: "chat:answerQuestion",
   changes: "diff:changes",
   filePatch: "diff:patch",
+  discardHunk: "diff:discardHunk",
   commits: "commits:list",
   commitFiles: "commits:files",
   commitPatch: "commits:patch",

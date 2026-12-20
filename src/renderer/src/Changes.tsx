@@ -5,7 +5,7 @@ import type { Feature, FeatureRepo, FileContent, Result } from "../../shared/typ
 import { ContentView, VsCodeButton } from "./Files.tsx";
 import { highlightLines, languageFor } from "./highlight.ts";
 import { typingIn } from "./viewHistory.ts";
-import { tell } from "./Dialog.tsx";
+import { askConfirm, tell } from "./Dialog.tsx";
 
 const api = window.superconductor;
 const MAX_LINES = 4000;
@@ -234,6 +234,7 @@ export function ChangesView(props: {
             file={file}
             changes={changes}
             comments={comments.filter((c) => c.file === file.path)}
+            refresh={props.refresh}
           />
         </div>
       )}
@@ -249,9 +250,11 @@ export const STATUS_LETTER: Record<FileChange["status"], string> = {
   untracked: "U",
 };
 
-function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes: WorkspaceChanges; comments: DiffComment[] }) {
+function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes: WorkspaceChanges; comments: DiffComment[]; refresh: () => void }) {
   const { ws, repo, file, changes, comments } = props;
   const [patch, setPatch] = useState<string | null>(null);
+  // Bumped after this view changed the file itself, so the diff is read again even if the counts the poll compares stayed the same.
+  const [reload, setReload] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [composing, setComposing] = useState<string | null>(null);
   // Diff, the file as it was at the base (Original), or as it is now (Changed).
@@ -280,20 +283,22 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
     return () => {
       alive = false;
     };
-  }, [mode, ws.id, repo, file.path, changes]);
+  }, [mode, ws.id, repo, file.path, changes, reload]);
 
   // Refetch whenever the changes poll found something new.
   useEffect(() => {
     let alive = true;
     void api.filePatch(ws.id, repo, file.path).then((r) => {
       if (!alive) return;
-      if (r.ok) setPatch(r.value);
-      else setError(r.error);
+      if (r.ok) {
+        setPatch(r.value);
+        setError(null);
+      } else setError(r.error);
     });
     return () => {
       alive = false;
     };
-  }, [ws.id, repo, file.path, changes]);
+  }, [ws.id, repo, file.path, changes, reload]);
 
   const baseName = file.path.slice(file.path.lastIndexOf("/") + 1);
   const hunks = useMemo(() => (patch ? parsePatch(patch) : []), [patch]);
@@ -388,6 +393,38 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
     const r = await api.openInVsCode(ws.id, repo, isGone ? (file.oldPath ?? file.path) : file.path, line);
     if (!r.ok) void tell(r.error);
   };
+  /** After this view wrote the file: read the diff again, and the feature's changes. */
+  const changed = () => {
+    setReload((n) => n + 1);
+    props.refresh();
+  };
+  // A deleted file would come back whole (a reverse apply recreates it), and a binary one has no hunks: no Discard there.
+  const canDiscard = !file.binary && !isGone;
+  const discard = async (index: number, header: string) => {
+    const deletes = isNew && /^@@ -0,0 /.test(header);
+    const ok = await askConfirm(
+      `Discard this change in ${file.path}? ${deletes ? "The file is new, so this deletes it." : "Its lines go back to how they are at the base."} This cannot be undone.`,
+      { title: "Discard change", ok: "Discard", danger: true },
+    );
+    if (!ok) return;
+    const r = await api.discardHunk(ws.id, repo, file.path, index, header);
+    if (!r.ok) void tell(r.error);
+    changed();
+  };
+  const hunkRow = (h: { header: string }, hi: number, colSpan: number) => (
+    <tr className="hunk">
+      <td colSpan={colSpan}>
+        <div className="hunk-head">
+          <span className="hunk-header">{h.header}</span>
+          {canDiscard && (
+            <button className="link hunk-discard" title="Undo this change in the worktree (asks first)" onClick={() => void discard(hi, h.header)}>
+              Discard
+            </button>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
   /** Each diff line's change (by keyOf), for the split layout, whose rows do not follow the hunks' line order. */
   const blockByKey = useMemo(() => new Map(hunks.flatMap((h) => h.lines).map((l, i) => [keyOf(l), blockOf[i]!] as const)), [hunks, blockOf]);
   /** The comments on a line, and the box to write one, in a row under it spanning the table. */
@@ -530,9 +567,7 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
           <tbody>
             {hunks.map((h, hi) => (
               <Fragment key={hi}>
-                <tr className="hunk">
-                  <td colSpan={4}>{h.header}</td>
-                </tr>
+                {hunkRow(h, hi, 4)}
                 {sideBySide([h]).map((row) => {
                   const keys = [row.left, row.right].filter((l): l is DiffLine => !!l).map(keyOf);
                   const rowKey = [...new Set(keys)].join("|");
@@ -578,9 +613,7 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
           <tbody>
             {hunks.map((h, hi) => (
               <Fragment key={hi}>
-                <tr className="hunk">
-                  <td colSpan={3}>{h.header}</td>
-                </tr>
+                {hunkRow(h, hi, 3)}
                 {h.lines.map((l, li) => {
                   const key = keyOf(l);
                   const block = blockOf[hunkStart[hi]! + li]!;

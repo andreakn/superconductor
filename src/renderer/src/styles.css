@@ -564,6 +564,10 @@ table.diff { border-collapse: collapse; width: 100%; font: 12px/1.55 var(--mono)
   opacity: 0;
 }
 .diff tr.line:hover .add-comment { opacity: 1; }
+.diff .hunk-head { display: flex; align-items: center; gap: 10px; }
+.diff .hunk-header { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff .hunk-discard { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12px; opacity: 0.7; }
+.diff .hunk-discard:hover { opacity: 1; color: var(--danger); }
 /* Split: old | new side by side, each half wrapping inside its own column so a long line never widens the table */
 table.diff.split { table-layout: fixed; }
 .diff.split col.ln-col { width: 52px; }

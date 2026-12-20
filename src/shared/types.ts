@@ -1941,6 +1941,8 @@ export type SuperconductorApi = {
   /** VS Code on the feature folder, with this file of a repo open at `line`. */
   openInVsCode(featureId: string, repo: string, path: string, line?: number): Promise<Result<void>>;
   filePatch(featureId: string, repo: string, path: string): Promise<Result<string>>;
+  /** Reverts one hunk of a file's diff in the worktree; refused when the hunk at `hunkIndex` no longer has `header`. */
+  discardHunk(featureId: string, repo: string, path: string, hunkIndex: number, header: string): Promise<Result<void>>;
   /** The branch's own commits, then the latest ones on its base. */
   commits(featureId: string, repo: string): Promise<Result<CommitList>>;
   /** The files a commit changed (against its first parent). */
