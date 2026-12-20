@@ -207,6 +207,12 @@ export const FEATURE_STATUSES: FeatureStatus[] = ["planning", "active", "review"
 /** One status change: who made it (the user, or Superconductor by itself) and when. */
 export type StatusChange = { at: string; status: FeatureStatus; by: "you" | "auto" };
 
+/**
+ * Another live feature that changes some of the same files in a repo (core/overlaps.ts): `repo` is this feature's
+ * repo (its worktree's name), `files` the paths both change there, as git prints them.
+ */
+export type FileOverlap = { repo: string; other: { featureId: string; song: string; title?: string }; files: string[] };
+
 /** A piece of work: a song for a name, a folder, and one worktree per repo. */
 export type Feature = {
   id: string;
@@ -1911,6 +1917,10 @@ export type SuperconductorApi = {
   onCodaFinished(listener: (news: { station: string; title?: string; proposed: number }) => void): () => void;
   /** A repo's lessons changed (by an agent, the Lessons tab or the Coda view; "" for the Coda runs). */
   onLessonsChanged(listener: (repo: string) => void): () => void;
+  /** Every live feature's file overlaps with others (core/overlaps.ts), by feature id, as last refreshed. */
+  overlaps(): Promise<Record<string, FileOverlap[]>>;
+  /** The overlaps changed after a refresh. */
+  onOverlapsChanged(listener: (all: Record<string, FileOverlap[]>) => void): () => void;
   readArtifact(featureId: string, path: string): Promise<Result<FileContent>>;
   /** Every file attached in the feature's chats (.context/attachments/), newest upload first; paths are absolute. */
   listAttachments(featureId: string): Promise<{ path: string; name: string; size: number; modified: string; batch: string; attached: string }[]>;

@@ -67,6 +67,7 @@ import { ChangesView, useFeatureChanges } from "./Changes.tsx";
 import { CommitsView } from "./Commits.tsx";
 import { activeChat, ChatArea, rememberChat } from "./Chat.tsx";
 import { dispatch, useCommand } from "./commands.ts";
+import { OverlapChips } from "./Overlaps.tsx";
 import { Configure } from "./Configure.tsx";
 import { JiraChip, RepoRow } from "./GitHub.tsx";
 import { ActivityView } from "./Activity.tsx";
@@ -2080,6 +2081,7 @@ function FeatureView(props: {
               </select>{" "}
               <ProfileChip f={f} profiles={config.config.agentProfiles?.length ? config.config.agentProfiles : DEFAULT_PROFILES} />
               <RevisionsChip f={f} repos={config.config.repos ?? []} />
+              {!f.archived && <OverlapChips featureId={f.id} open={(id) => dispatch(`openFeature:${id}`)} />}
               {lines.length > 0 && (
                 <select
                   className={`line-chip${f.line ? "" : " none"}`}

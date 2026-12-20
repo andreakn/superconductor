@@ -162,6 +162,7 @@ export const INVOKE_CHANNELS = {
   note: "docs:note",
   featureStatus: "docs:status",
   overview: "feature:overview",
+  overlaps: "overlaps:get",
   models: "chat:models",
   commands: "chat:commands",
   removeChat: "chat:remove",

@@ -35,6 +35,10 @@ A feature's status follows its work: **planning** → **active** once it has cha
 
 🔗 **link** in a feature's header links other features, live or archived, for context: its agents read their brief, plan, log, artifacts and chats.
 
+## Overlapping features
+
+When another live feature changes some of the same files in a repo, the feature's header shows **shares N files with …**, one chip per such feature: hover it for the files, click it to open that feature. It is checked every 90 seconds over every live feature, open or not; archived features and different repos never count. Whoever merges second will have to resolve the overlap, so it is worth a look at the other's changes early.
+
 ## Artifacts
 
 What the agents make besides code to check in (reports, analyses, diagrams, exports) goes to the feature's `artifacts/` folder and its **Artifacts** tab. Attach files to a message with 📎, a drop or a paste.
