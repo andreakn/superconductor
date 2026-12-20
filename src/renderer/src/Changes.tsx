@@ -1,16 +1,17 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type ChangesDir, changesTree } from "../../shared/changestree.ts";
-import { changeBlocks, type DiffComment, type DiffLine, type FileChange, lineMarks, markStops, nextStop, parsePatch, type WorkspaceChanges } from "../../shared/diff.ts";
+import { changeBlocks, type DiffComment, type DiffLine, type FileChange, lineMarks, markStops, nextStop, parsePatch, sideBySide, type WorkspaceChanges } from "../../shared/diff.ts";
 import type { Feature, FeatureRepo, FileContent, Result } from "../../shared/types.ts";
 import { ContentView, VsCodeButton } from "./Files.tsx";
 import { highlightLines, languageFor } from "./highlight.ts";
 import { typingIn } from "./viewHistory.ts";
-import { tell } from "./Dialog.tsx";
+import { askConfirm, tell } from "./Dialog.tsx";
 
 const api = window.superconductor;
 const MAX_LINES = 4000;
 const WIDTH_KEY = "superconductor-changes-list-width";
 const MODE_KEY = "superconductor-changes-list-mode";
+const LAYOUT_KEY = "superconductor-diff-layout";
 /** The file list's width, kept between the bounds whatever the window size. */
 const clampWidth = (w: number) => Math.max(160, Math.min(window.innerWidth - 300, w));
 
@@ -233,6 +234,7 @@ export function ChangesView(props: {
             file={file}
             changes={changes}
             comments={comments.filter((c) => c.file === file.path)}
+            refresh={props.refresh}
           />
         </div>
       )}
@@ -248,9 +250,15 @@ export const STATUS_LETTER: Record<FileChange["status"], string> = {
   untracked: "U",
 };
 
-function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes: WorkspaceChanges; comments: DiffComment[] }) {
+function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes: WorkspaceChanges; comments: DiffComment[]; refresh: () => void }) {
   const { ws, repo, file, changes, comments } = props;
   const [patch, setPatch] = useState<string | null>(null);
+  // Editing the worktree file in place: the text as read (to refuse a save over a change made meanwhile), the text
+  // being edited (a textarea has "\n" line endings), and whether the file had "\r\n" ones to write back.
+  const [editing, setEditing] = useState<{ original: string; text: string; crlf: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
+  // Bumped after this view changed the file itself, so the diff is read again even if the counts the poll compares stayed the same.
+  const [reload, setReload] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [composing, setComposing] = useState<string | null>(null);
   // Diff, the file as it was at the base (Original), or as it is now (Changed).
@@ -258,6 +266,12 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
   const setMode = (m: "diff" | "original" | "changed") => {
     setModeRaw(m);
     localStorage.setItem("superconductor-diff-mode", m);
+  };
+  // The diff as one column (Unified) or the old and new file side by side (Split).
+  const [layout, setLayoutRaw] = useState<"unified" | "split">(() => (localStorage.getItem(LAYOUT_KEY) === "split" ? "split" : "unified"));
+  const setLayout = (l: "unified" | "split") => {
+    setLayoutRaw(l);
+    localStorage.setItem(LAYOUT_KEY, l);
   };
   const [other, setOther] = useState<{ content?: FileContent | null; error?: string }>({});
   const isNew = file.status === "added" || file.status === "untracked";
@@ -273,20 +287,22 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
     return () => {
       alive = false;
     };
-  }, [mode, ws.id, repo, file.path, changes]);
+  }, [mode, ws.id, repo, file.path, changes, reload]);
 
   // Refetch whenever the changes poll found something new.
   useEffect(() => {
     let alive = true;
     void api.filePatch(ws.id, repo, file.path).then((r) => {
       if (!alive) return;
-      if (r.ok) setPatch(r.value);
-      else setError(r.error);
+      if (r.ok) {
+        setPatch(r.value);
+        setError(null);
+      } else setError(r.error);
     });
     return () => {
       alive = false;
     };
-  }, [ws.id, repo, file.path, changes]);
+  }, [ws.id, repo, file.path, changes, reload]);
 
   const baseName = file.path.slice(file.path.lastIndexOf("/") + 1);
   const hunks = useMemo(() => (patch ? parsePatch(patch) : []), [patch]);
@@ -320,7 +336,7 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
   const hunkStart = hunks.reduce<number[]>((acc, h, i) => [...acc, i === 0 ? 0 : acc[i - 1]! + hunks[i - 1]!.lines.length], []);
   const stops = useMemo(() => markStops(marks), [marks]);
   const diffShown = mode === "diff" && !file.binary && patch !== null && lineCount <= MAX_LINES;
-  const targets = diffShown ? blocks : mode === "changed" && other.content?.kind === "text" ? stops : [];
+  const targets = editing ? [] : diffShown ? blocks : mode === "changed" && other.content?.kind === "text" ? stops : [];
   // The change you are at (-1: none yet). A diff opens at its first change; Changed at the top of the file.
   const [at, setAt] = useState(mode === "diff" ? 0 : -1);
   const [jump, setJump] = useState(0);
@@ -381,9 +397,104 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
     const r = await api.openInVsCode(ws.id, repo, isGone ? (file.oldPath ?? file.path) : file.path, line);
     if (!r.ok) void tell(r.error);
   };
+  /** After this view wrote the file: read the diff again, and the feature's changes. */
+  const changed = () => {
+    setReload((n) => n + 1);
+    props.refresh();
+  };
+  // A deleted file would come back whole (a reverse apply recreates it), and a binary one has no hunks: no Discard there.
+  const canDiscard = !file.binary && !isGone;
+  const discard = async (index: number, header: string) => {
+    const deletes = isNew && /^@@ -0,0 /.test(header);
+    const ok = await askConfirm(
+      `Discard this change in ${file.path}? ${deletes ? "The file is new, so this deletes it." : "Its lines go back to how they are at the base."} This cannot be undone.`,
+      { title: "Discard change", ok: "Discard", danger: true },
+    );
+    if (!ok) return;
+    const r = await api.discardHunk(ws.id, repo, file.path, index, header);
+    if (!r.ok) void tell(r.error);
+    changed();
+  };
+  const hunkRow = (h: { header: string }, hi: number, colSpan: number) => (
+    <tr className="hunk">
+      <td colSpan={colSpan}>
+        <div className="hunk-head">
+          <span className="hunk-header">{h.header}</span>
+          {canDiscard && (
+            <button className="link hunk-discard" title="Undo this change in the worktree (asks first)" onClick={() => void discard(hi, h.header)}>
+              Discard
+            </button>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
+  const canEdit = !file.binary && !isGone;
+  const startEdit = async () => {
+    const r = await api.readRepoFile(ws.id, repo, file.path);
+    const c = r.ok ? r.value : null;
+    if (!c || c.kind !== "text") {
+      void tell(!r.ok ? r.error : c?.kind === "tooLarge" ? "The file is too large to edit here." : "Not a text file: it cannot be edited here.");
+      return;
+    }
+    const text = c.text.replace(/\r\n/g, "\n");
+    setEditing({ original: c.text, text, crlf: c.text.includes("\r\n") });
+  };
+  const dirty = editing !== null && editing.text !== editing.original.replace(/\r\n/g, "\n");
+  const cancelEdit = async () => {
+    if (dirty && !(await askConfirm("Throw away your edits to this file?", { title: "Cancel editing", ok: "Throw away", danger: true }))) return;
+    setEditing(null);
+  };
+  const saveEdit = async () => {
+    if (!editing || saving) return;
+    setSaving(true);
+    const out = editing.crlf ? editing.text.replace(/\n/g, "\r\n") : editing.text;
+    const r = await api.writeRepoFile(ws.id, repo, file.path, out, editing.original);
+    setSaving(false);
+    if (!r.ok) {
+      void tell(r.error);
+      return;
+    }
+    setEditing(null);
+    changed();
+  };
+  /** Each diff line's change (by keyOf), for the split layout, whose rows do not follow the hunks' line order. */
+  const blockByKey = useMemo(() => new Map(hunks.flatMap((h) => h.lines).map((l, i) => [keyOf(l), blockOf[i]!] as const)), [hunks, blockOf]);
+  /** The comments on a line, and the box to write one, in a row under it spanning the table. */
+  const commentsRow = (l: DiffLine, colSpan: number) => {
+    const key = keyOf(l);
+    const here = commentsAt(key);
+    if (here.length === 0 && composing !== key) return null;
+    return (
+      <tr className="comments-row" key={`comments:${key}`}>
+        <td colSpan={colSpan}>
+          {here.map((c) => (
+            <CommentCard key={c.id} c={c} />
+          ))}
+          {composing === key && (
+            <CommentComposer
+              onCancel={() => setComposing(null)}
+              onSave={async (body) => {
+                await api.addComment({
+                  featureId: ws.id,
+                  repo,
+                  file: file.path,
+                  side: l.type === "del" ? "old" : "new",
+                  line: (l.type === "del" ? l.old : l.new)!,
+                  lineText: l.text,
+                  body,
+                });
+                setComposing(null);
+              }}
+            />
+          )}
+        </td>
+      </tr>
+    );
+  };
 
   return (
-    <div className="file-diff" ref={rootRef}>
+    <div className={`file-diff${editing ? " editing" : ""}`} ref={rootRef}>
       <div className="file-head">
         {/* The folder gives way first (…), the file's own name always shows; the buttons wrap below when even that does not fit. */}
         <span className="file-title" title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path} style={{ minWidth: `${Math.min(baseName.length, 40)}ch` }}>
@@ -393,57 +504,93 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
           </span>
           <b>{baseName}</b>
         </span>
-        <div className="segmented small" role="tablist">
-          <button className={mode === "diff" ? "active" : ""} onClick={() => setMode("diff")} title="What changed">
-            Diff
-          </button>
-          <button
-            className={mode === "original" ? "active" : ""}
-            onClick={() => setMode("original")}
-            disabled={isNew}
-            title={isNew ? "A new file: there is no original" : `As it was at the base (${changes.baseRef})`}
-          >
-            Original
-          </button>
-          <button
-            className={mode === "changed" ? "active" : ""}
-            onClick={() => setMode("changed")}
-            disabled={isGone}
-            title={isGone ? "Deleted" : "As it is now in the worktree"}
-          >
-            Changed
-          </button>
-        </div>
-        {targets.length > 0 && (
-          <div className="change-nav">
-            <button className="icon" onClick={() => go(-1)} disabled={cur <= 0} title="Previous change (P, K or Alt+↑)">
-              ↑
+        {editing ? (
+          <>
+            <span className="muted edit-hint">{dirty ? "Edited" : "Editing"} · Cmd/Ctrl+S saves, Esc cancels</span>
+            <button onClick={() => void cancelEdit()}>Cancel</button>
+            <button className="primary" disabled={saving} onClick={() => void saveEdit()}>
+              {saving ? "Saving…" : "Save"}
             </button>
-            <span className="change-count muted" title="The change you are at, of how many">
-              {cur >= 0 ? cur + 1 : "–"} / {targets.length}
-            </span>
-            <button className="icon" onClick={() => go(1)} disabled={cur >= targets.length - 1} title="Next change (N, J or Alt+↓)">
-              ↓
-            </button>
-          </div>
+          </>
+        ) : (
+          <>
+            <div className="segmented small" role="tablist">
+              <button className={mode === "diff" ? "active" : ""} onClick={() => setMode("diff")} title="What changed">
+                Diff
+              </button>
+              <button
+                className={mode === "original" ? "active" : ""}
+                onClick={() => setMode("original")}
+                disabled={isNew}
+                title={isNew ? "A new file: there is no original" : `As it was at the base (${changes.baseRef})`}
+              >
+                Original
+              </button>
+              <button
+                className={mode === "changed" ? "active" : ""}
+                onClick={() => setMode("changed")}
+                disabled={isGone}
+                title={isGone ? "Deleted" : "As it is now in the worktree"}
+              >
+                Changed
+              </button>
+            </div>
+            {mode === "diff" && (
+              <div className="segmented small" role="tablist" title="The diff in one column, or the old and new file side by side">
+                <button className={layout === "unified" ? "active" : ""} onClick={() => setLayout("unified")}>
+                  Unified
+                </button>
+                <button className={layout === "split" ? "active" : ""} onClick={() => setLayout("split")}>
+                  Split
+                </button>
+              </div>
+            )}
+            {targets.length > 0 && (
+              <div className="change-nav">
+                <button className="icon" onClick={() => go(-1)} disabled={cur <= 0} title="Previous change (P, K or Alt+↑)">
+                  ↑
+                </button>
+                <span className="change-count muted" title="The change you are at, of how many">
+                  {cur >= 0 ? cur + 1 : "–"} / {targets.length}
+                </span>
+                <button className="icon" onClick={() => go(1)} disabled={cur >= targets.length - 1} title="Next change (N, J or Alt+↓)">
+                  ↓
+                </button>
+              </div>
+            )}
+            {!isNew && (
+              <CopyFileButton
+                label={isGone ? "Copy file" : "Copy old"}
+                title={`Copy the whole file as it was at the base (${changes.baseRef})`}
+                load={() => api.readBaseFile(ws.id, repo, file.oldPath ?? file.path)}
+              />
+            )}
+            {!isGone && (
+              <CopyFileButton
+                label={isNew ? "Copy file" : "Copy new"}
+                title="Copy the whole file as it is now in the worktree"
+                load={() => api.readRepoFile(ws.id, repo, file.path)}
+              />
+            )}
+            {canEdit && (
+              <button className="small-btn" title="Edit the file as it is in the worktree, here" onClick={() => void startEdit()}>
+                Edit
+              </button>
+            )}
+            {!isGone && <VsCodeButton f={ws} repo={repo} path={file.path} line={openLine} />}
+          </>
         )}
-        {!isNew && (
-          <CopyFileButton
-            label={isGone ? "Copy file" : "Copy old"}
-            title={`Copy the whole file as it was at the base (${changes.baseRef})`}
-            load={() => api.readBaseFile(ws.id, repo, file.oldPath ?? file.path)}
-          />
-        )}
-        {!isGone && (
-          <CopyFileButton
-            label={isNew ? "Copy file" : "Copy new"}
-            title="Copy the whole file as it is now in the worktree"
-            load={() => api.readRepoFile(ws.id, repo, file.path)}
-          />
-        )}
-        {!isGone && <VsCodeButton f={ws} repo={repo} path={file.path} line={openLine} />}
       </div>
-      {mode !== "diff" && (
+      {editing && (
+        <FileEditor
+          path={file.path}
+          text={editing.text}
+          onChange={(text) => setEditing((e) => (e ? { ...e, text } : e))}
+          onSave={() => void saveEdit()}
+          onCancel={() => void cancelEdit()}
+        />
+      )}
+      {editing ? null : mode !== "diff" && (
         <ContentView
           path={file.path}
           content={other.content}
@@ -453,7 +600,7 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
           missing={mode === "original" ? "Not in the base: a new file." : "Not in the worktree."}
         />
       )}
-      {mode === "diff" && outdated.length > 0 && (
+      {!editing && mode === "diff" && outdated.length > 0 && (
         <div className="outdated">
           <div className="muted">Comments on lines not in the diff:</div>
           {outdated.map((c) => (
@@ -462,23 +609,72 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
         </div>
       )}
       {error && <div className="banner error">{error}</div>}
-      {mode !== "diff" ? null : file.binary ? (
+      {editing || mode !== "diff" ? null : file.binary ? (
         <div className="changes-empty muted">Binary file, not shown.</div>
       ) : patch === null ? (
         <div className="changes-empty muted">Loading…</div>
       ) : lineCount > MAX_LINES ? (
         <div className="changes-empty muted">This diff has {lineCount} lines, too many to show.</div>
+      ) : layout === "split" ? (
+        <table className="diff split">
+          <colgroup>
+            <col className="ln-col" />
+            <col />
+            <col className="ln-col" />
+            <col />
+          </colgroup>
+          <tbody>
+            {hunks.map((h, hi) => (
+              <Fragment key={hi}>
+                {hunkRow(h, hi, 4)}
+                {sideBySide([h]).map((row) => {
+                  const keys = [row.left, row.right].filter((l): l is DiffLine => !!l).map(keyOf);
+                  const rowKey = [...new Set(keys)].join("|");
+                  const block = blockByKey.get(keys[0]!) ?? -1;
+                  const lines = [row.left, row.right].filter((l, i, a): l is DiffLine => !!l && a.indexOf(l) === i);
+                  const side = (l: DiffLine | undefined, which: "old" | "new") => {
+                    if (!l) {
+                      return [<td key="ln" className="ln filler" />, <td key="code" className="code filler" />];
+                    }
+                    const html = htmlOf(l);
+                    // A context line is one line on both sides: it takes its comments on the new side, as in Unified.
+                    const commentable = l.type !== "ctx" || which === "new";
+                    return [
+                      <td key="ln" className={`ln ${l.type}`}>
+                        {commentable && (
+                          <button className="add-comment" title="Comment on this line" onClick={() => setComposing(keyOf(l))}>
+                            +
+                          </button>
+                        )}
+                        {which === "old" ? l.old : l.new}
+                      </td>,
+                      <td key="code" className={`code ${l.type}`} onDoubleClick={() => !isGone && void openAt(l.new ?? l.old ?? 1)}>
+                        {html !== undefined ? <span dangerouslySetInnerHTML={{ __html: html }} /> : l.text}
+                      </td>,
+                    ];
+                  };
+                  return (
+                    <Fragment key={`${hi}:${rowKey}`}>
+                      <tr className="line" data-block={block >= 0 ? block : undefined} title="Double-click to open this line in VS Code">
+                        {side(row.left, "old")}
+                        {side(row.right, "new")}
+                      </tr>
+                      {lines.map((l) => commentsRow(l, 4))}
+                    </Fragment>
+                  );
+                })}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
       ) : (
         <table className="diff">
           <tbody>
             {hunks.map((h, hi) => (
               <Fragment key={hi}>
-                <tr className="hunk">
-                  <td colSpan={3}>{h.header}</td>
-                </tr>
+                {hunkRow(h, hi, 3)}
                 {h.lines.map((l, li) => {
                   const key = keyOf(l);
-                  const here = commentsAt(key);
                   const block = blockOf[hunkStart[hi]! + li]!;
                   const html = htmlOf(l);
                   return (
@@ -501,32 +697,7 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
                           {html !== undefined ? <span dangerouslySetInnerHTML={{ __html: html }} /> : l.text}
                         </td>
                       </tr>
-                      {(here.length > 0 || composing === key) && (
-                        <tr className="comments-row">
-                          <td colSpan={3}>
-                            {here.map((c) => (
-                              <CommentCard key={c.id} c={c} />
-                            ))}
-                            {composing === key && (
-                              <CommentComposer
-                                onCancel={() => setComposing(null)}
-                                onSave={async (body) => {
-                                  await api.addComment({
-                                    featureId: ws.id,
-                                    repo,
-                                    file: file.path,
-                                    side: l.type === "del" ? "old" : "new",
-                                    line: (l.type === "del" ? l.old : l.new)!,
-                                    lineText: l.text,
-                                    body,
-                                  });
-                                  setComposing(null);
-                                }}
-                              />
-                            )}
-                          </td>
-                        </tr>
-                      )}
+                      {commentsRow(l, 3)}
                     </Fragment>
                   );
                 })}
@@ -535,6 +706,58 @@ function FileDiff(props: { ws: Feature; repo: string; file: FileChange; changes:
           </tbody>
         </table>
       )}
+    </div>
+  );
+}
+
+/**
+ * A plain editor for one file: a textarea over the same text highlighted, its
+ * own text invisible (only the caret and the selection show), the two kept at
+ * the same scroll. Cmd/Ctrl+S saves, Esc cancels.
+ */
+function FileEditor(props: { path: string; text: string; onChange: (text: string) => void; onSave: () => void; onCancel: () => void }) {
+  const { path, text } = props;
+  const preRef = useRef<HTMLPreElement>(null);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const html = useMemo(() => highlightLines(text, languageFor(path)), [text, path]);
+  const sync = () => {
+    const a = areaRef.current;
+    const p = preRef.current;
+    if (!a || !p) return;
+    p.scrollTop = a.scrollTop;
+    p.scrollLeft = a.scrollLeft;
+  };
+  // After each render too: typing can scroll the textarea without a scroll event reaching React first.
+  useEffect(sync);
+  useEffect(() => areaRef.current?.focus(), []);
+  return (
+    <div className="file-editor">
+      {/* A trailing newline so the last (possibly empty) line takes its height, as in the textarea. */}
+      <pre ref={preRef} aria-hidden="true">
+        {html ? <code dangerouslySetInnerHTML={{ __html: `${html.join("\n")}\n` }} /> : <code>{`${text}\n`}</code>}
+      </pre>
+      <textarea
+        ref={areaRef}
+        value={text}
+        wrap="off"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoComplete="off"
+        autoCorrect="off"
+        onChange={(e) => props.onChange(e.target.value)}
+        onScroll={sync}
+        onKeyDown={(e) => {
+          if (e.key.toLowerCase() === "s" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            props.onSave();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            props.onCancel();
+          }
+        }}
+      />
     </div>
   );
 }

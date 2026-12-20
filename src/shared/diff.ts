@@ -66,6 +66,42 @@ export function parsePatch(patch: string): Hunk[] {
   return hunks;
 }
 
+/** A row of a side-by-side diff: the old file's line on the left, the new file's on the right (either may be empty). */
+export type Row = { left?: DiffLine; right?: DiffLine };
+
+/**
+ * The hunks' lines as side-by-side rows. A context line fills both sides;
+ * within each run of changes the i-th removed line is paired with the i-th
+ * added one, and whichever side runs out leaves its cells empty.
+ */
+export function sideBySide(hunks: Hunk[]): Row[] {
+  const rows: Row[] = [];
+  for (const h of hunks) {
+    let dels: DiffLine[] = [];
+    let adds: DiffLine[] = [];
+    const flush = () => {
+      for (let i = 0; i < Math.max(dels.length, adds.length); i++) {
+        const row: Row = {};
+        if (dels[i]) row.left = dels[i];
+        if (adds[i]) row.right = adds[i];
+        rows.push(row);
+      }
+      dels = [];
+      adds = [];
+    };
+    for (const l of h.lines) {
+      if (l.type === "del") dels.push(l);
+      else if (l.type === "add") adds.push(l);
+      else {
+        flush();
+        rows.push({ left: l, right: l });
+      }
+    }
+    flush();
+  }
+  return rows;
+}
+
 /** How a line of the current file differs from the base: new, changed, or with lines removed just before it. */
 export type LineMarks = {
   /** Runs of lines (1-based, inclusive) that are new or changed. */

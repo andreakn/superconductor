@@ -1936,11 +1936,15 @@ export type SuperconductorApi = {
   repoDir(featureId: string, repo: string, dir: string): Promise<Result<{ files: string[]; dirs: string[]; truncated: boolean }>>;
   /** One file of a repo's worktree. */
   readRepoFile(featureId: string, repo: string, path: string): Promise<Result<FileContent>>;
+  /** Writes a text file of a repo's worktree; refused when it no longer holds `expected` (what the editor opened). */
+  writeRepoFile(featureId: string, repo: string, path: string, text: string, expected: string): Promise<Result<void>>;
   /** A file as it was at the branch's base (what Changes compares with); null when it did not exist there. */
   readBaseFile(featureId: string, repo: string, path: string): Promise<Result<FileContent | null>>;
   /** VS Code on the feature folder, with this file of a repo open at `line`. */
   openInVsCode(featureId: string, repo: string, path: string, line?: number): Promise<Result<void>>;
   filePatch(featureId: string, repo: string, path: string): Promise<Result<string>>;
+  /** Reverts one hunk of a file's diff in the worktree; refused when the hunk at `hunkIndex` no longer has `header`. */
+  discardHunk(featureId: string, repo: string, path: string, hunkIndex: number, header: string): Promise<Result<void>>;
   /** The branch's own commits, then the latest ones on its base. */
   commits(featureId: string, repo: string): Promise<Result<CommitList>>;
   /** The files a commit changed (against its first parent). */

@@ -4,7 +4,7 @@
 // when opened), and one file's contents. Paths are always relative to the
 // worktree and never leave it.
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import type { FileContent, RepoFiles } from "../../shared/types.ts";
 import { git } from "./run.ts";
@@ -59,13 +59,18 @@ export function listDir(root: string, dir: string): { files: string[]; dirs: str
   return { files, dirs, truncated: entries.length > MAX_DIR };
 }
 
-/** The file at `path` (relative) inside `root`, refusing anything outside it (.., absolute paths, symlinks out). */
-export function readRepoFile(root: string, path: string): FileContent {
+/** Where the file at `path` (relative) inside `root` really is, refusing anything outside it (.., absolute paths, symlinks out). */
+function insideRepo(root: string, path: string): string {
   if (isAbsolute(path) || path.split(/[\\/]/).includes("..")) throw new Error(`Not a path inside the repo: ${path}`);
-  const full = resolve(root, path);
-  const real = realpathSync(full);
+  const real = realpathSync(resolve(root, path));
   const rel = relative(realpathSync(root), real);
   if (rel.startsWith("..") || isAbsolute(rel)) throw new Error(`${path} points outside the repo.`);
+  return real;
+}
+
+/** The file at `path` (relative) inside `root`, refusing anything outside it (.., absolute paths, symlinks out). */
+export function readRepoFile(root: string, path: string): FileContent {
+  const real = insideRepo(root, path);
   const size = statSync(real).size;
   const mime = IMAGES[extname(path).toLowerCase()];
   if (mime) {
@@ -74,6 +79,17 @@ export function readRepoFile(root: string, path: string): FileContent {
   }
   if (size > MAX_TEXT) return { kind: "tooLarge", size };
   return classify(readFileSync(real), path);
+}
+
+/**
+ * Writes an existing text file inside `root` (the same paths as readRepoFile
+ * allows), refusing when it no longer holds `expected`: the text it had when
+ * the editor opened it, so a change made meanwhile is never overwritten.
+ */
+export function writeRepoFile(root: string, path: string, text: string, expected: string): void {
+  const real = insideRepo(root, path);
+  if (readFileSync(real, "utf8") !== expected) throw new Error("Changed on disk since you opened it.");
+  writeFileSync(real, text, "utf8");
 }
 
 /** What a file's bytes are: text, an image, binary or too large to show. */
