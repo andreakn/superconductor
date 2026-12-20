@@ -145,10 +145,21 @@ export function App() {
   // Bumped once the window shows another instance (a radio peer, or this one again): what was loaded once loads again.
   const epoch = useInstanceEpoch();
   const coda = useCoda(codaRunsKey);
-  // Ended features moved out of the state file (state-archive.json): the timeline still draws them. Read again when
-  // a feature ends (the load may have moved more) or another hall or instance is shown.
+  // The agents at work in every hall (the Agents icon's count, and its screen).
+  const agentRows = useAgentsOverview();
+  const heavyAgents = (agentRows ?? []).filter(isHeavy).length;
+  const [config, setConfig] = useState<ConfigInfo | null>(null);
+  const [screen, setScreen] = useState<Screen>("feature");
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  // Ended features moved out of the state file (state-archive.json): the timeline still draws them. Read only while
+  // the Timeline is on screen, and again when a feature ends (the visits' count) or another hall (its first visit
+  // differs) or instance is shown. Not keyed on the state object itself: every state:changed is a fresh copy.
   const [archivedVisits, setArchivedVisits] = useState<StationVisit[]>([]);
+  const onTimeline = screen === "timeline";
+  const visitsKey = `${rawState.visits.length}:${rawState.visits[0]?.featureId ?? ""}`;
   useEffect(() => {
+    if (!onTimeline) return;
     let live = true;
     api
       .archivedVisits()
@@ -158,18 +169,11 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [rawState.visits.length, rawState.sidebar, epoch]);
+  }, [onTimeline, visitsKey, epoch]);
   const timelineVisits = useMemo(() => {
     const live = new Set(state.visits.map((v) => v.featureId));
     return [...archivedVisits.filter((v) => !live.has(v.featureId)), ...state.visits];
   }, [archivedVisits, state.visits]);
-  // The agents at work in every hall (the Agents icon's count, and its screen).
-  const agentRows = useAgentsOverview();
-  const heavyAgents = (agentRows ?? []).filter(isHeavy).length;
-  const [config, setConfig] = useState<ConfigInfo | null>(null);
-  const [screen, setScreen] = useState<Screen>("feature");
-  const screenRef = useRef(screen);
-  screenRef.current = screen;
   /** Jira issues newly assigned while Planning was not open (its icon's count); `planningFresh`: those marked there. */
   const [planningNew, setPlanningNew] = useState<string[]>([]);
   const [planningFresh, setPlanningFresh] = useState<string[]>([]);
