@@ -23,7 +23,8 @@ import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
-import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
+import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, reviewThreadsMessage, reviseEach, reviseState, revisionSteps } from "./core/revise.ts";
+import { threadsToSend } from "../shared/prthreads.ts";
 import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, greenlight, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
 import { auditionAutopilotAllowed, autopilotAllowed, autopilotOffer, autopilotStage, featureAutopilotAllowed, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
@@ -122,6 +123,7 @@ import { appIconPath, availableApps, openIn, openVsCodeAt, realMachine } from ".
 import { conductorImport, conductorRules } from "./core/conductor.ts";
 import { commitFiles, commitPatch, listCommits } from "./core/commits.ts";
 import { changes, discardHunk, filePatch, mergeBase } from "./core/diff.ts";
+import { Overlaps } from "./core/overlaps.ts";
 import { listDir, listFiles, readFileAt, readRepoFile, writeRepoFile } from "./core/files.ts";
 import { ARTIFACTS_DIR, type AttachmentInput, artifactPath, listArtifacts, listAttachments, saveAttachments } from "./core/artifacts.ts";
 import { doctor } from "./core/doctor.ts";
@@ -668,6 +670,8 @@ let remoteTarget: string | null = null;
 /** What the window sees of the state: the hall it shows. */
 const shownState = () => store.of(store.active);
 handle("state:get", () => shownState());
+// The shown hall's visits moved out of its state file (state-archive.json), for the timeline.
+handle("state:archivedVisits", () => store.archived(store.active).visits);
 handle("sidebar:save", (_e, sidebar: Sidebar) => store.update((s) => ({ ...s, sidebar })));
 handle("todolist:get", () => todoList.get());
 handle("todolist:save", (e, list: TodoList) => {
@@ -2081,7 +2085,8 @@ if (stateOk) {
   setTimeout(() => void supervisor.tick(), 20_000);
   setInterval(() => void supervisor.tick(), 30_000);
 }
-handle("supervisor:runs", () => store.get().wishRuns ?? []);
+// The Unsupervised history: the live runs, then the ones moved to the archive (state-archive.json).
+handle("supervisor:runs", () => [...(store.get().wishRuns ?? []), ...store.archived().wishRuns]);
 handle("features:usage", (_e, featureId: string) => featureUsage(featureId));
 // A wish with a budget: its chats stop (the SDK's maxBudgetUsd) at what is left of it when a session starts.
 chats.budgetFor = (featureId) => {
@@ -2739,6 +2744,21 @@ function keepFeedback(featureId: string, ov: FeatureOverview): void {
   }
 }
 handle("feature:overview", (_e, featureId: string, fresh?: boolean) => overviewOf(featureId, Boolean(fresh)));
+// Overlaps (core/overlaps.ts): live features, in every hall, that change the same files in the same repo; the Board,
+// the feature header and autopilot's resolve message name them. Its own pass, since the window only reads the open feature.
+const overlaps = new Overlaps();
+handle("overlaps:get", () => overlaps.all());
+async function refreshOverlaps(): Promise<void> {
+  try {
+    if (await overlaps.refresh(store.get().features)) toWindow("overlaps:changed", overlaps.all());
+  } catch (e) {
+    appLog.debug("main.overlaps", "refresh failed (ignored)", e);
+  }
+}
+if (stateOk) {
+  setTimeout(() => void refreshOverlaps(), 30_000);
+  setInterval(() => void refreshOverlaps(), 90_000);
+}
 /**
  * Blesses or dismisses a comment of someone else's on one of the feature's PRs, as it reads now (`hash`: of its whole text,
  * from what the user was shown). A comment edited since has another hash and is not found: it has to be looked at again.
@@ -2863,29 +2883,33 @@ const revisionAllowed = (repo: string) => {
   return { copilot: Boolean(e?.autoCopilot), ci: Boolean(e?.autoCi) };
 };
 let revising = false;
+const revisingState = reviseState();
 async function revise(): Promise<void> {
   if (revising) return;
   revising = true;
   try {
-    for (const f of store.get().features) {
-      if (f.archived) continue;
-      // A wish worked unsupervised, or a feature on autopilot, has its PRs revised whatever its repos say:
-      // nobody else would. Autopilot also hands over others' review comments; fight (🥊) leaves those to the
-      // human reviewer. The feature's ✈️/🧞 menu can leave CI or PR feedback to the user (Feature.autoSteps).
-      const feedback = autoOn(f, "feedback");
-      const fight = f.autopilot?.goal === "review";
-      const allowed = (repo: string) =>
-        f.autopilot ? { copilot: feedback, ci: autoOn(f, "ci"), reviews: !fight && feedback } : f.wish ? { copilot: feedback, ci: autoOn(f, "ci") } : revisionAllowed(repo);
-      const revisions = (f.revisions ?? DEFAULT_REVISIONS) > 0 && f.repos.some((r) => allowed(r.name).copilot || allowed(r.name).ci);
-      if (!revisions && !f.autopilot) continue;
-      const ov = await overviewOf(f.id).catch(() => null);
-      if (!ov) continue;
-      if (revisions) await reviseFeature(f, ov, allowed);
-      if (f.autopilot) await autopilot(f.id, ov).catch((e: Error) => appendLog(f.folder, { from: "superconductor", text: `${fight ? "Fight" : "Autopilot"}: ${e.message.split("\n")[0]} (trying again)` }));
-    }
+    // Each feature gets REVISE_STEP_MS: one that hangs (a git or gh call that never answers) is logged and
+    // skipped, and the others' revisions and autopilot go on in the same round.
+    await reviseEach(store.get().features.filter((f) => !f.archived), reviseOne, { log: (f, text) => appendLog(f.folder, { from: "superconductor", text }), state: revisingState });
   } finally {
     revising = false;
   }
+}
+/** One feature's revisions and autopilot for this round. */
+async function reviseOne(f: Feature): Promise<void> {
+  // A wish worked unsupervised, or a feature on autopilot, has its PRs revised whatever its repos say:
+  // nobody else would. Autopilot also hands over others' review comments; fight (🥊) leaves those to the
+  // human reviewer. The feature's ✈️/🧞 menu can leave CI or PR feedback to the user (Feature.autoSteps).
+  const feedback = autoOn(f, "feedback");
+  const fight = f.autopilot?.goal === "review";
+  const allowed = (repo: string) =>
+    f.autopilot ? { copilot: feedback, ci: autoOn(f, "ci"), reviews: !fight && feedback } : f.wish ? { copilot: feedback, ci: autoOn(f, "ci") } : revisionAllowed(repo);
+  const revisions = (f.revisions ?? DEFAULT_REVISIONS) > 0 && f.repos.some((r) => allowed(r.name).copilot || allowed(r.name).ci);
+  if (!revisions && !f.autopilot) return;
+  const ov = await overviewOf(f.id).catch(() => null);
+  if (!ov) return;
+  if (revisions) await reviseFeature(f, ov, allowed);
+  if (f.autopilot) await autopilot(f.id, ov).catch((e: Error) => appendLog(f.folder, { from: "superconductor", text: `${fight ? "Fight" : "Autopilot"}: ${e.message.split("\n")[0]} (trying again)` }));
 }
 async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: string) => { copilot: boolean; ci: boolean; reviews?: boolean }): Promise<void> {
   const busy = (repo: string) => {
@@ -3096,7 +3120,7 @@ async function autopilot(featureId: string, ov: FeatureOverview, fresh = false):
       const c = repoChat(x.repo) ?? orCreate(() => chats.create(f.id, undefined, x.repo));
       if (!c) throw new Error(`could not start a chat for ${x.repo}`);
       const r = f.repos.find((y) => y.name === x.repo)!;
-      const sent = await handOver(f, r, c.id, x.kind === "resolve" ? `bring PR #${x.pr} up to date with ${x.base}` : `make the changes ${x.reviewers.join(", ")} requested on PR #${x.pr}`, x.kind === "resolve" ? resolveMessage(x) : changesMessage(x));
+      const sent = await handOver(f, r, c.id, x.kind === "resolve" ? `bring PR #${x.pr} up to date with ${x.base}` : `make the changes ${x.reviewers.join(", ")} requested on PR #${x.pr}`, x.kind === "resolve" ? resolveMessage(x, overlaps.of(f.id, x.repo)) : changesMessage(x));
       if (!sent.ok) throw new Error(`could not hand ${x.repo} its task: ${sent.error}`);
       if (x.kind === "resolve") log(`${x.repo}'s PR #${x.pr} ${x.behind ? "is behind" : "conflicts with"} ${x.base}; asked its chat to bring it up to date (try ${x.n}).`);
       else log(`${x.reviewers.join(", ")} requested changes on ${x.repo}'s PR #${x.pr}; asked its chat to make them.`);
@@ -3374,6 +3398,27 @@ handle("comments:send", (_e, featureId: string, chatId: string) => {
   if (r.ok) comments.markSent(unsent.map((c) => c.id));
   return r;
 });
+// The PR's open review threads, sent to a chat from the Changes view: read again from GitHub (never the window's text),
+// and only Copilot's, the user's own and blessed ones (shared/prthreads.ts).
+handle("prthreads:send", (_e, featureId: string, repo: string, chatId: string, urls?: string[] | null) =>
+  attempt(async () => {
+    const { r } = liveRepo(featureId, repo);
+    const chat = store.get().chats.find((c) => c.id === chatId);
+    if (!chat || chat.featureId !== featureId) throw new Error("That chat is not this feature's.");
+    const slug = await slugOf(r.source);
+    if (!slug) throw new Error(`${r.name} is not on GitHub.`);
+    const b = await github.branchStatus(r.path, r.baseRef, false);
+    const branch = remoteBranch(b.upstream) ?? b.head ?? r.branch;
+    const res = await prDetails.get([{ repo: r.name, slug, branch }], true);
+    if (res.error) throw new Error(`GitHub: ${res.error}`);
+    const pr = res.prs[r.name];
+    if (!pr) throw new Error(`${r.name} has no PR.`);
+    const picked = threadsToSend(pr, urls ?? undefined);
+    if (!picked.ok) throw new Error(picked.error);
+    const sent = chats.send(chatId, reviewThreadsMessage(pr.number, picked.value, pr.me), "you");
+    if (!sent.ok) throw new Error(sent.error);
+  }),
+);
 
 // --- github
 handle("github:status", (_e, featureId: string, repo: string) =>

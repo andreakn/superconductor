@@ -1,4 +1,4 @@
-import { git } from "./run.ts";
+import { git, gitLong } from "./run.ts";
 
 /** The top of the work tree containing `path`, or null if it is not in a git repo. */
 export async function repoRoot(path: string): Promise<string | null> {
@@ -41,7 +41,7 @@ export async function refExists(root: string, ref: string): Promise<boolean> {
 export const branchExists = (root: string, branch: string) => refExists(root, `refs/heads/${branch}`);
 
 export async function fetchOrigin(root: string): Promise<void> {
-  if (await hasRemote(root)) await git(root, "fetch", "origin", "--prune");
+  if (await hasRemote(root)) await gitLong(root, "fetch", "origin", "--prune");
 }
 
 /** The repo's shared .git directory (the same for every worktree). */
@@ -51,11 +51,11 @@ export async function commonGitDir(root: string): Promise<string> {
 
 export async function addWorktree(root: string, path: string, branch: string, baseRef: string): Promise<void> {
   // --no-track: the new branch must not track origin/main, or `git push` would push to main.
-  await git(root, "worktree", "add", "--no-track", "-b", branch, path, baseRef);
+  await gitLong(root, "worktree", "add", "--no-track", "-b", branch, path, baseRef);
 }
 
 export async function addWorktreeForBranch(root: string, path: string, branch: string): Promise<void> {
-  await git(root, "worktree", "add", path, branch);
+  await gitLong(root, "worktree", "add", path, branch);
 }
 
 export async function removeWorktree(root: string, path: string): Promise<void> {
@@ -159,7 +159,7 @@ export async function tagsLike(root: string, query: string, limit = 15): Promise
 
 /** Fetches origin's tags (and branches), when there is an origin. */
 export async function fetchTags(root: string): Promise<void> {
-  if (await hasRemote(root)) await git(root, "fetch", "--quiet", "--tags", "origin");
+  if (await hasRemote(root)) await gitLong(root, "fetch", "--quiet", "--tags", "origin");
 }
 
 /** Whether `a` is in `b`'s history (false when either is unknown). */

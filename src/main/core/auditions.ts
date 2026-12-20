@@ -8,9 +8,10 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { type AuditionDraft, type AuditionList, type AuditionPostpone, auditionKey, postponedNow, postponeFor, type DiffLines, diffLines, emptyDraft, parsePrStates, parseRequests, type PostedAudition, prStatesQuery, REQUESTS_QUERY, REQUESTS_SEARCH, reviewPayload } from "../../shared/auditions.ts";
-import { run as runCommand } from "./run.ts";
+import { LONG_RUN_TIMEOUT_MS, run as runCommand } from "./run.ts";
 
-export type Runner = (file: string, args: string[], cwd: string) => Promise<string>;
+/** timeout (ms): for the long calls (fetch, worktree add); otherwise the runner's own. */
+export type Runner = (file: string, args: string[], cwd: string, timeout?: number) => Promise<string>;
 
 /** How long the list of requests is good for before it is read again (unless asked for afresh). */
 export const AUDITIONS_FRESH_MS = 5 * 60_000;
@@ -33,7 +34,7 @@ export class Auditions {
 
   constructor(
     postedFile: string,
-    run: Runner = (f, a, cwd) => runCommand(f, a, cwd, undefined, 120_000),
+    run: Runner = (f, a, cwd, timeout) => runCommand(f, a, cwd, undefined, timeout ?? 120_000),
     now: () => number = Date.now,
     postponedFile: string = join(dirname(postedFile), "auditions-postponed.json"),
   ) {
@@ -111,8 +112,8 @@ export class Auditions {
     mkdirSync(input, { recursive: true });
     const checkout = join(folder, pr.repo);
     // The PR's head (forks too: GitHub keeps every PR's head at refs/pull/<n>/head), and its base for the instructions.
-    await this.run("git", ["fetch", "--quiet", "origin", `refs/pull/${pr.number}/head`, ...(pr.base ? [`refs/heads/${pr.base}:refs/remotes/origin/${pr.base}`] : [])], source);
-    await this.run("git", ["worktree", "add", "--detach", checkout, pr.headSha || "FETCH_HEAD"], source);
+    await this.run("git", ["fetch", "--quiet", "origin", `refs/pull/${pr.number}/head`, ...(pr.base ? [`refs/heads/${pr.base}:refs/remotes/origin/${pr.base}`] : [])], source, LONG_RUN_TIMEOUT_MS);
+    await this.run("git", ["worktree", "add", "--detach", checkout, pr.headSha || "FETCH_HEAD"], source, LONG_RUN_TIMEOUT_MS);
     const repoFile = pr.base ? await this.run("git", ["show", `origin/${pr.base}:.devtools/review.md`], source).catch(() => undefined) : undefined;
     const [view, diff] = await Promise.all([
       this.run("gh", ["pr", "view", String(pr.number), "--repo", pr.slug, "--json", "title,body,author,baseRefName,headRefName,labels,files,comments,reviews"], source),

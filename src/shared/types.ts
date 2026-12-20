@@ -207,6 +207,12 @@ export const FEATURE_STATUSES: FeatureStatus[] = ["planning", "active", "review"
 /** One status change: who made it (the user, or Superconductor by itself) and when. */
 export type StatusChange = { at: string; status: FeatureStatus; by: "you" | "auto" };
 
+/**
+ * Another live feature that changes some of the same files in a repo (core/overlaps.ts): `repo` is this feature's
+ * repo (its worktree's name), `files` the paths both change there, as git prints them.
+ */
+export type FileOverlap = { repo: string; other: { featureId: string; song: string; title?: string }; files: string[] };
+
 /** A piece of work: a song for a name, a folder, and one worktree per repo. */
 export type Feature = {
   id: string;
@@ -1509,6 +1515,8 @@ export type SuperconductorApi = {
   /** Set only in a browser: the desktop UI as Offstage serves it to a tablet (renderer/src/webapi.ts), not a window. */
   browser?: true;
   getState(): Promise<State>;
+  /** The shown hall's ended features moved out of its state file (state-archive.json, decision in docs/DECISIONS.md): the timeline shows them too. */
+  archivedVisits(): Promise<StationVisit[]>;
   onStateChanged(listener: (state: State) => void): () => void;
 
   config(): Promise<ConfigInfo>;
@@ -1918,6 +1926,10 @@ export type SuperconductorApi = {
   onCodaFinished(listener: (news: { station: string; title?: string; proposed: number }) => void): () => void;
   /** A repo's lessons changed (by an agent, the Lessons tab or the Coda view; "" for the Coda runs). */
   onLessonsChanged(listener: (repo: string) => void): () => void;
+  /** Every live feature's file overlaps with others (core/overlaps.ts), by feature id, as last refreshed. */
+  overlaps(): Promise<Record<string, FileOverlap[]>>;
+  /** The overlaps changed after a refresh. */
+  onOverlapsChanged(listener: (all: Record<string, FileOverlap[]>) => void): () => void;
   readArtifact(featureId: string, path: string): Promise<Result<FileContent>>;
   /** Every file attached in the feature's chats (.context/attachments/), newest upload first; paths are absolute. */
   listAttachments(featureId: string): Promise<{ path: string; name: string; size: number; modified: string; batch: string; attached: string }[]>;
@@ -1973,6 +1985,8 @@ export type SuperconductorApi = {
   resolveComment(id: string, resolved: boolean): Promise<void>;
   /** Sends the unsent user comments to a chat as one message. */
   sendComments(featureId: string, chatId: string): Promise<Result<void>>;
+  /** Sends a repo's open PR review threads (those with the URLs, else all) to a chat; only Copilot's, the user's own and blessed ones. */
+  sendPrThreads(featureId: string, repo: string, chatId: string, urls?: string[]): Promise<Result<void>>;
 
   githubStatus(featureId: string, repo: string): Promise<Result<GitHubStatus>>;
   push(featureId: string, repo: string): Promise<Result<void>>;

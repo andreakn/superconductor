@@ -6,10 +6,10 @@
 // (`Feature.hall`), else to the shown one; `move` takes a feature to another hall.
 import type { Hall, State } from "../../shared/types.ts";
 import { DEFAULT_HALL_ID, type HallPaths } from "./halls.ts";
-import { Store } from "./store.ts";
+import { type Archived, Store } from "./store.ts";
 
-/** What the app's state is read and changed through: a Store, or every hall's at once. */
-export type StateStore = Pick<Store, "get" | "update" | "subscribe">;
+/** What the app's state is read and changed through: a Store, or every hall's at once (`archived`: the history moved out of it, state-archive.json). */
+export type StateStore = Pick<Store, "get" | "update" | "subscribe"> & Partial<Pick<Store, "archived">>;
 
 type Live = { hall: Hall; paths: HallPaths; store: Store };
 
@@ -90,6 +90,17 @@ export class HallStores implements StateStore {
   subscribe(listener: (s: State) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /**
+   * The history moved out of the halls' state files (each hall's state-archive.json): every hall's visits, or
+   * only `hall`'s; the wish runs are the Home hall's (they are machine-wide).
+   */
+  archived(hall?: string): Archived {
+    const visits = [...this.halls]
+      .filter(([id]) => hall === undefined || id === hall)
+      .flatMap(([, h]) => h.store.archived().visits);
+    return { wishRuns: this.halls.get(DEFAULT_HALL_ID)!.store.archived().wishRuns, visits };
   }
 
   /** The hall the window shows (new features go there unless they name another). */

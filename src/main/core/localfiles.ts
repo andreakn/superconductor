@@ -21,7 +21,7 @@ import { copyFileSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import type { LocalDrift } from "../../shared/types.ts";
-import { git } from "./run.ts";
+import { git, noPromptEnv } from "./run.ts";
 
 /** Used when a repo has no patterns of its own in the config. */
 export const DEFAULT_LOCAL_FILES = [".env*", "*.local.*"];
@@ -126,7 +126,7 @@ export async function scanLocalFiles(root: string, patterns: string[]): Promise<
 function gitIgnored(root: string, paths: string[]): Promise<Set<string>> {
   if (!paths.length) return Promise.resolve(new Set());
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["check-ignore", "-z", "--stdin"], { cwd: root, windowsHide: true });
+    const child = spawn("git", ["check-ignore", "-z", "--stdin"], { cwd: root, windowsHide: true, env: noPromptEnv() });
     let out = "";
     let err = "";
     child.stdout.on("data", (d) => (out += d));

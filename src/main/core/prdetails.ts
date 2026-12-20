@@ -47,7 +47,7 @@ export function slugOf(checkout: string): Promise<string | null> {
 const FIELDS = `number title url state isDraft reviewDecision mergeable mergeStateStatus additions deletions changedFiles
   headRefName headRefOid baseRefName updatedAt author { login } mergeCommit { oid }
   baseRef { branchProtectionRule { requiresLinearHistory } rules(first: 50) { nodes { type parameters { ... on PullRequestParameters { allowedMergeMethods } } } } }
-  reviewThreads(first: 100) { nodes { id isResolved isOutdated path line comments(first: 1) { totalCount nodes { author { __typename login } editor { login } body url } } } }
+  reviewThreads(first: 100) { nodes { id isResolved isOutdated path line diffSide originalLine comments(first: 1) { totalCount nodes { author { __typename login } editor { login } body url } } } }
   latestReviews(first: 30) { nodes { state url author { __typename login } editor { login } body submittedAt commit { oid } } }
   comments(last: 30) { nodes { author { __typename login } editor { login } body url createdAt } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { name slug } } } }
@@ -95,7 +95,7 @@ export const textHash = (body: string): string => createHash("sha256").update(bo
 /** Whether a GraphQL author is Copilot's account: a bot of its name (the name alone only where GitHub did not say what kind of account it is). */
 const copilotAuthor = (a: Raw | null | undefined): boolean => Boolean(a?.login) && isCopilotLogin(String(a!.login), a!.__typename === undefined ? undefined : a!.__typename === "Bot");
 
-/** How much of someone else's comment is kept to be shown (and read) when blessing it; the hash covers all of it. */
+/** How much of a comment is kept to be shown (and read, blessed, sent); the hash covers all of it. */
 const OTHERS_BODY = 4000;
 
 /**
@@ -114,8 +114,11 @@ export function trustOfText(me: string | undefined, author: Raw | null | undefin
   return { trust: "other", bot };
 }
 
-/** The clip of a comment kept for display: Copilot's and the user's briefly, anyone else's in full up to OTHERS_BODY (it is what the user blesses). */
-const clip = (body: string, trust: Trust): string => body.slice(0, trust === "other" ? OTHERS_BODY : 500);
+/**
+ * The clip of a comment kept, whoever wrote it: someone else's is what the user blesses, and any thread may be sent to a
+ * chat from the Changes view, quoted as kept.
+ */
+const clip = (body: string): string => body.slice(0, OTHERS_BODY);
 
 /**
  * `me`: the trusted login (gh's own), absent when gh could not say. Review threads, review bodies and comments of anyone
@@ -132,9 +135,12 @@ export function shape(repo: string, pr: Raw, repository?: Raw, now = Date.now(),
         ...(t.id ? { id: String(t.id) } : {}),
         path: t.path,
         line: t.line ?? null,
+        ...(t.diffSide === "LEFT" ? { side: "old" as const } : t.diffSide === "RIGHT" ? { side: "new" as const } : {}),
+        ...(typeof t.originalLine === "number" ? { originalLine: t.originalLine } : {}),
         outdated: Boolean(t.isOutdated),
         author: c.author?.login ?? "",
-        body: clip(full, who.trust),
+        body: clip(full),
+        ...(full.length > OTHERS_BODY ? { clipped: true } : {}),
         url: c.url ?? pr.url,
         replies: Math.max(0, (t.comments?.totalCount ?? 1) - 1),
         ...(who.bot !== undefined ? { bot: who.bot } : {}),
@@ -152,7 +158,7 @@ export function shape(repo: string, pr: Raw, repository?: Raw, now = Date.now(),
     if (!full.trim() || !node.url) return [];
     const who = trustOfText(me, node.author, node.editor);
     if (who.trust !== "other") return [];
-    return [{ kind, url: String(node.url), author: node.author?.login ?? "", body: clip(full, who.trust), ...(at ? { at } : {}), ...(state ? { state } : {}), ...(who.bot !== undefined ? { bot: who.bot } : {}), trust: who.trust, hash: textHash(full), ...(who.editedBy ? { editedBy: who.editedBy } : {}) }];
+    return [{ kind, url: String(node.url), author: node.author?.login ?? "", body: clip(full), ...(at ? { at } : {}), ...(state ? { state } : {}), ...(who.bot !== undefined ? { bot: who.bot } : {}), trust: who.trust, hash: textHash(full), ...(who.editedBy ? { editedBy: who.editedBy } : {}) }];
   });
   const contexts: Raw[] = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? [];
   const allRuns = contexts.map((c) =>

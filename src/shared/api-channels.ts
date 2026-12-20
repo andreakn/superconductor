@@ -6,6 +6,7 @@ import type { SuperconductorApi } from "./types.ts";
 /** Methods that call a channel and wait for its answer (ipcRenderer.invoke). */
 export const INVOKE_CHANNELS = {
   getState: "state:get",
+  archivedVisits: "state:archivedVisits",
   saveSidebar: "sidebar:save",
   todoList: "todolist:get",
   saveTodoList: "todolist:save",
@@ -163,6 +164,7 @@ export const INVOKE_CHANNELS = {
   note: "docs:note",
   featureStatus: "docs:status",
   overview: "feature:overview",
+  overlaps: "overlaps:get",
   models: "chat:models",
   commands: "chat:commands",
   removeChat: "chat:remove",
@@ -218,6 +220,7 @@ export const INVOKE_CHANNELS = {
   removeComment: "comments:remove",
   resolveComment: "comments:resolve",
   sendComments: "comments:send",
+  sendPrThreads: "prthreads:send",
   githubStatus: "github:status",
   push: "github:push",
   pull: "github:pull",

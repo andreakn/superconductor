@@ -26,6 +26,7 @@ const orNull = <T extends z.ZodType>(x: T) => z.union([x, z.null()]);
 
 export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "state:get": none,
+  "state:archivedVisits": none,
   "sidebar:save": t(o),
   "todolist:get": none,
   "todolist:save": t(z.looseObject({ items: z.array(o).optional() })),
@@ -81,6 +82,7 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "feature:restore": one,
   "feature:setupLog": featRepo,
   "feature:overview": t(s, opt(b)),
+  "overlaps:get": none,
   "feature:copyLocalFiles": featRepo,
   "feature:syncLocalFiles": t(s, s, strs, z.enum(["take", "send", "keep"])),
   "feature:localFilePair": featRepoPath,
@@ -209,6 +211,7 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "comments:remove": one,
   "comments:resolve": t(s, b),
   "comments:send": t(s, s),
+  "prthreads:send": t(s, s, s, opt(z.array(s))), // (featureId, repo, chatId, urls?); main reads the threads from GitHub again
   "app:doctor": none,
   "app:checkForUpdate": t(opt(b)),
   "app:updateStart": none,

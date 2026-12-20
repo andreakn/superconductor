@@ -11,7 +11,7 @@ import { applyEvent, type Chat, type ChatEvent, type ChatItem, emptyView } from 
 import type { Feature, FeatureRepo, RetireMode, RetireOutcome, RetirePlan, RetireRepo } from "../../shared/types.ts";
 import { removeWorktree } from "./git.ts";
 import type { GitHub } from "./github.ts";
-import { git } from "./run.ts";
+import { git, gitLong } from "./run.ts";
 
 export type RetireDeps = {
   github: Pick<GitHub, "pr" | "branchStatus" | "closePr">;
@@ -136,7 +136,7 @@ export async function retire(f: Feature, mode: RetireMode, d: RetireDeps): Promi
         (e) => /not found/.test((e as Error).message) || warn(`deleting branch ${r.branch}`, e),
       );
       // One round-trip: a branch that is not on origin (never pushed, or deleted on merge) is fine.
-      await git(r.source, "push", "origin", "--delete", r.branch).then(
+      await gitLong(r.source, "push", "origin", "--delete", r.branch).then(
         () => out.deletedBranches.push(`${r.name}: origin/${r.branch}`),
         (e) => /remote ref does not exist|unable to delete|does not appear to be a git repository|No such remote/.test((e as Error).message) || warn(`deleting origin/${r.branch}`, e),
       );
@@ -152,7 +152,7 @@ export async function retire(f: Feature, mode: RetireMode, d: RetireDeps): Promi
         () => out.deletedBranches.push(`${d.name}: ${d.branch}`),
         () => {},
       );
-      await git(d.source, "push", "origin", "--delete", d.branch).then(
+      await gitLong(d.source, "push", "origin", "--delete", d.branch).then(
         () => out.deletedBranches.push(`${d.name}: origin/${d.branch}`),
         () => {},
       );

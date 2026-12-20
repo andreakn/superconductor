@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { FileChange, FileStatus, WorkspaceChanges } from "../../shared/diff.ts";
-import { git, run } from "./run.ts";
+import { DEFAULT_RUN_TIMEOUT_MS, git, noPromptEnv, run } from "./run.ts";
 
 const MAX_TEXT_BYTES = 1024 * 1024;
 
@@ -149,7 +149,7 @@ function gitPath(p: string): string {
 /** `git apply -R` on the worktree with the patch on stdin (no shell, no temp file). */
 function gitApplyReverse(wsPath: string, patch: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = execFile("git", ["apply", "-R", "--whitespace=nowarn", "-"], { cwd: wsPath, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, _out, stderr) => {
+    const child = execFile("git", ["apply", "-R", "--whitespace=nowarn", "-"], { cwd: wsPath, windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: DEFAULT_RUN_TIMEOUT_MS, env: noPromptEnv() }, (err, _out, stderr) => {
       if (err) reject(new Error(`Could not discard the change: ${String(stderr).trim() || err.message}`));
       else resolve();
     });

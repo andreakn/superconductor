@@ -49,7 +49,7 @@ import { addToConcertSprint, type IssueExtra, type Jira, leadingKey, parseKey, r
 import { copyLocalFiles, DEFAULT_LOCAL_FILES, findLocalFiles } from "./localfiles.ts";
 import { servesLine } from "../../shared/lines.ts";
 import { prsGetSubtasks } from "../../shared/subtaskNeed.ts";
-import { git, run } from "./run.ts";
+import { git, gitLong, LONG_RUN_TIMEOUT_MS, run } from "./run.ts";
 import { GitHub, type PrForMove, remoteBranch } from "./github.ts";
 import type { PullRequest } from "../../shared/github.ts";
 import { discardWorktree, keepReason, trashDir } from "./retire.ts";
@@ -237,8 +237,8 @@ export class Features {
         // The target is made on origin at the tag when it is not there yet (never pushed over when it is).
         const created = !(await g.refExists(root, `refs/remotes/origin/${target}`));
         if (created) {
-          await git(root, "push", "origin", `${commit}:refs/heads/${target}`);
-          await git(root, "fetch", "--quiet", "origin", `refs/heads/${target}:refs/remotes/origin/${target}`);
+          await gitLong(root, "push", "origin", `${commit}:refs/heads/${target}`);
+          await gitLong(root, "fetch", "--quiet", "origin", `refs/heads/${target}:refs/remotes/origin/${target}`);
         }
         baseRef = `origin/${target}`;
         fromTag = { tag: name, commit, target, defaultBase, created };
@@ -331,12 +331,12 @@ export class Features {
       await g.addWorktreeForBranch(root, path, wanted);
       if (!(await g.hasUpstream(path)) && (await g.refExists(root, `refs/remotes/origin/${wanted}`))) await git(path, "branch", "--set-upstream-to", `origin/${wanted}`);
     } else if (await g.refExists(root, `refs/remotes/origin/${wanted}`)) {
-      await git(root, "worktree", "add", "--track", "-b", wanted, path, `origin/${wanted}`);
+      await gitLong(root, "worktree", "add", "--track", "-b", wanted, path, `origin/${wanted}`);
     } else if (from.pr) {
       // A PR from a fork: gh adds the fork as a remote and checks out its branch (pushing needs the
       // author to allow edits by maintainers).
-      await git(root, "worktree", "add", "--detach", path, baseRef);
-      await run("gh", ["pr", "checkout", String(from.pr.number)], path);
+      await gitLong(root, "worktree", "add", "--detach", path, baseRef);
+      await run("gh", ["pr", "checkout", String(from.pr.number)], path, undefined, LONG_RUN_TIMEOUT_MS);
       branch = await git(path, "branch", "--show-current");
     } else return fail(`There is no branch ${wanted} here or on origin.`);
 
@@ -430,7 +430,7 @@ export class Features {
         () => deleted.push(r.branch),
         (e) => /not found/.test((e as Error).message) || warn(`deleting ${r.branch}`, e),
       );
-      await git(r.source, "push", "origin", "--delete", r.branch).then(
+      await gitLong(r.source, "push", "origin", "--delete", r.branch).then(
         () => deleted.push(`origin/${r.branch}`),
         (e) => /remote ref does not exist|unable to delete|does not appear to be a git repository|No such remote/.test((e as Error).message) || warn(`deleting origin/${r.branch}`, e),
       );
@@ -472,7 +472,7 @@ export class Features {
     if (wt) return fail(`${branch} is checked out in ${wt.path} now: take it over from there instead.`);
     await g.fetchOrigin(root).catch((e) => appLog.debug("features.fetchOrigin", "failed (ignored)", e));
     if (await g.branchExists(root, branch)) await g.addWorktreeForBranch(root, path, branch);
-    else if (await g.refExists(root, `refs/remotes/origin/${branch}`)) await git(root, "worktree", "add", "--track", "-b", branch, path, `origin/${branch}`);
+    else if (await g.refExists(root, `refs/remotes/origin/${branch}`)) await gitLong(root, "worktree", "add", "--track", "-b", branch, path, `origin/${branch}`);
     else return fail(`${branch} is gone, here and on origin: start ${repo.name} afresh instead.`);
     const scripts = this.scriptsFor(repo.name, root);
     const copied = await findLocalFiles(root, this.localFilePatterns(repo.name, root));
@@ -875,7 +875,7 @@ export class Features {
     await g.renameBranch(r.path, r.branch, to);
     let pushed = false;
     try {
-      await git(r.path, "push", "-u", "origin", `${to}:${to}`);
+      await gitLong(r.path, "push", "-u", "origin", `${to}:${to}`);
       pushed = true;
       if (step.kind === "move") {
         const p = step.pr;
@@ -890,7 +890,7 @@ export class Features {
     } catch (e) {
       if (this.get(f.id)?.repos.find((x) => x.name === r.name)?.branch === to) throw e; // the new PR is there: nothing to undo
       // Back as it was: the old name, tracking the old remote branch.
-      if (pushed) await git(r.path, "push", "origin", "--delete", to).catch((e) => appLog.debug("features.gitPushDelete", "failed (ignored)", e));
+      if (pushed) await gitLong(r.path, "push", "origin", "--delete", to).catch((e) => appLog.debug("features.gitPushDelete", "failed (ignored)", e));
       await g.renameBranch(r.path, to, r.branch).catch((e) => appLog.debug("features.renameBranch", "failed (ignored)", e));
       await git(r.path, "branch", "--set-upstream-to", `origin/${step.remote}`, r.branch).catch((e) => appLog.debug("features.gitSetUpstream", "failed (ignored)", e));
       throw e;
@@ -1623,7 +1623,9 @@ export class Features {
   private freeName(hall?: string): string {
     const s = this.store.get();
     // Songs of ended features too: each feature gets its own dot on the timeline, and names keep spreading from the favourite year.
-    const taken = new Set([...s.features.map((f) => f.name), ...s.visits.map((v) => v.station)]);
+    // Archived visits (state-archive.json) are on the timeline still: their names stay taken.
+    const visits = [...s.visits, ...(this.store.archived?.().visits ?? [])];
+    const taken = new Set([...s.features.map((f) => f.name), ...visits.map((v) => v.station)]);
     for (const root of featureRoots(this.configIn(hall))) if (existsSync(root)) for (const d of readdirSync(root)) taken.add(d);
     return pickSong(taken, this.config.favouriteYear);
   }

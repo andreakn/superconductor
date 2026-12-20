@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { UpdateInfo } from "../../shared/types.ts";
-import { git, run as runProgram } from "./run.ts";
+import { git, gitLong, run as runProgram } from "./run.ts";
 
 const LOCKFILE = "package-lock.json";
 
@@ -40,7 +40,7 @@ async function sinceRunning(dir: string, running?: string): Promise<string[]> {
  */
 async function fetchUpstream(dir: string): Promise<string | undefined> {
   try {
-    await runProgram("git", ["fetch", "--quiet"], dir, { GIT_TERMINAL_PROMPT: "0" }, 30_000);
+    await runProgram("git", ["fetch", "--quiet"], dir, undefined, 30_000);
     return undefined;
   } catch (e) {
     return (e as Error).message.replace(/^git fetch --quiet: /, "").split("\n")[0];
@@ -109,7 +109,7 @@ export async function update(dir: string, log: (line: string) => void, running?:
     if (info.dirty) throw new Error("Superconductor's checkout has uncommitted changes; update it by hand.");
     if (info.ahead) throw new Error("Superconductor's checkout has local commits; update it by hand.");
     await restoreLockfile(dir, log);
-    log(await git(dir, "pull", "--ff-only"));
+    log(await gitLong(dir, "pull", "--ff-only"));
   }
   if (installedFrom(dir) !== depsHash(dir)) {
     rmSync(join(dir, STAMP), { force: true });

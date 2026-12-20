@@ -16,6 +16,7 @@ export const REMOTE_API_VERSION = 2;
  */
 const REMOTE_ALLOWED_LIST = [
   "state:get",
+  "state:archivedVisits",
   "sidebar:save",
   "todolist:get", "todolist:save", "todolist:toChat",
   "worklog:get",
@@ -23,6 +24,7 @@ const REMOTE_ALLOWED_LIST = [
   "song:trivia", "song:extract", "song:preview", "song:spotify",
   "jira:test", "jira:issue", "jira:mine", "jira:feature", "jira:setTask", "jira:planTaskChange", "jira:applyTaskChange", "jira:previewRekey", "jira:planning", "jira:planningCurrent", "jira:setSubtask", "jira:createStory", "jira:createTask", "jira:setConcert", "jira:align", "jira:subtasksForPrs", "jira:createSubtask",
   "feature:details", "feature:updateBlurb", "feature:components", "feature:addable", "feature:scripts", "feature:create", "feature:link", "feature:unlink", "feature:setRepoModel", "feature:addRepo", "feature:dropRepo", "feature:setRevisions", "feature:setQuotaResumes", "feature:resumeQuotaNow", "feature:startAutopilot", "feature:bless", "feature:stopAutopilot", "feature:greenlightAutopilot", "feature:setAutoSteps", "feature:archive", "feature:retirePlan", "feature:retire", "feature:restore", "feature:setupLog", "feature:overview", "feature:copyLocalFiles", "feature:syncLocalFiles", "feature:localFilePair",
+  "overlaps:get",
   "standalone:create", "standalone:promote",
   "release:plan", "release:tag",
   "github:approval", "github:copilotReview", "github:reviewerSuggestions", "github:searchReviewers", "github:requestReviewers", "github:status", "github:push", "github:pull", "github:syncBase", "github:merge", "github:rename",
@@ -49,7 +51,7 @@ const REMOTE_ALLOWED_LIST = [
   "files:list", "files:dir", "files:read", "files:readBase", "files:write",
   "diff:changes", "diff:patch", "diff:discardHunk",
   "commits:list", "commits:files", "commits:patch",
-  "comments:add", "comments:remove", "comments:resolve", "comments:send",
+  "comments:add", "comments:remove", "comments:resolve", "comments:send", "prthreads:send",
   "run:overview", "run:summary", "run:start", "run:startAll", "run:stop", "run:stopAll", "run:stopHolder",
   "azure:status", "azure:subscribe",
 ] as const;

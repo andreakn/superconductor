@@ -6,7 +6,7 @@ description: Let a feature's PRs be opened, revised and merged without you.
 Where an orchestra allows it (Configure → Orchestras; a repo can say always or never), ✈ **Autopilot** takes a feature's PRs all the way, as if the feature were a wish:
 
 1. Opens the PRs. While the work goes on, they are asked for once every chat is done; with PRs already open, autopilot takes them from there.
-2. Resolves conflicts with the base branch.
+2. Resolves conflicts with the base branch. The repo's chat is told which other live features change the same files there, and which files, so it reads their changes before it resolves.
 3. Answers Copilot's and reviewers' comments, and fixes failing CI.
 4. Merges them together once every one is cleared.
 

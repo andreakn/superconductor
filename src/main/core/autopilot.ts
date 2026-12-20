@@ -43,8 +43,9 @@
 // would wait forever. Chats may push what they were handed once nothing is unsure (core/mcp.ts handOverText).
 import { enforceRubric, maxRisk, RISK_MARK, riskWithin, verifierRubricLines } from "../../shared/verdict.ts";
 import { blessedChangeReviews, blessWaitText, blockingBless, type MergeMethod, onlySignOffsPending, type PrDetails, settledCopilotThreads, signedOff } from "../../shared/github.ts";
-import { autoOn, type AutopilotHold, type AutopilotState, type AutopilotVerify, type Risk, type WishVerdict, type AutopilotWait, type AutoStep, type AutoSteps, copilotPending, copilotWanted, type RevisionState } from "../../shared/types.ts";
+import { autoOn, type AutopilotHold, type AutopilotState, type FileOverlap, type AutopilotVerify, type Risk, type WishVerdict, type AutopilotWait, type AutoStep, type AutoSteps, copilotPending, copilotWanted, type RevisionState } from "../../shared/types.ts";
 import { handedKey, unansweredCopilot, unansweredOthers } from "./revise.ts";
+import { nameLabel } from "../../shared/songs.ts";
 
 export type ChatNow = { running: boolean; waiting: boolean; turns: number; question?: string };
 
@@ -323,10 +324,17 @@ export function ciProgress(prs: PrDetails[]): { done: number; total: number } | 
   return total > 0 ? { done: Math.max(0, done), total } : undefined;
 }
 
-/** The message that asks a repo's chat to bring its PR up to date with its base. */
-export function resolveMessage(a: Extract<AutopilotAction, { kind: "resolve" }>): string {
+/**
+ * The message that asks a repo's chat to bring its PR up to date with its base. `overlaps`: other live features
+ * that change the same files in this repo (core/overlaps.ts), named so the chat reads their changes first.
+ */
+export function resolveMessage(a: Extract<AutopilotAction, { kind: "resolve" }>, overlaps: FileOverlap[] = []): string {
+  const others = overlaps.filter((o) => o.files.length);
   return [
     `Autopilot: PR #${a.pr} ${a.behind ? `is behind ${a.base}` : `conflicts with ${a.base}`} (other work was merged there meanwhile; try ${a.n} of ${MAX_CONFLICTS}).`,
+    ...(others.length
+      ? [`Other live features change the same files in this repo: ${others.map((o) => `${nameLabel(o.other.song)}${o.other.title ? ` ("${o.other.title}")` : ""} (${o.files.join(", ")})`).join("; ")}. Read their changes before resolving.`]
+      : []),
     `Fetch, and merge origin/${a.base} into your branch (git fetch origin && git merge origin/${a.base}). Resolve every conflict so that both sides' changes keep doing what they were meant to: read what the other change did before choosing.`,
     "Run the build and the tests and make them pass. Commit the merge and push it to the PR's branch (do not open another PR). Then end your turn with a short summary.",
     "If you truly cannot decide something, ask with your question tool: that hands the feature back to the user.",

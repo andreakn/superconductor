@@ -58,6 +58,7 @@ import {
   type Result,
   type RetireMode,
   type State,
+  type StationVisit,
   type Terminal,
   type Wish,
   type WishRun,
@@ -67,6 +68,7 @@ import { ChangesView, useFeatureChanges } from "./Changes.tsx";
 import { CommitsView } from "./Commits.tsx";
 import { activeChat, ChatArea, rememberChat } from "./Chat.tsx";
 import { dispatch, useCommand } from "./commands.ts";
+import { OverlapChips } from "./Overlaps.tsx";
 import { Configure } from "./Configure.tsx";
 import { JiraChip, RepoRow } from "./GitHub.tsx";
 import { ActivityView } from "./Activity.tsx";
@@ -152,6 +154,28 @@ export function App() {
   const [screen, setScreen] = useState<Screen>("feature");
   const screenRef = useRef(screen);
   screenRef.current = screen;
+  // Ended features moved out of the state file (state-archive.json): the timeline still draws them. Read only while
+  // the Timeline is on screen, and again when a feature ends (the visits' count) or another hall (its first visit
+  // differs) or instance is shown. Not keyed on the state object itself: every state:changed is a fresh copy.
+  const [archivedVisits, setArchivedVisits] = useState<StationVisit[]>([]);
+  const onTimeline = screen === "timeline";
+  const visitsKey = `${rawState.visits.length}:${rawState.visits[0]?.featureId ?? ""}`;
+  useEffect(() => {
+    if (!onTimeline) return;
+    let live = true;
+    api
+      .archivedVisits()
+      .then((v) => live && setArchivedVisits(v))
+      // A radio peer from before the archive does not know the call: it has none.
+      .catch(() => live && setArchivedVisits([]));
+    return () => {
+      live = false;
+    };
+  }, [onTimeline, visitsKey, epoch]);
+  const timelineVisits = useMemo(() => {
+    const live = new Set(state.visits.map((v) => v.featureId));
+    return [...archivedVisits.filter((v) => !live.has(v.featureId)), ...state.visits];
+  }, [archivedVisits, state.visits]);
   /** Jira issues newly assigned while Planning was not open (its icon's count); `planningFresh`: those marked there. */
   const [planningNew, setPlanningNew] = useState<string[]>([]);
   const [planningFresh, setPlanningFresh] = useState<string[]>([]);
@@ -1070,7 +1094,7 @@ export function App() {
         ) : screen === "timeline" ? (
           <TimelineView
             features={state.features}
-            visits={state.visits}
+            visits={timelineVisits}
             favourite={config.config.favouriteYear}
             onFavourite={(y) => void api.setFavouriteYear(y).then(loadConfig)}
             onOpen={select}
@@ -2060,6 +2084,7 @@ function FeatureView(props: {
               <ProfileChip f={f} profiles={config.config.agentProfiles?.length ? config.config.agentProfiles : DEFAULT_PROFILES} />
               <RevisionsChip f={f} repos={config.config.repos ?? []} />
               <QuotaResumesChip f={f} />
+              {!f.archived && <OverlapChips featureId={f.id} open={(id) => dispatch(`openFeature:${id}`)} />}
               {lines.length > 0 && (
                 <select
                   className={`line-chip${f.line ? "" : " none"}`}
@@ -2459,6 +2484,16 @@ function FeatureView(props: {
                     const r = await api.sendComments(f.id, chat.id);
                     if (r.ok) showChat(chat.repo);
                     else void tell(r.error);
+                  }}
+                  pr={overview.ov?.repos.find((r) => r.name === scopeRepo.name)?.pr ?? null}
+                  onPrChanged={() => void overview.refresh()}
+                  onSendPrThreads={async (urls) => {
+                    const chat = props.chats.filter((c) => c.repo === scopeRepo.name).at(-1) ?? activeChat(f, props.chats);
+                    if (!chat) return;
+                    const r = await api.sendPrThreads(f.id, scopeRepo.name, chat.id, urls);
+                    if (r.ok) showChat(chat.repo);
+                    else void tell(r.error);
+                    void overview.refresh();
                   }}
                 />
               )}

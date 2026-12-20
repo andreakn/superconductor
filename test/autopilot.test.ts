@@ -1,7 +1,7 @@
 // Autopilot: a feature's PRs opened, kept up to date, revised and merged by themselves; control handed back only when stuck.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AutopilotInput, autopilotStep, changesMessage, ciProgress, MAX_CONFLICTS, needsFreshLook } from "../src/main/core/autopilot.ts";
+import { type AutopilotInput, autopilotStep, changesMessage, ciProgress, MAX_CONFLICTS, needsFreshLook, resolveMessage } from "../src/main/core/autopilot.ts";
 import { shape } from "../src/main/core/prdetails.ts";
 import {
   auditionAutopilotAllowed,
@@ -700,4 +700,16 @@ test("keepVerdicts: a greenlight given while a pass was under way is kept for th
   assert.equal(kept.holds, undefined);
   const otherHead = keepVerdicts({ ...held, verify: { web: { head: "c2", rounds: 0 } } }, latest);
   assert.equal(otherHead.verify!.web.greenlit, undefined);
+});
+
+test("the resolve message names the other live features that change the same files, and is unchanged without them", () => {
+  const a = { kind: "resolve" as const, repo: "app", pr: 7, base: "main", n: 1, behind: false };
+  const plain = resolveMessage(a);
+  assert.equal(resolveMessage(a, []), plain);
+  assert.doesNotMatch(plain, /Other live features/);
+  const told = resolveMessage(a, [{ repo: "app", other: { featureId: "f2", song: "rock-your-body", title: "Login page" }, files: ["src/a.ts", "src/b.ts"] }]);
+  assert.match(told, /Other live features change the same files in this repo: Rock Your Body \("Login page"\) \(src\/a\.ts, src\/b\.ts\)\. Read their changes before resolving\./);
+  // Before the merge instruction, and the rest as it was.
+  assert.ok(told.indexOf("Other live features") < told.indexOf("Fetch, and merge"));
+  assert.equal(told.split("\n").filter((l) => !l.startsWith("Other live features")).join("\n"), plain);
 });
