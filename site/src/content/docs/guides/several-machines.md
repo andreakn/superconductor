@@ -9,6 +9,8 @@ Superconductor is one instance per machine, each with its own features and chats
 
 Configure → System → This instance gives the machine a **name** (default: the host's), the **tags** of the wishes it can do (its OS always, plus the ones you add, say `gpu` or `mac`), and how long a holder may be quiet before this instance takes over its wishes (default 120 minutes).
 
+![Configure → System: this instance, remote access](../../../assets/screenshots/configure-system-dark.png)
+
 ## One wishlist, several workers
 
 Instances on other machines can work the same wishlists. Each claims a wish on its issue (a comment and the label `sc:by:<name>`) before it starts and says it is alive every 5 minutes; the others leave it alone. A machine quiet for 2 hours has its wishes taken over by another, which starts again from triage. The Wishlist's **Take over** and **Let go** do it by hand, on the desktop and on the phone.

@@ -15,15 +15,21 @@ Every hall runs at once. The dropdown under the instance selector lists the hall
 
 ## The sidebar
 
-The left pane lists the live features by folder (**+ Folder** makes one; features can be dragged between them), with a dot for an agent working, a mark for a chat that needs you, ✈️ for autopilot and the 🎼 / 🎧 / 🎭 marks of a change on its way to prod. **Music** lists features, **Chats** every chat. The view icons below the instance selector open the Playbill, Planning, Coda, Lessons, Auditions, Todo, Tuning and, behind **…**, the Timeline and the Board.
+The left pane lists the live features by folder (**+ Folder** makes one; features can be dragged between them), with a dot for an agent working, a mark for a chat that needs you, ✈️ for autopilot and the 🎼 / 🎧 / 🎭 marks of a change on its way to prod. **Music** lists features, **Chats** every chat. The view icons below the instance selector open the Playbill, Planning, Coda, Tuning, Auditions, Todo and **Agents** (which agents are at work, in which feature, on which model and effort, in every hall; a chat's model can be lowered right there) and, behind **…**, the Timeline and the Board. The Repertoire and the Liner notes are linked at the bottom of the pane.
+
+![The Agents view: which agents are at work, in which feature, on which model](../../../assets/screenshots/agents-dark.png)
 
 ## The Board
 
 The **Board** shows every feature at a glance: a dot per repo, badges only for what needs you. A feature's repo rows are one line each with the action that matters now, and its **Pull requests** and **Activity** tabs gather every PR and every chat in one place.
 
+![The Board](../../../assets/screenshots/board-dark.png)
+
 ## The Timeline
 
 The **Timeline** shows every feature at the year of its song, and is where you pick your **favourite year** (songs are picked from it first).
+
+![The Timeline](../../../assets/screenshots/timeline-dark.png)
 
 ## Todo check-ins and log
 
@@ -31,6 +37,10 @@ The **Todo** view (the checklist icon) is your own list, on this machine only. A
 
 Its **Log** tab: pick a day or a span on the calendar (or Today / This week / Last 7 days) and see, per day, the items checked in, the items whose music was worked on, and the music and chats you wrote in that no item points at, live or archived, optionally for one orchestra.
 
+![The Todo view](../../../assets/screenshots/todo-dark.png)
+
 ## Planning
 
 **Planning** gathers the open Jira issues assigned to you and those you test, per orchestra and concert, folded by status, with a search and a basket to start a feature from.
+
+![The Planning view](../../../assets/screenshots/planning-dark.png)

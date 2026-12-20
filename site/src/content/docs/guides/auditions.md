@@ -9,6 +9,8 @@ The microphone in the sidebar, with a count, lists the open PRs whose review is 
 
 The review waits in the Auditions view for you to read, drop comments, edit, steer in its chat and **Post**, or posts by itself where the repo says so (Configure → Repositories → auditions). **Postpone** puts one aside. Once a PR is merged or closed, a review waiting on it is discarded.
 
+![The Auditions view](../../../assets/screenshots/auditions-dark.png)
+
 ## What it looks for
 
 In this order:

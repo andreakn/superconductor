@@ -23,6 +23,20 @@ hero:
 ---
 
 import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
+import { Image } from "astro:assets";
+import chat from "../../assets/screenshots/chat-dark-top.png";
+import chatLight from "../../assets/screenshots/chat-light-top.png";
+import board from "../../assets/screenshots/board-dark-top.png";
+import changes from "../../assets/screenshots/changes-split-dark-top.png";
+import run from "../../assets/screenshots/run-dark-top.png";
+import playbill from "../../assets/screenshots/playbill-dark-top.png";
+import makeMusic from "../../assets/screenshots/make-music-dark-top.png";
+import plan from "../../assets/screenshots/plan-dark-top.png";
+
+<figure class="shot hero-shot">
+  <Image src={chat} alt="A feature in Superconductor: the sidebar with three features, and the central chat of one of them after a turn, with its tool calls, its summary and the cost in the header" widths={[800, 1200, 2000]} sizes="(max-width: 80rem) 100vw, 80rem" loading="eager" />
+  <figcaption>A feature with two repos: the central chat has read the code, planned, written the change and run the tests. The sidebar keeps the other features going.</figcaption>
+</figure>
 
 <CardGrid stagger>
   <Card title="One feature, every repo" icon="seti:git">
@@ -53,6 +67,39 @@ import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
   <li><strong>Look and run</strong>Review the changes with inline comments, run every program on its own port, leave notes in the plan.</li>
   <li><strong>Ship</strong>Create the PRs, let autopilot answer reviews and fix CI, merge, and follow the change to prod.</li>
 </ol>
+
+## A look around
+
+<div class="gallery">
+  <figure>
+    <Image src={makeMusic} alt="The Make music dialog" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Make music.</strong> Agent, size, profile, orchestra and repos, and one optional text box.</figcaption>
+  </figure>
+  <figure>
+    <Image src={plan} alt="The Plan tab" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>The plan.</strong> A checklist, a brief and a brief per repo, as plain files you and the agents both edit.</figcaption>
+  </figure>
+  <figure>
+    <Image src={changes} alt="The Changes tab, split layout" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Changes.</strong> Unified or split, comments that go to the agent, a hunk discarded or a file edited in place.</figcaption>
+  </figure>
+  <figure>
+    <Image src={run} alt="The Run tab" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Run.</strong> Every repo's programs, each on its own port, started in a terminal tab.</figcaption>
+  </figure>
+  <figure>
+    <Image src={playbill} alt="The Playbill" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Playbill.</strong> What is on test and prod per repo, and the merged changes still waiting in the wings.</figcaption>
+  </figure>
+  <figure>
+    <Image src={board} alt="The Board" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Board.</strong> Every feature at a glance, with badges only for what needs you.</figcaption>
+  </figure>
+  <figure>
+    <Image src={chatLight} alt="The same feature in the light theme" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Light or dark</strong>, in several colour schemes, on the desktop and on the phone.</figcaption>
+  </figure>
+</div>
 
 ## Built for the rest of the job
 

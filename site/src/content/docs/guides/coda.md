@@ -18,6 +18,8 @@ The view also lists each repo's lessons in force, to forget. The **Coda** button
 
 Agents can record lessons themselves when you correct them in a way that will matter again (RecordLesson); they are told to check the list first and update rather than duplicate.
 
+![The Coda view](../../../assets/screenshots/coda-dark.png)
+
 ## The Lessons tab
 
 Each repo's **Lessons** tab lists its lessons, each with how many features it was told in and whether its feedback came back since (**holding** or **came back**), with **Copy report** to share the numbers, and a chat to reword, merge or retire them.

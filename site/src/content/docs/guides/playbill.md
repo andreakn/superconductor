@@ -17,6 +17,8 @@ Versions come from the release stages' tags (Configure → release stages) and, 
 
 The sidebar shows as many view icons as fit; the rest are behind **…**, where the Timeline and Board always are.
 
+![The Playbill: main, test and prod per repo, with one change waiting](../../../assets/screenshots/playbill-dark.png)
+
 ## Tuning
 
 The tuning fork in the sidebar, with the count of critical and high alerts, lists each orchestra's repos with their open Dependabot security alerts on GitHub, per package, worst first.
@@ -24,3 +26,5 @@ The tuning fork in the sidebar, with the count of critical and high alerts, list
 **Tune up** a repo (all its alerts, or the packages you tick), or **Tune up all** for every repo out of tune, and a sketch fixes them: the smallest patched updates, lockfiles rebuilt, build and tests run, one PR, on ✈ Autopilot (merged once CI and the comments are clear), or 🥊 **Fight** where the orchestra does not allow autopilot. Alerts being tuned link to their feature. A repo that is not yours to tune can be muted.
 
 Alerts are read through `gh` and kept 30 minutes; **Refresh** reads again.
+
+![The Tuning view](../../../assets/screenshots/tuning-dark.png)

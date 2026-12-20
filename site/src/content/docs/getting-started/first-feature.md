@@ -12,7 +12,9 @@ A **feature** is the unit of work in Superconductor: a folder with a git worktre
 - Press Enter for an empty feature, and pick the repos to start with. They get their worktrees right away.
 - Or describe the work. The feature's agent proposes which repos to add; you confirm, correct or decline.
 
-Pick a **size** while you are there (sketch, piece or symphony; a piece is the default) and a **profile** (how much model the feature gets). Both can be changed in the feature's header later.
+Pick a **size** while you are there (sketch, piece or symphony; a piece is the default; **wish** instead adds a wish to a repo for unsupervised work, see [Wishlist](../../guides/wishlist/)) and a **profile** (how much model the feature gets). Both can be changed in the feature's header later.
+
+![The Make music dialog: agent, size, profile, orchestra, musicians and the prompt](../../../assets/screenshots/make-music-dark.png)
 
 The feature is named after a song, from about 5,000 well-known ones. Hover its name for the trivia, or click the title in the header to rename it; agents keep the title current otherwise.
 
@@ -22,13 +24,19 @@ The **Feature** tab shows the repos at a glance and the **central chat**: it run
 
 When some repos need focused follow-up, the central chat can **break out a chat per repo** (in that repo's worktree) and follow them up itself. You can open one yourself from the repo's tab.
 
+![The feature page: the central chat after a turn, with its tool calls and summary, and the cost in the header](../../../assets/screenshots/chat-dark.png)
+
 ## 3. Look at the changes
 
 Each repo has a tab with its **Files** (a navigable tree), **Changes**, **Commits**, **Run** and **Lessons**. Changes shows the diff against the base branch, unified or side by side, polled while you look at it. Leave an inline comment on a line and it goes to the agent; discard a hunk, or edit a file in place without leaving the app.
 
+![A repo's Changes tab, split layout](../../../assets/screenshots/changes-split-dark.png)
+
 ## 4. Run it
 
 The **Run** tab lists every repo's programs: `run.sh` and `run_<name>.sh` scripts in the worktree or its `.devtools/` folder, plus the run scripts from Configure. ▶ starts one in a terminal tab with a port of its own (`DEVTOOLS_PORT`), ■ stops it, and a script that declares a URL gets a 🌐 button. Cmd/Ctrl+R runs every program of the feature.
+
+![The Run tab: every repo's programs, Run feature](../../../assets/screenshots/run-dark.png)
 
 ## 5. Open the PR
 

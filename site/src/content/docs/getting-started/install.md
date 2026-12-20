@@ -41,6 +41,8 @@ The first launch opens **Configure**:
 2. Add your repositories: the main checkouts on this machine. Each repo gets its worktrees made from there.
 3. Optionally connect Jira.
 
+![Configure → Repositories: two repos in an orchestra, with their scripts, local files and release stages](../../../assets/screenshots/configure-repos-dark.png)
+
 Configure writes `superconductor.local.json` in the clone (gitignored; `superconductor.local.example.json` shows every key). "⚙ Configure" in the sidebar opens it again at any time, and [Configuration file](../../reference/configuration/) lists the keys.
 
 :::tip[Coming from Conductor?]

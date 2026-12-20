@@ -13,9 +13,13 @@ Configure → Repositories adds a repo: the path of its main checkout on this ma
 
 Configure can import your repos from Conductor, with their copy rules, scripts and your create-PR prompt.
 
+![Configure → Repositories](../../../assets/screenshots/configure-repos-dark.png)
+
 ## Orchestras
 
 An **orchestra** is a group of repos that play together (a customer's, your own), with settings of its own: Jira, folders, branch prefix, PR style, release tags, Azure tenants, Slack, unsupervised work and autopilot. A feature only ever has repos from one orchestra. A repo without one serves every orchestra.
+
+![Configure → Orchestras: one orchestra's settings](../../../assets/screenshots/configure-orchestras-dark.png)
 
 ## `.devtools/config.json`
 
@@ -35,6 +39,8 @@ The **Run** tab lists every repo's programs: `run.sh` and `run_<moniker>.sh` at 
 - "▶ all" per repo, "▶ Run feature" (Cmd/Ctrl+R) and "■ Stop all" for the lot.
 - A script that serves a website declares its URL for a 🌐 button: `# url: http://localhost:15081/customer-data-api/ swagger`, or just a localhost URL in its header comment.
 - Programs listening from a worktree that the Run tab did not start (by hand, by an agent, from an IDE) are flagged with a stop button, as is whatever holds a port a script declares.
+
+![The Run tab](../../../assets/screenshots/run-dark.png)
 
 Scripts run through bash on every OS (Git Bash on Windows). They get:
 

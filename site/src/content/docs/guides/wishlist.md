@@ -5,6 +5,8 @@ description: Label an issue `wish` and an orchestra triages, plans, implements, 
 
 A **wish** is a GitHub issue labelled `wish` in one of your repos. The **Wishlist** in the sidebar lists them; add one from anywhere with its +, with File → Add a Wish… (⇧⌘E / Ctrl+Shift+E), or from the phone.
 
+![The Wishlist view](../../../assets/screenshots/wishlist-dark.png)
+
 ## Unsupervised
 
 An orchestra with **Unsupervised** on (Configure → Orchestras) works its wishes by itself:

@@ -95,3 +95,29 @@
 .flow li strong {
   display: block;
 }
+
+/* Every screenshot in a page: a thin frame and a soft shadow, as a window on a desk. */
+.sl-markdown-content img {
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.5rem;
+  box-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.5);
+}
+.sl-markdown-content p > img:only-child {
+  margin: 0.5rem 0 1.5rem;
+}
+
+.sl-markdown-content figure.hero-shot {
+  margin: -1rem 0 3rem;
+}
+.sl-markdown-content figure.hero-shot img {
+  width: 100%;
+  height: auto;
+}
+
+.gallery img {
+  aspect-ratio: 16 / 9;
+  height: auto;
+  object-fit: cover;
+  object-position: top left;
+  width: 100%;
+}

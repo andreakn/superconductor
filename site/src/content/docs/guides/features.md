@@ -13,6 +13,8 @@ Every feature has a size, picked in Make music and changeable in the header (a s
 
 Nothing archives itself while someone works on it: a chat running or waiting for you, a program running, uncommitted changes or an open PR keep it. You get a notification when one does, and it is in the repertoire after. Superconductor checks every five minutes.
 
+![The Musicians tab of a feature: one row per repo, with PR counters](../../../assets/screenshots/musicians-dark.png)
+
 ## Movements: a feature in waves
 
 Some features ship in steps (contracts, then data, then removing the old hacks), and sometimes what was merged and deployed turns out wrong and needs a new revision.

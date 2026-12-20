@@ -7,7 +7,11 @@ description: The central chat and the repo chats, Claude Code and Copilot, profi
 
 Each feature has a **central chat** (the conductor): it runs in the feature folder, sees every repo, and can hand work to the repos' own chats and follow them up. A **repo chat** runs in that repo's worktree. Break one out from the repo's tab, or let the central chat do it when some repos need focused follow-up. The user sees and can talk to every chat; the feature's **Activity** tab gathers them all.
 
+![The Activity tab: every chat's events in one list](../../../assets/screenshots/activity-dark.png)
+
 Standalone chats (not in a feature) have a folder of their own under the features folder.
+
+![The central chat of a feature](../../../assets/screenshots/chat-dark.png)
 
 ## Two agents, as equals
 
@@ -25,7 +29,7 @@ A **profile** says how much model a feature gets: the model and effort its condu
 | hard | opus, high | sonnet, high |
 | critical | opus, max | opus, xhigh |
 
-Edit them, add your own and pick the default in Configure → Agents. The profile is picked in Make music and can be changed in the feature's header; each chat also has its own model and effort pickers.
+Edit them, add your own and pick the default in Configure → Agents. The profile is picked in Make music (**custom** picks the models for this one feature) and can be changed in the feature's header; each chat also has its own model and effort pickers.
 
 ## Permission modes
 
@@ -54,6 +58,8 @@ The feature's plan is plain files in the feature folder, which both you and the 
 - `log.md`: append-only; agents report their status and decisions there.
 
 Your notes in the Plan tab go to the chats they are for.
+
+![The Plan tab: the checklist with its progress, the brief, each musician's brief and the log](../../../assets/screenshots/plan-dark.png)
 
 ## Changes, comments and the Run tab from the chat
 

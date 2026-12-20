@@ -12,6 +12,10 @@ A repo's **Changes** tab shows its diff against the base branch (committed, stag
 - **Discard** a hunk (after a confirmation), or **Edit** a file in place and save with Cmd/Ctrl+S. Double-click opens the file in VS Code.
 - **Commits** lists the branch's commits; **Files** is the worktree as a navigable tree.
 
+![The Changes tab in split layout, with Discard, Edit and VS Code](../../../assets/screenshots/changes-split-dark.png)
+
+![The Commits tab: the branch against origin/main](../../../assets/screenshots/commits-dark.png)
+
 ## Creating a PR
 
 **Create PR** on a repo opens its pull request through `gh`, on origin's default branch, written the way Configure → Pull requests says (your own instructions for titles and descriptions; an orchestra can have its own). A feature with several repos has **Create PRs** for the lot. With Jira on, the repo's subtask is made when its PR is opened.
