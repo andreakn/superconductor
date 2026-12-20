@@ -55,3 +55,8 @@ GitHub Copilot) in parallel git worktrees. Personal/team-internal, never commerc
   `SUPERCONDUCTOR_BACKGROUND=0` brings the window to the front as `npm start` does.
 - **Runs from a clone** (`npm ci && npm start`) on every machine. Keep
   native modules to a minimum and log new decisions in `docs/DECISIONS.md`.
+- **The product site (`site/`) is part of the product.** A change a user sees (a view, button,
+  setting, config key, `.devtools/` file, shortcut, agent tool, the vocabulary) changes the page
+  that describes it in `site/src/content/docs/`, in the same PR; a screenshot that no longer
+  shows the truth is replaced (`site/src/assets/screenshots/`). Links between pages are
+  relative. `site/README.md` says how to run and build it; GitHub Pages deploys `main`.

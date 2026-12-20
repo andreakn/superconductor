@@ -1,0 +1,36 @@
+---
+title: Halls, Board, Timeline, Todo
+description: Several roots of features at once, and the views that show everything at a glance.
+---
+
+## Halls
+
+A **concert hall** is a root folder with its own features, chats, archive, liner notes, lessons and run logs (`features/`, `archive/`, `coda/`, `liner-notes/`, `.hall/`). Without any setup there is one, the **Home hall**: the folders from Configure.
+
+Every hall runs at once. The dropdown under the instance selector lists the halls and switches the window to another in place, while the other halls' agents, programs and autopilots keep working; a dot on the dropdown shows a hall with agents working or waiting for you. The wishlists' unsupervised work always lands in the Home hall.
+
+- **Manage halls…** adds a hall (name and folder), renames it, points it at another folder (nothing is moved) and removes it (the entry only, never the files).
+- Right-click a feature or chat in the left pane → **Move to «hall»** takes it to another hall, folder, worktrees and chats included. Its agents start fresh sessions there; the transcripts stay.
+- Repos, Jira and the other settings are shared by every hall. Settings are machine-wide; [laws of the land](../coda/) are told in every hall.
+
+## The sidebar
+
+The left pane lists the live features by folder (**+ Folder** makes one; features can be dragged between them), with a dot for an agent working, a mark for a chat that needs you, ✈️ for autopilot and the 🎼 / 🎧 / 🎭 marks of a change on its way to prod. **Music** lists features, **Chats** every chat. The view icons below the instance selector open the Playbill, Planning, Coda, Lessons, Auditions, Todo, Tuning and, behind **…**, the Timeline and the Board.
+
+## The Board
+
+The **Board** shows every feature at a glance: a dot per repo, badges only for what needs you. A feature's repo rows are one line each with the action that matters now, and its **Pull requests** and **Activity** tabs gather every PR and every chat in one place.
+
+## The Timeline
+
+The **Timeline** shows every feature at the year of its song, and is where you pick your **favourite year** (songs are picked from it first).
+
+## Todo check-ins and log
+
+The **Todo** view (the checklist icon) is your own list, on this machine only. Agents add steps only you can do (run a migration, set a secret) with the exact commands. **Check in** an item on the days you work on it (again the same day takes it back).
+
+Its **Log** tab: pick a day or a span on the calendar (or Today / This week / Last 7 days) and see, per day, the items checked in, the items whose music was worked on, and the music and chats you wrote in that no item points at, live or archived, optionally for one orchestra.
+
+## Planning
+
+**Planning** gathers the open Jira issues assigned to you and those you test, per orchestra and concert, folded by status, with a search and a basket to start a feature from.

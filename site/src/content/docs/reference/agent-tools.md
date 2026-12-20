@@ -1,0 +1,56 @@
+---
+title: Agent tools
+description: What Superconductor lets the agents do, beyond their own tools.
+---
+
+Every chat gets Superconductor's tools beside the agent's own, from one table of definitions: as MCP tools for Claude Code and as Copilot tools for Copilot, with the same names and behaviour. They are how a chat sees the feature's changes, drives the Run tab, reports to the plan, hands work to other chats and records lessons. Reviews get a read-only set.
+
+## Changes and terminals
+
+| Tool | What it does |
+| --- | --- |
+| `GetWorkspaceDiff` | The feature's changes against each repo's base branch, as the Changes view shows them |
+| `DiffComment`, `GetDiffComments` | Leaves comments on lines of the changes, and reads yours |
+| `GetTerminalOutput` | Reads your terminals in Superconductor, such as a dev server started by the Run button |
+
+## Programs
+
+| Tool | What it does |
+| --- | --- |
+| `ListPrograms`, `StartProgram`, `StopProgram` | The Run tab's programs, started in the Run tab where you can see them |
+| `FetchLocal` | Calls a program's endpoints to check that it works |
+
+## The feature
+
+| Tool | What it does |
+| --- | --- |
+| `ReportStatus`, `Log` | Where a repo's work stands, and notes to the feature's log |
+| `AddTodo`, `CompleteTodo`, `RemoveTodo` | Steps only you can do, on your to-do list |
+| `GetFeatureStatus` | Every repo's status, chat, git state and PR |
+| `SetFeatureTitle`, `SetChatTitle` | Keep titles current |
+| `SetComponents` | Which of a repo's components the feature touches |
+| `LinkJira` | Links a repo to its Jira issue |
+| `LinkedFeatureChats` | The chats of linked features, for context |
+| `StartFeature` | Starts a separate piece of work as its own feature, linked to this one |
+| `ProposeRepos`, `AddRepo` | Proposes repos for a feature, or adds one it is sure of |
+
+## Other chats
+
+| Tool | What it does |
+| --- | --- |
+| `StartRepoChat`, `MessageRepoChat`, `GetRepoChat` | Breaks out a repo's chat, steers it and reads what it is doing |
+| `GetCentralChat` | A repo chat's view of the central chat |
+| `PromoteChat` | Makes a standalone chat into a feature |
+
+## Lessons and wishes
+
+| Tool | What it does |
+| --- | --- |
+| `ListLessons`, `RecordLesson`, `UpdateLesson`, `RetireLesson`, `GetRepoFeedback` | A repo's lessons, and the review feedback behind them |
+| `TriageVerdict`, `VerificationVerdict` | How an unsupervised wish's triage and verification report their findings |
+
+## Auditions
+
+| Tool | What it does |
+| --- | --- |
+| `AuditionComment`, `AuditionDraft`, `AuditionDropComment`, `AuditionVerdict` | Drafts a review's line comments and verdict; the only tools a review gets, and none of them changes code |

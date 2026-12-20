@@ -1,0 +1,97 @@
+/* Superconductor's own red (src/renderer/src/styles.css: --accent) as the site's accent, dark and light. */
+:root {
+  --sl-color-accent-low: #4a2a22;
+  --sl-color-accent: #e0674d;
+  --sl-color-accent-high: #f3c2b5;
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #eeeeee;
+  --sl-color-gray-2: #c2c2c2;
+  --sl-color-gray-3: #8b8b8b;
+  --sl-color-gray-4: #585858;
+  --sl-color-gray-5: #383838;
+  --sl-color-gray-6: #272727;
+  --sl-color-black: #181818;
+}
+:root[data-theme="light"] {
+  --sl-color-accent-low: #f3dcd5;
+  --sl-color-accent: #b5452f;
+  --sl-color-accent-high: #6b2516;
+  --sl-color-white: #181818;
+  --sl-color-gray-1: #272727;
+  --sl-color-gray-2: #383838;
+  --sl-color-gray-3: #585858;
+  --sl-color-gray-4: #8b8b8b;
+  --sl-color-gray-5: #c2c2c2;
+  --sl-color-gray-6: #eeeeee;
+  --sl-color-gray-7: #f6f6f6;
+  --sl-color-black: #ffffff;
+}
+
+/* Screenshots: a thin frame and a soft shadow, as a window on a desk. */
+.sl-markdown-content img.shot,
+.sl-markdown-content .shot img {
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.5rem;
+  box-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.5);
+  margin: 0.5rem 0 1.5rem;
+}
+.sl-markdown-content figure.shot {
+  margin: 1.5rem 0;
+}
+.sl-markdown-content figure.shot figcaption {
+  color: var(--sl-color-gray-3);
+  font-size: var(--sl-text-sm);
+  text-align: center;
+}
+
+/* The landing page: a wide hero, a gallery and a pitch in plain prose. */
+.hero .tagline {
+  max-width: 44ch;
+}
+.gallery {
+  display: grid;
+  gap: 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  margin-top: 1rem;
+}
+.gallery figure {
+  margin: 0;
+}
+.gallery img {
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.5rem;
+  box-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.5);
+}
+.gallery figcaption {
+  color: var(--sl-color-gray-3);
+  font-size: var(--sl-text-sm);
+  margin-top: 0.5rem;
+}
+.flow {
+  counter-reset: step;
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  list-style: none;
+  padding: 0;
+}
+.flow li {
+  background: var(--sl-color-gray-6);
+  border-radius: 0.5rem;
+  margin: 0;
+  padding: 1rem 1rem 1rem 3rem;
+  position: relative;
+}
+.flow li::before {
+  color: var(--sl-color-accent);
+  content: counter(step);
+  counter-increment: step;
+  font-size: 1.5rem;
+  font-weight: 700;
+  left: 1rem;
+  position: absolute;
+  top: 0.6rem;
+}
+.flow li strong {
+  display: block;
+}

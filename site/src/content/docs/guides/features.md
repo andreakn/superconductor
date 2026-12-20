@@ -1,0 +1,46 @@
+---
+title: Features, sizes and movements
+description: Sketches, pieces and symphonies; movements; linked features; artifacts; archiving.
+---
+
+## Sizes
+
+Every feature has a size, picked in Make music and changeable in the header (a sketch that turned out to matter becomes a piece):
+
+- **Sketch** 🎵: too small to follow. No Jira prompt (unless Jira is required), no release tracking; it archives itself once merged.
+- **Piece** 🎶: the default. Followed all the way into prod, and archived once every repo's change is verified there.
+- **Symphony** 🎼: delivered in movements over time, followed per movement and archived by hand. A second movement makes any feature a symphony.
+
+Nothing archives itself while someone works on it: a chat running or waiting for you, a program running, uncommitted changes or an open PR keep it. You get a notification when one does, and it is in the repertoire after. Superconductor checks every five minutes.
+
+## Movements: a feature in waves
+
+Some features ship in steps (contracts, then data, then removing the old hacks), and sometimes what was merged and deployed turns out wrong and needs a new revision.
+
+Once a feature's PRs are merged or closed, **＋ movement** in its header (or "Next movement…" on the all-merged banner) starts the next one: a title, the repos (others from the orchestra can join, repos can leave), and for Jira either new subtasks or the same ones moved back to In Progress. Each repo gets a new branch from its base (`…-p2`) in the same folder, so its chat carries on. The feature keeps its chats, log, to-dos and plan (`plan.md` gets a section per movement, `## II. Migrate the data`), and the agents are told which movement they are on. The earlier movement is kept (I in the header: its PRs and releases) and followed to prod in the sidebar, unless you cut it.
+
+## Names and titles
+
+A feature is named after a song, picked from your **favourite year** first (Configure → Features) and then further and further out. Hover the name for who performed and wrote it and the start of its Wikipedia article; ▶ Preview plays 30 seconds (Apple Music, else Deezer), Spotify ↗ finds the whole song.
+
+Agents keep a feature's, wish's or chat's **title** current. Rename one by double-clicking it in the left pane (or right-click → Rename…), or click the title in its header; your title stays until you clear it.
+
+## Status
+
+A feature's status follows its work: **planning** → **active** once it has changes → **review** once a PR is open → **done** once merged. A wish follows its stage. **Paused** (𝄐) and **waiting** stay yours.
+
+## Linked features
+
+🔗 **link** in a feature's header links other features, live or archived, for context: its agents read their brief, plan, log, artifacts and chats.
+
+## Artifacts
+
+What the agents make besides code to check in (reports, analyses, diagrams, exports) goes to the feature's `artifacts/` folder and its **Artifacts** tab. Attach files to a message with 📎, a drop or a paste.
+
+## Take over a branch or PR
+
+When adding a repo (Make music, or a feature's "+"), "⎇ new from master ▾" picks an existing branch or open PR instead, by name, number or title. A branch checked out in another worktree on this machine is moved in, uncommitted work and all; someone else's PR is worked on in place.
+
+## Archive or delete
+
+**Archive…** closes the feature's open PRs and deletes its branches, here and on GitHub, then either moves its folder and chat logs to `<archive>/yyyy-mm-dd_hh-mm_<song>/` or deletes them. It shows first what would be lost. Archived features are the **Repertoire**; **Encore…** plays one again as a new feature with its history.
