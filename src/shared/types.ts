@@ -615,6 +615,8 @@ export type WishRun = {
   plan?: string;
   /** The plan's done-means items: the verifier grades each one. */
   done?: string[];
+  /** The repo's own rubric items (`## Rubric` of .devtools/wish.md on the base, read when the verification started): graded and enforced like done items. */
+  wishRubric?: string[];
   /**
    * The verifier did not approve: a second fresh chat (`chatId`) is reproducing its fixes before any of them counts.
    * `verdict`: the verifier's verdict, as it was recorded.

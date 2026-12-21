@@ -1,7 +1,7 @@
 // The verifier's rubric and risk (shared/verdict.ts): what counts, and how it reads on the issue and the wish card.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowedRisk, applyReproduction, doneMarkdown, enforceDone, enforceRubric, fixCites, planWithDone, riskWithin, rubricEntry, rubricLine, rubricMarkdown, verifierExampleLines, verifierRubricLines } from "../src/shared/verdict.ts";
+import { allowedRisk, applyReproduction, doneMarkdown, enforceDone, enforceRubric, fixCites, gradedItems, planWithDone, riskWithin, rubricEntry, rubricLine, rubricMarkdown, verifierExampleLines, verifierRubricLines } from "../src/shared/verdict.ts";
 import type { Rubric, WishVerdict } from "../src/shared/types.ts";
 
 const g = (grade: "pass" | "fail" | "n/a", note = "ok") => ({ grade, note });
@@ -133,6 +133,19 @@ test("verifierRubricLines lists the done items to grade; the examples follow the
   assert.deepEqual(verifierExampleLines(undefined), []);
   assert.deepEqual(verifierExampleLines("  \n"), []);
   assert.match(verifierExampleLines("### Approve\nok").join("\n"), /^\nScored example verdicts for this repo \(calibration: grade as strictly as these; they are examples, not this work\):\n\n### Approve/);
+});
+
+test("the repo's own rubric items (.devtools/wish.md) are listed to grade after the done items, once, and enforced like them", () => {
+  assert.deepEqual(verifierRubricLines(undefined, ["a"], []), verifierRubricLines(undefined, ["a"]), "none: the lines as they were");
+  const lines = verifierRubricLines(undefined, ["npm test passes"], ["- CHANGELOG.md has an entry", "NPM test passes"]).join("\n");
+  assert.match(lines, /\.devtools\/wish\.md adds criteria of its own[^\n]*\n- CHANGELOG\.md has an entry\napproved only if/, "a repeat of a done item is not listed twice");
+  assert.match(verifierRubricLines(undefined, undefined, ["x"]).join("\n"), /adds criteria of its own[^\n]*\n- x\n/, "without done items too");
+  assert.deepEqual(gradedItems(["npm test passes"], ["- CHANGELOG.md has an entry", "NPM test passes"]), ["npm test passes", "CHANGELOG.md has an entry"]);
+  assert.deepEqual(gradedItems(undefined, undefined), []);
+  const v = { kind: "verification" as const, approved: true, summary: "ok", done: [{ item: "npm test passes", grade: "pass" as const, note: "ran it" }] };
+  const out = enforceDone(v, gradedItems(["npm test passes"], ["CHANGELOG.md has an entry"]));
+  assert.equal(out.verdict.approved, false, "the ungraded rubric item fails it");
+  assert.deepEqual(out.verdict.fixes, ["[Done: CHANGELOG.md has an entry] not graded by the verifier"]);
 });
 
 test("doneMarkdown: a table of the grades, empty without any", () => {
