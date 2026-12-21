@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AzureStatus, Feature, PortHolder, RunOverview, RunRepo, RunScript, Terminal } from "../../shared/types.ts";
 import { repoLabel } from "./labels.ts";
-import { localPageOf } from "../../shared/pageurls.ts";
+import { type AllowedSite, localPageOf, type SiteScope } from "../../shared/pageurls.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { dispatch } from "./commands.ts";
 import { askConfirm, tell } from "./Dialog.tsx";
@@ -127,6 +127,46 @@ export function RunView(props: {
           <RepoRun key={r.repo} f={f} r={r} disabled={!!busy || !!f.archived} act={act} onShow={props.onShow} onPreview={props.onPreview} inRepoTab={Boolean(only)} azure={ov.azureTenants ? { tenants: ov.azureTenants, ...azure } : undefined} />
         ))}
       </div>
+      <AllowedSites f={f} only={only} tick={props.ov} />
+    </div>
+  );
+}
+
+const scopeText = (scope: SiteScope) => (scope === "feature" ? "this feature" : `${repoLabel(scope.repo)}, every feature`);
+
+/**
+ * The external sites agents may open with Screenshot and ReadPage (#180), as the user allowed them in a chat, each
+ * with where it counts and a Revoke button. Hidden while there are none. `tick`: read again whenever it changes.
+ */
+function AllowedSites(props: { f: Feature; only?: string; tick: unknown }) {
+  const { f, only } = props;
+  const [sites, setSites] = useState<AllowedSite[]>([]);
+  const load = async () => setSites(await api.allowedSites(f.id).catch(() => []));
+  useEffect(() => void load(), [f.id, props.tick]);
+  const shown = only ? sites.filter((s) => s.scope === "feature" || s.scope.repo === only) : sites;
+  if (!shown.length) return null;
+  const revoke = async (s: AllowedSite) => {
+    const where = s.scope === "feature" ? "this feature" : `every feature with ${repoLabel(s.scope.repo)}`;
+    if (!(await askConfirm(`Agents in ${where} may no longer open ${s.site}. Revoke?`))) return;
+    const r = await api.revokeSite(f.id, s.site, s.scope);
+    if (!r.ok) void tell(r.error);
+    await load();
+  };
+  return (
+    <div className="plan-section allowed-sites">
+      <h3>Sites agents may open</h3>
+      {shown.map((s) => (
+        <div key={`${s.site} ${s.scope === "feature" ? "" : s.scope.repo}`} className="allowed-site">
+          <span className="allowed-site-name">🌐 {s.site}</span>
+          <span className="muted small">{scopeText(s.scope)}</span>
+          <span className="spacer" />
+          {!f.archived && (
+            <button className="small-btn" onClick={() => void revoke(s)} title={`Agents may no longer open ${s.site} with Screenshot and ReadPage`}>
+              Revoke
+            </button>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

@@ -1693,6 +1693,7 @@ async function showChat(id) {
     else if (i.kind === "result" && !i.ok) m.append(el("div", "item err", "✗ " + (i.error || "failed")));
     else if (i.kind === "result") m.append(el("div", "item muted small", "Done · " + Math.round(i.durationMs / 1000) + " s"));
     else if (i.kind === "proposal") m.append(el("div", "item muted", "📦 Proposed repos: " + i.repos.map((r) => r.name).join(", ") + (i.answer ? "" : " (answer in Superconductor)")));
+    else if (i.kind === "site_ask") m.append(el("div", "item muted", "🌐 Asks to open " + i.site + (i.answered ? (i.answer ? " (allowed)" : " (not allowed)") : " (answer in Superconductor)")));
     else if (i.kind === "permission") {
       const a = el("div", "item ask"); a.append(el("b", "", "May it use " + i.tool + "?"), el("div", "tool", JSON.stringify(i.input).slice(0, 300)));
       if (i.answer === undefined) {

@@ -270,6 +270,9 @@ export function transcriptMarkdown(c: Chat, events: ChatEvent[], opts: { tools?:
       case "proposal":
         lines.push(`- 📦 proposed repos: ${item.repos.map((r) => r.name).join(", ")}${item.answer ? ` → added ${item.answer.added.join(", ") || "none"}` : ""}`, "");
         break;
+      case "site_ask":
+        lines.push(`- 🌐 asked to open ${item.site}${item.answered ? ` → ${item.answer === "feature" ? "allowed for the feature" : item.answer ? `allowed for ${item.answer.repo}` : "not allowed"}` : ""}`, "");
+        break;
       case "error":
         lines.push(`> ⚠ ${item.text}`, "");
         break;

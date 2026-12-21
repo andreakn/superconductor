@@ -1,6 +1,6 @@
 // A repo's Preview tab: the page of a program running in its Run tab, shown inside
 // the window in a <webview>. Main guards it (will-attach-webview, src/main/index.ts):
-// no preload or Node, the "preview" partition, and only pages on this machine.
+// no preload or Node, the "preview" partition, and only pages on this machine (or on sites allowed for agents).
 import { useEffect, useRef, useState } from "react";
 import { isLocalPage } from "../../shared/pageurls.ts";
 
@@ -25,8 +25,12 @@ export function PagePreview(props: { url: string; label: string }) {
       const d = e as Event & { errorCode: number; errorDescription: string; isMainFrame: boolean; validatedURL: string };
       // -3 is an aborted load (a new one started, or a navigation off this machine stopped): not worth a banner.
       if (!d.isMainFrame || d.errorCode === -3) return;
-      // The preview session loads only pages on this machine (main's guardPreviewSession).
-      setFailed(!isLocalPage(d.validatedURL) ? `only pages on this machine are shown here (${d.validatedURL})` : `${d.errorDescription || `error ${d.errorCode}`} (${d.validatedURL})`);
+      // The preview session loads only pages on this machine and sites allowed for agents (main's guardPreviewSession).
+      setFailed(
+        !isLocalPage(d.validatedURL)
+          ? `only pages on this machine, and sites agents were allowed to open, are shown here (${d.validatedURL})`
+          : `${d.errorDescription || `error ${d.errorCode}`} (${d.validatedURL})`,
+      );
     };
     el.addEventListener("did-navigate", moved);
     el.addEventListener("did-navigate-in-page", moved);

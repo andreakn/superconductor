@@ -9,6 +9,7 @@ import { type Agent, applyEvent, type Chat, closeOpen, type ChatCommand, type Ch
 import { addUsage, type TurnUsage } from "../../shared/linernotes.ts";
 import { type Subagent, visibleSubagents } from "../../shared/subagents.ts";
 import type { Feature, Result } from "../../shared/types.ts";
+import type { SiteScope } from "../../shared/pageurls.ts";
 import { type AgentHost, type AgentProvider, type AgentSession, chatCwd, type PermissionAnswer, type QuestionAnswer } from "./agents/types.ts";
 import type { Handover } from "./handovers.ts";
 import type { StateStore } from "./hallstores.ts";
@@ -369,6 +370,30 @@ export class Chats {
 
   settleProposal(chatId: string, id: string, answer: { added: string[]; declined: string[]; failed?: string[] }): void {
     this.record(chatId, { t: "proposal_answer", id, ...answer });
+  }
+
+  /**
+   * Shows the agent's wish to open an external site as a card in the chat; an ask for the same site still open in
+   * this chat is reused (a repeated Screenshot makes no second card). Returns the card's id.
+   */
+  askSite(chatId: string, site: string, url: string): string {
+    const view = this.events(chatId).reduce(applyEvent, emptyView());
+    const open = view.items.find((i) => i.kind === "site_ask" && i.site === site && !i.answered);
+    if (open) return open.id;
+    const id = randomUUID();
+    this.record(chatId, { t: "site_ask", id, site, url });
+    return id;
+  }
+
+  /** A site ask's site, while it is open; null if it is unknown or already answered. */
+  openSiteAsk(chatId: string, id: string): { site: string; url: string } | null {
+    const view = this.events(chatId).reduce(applyEvent, emptyView());
+    const a = view.items.find((i) => i.kind === "site_ask" && i.id === id);
+    return a && a.kind === "site_ask" && !a.answered ? { site: a.site, url: a.url } : null;
+  }
+
+  settleSiteAsk(chatId: string, id: string, scope: SiteScope | null): void {
+    this.record(chatId, { t: "site_answer", id, scope });
   }
 
   mainAgent(): Agent {

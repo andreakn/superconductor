@@ -6,6 +6,8 @@ import { type Agent, type Chat, toolFlavor } from "../../shared/chat.ts";
 import type { Feature, FeatureJira, FeatureRepo, RepoComponents, RepoEntry, RepoStatus, Result } from "../../shared/types.ts";
 import { componentsText } from "../../shared/components.ts";
 import type { Chats } from "./chats.ts";
+import type { SiteScope } from "../../shared/pageurls.ts";
+import type { Sites } from "./sites.ts";
 import { appendLog, readDocs, reportedStatuses } from "./docs.ts";
 import type { StateStore } from "./hallstores.ts";
 import { platformText } from "./platforms.ts";
@@ -30,6 +32,8 @@ export type CoordinatorDeps = {
   setTitle?: (featureId: string, title: string) => Result<void>;
   /** A repo's components as the last overview saw them (which count, who chose, the suggestion). */
   components?: (featureId: string, repo: string) => RepoComponents | undefined;
+  /** The external sites agents may open (core/sites.ts): where an answered site ask is stored. */
+  sites?: Pick<Sites, "allow">;
 };
 
 /** The names the agents know Superconductor's tools by. */
@@ -167,6 +171,39 @@ export class Coordinator {
     return ok(
       `The user sees your suggestion (${fresh.map((r) => r.name).join(", ")}) and can confirm, correct or decline it. Their answer comes back as a message; until then, do not assume the repos are there.`,
     );
+  }
+
+  /**
+   * An agent's Screenshot or ReadPage wants an external page on a site it may not open: a card in its chat asks
+   * the user (one per site while it is open), whose answer comes back as a message (answerSiteAsk).
+   */
+  askSite(featureId: string, chatId: string, site: string, url: string): Result<string> {
+    const f = this.feature(featureId);
+    if (!f || f.archived) return fail("Unknown or archived feature.");
+    return ok(this.d.chats.askSite(chatId, site, url));
+  }
+
+  /** The user's answer to a site ask: stores the site for the feature or a repo (null: not allowed, not stored) and tells the chat. */
+  answerSiteAsk(featureId: string, chatId: string, id: string, scope: SiteScope | null): Result<void> {
+    const f = this.feature(featureId);
+    if (!f) return fail("Unknown feature.");
+    const asked = this.d.chats.openSiteAsk(chatId, id);
+    if (!asked) return fail("That request was already answered.");
+    if (scope) {
+      if (!this.d.sites) return fail("Sites cannot be allowed here.");
+      const stored = this.d.sites.allow(featureId, asked.site, scope);
+      if (!stored.ok) return stored;
+    }
+    this.d.chats.settleSiteAsk(chatId, id, scope);
+    const where = scope === "feature" ? "for this feature" : scope ? `for the ${scope.repo} repo (in every feature that has it)` : "";
+    this.d.chats.send(
+      chatId,
+      scope
+        ? `I allowed ${asked.site} ${where}: Screenshot and ReadPage may open its pages now. Retry ${asked.url}.`
+        : `Not allowed: agents may not open ${asked.site}. Do not try it again unless I say so.`,
+    );
+    appendLog(f.folder, { from: "you", text: scope ? `Allowed agents to open ${asked.site} ${where}.` : `Did not allow agents to open ${asked.site}.` });
+    return ok(undefined);
   }
 
   /** The user's answer to a proposal: adds the chosen repos (worktrees, Jira subtasks) and tells the chat. */

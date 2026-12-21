@@ -53,8 +53,17 @@ window.superconductor.onChatEvent((chatId, e) => {
       if (!seen(chatId)) onNotice(n);
       break;
     }
+    case "site_ask": {
+      c.waiting.add(e.id);
+      c.asks.set(e.id, `may it open ${e.site}?`);
+      const n: Notice = { chatId, kind: "needs", what: "approval", body: noticeBody(e) };
+      addToInbox(n, `ask:${e.id}`);
+      if (!seen(chatId)) onNotice(n);
+      break;
+    }
     case "permission_answer":
     case "question_answer":
+    case "site_answer":
       c.waiting.delete(e.id);
       c.asks.delete(e.id);
       // Answering is looking: the chat's asks are read.

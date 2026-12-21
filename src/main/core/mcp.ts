@@ -57,8 +57,12 @@ export const copilotResult = (out: ToolOutput): string | ToolResultObject =>
         resultType: "success",
       };
 
-/** What Screenshot and ReadPage need: a page browser that may only be given URLs knownPageUrl allowed (src/main/pagebrowser.ts). */
-export type PageBrowser = { screenshot(url: string): Promise<string>; read(url: string): Promise<string> };
+/**
+ * What Screenshot and ReadPage need: a page browser that may only be given URLs knownPageUrl allowed
+ * (src/main/pagebrowser.ts). `allowed`: the external sites (origins) the calling feature may open, which the page
+ * may also navigate or redirect to.
+ */
+export type PageBrowser = { screenshot(url: string, allowed: string[]): Promise<string>; read(url: string, allowed: string[]): Promise<string> };
 
 /** What GetTerminalOutput needs from the terminal manager. */
 export type TerminalSource = { list(featureId: string): Terminal[]; output(id: string, lines?: number): string };
@@ -78,8 +82,10 @@ export type ToolContext = {
   terminals?: TerminalSource;
   coord?: Coordinator;
   runner?: ProgramRunner;
-  /** Opens the Run tab's local pages out of sight, for Screenshot and ReadPage. */
+  /** Opens the Run tab's local pages (and allowed external sites) out of sight, for Screenshot and ReadPage. */
   browser?: PageBrowser;
+  /** The external sites (origins) a feature's agents may open, as the user allowed them (core/sites.ts), read live. */
+  sites?: { allowedFor(featureId: string): string[] };
   /** Records which components (monikers) of a repo the feature touches; null: all of them. */
   setComponents?: (featureId: string, repo: string, components: string[] | null) => Result<void>;
   /** A linked feature's chats as markdown, by its name (an error text when it is not linked). */
@@ -147,11 +153,25 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       .filter(Boolean)
       .join("; ");
 
-  /** The page Screenshot or ReadPage opens: a local one the Run tab declares (shared/pageurls.ts), or why not. */
-  const pageFor = async (args: { url?: string; repo?: string }): Promise<{ url: string } | { error: string }> => {
+  /**
+   * The page Screenshot or ReadPage opens: a local one the Run tab declares, or one on an external site the user
+   * allowed (shared/pageurls.ts), with the sites the page may move to; or why not. An external site not allowed
+   * yet asks the user in the calling chat (a card), and the answer to the agent says so.
+   */
+  const pageFor = async (args: { url?: string; repo?: string }): Promise<{ url: string; allowed: string[] } | { error: string }> => {
     if (!runner) return { error: noRunner };
     if (!ctx.browser) return { error: "Pages cannot be opened from here (no page browser)." };
-    return knownPageUrl(await runner.overview(feature().id), args.url, args.repo ?? chat()?.repo);
+    const f = feature();
+    const allowed = ctx.sites?.allowedFor(f.id) ?? [];
+    const page = knownPageUrl(await runner.overview(f.id), args.url, args.repo ?? chat()?.repo, allowed);
+    if (!("ask" in page)) return "error" in page ? page : { url: page.url, allowed };
+    const c = chat();
+    if (!c || !coord) return { error: `${page.ask} is not a site agents may open in this feature, and nobody can be asked from here. Only localhost pages of the Run tab, and sites the user allowed, can be opened.` };
+    const asked = coord.askSite(f.id, c.id, page.ask, page.url);
+    if (!asked.ok) return { error: asked.error };
+    return {
+      error: `${page.ask} is an external site agents may not open yet, so the user was asked whether you may (a card in this chat). Their answer comes back as a message; do not retry ${page.url} before then, and go on with other work meanwhile.`,
+    };
   };
 
   /** Ticks (CompleteTodo) or removes (RemoveTodo) one to-do, and logs who did and why. */
@@ -257,7 +277,7 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       const page = await pageFor(args);
       if ("error" in page) return page.error;
       try {
-        const data = await ctx.browser!.screenshot(page.url);
+        const data = await ctx.browser!.screenshot(page.url, page.allowed);
         return { text: `Screenshot of ${page.url} (1280×800 window).`, images: [{ data, mimeType: "image/png" }] };
       } catch (e) {
         return `Could not take a screenshot of ${page.url}: ${(e as Error).message}`;
@@ -268,7 +288,7 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       const page = await pageFor(args);
       if ("error" in page) return page.error;
       try {
-        return await ctx.browser!.read(page.url);
+        return await ctx.browser!.read(page.url, page.allowed);
       } catch (e) {
         return `Could not read ${page.url}: ${(e as Error).message}`;
       }
@@ -842,9 +862,9 @@ const TOOLS: ToolDef[] = [
     claude: "Screenshot",
     copilot: "superconductor_screenshot",
     description:
-      "Takes a screenshot (PNG, 1280×800) of a page served by a program running in the user's Run tab, to see what you built. Only localhost URLs at a port a run script of this feature declares; without url, the first running program's URL (your repo's first).",
+      "Takes a screenshot (PNG, 1280×800) of a page served by a program running in the user's Run tab, to see what you built. Localhost URLs at a port a run script of this feature declares; without url, the first running program's URL (your repo's first). An external http(s) page only on a site the user allowed: the first call for another site asks the user (a card in your chat) and their answer comes back as a message.",
     shape: {
-      url: z.string().optional().describe("http://localhost:<declared port>/<path>; default the running program's URL"),
+      url: z.string().optional().describe("http://localhost:<declared port>/<path>, or an external page on an allowed site; default the running program's URL"),
       repo: z.string().optional().describe("Without url: whose program's URL (a repo chat's own by default)"),
     },
     run: (h, a: { url?: string; repo?: string }) => h.screenshot(a),
@@ -853,9 +873,9 @@ const TOOLS: ToolDef[] = [
     claude: "ReadPage",
     copilot: "superconductor_read_page",
     description:
-      "Opens a page served by a program running in the user's Run tab and returns its title, visible text and an outline of its headings, links, buttons and form fields, after its scripts ran. Same URLs as Screenshot.",
+      "Opens a page served by a program running in the user's Run tab and returns its title, visible text and an outline of its headings, links, buttons and form fields, after its scripts ran. Same URLs as Screenshot (external sites need the user's OK, asked for on the first call).",
     shape: {
-      url: z.string().optional().describe("http://localhost:<declared port>/<path>; default the running program's URL"),
+      url: z.string().optional().describe("http://localhost:<declared port>/<path>, or an external page on an allowed site; default the running program's URL"),
       repo: z.string().optional().describe("Without url: whose program's URL (a repo chat's own by default)"),
     },
     run: (h, a: { url?: string; repo?: string }) => h.readPage(a),
@@ -1371,7 +1391,7 @@ export function superconductorInstructions(
       : []),
     `${n("GetFeatureStatus")} shows every repo's reported status, chat, git state and PR at a glance.`,
     `Each repo keeps lessons from earlier work on the user's machine (never in the repo). When the user corrects you in a way that will matter again for later work in a repo, or asks you to remember something for it, record it with ${n("RecordLesson")} (source "you"; check ${n("ListLessons")} first and update rather than duplicate). Never record lessons about this change alone.`,
-    `To check that your work runs, use ${n("ListPrograms")}, ${n("StartProgram")} (it waits until the program answers on its URL and tells you if it crashed) and ${n("FetchLocal")} to call its endpoints; ${n("Screenshot")} and ${n("ReadPage")} show you its pages as they render (localhost URLs the Run tab declares); ${n("StopProgram")} when done, unless the user wants it running. These run in the user's Run tab, where they can see them. Do not start servers yourself in a shell: they keep holding their ports after you are done.`,
+    `To check that your work runs, use ${n("ListPrograms")}, ${n("StartProgram")} (it waits until the program answers on its URL and tells you if it crashed) and ${n("FetchLocal")} to call its endpoints; ${n("Screenshot")} and ${n("ReadPage")} show you its pages as they render (localhost URLs the Run tab declares; an external site only once the user allows it: the first call asks them, and their answer comes back as a message); ${n("StopProgram")} when done, unless the user wants it running. These run in the user's Run tab, where they can see them. Do not start servers yourself in a shell: they keep holding their ports after you are done.`,
   ];
   if (mine) {
     return [

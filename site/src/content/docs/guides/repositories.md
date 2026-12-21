@@ -38,7 +38,8 @@ The **Run** tab lists every repo's programs: `run.sh` and `run_<moniker>.sh` at 
 - ▶ starts one in a terminal tab, ■ stops it (Ctrl-C, then a hang-up after 10 s), ↻ runs one that exited again.
 - "▶ all" per repo, "▶ Run feature" (Cmd/Ctrl+R) and "■ Stop all" for the lot.
 - A script that serves a website declares its URL for a 🌐 button: `# url: http://localhost:15081/customer-data-api/ swagger`, or just a localhost URL in its header comment.
-- While such a program runs, 👁 **Preview** beside its 🌐 shows the page inside Superconductor, in a **Preview** tab in the repo's tab row (one per running program with a URL), with back, reload and the address. The tab goes when the program stops. It shows only pages on this machine: links to other sites open in your browser.
+- While such a program runs, 👁 **Preview** beside its 🌐 shows the page inside Superconductor, in a **Preview** tab in the repo's tab row (one per running program with a URL), with back, reload and the address. The tab goes when the program stops. It shows only pages on this machine and sites you allowed agents to open (see [Agent tools](../../reference/agent-tools/)): links to other sites open in your browser.
+- **Sites agents may open** lists the external sites you allowed for the agents' `Screenshot` and `ReadPage`, for this feature or for one of its repos in every feature, each with a **Revoke** button. It is hidden while there are none.
 - Programs listening from a worktree that the Run tab did not start (by hand, by an agent, from an IDE) are flagged with a stop button, as is whatever holds a port a script declares.
 
 ![The Run tab](../../../assets/screenshots/run-dark.png)
