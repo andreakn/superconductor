@@ -6,14 +6,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const [port, scriptFile] = process.argv.slice(2);
 const steps = JSON.parse(readFileSync(scriptFile, "utf8"));
-let targets: { type: string; webSocketDebuggerUrl: string }[] = [];
+let targets: { type: string; url: string; webSocketDebuggerUrl: string }[] = [];
 for (let i = 0; i < 100 && !targets.some((t) => t.type === "page"); i++) {
   try {
     targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
   } catch {}
   await new Promise((r) => setTimeout(r, 200));
 }
-const ws = new WebSocket(targets.find((t) => t.type === "page")!.webSocketDebuggerUrl);
+// The app's own window, not the agents' hidden page browser (src/main/pagebrowser.ts), which is a page too.
+const own = (t: { url: string }) => t.url.startsWith("file:") || Boolean(process.env.ELECTRON_RENDERER_URL && t.url.startsWith(process.env.ELECTRON_RENDERER_URL));
+const pages = targets.filter((t) => t.type === "page");
+const ws = new WebSocket((pages.find(own) ?? pages[0]).webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener("open", r));
 let seq = 0;
 const pending = new Map<number, (v: any) => void>();

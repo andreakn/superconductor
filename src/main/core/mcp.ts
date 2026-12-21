@@ -5,7 +5,7 @@
 // coordination tools let the central chat break out and steer repo chats, and
 // every chat report status and notes to the feature's log.
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
-import { defineTool, type Tool } from "@github/copilot-sdk";
+import { defineTool, type Tool, type ToolResultObject } from "@github/copilot-sdk";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -30,12 +30,35 @@ import { type AuditionComment, type AuditionVerdict, placementError } from "../.
 import { readDraft, runDiffLines, writeDraft } from "./auditions.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { knownPageUrl } from "../../shared/pageurls.ts";
 
-const MAX_CHARS = 100_000;
+export const MAX_CHARS = 100_000;
 /** A standalone chat's title fits the sidebar row. */
 const CHAT_TITLE_MAX = 40;
 const userTitle = (f: Feature) => `The user chose the title "${f.title ?? ""}" by hand, so it stays. Do not set it again.`;
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+
+/** What a tool returns: text, or text with images (Screenshot). */
+export type ToolOutput = string | { text: string; images?: { data: string; mimeType: string }[] };
+
+/** A tool's output as MCP content (Claude): the text, then each image. */
+export const mcpContent = (out: ToolOutput) =>
+  typeof out === "string"
+    ? text(out)
+    : { content: [{ type: "text" as const, text: out.text }, ...(out.images ?? []).map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType }))] };
+
+/** A tool's output as Copilot's tool result: plain text as it is, images as binary results. */
+export const copilotResult = (out: ToolOutput): string | ToolResultObject =>
+  typeof out === "string"
+    ? out
+    : {
+        textResultForLlm: out.text,
+        binaryResultsForLlm: (out.images ?? []).map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType, description: out.text })),
+        resultType: "success",
+      };
+
+/** What Screenshot and ReadPage need: a page browser that may only be given URLs knownPageUrl allowed (src/main/pagebrowser.ts). */
+export type PageBrowser = { screenshot(url: string): Promise<string>; read(url: string): Promise<string> };
 
 /** What GetTerminalOutput needs from the terminal manager. */
 export type TerminalSource = { list(featureId: string): Terminal[]; output(id: string, lines?: number): string };
@@ -55,6 +78,8 @@ export type ToolContext = {
   terminals?: TerminalSource;
   coord?: Coordinator;
   runner?: ProgramRunner;
+  /** Opens the Run tab's local pages out of sight, for Screenshot and ReadPage. */
+  browser?: PageBrowser;
   /** Records which components (monikers) of a repo the feature touches; null: all of them. */
   setComponents?: (featureId: string, repo: string, components: string[] | null) => Result<void>;
   /** A linked feature's chats as markdown, by its name (an error text when it is not linked). */
@@ -121,6 +146,13 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
     ]
       .filter(Boolean)
       .join("; ");
+
+  /** The page Screenshot or ReadPage opens: a local one the Run tab declares (shared/pageurls.ts), or why not. */
+  const pageFor = async (args: { url?: string; repo?: string }): Promise<{ url: string } | { error: string }> => {
+    if (!runner) return { error: noRunner };
+    if (!ctx.browser) return { error: "Pages cannot be opened from here (no page browser)." };
+    return knownPageUrl(await runner.overview(feature().id), args.url, args.repo ?? chat()?.repo);
+  };
 
   /** Ticks (CompleteTodo) or removes (RemoveTodo) one to-do, and logs who did and why. */
   const changeTodo = (args: { todo: string; reason: string }, complete: boolean): string => {
@@ -218,6 +250,27 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
         return `${res.status} ${res.statusText}${type ? ` (${type})` : ""}\n\n${body.length > 6000 ? `${body.slice(0, 6000)}\n… (${body.length} characters in all)` : body}`;
       } catch (e) {
         return `No answer from ${u.href}: ${(e as Error).message}`;
+      }
+    },
+
+    async screenshot(args: { url?: string; repo?: string }): Promise<ToolOutput> {
+      const page = await pageFor(args);
+      if ("error" in page) return page.error;
+      try {
+        const data = await ctx.browser!.screenshot(page.url);
+        return { text: `Screenshot of ${page.url} (1280×800 window).`, images: [{ data, mimeType: "image/png" }] };
+      } catch (e) {
+        return `Could not take a screenshot of ${page.url}: ${(e as Error).message}`;
+      }
+    },
+
+    async readPage(args: { url?: string; repo?: string }): Promise<string> {
+      const page = await pageFor(args);
+      if ("error" in page) return page.error;
+      try {
+        return await ctx.browser!.read(page.url);
+      } catch (e) {
+        return `Could not read ${page.url}: ${(e as Error).message}`;
       }
     },
 
@@ -665,7 +718,7 @@ type ToolDef = {
   copilot: string;
   description: string;
   shape: z.ZodRawShape;
-  run: (h: Handlers, args: never) => string | Promise<string>;
+  run: (h: Handlers, args: never) => ToolOutput | Promise<ToolOutput>;
   /** Only offered to the central chat, only to repo chats, or only to standalone chats (which get nothing else but standaloneToo). */
   only?: "central" | "repo" | "standalone";
   /** Offered to standalone chats as well (not to Coda's): adding repos, so a chat's code work gets a worktree. */
@@ -784,6 +837,28 @@ const TOOLS: ToolDef[] = [
       headers: z.record(z.string(), z.string()).optional(),
     },
     run: (h, a: { url: string; method?: string; body?: string; headers?: Record<string, string> }) => h.fetchLocal(a),
+  },
+  {
+    claude: "Screenshot",
+    copilot: "superconductor_screenshot",
+    description:
+      "Takes a screenshot (PNG, 1280×800) of a page served by a program running in the user's Run tab, to see what you built. Only localhost URLs at a port a run script of this feature declares; without url, the first running program's URL (your repo's first).",
+    shape: {
+      url: z.string().optional().describe("http://localhost:<declared port>/<path>; default the running program's URL"),
+      repo: z.string().optional().describe("Without url: whose program's URL (a repo chat's own by default)"),
+    },
+    run: (h, a: { url?: string; repo?: string }) => h.screenshot(a),
+  },
+  {
+    claude: "ReadPage",
+    copilot: "superconductor_read_page",
+    description:
+      "Opens a page served by a program running in the user's Run tab and returns its title, visible text and an outline of its headings, links, buttons and form fields, after its scripts ran. Same URLs as Screenshot.",
+    shape: {
+      url: z.string().optional().describe("http://localhost:<declared port>/<path>; default the running program's URL"),
+      repo: z.string().optional().describe("Without url: whose program's URL (a repo chat's own by default)"),
+    },
+    run: (h, a: { url?: string; repo?: string }) => h.readPage(a),
   },
   {
     claude: "ReportStatus",
@@ -1185,7 +1260,7 @@ export function superconductorMcp(ctx: ToolContext) {
     name: "superconductor",
     version: "1.0.0",
     tools: toolsFor(ctx.feature(), ctx.chat?.()).map((t) =>
-      tool(t.claude, t.description, t.shape, async (args: unknown) => text(await t.run(h, args as never)), t.alwaysLoad ? { alwaysLoad: true } : undefined),
+      tool(t.claude, t.description, t.shape, async (args: unknown) => mcpContent(await t.run(h, args as never)), t.alwaysLoad ? { alwaysLoad: true } : undefined),
     ),
   });
 }
@@ -1199,7 +1274,7 @@ export function superconductorCopilotTools(ctx: ToolContext): Tool[] {
       description: t.description,
       parameters,
       skipPermission: true,
-      handler: async (args) => t.run(h, args as never),
+      handler: async (args) => copilotResult(await t.run(h, args as never)),
     });
   });
 }
@@ -1291,7 +1366,7 @@ export function superconductorInstructions(
       : []),
     `${n("GetFeatureStatus")} shows every repo's reported status, chat, git state and PR at a glance.`,
     `Each repo keeps lessons from earlier work on the user's machine (never in the repo). When the user corrects you in a way that will matter again for later work in a repo, or asks you to remember something for it, record it with ${n("RecordLesson")} (source "you"; check ${n("ListLessons")} first and update rather than duplicate). Never record lessons about this change alone.`,
-    `To check that your work runs, use ${n("ListPrograms")}, ${n("StartProgram")} (it waits until the program answers on its URL and tells you if it crashed) and ${n("FetchLocal")} to call its endpoints; ${n("StopProgram")} when done, unless the user wants it running. These run in the user's Run tab, where they can see them. Do not start servers yourself in a shell: they keep holding their ports after you are done.`,
+    `To check that your work runs, use ${n("ListPrograms")}, ${n("StartProgram")} (it waits until the program answers on its URL and tells you if it crashed) and ${n("FetchLocal")} to call its endpoints; ${n("Screenshot")} and ${n("ReadPage")} show you its pages as they render (localhost URLs the Run tab declares); ${n("StopProgram")} when done, unless the user wants it running. These run in the user's Run tab, where they can see them. Do not start servers yourself in a shell: they keep holding their ports after you are done.`,
   ];
   if (mine) {
     return [

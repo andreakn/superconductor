@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { Comments } from "../src/main/core/comments.ts";
 import { noAlignment } from "../src/main/core/features.ts";
-import { HAND_OVER_TEXT, superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
+import { copilotResult, HAND_OVER_TEXT, mcpContent, type PageBrowser, type ProgramRunner, superconductorCopilotTools, superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
+import { guardWebview, knownPageUrl, previewUrlOf } from "../src/shared/pageurls.ts";
 import type { Coordinator } from "../src/main/core/coordination.ts";
 import { Store } from "../src/main/core/store.ts";
 import { commentsMessage } from "../src/shared/diff.ts";
-import type { Feature } from "../src/shared/types.ts";
+import type { Feature, RunOverview, RunScript } from "../src/shared/types.ts";
 
 const repo = mkdtempSync(join(tmpdir(), "superconductor-mcp-"));
 after(() => rmSync(repo, { recursive: true, force: true }));
@@ -269,4 +270,107 @@ test("VerificationVerdict refuses fixes that cite nothing, and says how to resen
   assert.equal(vh.verificationVerdict({ ...base, fixes: ["[Tests pass] the null case is red", "[Done: helper renamed] still called foo"] }), "Recorded.");
   assert.equal(vh.verificationVerdict({ approved: true, summary: "ok" }), "Recorded.", "no fixes, nothing to cite");
   assert.equal(got.length, 2);
+});
+
+// Screenshot and ReadPage: only pages of programs the Run tab knows, on this machine.
+const program = (id: string, url: string | null, state: RunScript["state"] = "running"): RunScript => ({ id, label: id, command: id, urls: url ? [{ url }] : [], state });
+const twoRepos: Feature = { ...feature, repos: [...feature.repos, { name: "web", source: repo, path: repo, branch: "main", baseRef: "main", setup: "none" }] };
+const runs: RunOverview = {
+  repos: [
+    { repo: "web", path: repo, scripts: [program("run.sh", "http://localhost:41010/")], strays: [] },
+    { repo: "app", path: repo, scripts: [program("run_cli.sh", null), program("run_api.sh", "http://0.0.0.0:41000/"), program("run_docs.sh", "http://localhost:41002/", "stopped")], strays: [] },
+  ],
+};
+const fakeRunner = (ov: RunOverview): ProgramRunner => ({ overview: async () => ov, start: async () => { throw new Error("no"); }, stop: async () => {} });
+const fakeBrowser = () => {
+  const opened: string[] = [];
+  const browser: PageBrowser = {
+    screenshot: async (url) => (opened.push(url), "iVBORw0KGgo="),
+    read: async (url) => (opened.push(url), `Hello — ${url}\n\n## Text\nHello`),
+  };
+  return { opened, browser };
+};
+
+test("without a url, a running program's declared URL is chosen, the repo chat's own repo first", () => {
+  assert.deepEqual(knownPageUrl(runs), { url: "http://localhost:41010/" });
+  assert.deepEqual(knownPageUrl(runs, undefined, "app"), { url: "http://localhost:41000/" }, "0.0.0.0 is opened as localhost");
+  assert.deepEqual(knownPageUrl(runs, undefined, "nope"), { url: "http://localhost:41010/" }, "else any repo's");
+  assert.match((knownPageUrl({ repos: [] }) as { error: string }).error, /No running program declares a URL.*StartProgram/);
+});
+
+test("a URL must be http(s) on localhost at a port a running program declares", () => {
+  assert.deepEqual(knownPageUrl(runs, "http://127.0.0.1:41000/x?y=1"), { url: "http://127.0.0.1:41000/x?y=1" });
+  assert.deepEqual(knownPageUrl(runs, "http://[::1]:41010/"), { url: "http://[::1]:41010/" });
+  const refused = (url: string, why: RegExp) => assert.match((knownPageUrl(runs, url) as { error: string }).error ?? "", why, url);
+  refused("http://localhost:5173/", /Port 5173 is not declared.*41010, 41000, 41002/);
+  refused("https://example.com", /example\.com is not one.*External sites/);
+  refused("http://localhost.example.com:41000/", /is not one/);
+  refused("file:///etc/passwd", /not file: URLs/);
+  refused("javascript:alert(1)", /not javascript: URLs/);
+  refused("http://localhost:41002/", /run_docs\.sh \(port 41002\) is not running/);
+  refused("nonsense", /Not a URL/);
+});
+
+test("Screenshot and ReadPage pass only allowed pages to the browser", async () => {
+  const { opened, browser } = fakeBrowser();
+  const t = superconductorHandlers(() => twoRepos, comments, undefined, { runner: fakeRunner(runs), browser, chat: () => repoChat });
+  const shot = await t.screenshot({});
+  assert.ok(typeof shot !== "string");
+  assert.match(shot.text, /Screenshot of http:\/\/localhost:41000\//, "the repo chat's own program");
+  assert.deepEqual(shot.images, [{ data: "iVBORw0KGgo=", mimeType: "image/png" }]);
+  assert.match(await t.readPage({ url: "http://localhost:41010/x" }), /Hello/);
+  assert.deepEqual(opened, ["http://localhost:41000/", "http://localhost:41010/x"]);
+  for (const url of ["http://localhost:4000/", "https://example.com", "file:///tmp/x.html"]) {
+    assert.equal(typeof (await t.screenshot({ url })), "string");
+    await t.readPage({ url });
+  }
+  const idle = superconductorHandlers(() => twoRepos, comments, undefined, { runner: fakeRunner({ repos: [{ repo: "app", path: repo, scripts: [program("run.sh", "http://localhost:41000/", "stopped")], strays: [] }] }), browser });
+  assert.match(String(await idle.screenshot({ url: "http://localhost:41000/" })), /not running/);
+  assert.match(String(await idle.readPage({})), /No running program declares a URL/);
+  assert.equal(opened.length, 2, "nothing refused reached the browser");
+  assert.match(String(await superconductorHandlers(() => twoRepos, comments, undefined, { runner: fakeRunner(runs) }).screenshot({})), /no page browser/);
+  assert.match(String(await superconductorHandlers(() => twoRepos, comments, undefined, { browser }).readPage({})), /cannot be run from here/);
+  const failing = superconductorHandlers(() => twoRepos, comments, undefined, { runner: fakeRunner(runs), browser: { screenshot: async () => { throw new Error("timed out"); }, read: async () => "" } });
+  assert.match(String(await failing.screenshot({})), /Could not take a screenshot of http:\/\/localhost:41010\/: timed out/);
+});
+
+test("a screenshot is an image for Claude (MCP content) and for Copilot (binaryResultsForLlm); plain text stays as it is", async () => {
+  const out = { text: "Screenshot of http://localhost:41000/", images: [{ data: "AAAA", mimeType: "image/png" }] };
+  assert.deepEqual(mcpContent(out).content, [
+    { type: "text", text: out.text },
+    { type: "image", data: "AAAA", mimeType: "image/png" },
+  ]);
+  assert.deepEqual(mcpContent("plain"), { content: [{ type: "text", text: "plain" }] });
+  assert.equal(copilotResult("plain"), "plain");
+  const { browser } = fakeBrowser();
+  const tools = superconductorCopilotTools({ feature: () => twoRepos, comments, runner: fakeRunner(runs), browser, chat: () => repoChat });
+  const shot = tools.find((x) => x.name === "superconductor_screenshot")!;
+  const result = (await shot.handler!({}, {} as never)) as { textResultForLlm: string; binaryResultsForLlm: { type: string; data: string; mimeType: string }[]; resultType: string };
+  assert.equal(result.resultType, "success");
+  assert.match(result.textResultForLlm, /localhost:41000/);
+  assert.deepEqual(result.binaryResultsForLlm.map((b) => [b.type, b.mimeType, b.data]), [["image", "image/png", "iVBORw0KGgo="]]);
+  const read = tools.find((x) => x.name === "superconductor_read_page")!;
+  assert.match(String(await read.handler!({ url: "https://example.com" }, {} as never)), /External sites/);
+});
+
+test("Screenshot and ReadPage go to the chats that get FetchLocal, and the instructions name them", () => {
+  for (const chat of [central, repoChat]) {
+    const names = toolNamesFor(feature, chat);
+    for (const t of ["FetchLocal", "Screenshot", "ReadPage"]) assert.ok(names.includes(t), t);
+  }
+  assert.ok(!toolNamesFor(standalone, central).includes("Screenshot"));
+  assert.match(superconductorInstructions(feature, "claude", repoChat), /FetchLocal to call its endpoints; mcp__superconductor__Screenshot and mcp__superconductor__ReadPage/);
+  assert.match(superconductorInstructions(feature, "copilot", central), /superconductor_screenshot and superconductor_read_page/);
+});
+
+test("the Preview tab shows a running program's first local URL; a webview attaches only to one, without preload or Node", () => {
+  assert.equal(previewUrlOf(program("a", "http://0.0.0.0:41000/app")), "http://localhost:41000/app");
+  assert.equal(previewUrlOf(program("a", "http://localhost:41000/", "stopped")), undefined);
+  assert.equal(previewUrlOf(program("a", "https://staging.example.com/")), undefined);
+  const prefs: Record<string, unknown> = { preload: "/evil.js", nodeIntegration: true, contextIsolation: false, sandbox: false, partition: "persist:app" };
+  const params: Record<string, unknown> = { src: "http://localhost:41000/", preload: "file:///evil.js", partition: "persist:app" };
+  assert.equal(guardWebview(prefs, params, "preview"), true);
+  assert.deepEqual(prefs, { nodeIntegration: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, partition: "preview" });
+  assert.deepEqual(params, { src: "http://localhost:41000/", partition: "preview" });
+  for (const src of ["https://example.com/", "file:///etc/passwd", "about:blank", "", undefined]) assert.equal(guardWebview({}, { src }, "preview"), false, String(src));
 });

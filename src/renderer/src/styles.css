@@ -3140,3 +3140,11 @@ html.browser body { overscroll-behavior: none; }
 .usage-view .usage-bar { display: block; height: 8px; border-radius: 3px; background: var(--usage-dot); min-width: 1px; }
 .usage-view .usage-amount, .usage-view .usage-share { text-align: right; }
 .usage-view .usage-share { width: 3em; }
+
+/* A repo's Preview tab: a running program's page in a <webview> (PagePreview.tsx). */
+.page-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0 -12px; }
+.page-preview-bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.page-preview-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.page-preview-error { padding: 6px 10px; font-size: 12px; color: var(--danger); }
+.page-preview-view { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; border-radius: 0 0 8px 8px; }
+.run-url { display: inline-flex; gap: 4px; }

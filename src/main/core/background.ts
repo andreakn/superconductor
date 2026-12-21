@@ -40,3 +40,15 @@ export interface SecondStart {
 export function raisesForSecondStart(data: unknown): boolean {
   return !(data && typeof data === "object" && (data as SecondStart).background === true);
 }
+
+/** What a click on the Dock icon (app "activate") does with the main window: the window's own state, not the app's window count. */
+export type DockActivation = "create" | "show" | "none";
+
+/**
+ * Decided by the main window alone: other windows (the agents' hidden page browser, src/main/pagebrowser.ts) do not
+ * count. None, or closed (destroyed): make one. Hidden (a background start, core/background.ts): show it.
+ */
+export function dockActivation(main: { isDestroyed(): boolean; isVisible(): boolean } | null): DockActivation {
+  if (!main || main.isDestroyed()) return "create";
+  return main.isVisible() ? "none" : "show";
+}
