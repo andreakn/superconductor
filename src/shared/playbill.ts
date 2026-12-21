@@ -3,6 +3,7 @@
 // main line but not in test yet, in test but not in prod yet. Built from the
 // repo's release stages (tag patterns), and, where it has one, what its
 // running.sh or its GitHub deployments say runs where (core/playbill.ts).
+import { stageVariantOf } from "./components.ts";
 import type { ReleaseStage } from "./types.ts";
 import { isIgnoredTag, stageKind } from "./stages.ts";
 
@@ -136,13 +137,20 @@ export function environmentStages(stages: ReleaseStage[]): string[] {
   return envs.length ? envs : stages.map((s) => s.name);
 }
 
-/** Per component and stage, the newest tag, from tags sorted newest version first. */
+/**
+ * Per component and stage, the newest tag, from tags sorted newest version first. A tag whose component is a stage
+ * variant of another (cma_PROD,_v1.132 beside cma_v1.1: `cma_PROD,` is `cma` plus a stage marker) matched no stage
+ * pattern of its own, so it is a malformed stage tag, not a release of a second component: it is left out.
+ */
 export function newestTags(tagsNewestFirst: string[], stages: ReleaseStage[], ignore: string[] = []): Map<string, Map<string, string>> {
-  const out = new Map<string, Map<string, string>>();
-  for (const t of tagsNewestFirst) {
-    if (isIgnoredTag(t, ignore)) continue;
+  const staged = tagsNewestFirst.filter((t) => !isIgnoredTag(t, ignore)).flatMap((t) => {
     const s = tagStage(t, stages);
-    if (!s) continue;
+    return s ? [{ t, s }] : [];
+  });
+  const names = new Set(staged.map((x) => x.s.component).filter(Boolean));
+  const out = new Map<string, Map<string, string>>();
+  for (const { t, s } of staged) {
+    if (s.component && stageVariantOf(s.component, names)) continue;
     const byStage = out.get(s.component) ?? new Map<string, string>();
     if (!byStage.has(s.stage)) byStage.set(s.stage, t);
     out.set(s.component, byStage);

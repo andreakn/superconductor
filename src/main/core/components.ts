@@ -12,7 +12,7 @@
 // and environment (shared/components.ts has the rules that need no git).
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { areaOf, componentOfTag, componentOfTagFilter, isStale, suggestComponents } from "../../shared/components.ts";
+import { areaOf, componentOfTag, componentOfTagFilter, isStale, rootComponents, stageVariantOf, suggestComponents } from "../../shared/components.ts";
 import { stageKind } from "../../shared/stages.ts";
 import type { ComponentSource, RepoComponent, RepoComponents, RunningVersion } from "../../shared/types.ts";
 import { REPO_DIR } from "./config.ts";
@@ -279,8 +279,12 @@ export class Components {
       if (at && (!c.lastAt || at > c.lastAt)) c.lastAt = at;
       found.set(name, c);
     };
-    for (const t of tags) see(componentOfTag(t.name), "tag", t.at);
-    for (const d of deployments) see(componentOfTag(d.ref), "deployment", d.at);
+    // A tag or deployment of cma_TEST_v1.5, cma_PROD,_v1.132 counts for cma when the repo has that root.
+    const tagged = [...tags.map((t) => componentOfTag(t.name)), ...deployments.map((d) => componentOfTag(d.ref))].filter((n): n is string => Boolean(n));
+    const roots = rootComponents([...tagged, ...running]);
+    const rootOf = (name: string | undefined) => (name ? (stageVariantOf(name, roots) ?? name) : undefined);
+    for (const t of tags) see(rootOf(componentOfTag(t.name)), "tag", t.at);
+    for (const d of deployments) see(rootOf(componentOfTag(d.ref)), "deployment", d.at);
     for (const m of running) see(m, "running");
     const areas: Record<string, string[]> = {};
     for (const w of workflows) {

@@ -5,7 +5,7 @@
 // the repo reports it. The changes are the main line's first-parent commits
 // between two of those points, so a merged PR is one change.
 import { existsSync } from "node:fs";
-import { componentOfTag, isStale } from "../../shared/components.ts";
+import { componentOfTag, isStale, stageVariantOf } from "../../shared/components.ts";
 import {
   environmentStages,
   GAP_LIMIT,
@@ -184,7 +184,9 @@ export class Playbill {
     const versions: RunningVersion[] = report?.versions.length ? await resolveRunning(source, report.versions).catch(() => report.versions) : [];
     const tagComponents = [...newest.keys()];
     const componentOf = (v: RunningVersion) => {
-      const fromTag = v.tag ? (tagStage(v.tag, stages)?.component ?? componentOfTag(v.tag)) : undefined;
+      const raw = v.tag ? (tagStage(v.tag, stages)?.component ?? componentOfTag(v.tag)) : undefined;
+      // A deployment of cma_PROD,_v1.1 is cma's, not a second component's.
+      const fromTag = raw === undefined ? undefined : (stageVariantOf(raw, new Set(tagComponents)) ?? raw);
       if (fromTag !== undefined && tagComponents.includes(fromTag)) return fromTag;
       if (tagComponents.includes(v.component)) return v.component;
       if (tagComponents.length === 1) return tagComponents[0];

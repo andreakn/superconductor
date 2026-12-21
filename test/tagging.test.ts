@@ -18,6 +18,7 @@ test("the next version: the minor bumped, zero padding kept, a patch dropped, ig
   assert.deepEqual(nextTag(["a_v1.005", "a_TEST_v1.006", "a_v1.006"], "a", ["a_v1.006"]), { latest: "a_v1.005", next: "a_v1.007" }, "an ignored root rules out its derivatives too");
   assert.equal(nextTag(tags, "nope"), null);
   assert.deepEqual(tagPrefixes(["stock_v2.099", "orders_TEST_v1.5", "orders_v1.10", "stock_v2.098", "v3.0"]), ["stock", "orders"], "stage tags are not release prefixes");
+  assert.deepEqual(tagPrefixes(["orders_PROD,_v1.7", "orders_v1.6", "orders_prod_v1.5", "stock_v2.1"]), ["orders", "stock"], "a stray stage variant is no prefix");
   assert.equal(strategyOf({ name: "x", path: "/x", releaseStrategy: "merge" }, { releaseStrategy: "tag" }), "merge", "this machine's setting wins");
   assert.equal(strategyOf(undefined, { releaseStrategy: "tag" }), "tag");
   assert.equal(strategyOf({ name: "bff", path: "/b" }, {}, "tag"), "tag", "the line's default");

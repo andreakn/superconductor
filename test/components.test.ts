@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { componentOfTag, componentOfTagFilter, componentsText, pathGlob, sharedSummary, shownComponents, suggestComponents, tagOfComponents, trackedComponents } from "../src/shared/components.ts";
+import { componentOfTag, componentOfTagFilter, componentsText, pathGlob, rootComponents, sharedSummary, stageVariantOf, shownComponents, suggestComponents, tagOfComponents, trackedComponents } from "../src/shared/components.ts";
 import { Components, type Deployment, deployedVersions, envTagVersions, parseMapping, parseWorkflowPush, withDeployments } from "../src/main/core/components.ts";
 import { deployProgress } from "../src/shared/stages.ts";
 import type { RepoComponents } from "../src/shared/types.ts";
@@ -179,7 +179,7 @@ test("discovery in a repo: tags (stale legacy prefixes marked), workflows' tag a
   sh(repo, "add", "-A");
   sh(repo, "commit", "-qm", "start");
   const old = (tag: string) => execFileSync("git", ["tag", "-a", tag, "-m", tag], { cwd: repo, env: { ...process.env, GIT_COMMITTER_DATE: "2025-01-01T00:00:00Z" } });
-  old("301-1_PROD_v1.1");
+  old("301-9_PROD_v1.1"); // a legacy prefix with no root of its own beside it
   sh(repo, "tag", "-a", "cri_v1.1", "-m", "x");
   sh(repo, "tag", "-a", "301-1_v1.1", "-m", "x");
   sh(repo, "branch", "base");
@@ -199,7 +199,7 @@ test("discovery in a repo: tags (stale legacy prefixes marked), workflows' tag a
     [
       ["300-4", "deployment", false],
       ["301-1", "tag+workflow", false],
-      ["301-1_PROD", "tag", true],
+      ["301-9_PROD", "tag", true],
       ["cri", "tag+workflow", false],
       ["orders", "running", false],
     ],
@@ -229,4 +229,31 @@ test("discovery in a repo: tags (stale legacy prefixes marked), workflows' tag a
   mkdirSync(none);
   sh(none, "init", "-q");
   assert.equal(await c.discover({ source: none, path: none, baseRef: "HEAD" }, [], []), null, "no components at all");
+});
+
+test("a stage marker after an existing root makes a variant of it, never a component of its own", () => {
+  const names = new Set(["cma", "cma_TEST", "cma_PROD", "cma_PROD,", "cma_Prod", "cma_staging-x", "cma_QA", "cma_products", "301-1", "301-9_PROD"]);
+  for (const v of ["cma_TEST", "cma_PROD", "cma_PROD,", "cma_Prod", "cma_staging-x", "cma_QA"]) assert.equal(stageVariantOf(v, names), "cma", v);
+  assert.equal(stageVariantOf("cma_products", names), undefined, "a marker is a word of its own");
+  assert.equal(stageVariantOf("301-9_PROD", names), undefined, "no root 301-9: left as it is");
+  assert.equal(stageVariantOf("cma", names), undefined);
+  assert.deepEqual([...rootComponents(names)].sort(), ["301-1", "301-9_PROD", "cma", "cma_products"]);
+});
+
+test("discover: tags with a stray stage marker (cma_PROD,_v1.132) fold into the one root cma", async () => {
+  const repo = join(tmp, "cma");
+  mkdirSync(repo);
+  sh(repo, "init", "-q", "-b", "master");
+  sh(repo, "config", "user.email", "t@example.com");
+  sh(repo, "config", "user.name", "T");
+  writeFileSync(join(repo, "a.txt"), "1");
+  sh(repo, "add", "-A");
+  sh(repo, "commit", "-qm", "start");
+  for (const t of ["cma_v1.131", "cma_TEST_v1.131", "cma_PROD_v1.130", "cma_PROD,_v1.132", "cma_prod,_v1.129", "cma_STAGING_v1.5"]) sh(repo, "tag", t);
+  const c = new Components(async () => {
+    throw new Error("no gh here");
+  });
+  const found = await c.discover({ source: repo, path: repo, baseRef: "master" }, [], [{ env: "test", ref: "cma_TEST_v1.131", commit: "x", at: new Date().toISOString(), state: "SUCCESS" }]);
+  assert.deepEqual(found?.all.map((x) => x.name), ["cma"]);
+  assert.deepEqual(found?.all[0].sources, ["deployment", "tag"]);
 });

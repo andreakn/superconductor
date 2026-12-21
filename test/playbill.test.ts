@@ -61,6 +61,17 @@ test("ignoring a root tag also ignores its TEST and PROD derivatives", () => {
   assert.equal(isIgnoredTag("cla_v49.4", ["cla_TEST_v49.4"]), false, "a derivative does not ignore its root");
 });
 
+test("a stage marker after an existing root is a variant of it: cma_PROD,_v1.132 is no second root, and a variant no stage matches is left out", () => {
+  const tags = ["cma_PROD,_v1.132", "cma_v1.132", "cma_TEST_v1.132", "cma_prod,_v1.131", "cma_PROD_v1.131", "cma_Staging_v1.130", "cma_v1.0", "cmb_v1.0"];
+  const m = newestTags(tags, STAGES);
+  assert.deepEqual([...m.keys()].sort(), ["cma", "cmb"], "one root per repo prefix, no cma_PROD, or cma_Staging");
+  assert.deepEqual(Object.fromEntries(m.get("cma")!), { release: "cma_v1.132", test: "cma_TEST_v1.132", prod: "cma_PROD_v1.131" }, "the malformed ones are not the release, nor a stage");
+  // Without a root to belong to, a prefix stays what it is (legacy prefixes).
+  assert.deepEqual([...newestTags(["cma_PROD,_v1.1"], STAGES).keys()], ["cma_PROD,"]);
+  // A variant a stage pattern does match is that stage of the root.
+  assert.deepEqual(Object.fromEntries(newestTags(["cma_v1.2", "cma_STAGING_v1.2"], parseStages("release = *_v*\ntest = *_STAGING_v*")).get("cma")!), { release: "cma_v1.2", test: "cma_STAGING_v1.2" });
+});
+
 test("main-line commits as changes: merged PRs (merge, squash, Azure DevOps), branches, plain commits", () => {
   assert.deepEqual(parseChange("a", "Ann", "d", "Merge pull request #12 from me/feature/x-1", "\nAdd the thing\n\nmore"), { sha: "a", author: "Ann", date: "d", title: "Add the thing", pr: 12, branch: "feature/x-1" });
   assert.deepEqual(parseChange("b", "Bo", "d", "Fix it (#13)", ""), { sha: "b", author: "Bo", date: "d", title: "Fix it", pr: 13 });
@@ -188,6 +199,16 @@ test("from a real repo: the versions in test and prod, and what is merged but no
   const ahead = (await new Playbill({ stagesFor: () => STAGES }).repo({ name: "shop", path: clone })).components[0];
   assert.equal(ahead.release?.tag, "shop_v1.003");
   assert.equal(ahead.release?.deployed, undefined);
+
+  // A stray stage tag (shop_PROD,_v1.9, a comma from an old workflow) is no second row, nor is a deployment of it.
+  sh(origin, "tag", "shop_PROD,_v1.9");
+  sh(clone, "fetch", "-q", "--tags", "origin");
+  const stray = await new Playbill({
+    stagesFor: () => STAGES,
+    running: async () => ({ versions: [{ component: "", env: "prod", tag: "shop_PROD,_v1.9", version: "shop_PROD,_v1.9" }] }),
+  }).repo({ name: "shop", path: clone }, true);
+  assert.deepEqual(stray.components.map((x) => x.name), ["shop"]);
+  assert.equal(stray.components[0].release?.tag, "shop_v1.003", "the stray tag is not the release");
 
   // No stages, no tags of them: a note, not an error.
   const none = await new Playbill({ stagesFor: () => [] }).repo({ name: "shop", path: clone });
