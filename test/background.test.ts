@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hidesBackgroundWindow, raisesForSecondStart, startsInBackground } from "../src/main/core/background.ts";
+import { dockActivation, hidesBackgroundWindow, raisesForSecondStart, startsInBackground } from "../src/main/core/background.ts";
 
 test("a plain start comes to the front", () => {
   assert.equal(startsInBackground({}, ["electron", "."]), false);
@@ -46,4 +46,12 @@ test("a background start keeps its window hidden on macOS only", () => {
   assert.equal(hidesBackgroundWindow("darwin"), true);
   assert.equal(hidesBackgroundWindow("win32"), false);
   assert.equal(hidesBackgroundWindow("linux"), false);
+});
+
+test("the Dock icon goes by the main window alone, so a closed one comes back while the hidden page browser is open", () => {
+  const window = (destroyed: boolean, visible: boolean) => ({ isDestroyed: () => destroyed, isVisible: () => (destroyed ? assert.fail("isVisible on a destroyed window") : visible) });
+  assert.equal(dockActivation(null), "create");
+  assert.equal(dockActivation(window(true, false)), "create", "closed by the user: a new one, never isVisible() on the destroyed one");
+  assert.equal(dockActivation(window(false, false)), "show", "a background start's hidden window");
+  assert.equal(dockActivation(window(false, true)), "none");
 });

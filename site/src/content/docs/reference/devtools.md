@@ -34,7 +34,7 @@ The file is read from the repo's main line (origin's default branch, fetched now
 
 ## Run scripts
 
-Scripts run through bash on every OS (Git Bash on Windows), from the worktree's root, with `DEVTOOLS_PORT` and the other variables listed in [Repositories and scripts](../../guides/repositories/). A script that serves a website declares its URL for a 🌐 button in a header comment:
+Scripts run through bash on every OS (Git Bash on Windows), from the worktree's root, with `DEVTOOLS_PORT` and the other variables listed in [Repositories and scripts](../../guides/repositories/). A script that serves a website declares its URL for a 🌐 button (and, while it runs, the repo's Preview tab and the agents' `Screenshot` and `ReadPage`) in a header comment:
 
 ```sh
 #!/usr/bin/env bash

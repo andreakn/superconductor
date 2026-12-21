@@ -281,6 +281,11 @@ export type Feature = {
   /** On autopilot: its PRs taken to merge by Superconductor (see core/autopilot.ts). */
   autopilot?: AutopilotState;
   /**
+   * Muted in Offstage (the phone page): left out of its lists, counts and "need you" badges, and listed under
+   * Muted there instead. Only Offstage: the window (and Offstage's Desktop layout) and the feature's work go on as before.
+   */
+  offstageMuted?: boolean;
+  /**
    * Which steps autopilot (or a wish worked unsupervised) may do by itself (absent step: on). A step that is
    * off is left to the user: it waits on it instead. Kept on the feature, so it outlives autopilot going off and on.
    */

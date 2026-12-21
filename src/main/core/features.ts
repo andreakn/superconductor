@@ -1444,6 +1444,16 @@ export class Features {
     return ok(undefined);
   }
 
+  /** Mutes it in Offstage (the phone page) or unmutes it: kept on the feature, so it outlives restarts. */
+  setOffstageMuted(featureId: string, on: boolean): Result<void> {
+    if (!this.get(featureId)) return fail("Unknown feature.");
+    this.patch(featureId, (x) => {
+      const { offstageMuted: _m, ...rest } = x;
+      return on ? { ...rest, offstageMuted: true } : rest;
+    });
+    return ok(undefined);
+  }
+
   /** Which steps autopilot (or its wish) takes by itself: merged into the feature's; all on again drops the setting. */
   setAutoSteps(featureId: string, steps: AutoSteps): Result<void> {
     if (!this.get(featureId)) return fail("Unknown feature.");

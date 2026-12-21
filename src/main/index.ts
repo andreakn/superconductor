@@ -1,5 +1,7 @@
 // Electron glue: window, IPC and state wiring. The real work is in ./core.
 import { initLog, log as appLog, logPath } from "./core/log.ts";
+import { guardPreviewSession, PageWindow, PREVIEW_PARTITION } from "./pagebrowser.ts";
+import { guardWebview, isLocalPage } from "../shared/pageurls.ts";
 import { type HookCallback, query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { homedir, hostname } from "node:os";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, protocol, safeStorage, screen, shell, systemPreferences } from "electron";
@@ -13,7 +15,7 @@ import { describeWorking } from "../shared/working.ts";
 import { describeAgents } from "../shared/agentsview.ts";
 import type { MergeMethod, ReviewerEntity, SyncWay } from "../shared/github.ts";
 import { bumpNudge, channelLabel, DEFAULT_NUDGE, loginKey, matchPeople, pruneNudges, pushRecentChannel, type SlackPerson, type SlackReviewInfo, type SlackSend } from "../shared/slack.ts";
-import { hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsInBackground } from "./core/background.ts";
+import { dockActivation, hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsInBackground } from "./core/background.ts";
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
@@ -37,7 +39,7 @@ import { type AttentionLine, chatAttention, featureAttention } from "../shared/a
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
-import { addresses as remoteAddresses, cleanLook, type RemoteFeatureActions, remotePane, type RemotePrSummary, RemoteServer, type RemoteWaitingWish } from "./core/remote.ts";
+import { addresses as remoteAddresses, cleanLook, type RemoteFeatureActions, remotePane, type RemotePrSummary, RemoteServer, type RemoteWaitingWish, withoutMuted } from "./core/remote.ts";
 import { parsePeerAddress, RadioPeers } from "./core/radio-peers.ts";
 import { type EtherIdentity, etherKeyFile, etherUrl, loadIdentity, parseEtherAddress, parseRelayUrl } from "./core/ether.ts";
 import { stationScalars } from "./core/radio.ts";
@@ -399,6 +401,8 @@ const addable = (featureId: string) => reposFor(localConfig.repos, featureById(f
 /** What Superconductor's tools work with, for one chat. `coordinator` is set below (the tools only run later). */
 /** A chat's lessons, per repo; a feature's work chats count as being told them (a lessons chat does not). */
 const lessonsFor = (f: Feature, chat: Chat) => (repo: string) => (chat.lessons || f.kind === "chat" ? codaOfFeature(f).lessons(repo) : codaOfFeature(f).toldTo(repo, f.name));
+/** The agents' hidden page browser (Screenshot, ReadPage), made on first use. */
+const pageBrowser = new PageWindow();
 const toolContext = (chat: Chat, f: Feature) => ({
   feature: current(f),
   chat: () => store.get().chats.find((c) => c.id === chat.id) ?? chat,
@@ -406,6 +410,7 @@ const toolContext = (chat: Chat, f: Feature) => ({
   terminals,
   coord: coordinator,
   runner,
+  browser: pageBrowser,
   setComponents: (featureId: string, repo: string, components: string[] | null) => features.setComponents(featureId, repo, components, "agent", trackedNow(featureId, repo)),
   linkJira: (featureId: string, repo: string, key: string | null) => features.setSubtask(featureId, repo, key),
   linkedChats: (featureId: string, name: string) => linkedChats(featureId, name),
@@ -593,8 +598,12 @@ function createWindow() {
       sandbox: false, // ESM preload needs it off; the renderer only ever loads our own files
       contextIsolation: true,
       nodeIntegration: false,
+      // The Preview tab's <webview>: guarded in will-attach-webview (localhost only, no preload or Node).
+      webviewTag: true,
     },
   });
+  // The hidden page browser would keep the app alive (window-all-closed) and the Dock's activate from making a window.
+  win.on("closed", () => pageBrowser.destroy());
   // A background start never comes in front of the user's windows: on macOS the window stays hidden (it still renders,
   // and screenshots over the DevTools protocol work; the Dock icon shows it), elsewhere showInactive() shows it without
   // activating the app (core/background.ts). second-instance and window:focus still raise it.
@@ -3884,6 +3893,12 @@ const phoneFeatures: RemoteFeatureActions = {
     };
   },
   bless: (id, url, hash, decision) => attempt(() => blessComment(id, url, hash, decision)),
+  // Saved in its hall's store: open pages hear of it from the store's change (notifyRemote).
+  mute: (id, on) =>
+    attempt(() => {
+      const r = features.setOffstageMuted(liveFeature(id).id, on);
+      if (!r.ok) throw new Error(r.error);
+    }),
   autopilot: (id, on) =>
     attempt(async () => {
       const f = liveFeature(id);
@@ -4019,10 +4034,12 @@ const remote = new RemoteServer({
         return [c.id, chatAttention({ running: st.running, unread: false, ...(st.waiting ? { ask: waitingAsk(c.id)?.short ?? "a question or permission request" } : {}) })] as const;
       }),
     );
-    return {
+    // Features muted in Offstage: only its Muted section lists them (remote.ts withoutMuted).
+    return withoutMuted({
       features: live.map((f) => ({
         id: f.id,
         name: nameLabel(f.name),
+        ...(f.offstageMuted ? { muted: true } : {}),
         ...(f.title ? { title: f.title } : {}),
         ...(f.jiraTask ? { task: f.jiraTask.key } : {}),
         ...(f.autopilot ? { autopilot: true } : {}),
@@ -4048,7 +4065,7 @@ const remote = new RemoteServer({
       wishes: (store.get().wishRuns ?? []).filter((r) => isHeld(r) && (r.stage === "needs-human" || (r.stage === "pr" && r.riskNoted))).map(waitingWishOf),
       halls: allHalls(readHalls(hallsPath), settings).filter((h) => store.has(h.id)).map((h) => ({ id: h.id, name: h.name })),
       hall,
-    };
+    });
   },
   // The Auditions view on the phone: the desktop's own functions (and their checks), nothing of its own.
   auditions: {
@@ -4477,6 +4494,7 @@ app.whenReady().then(async () => {
     return;
   }
   installMenu(() => win);
+  guardPreviewSession();
   createWindow();
   // Coda runs under way when Superconductor quit carry on in the background.
   setTimeout(resumeCodaRuns, 5000);
@@ -4484,14 +4502,42 @@ app.whenReady().then(async () => {
   // Messages queued and hand-overs open when Superconductor quit (each hall's chats/pending.json) carry on.
   setTimeout(restorePending, 5000);
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    // By the main window itself: the agents' hidden page browser may be open while it is closed (macOS keeps the app).
+    const step = dockActivation(win);
+    if (step === "create") createWindow();
     // A background start's hidden window (core/background.ts): clicking the Dock icon shows it.
-    else if (win && !win.isVisible()) win.show();
+    else if (step === "show") win?.show();
+  });
+});
+
+// The Preview tab's <webview> (docs/DECISIONS.md): it attaches only to a page on this machine, without preload or
+// Node, in the preview partition; once attached it cannot be navigated off this machine, and its links to other
+// sites and popups open in the user's browser instead. Its session loads no page or frame off this machine at all
+// (guardPreviewSession), however the navigation starts.
+app.on("web-contents-created", (_e, contents) => {
+  contents.on("will-attach-webview", (e, prefs, params) => {
+    if (!guardWebview(prefs as Record<string, unknown>, params as Record<string, unknown>, PREVIEW_PARTITION)) e.preventDefault();
+  });
+  if (contents.getType() !== "webview") return;
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url) && !isLocalPage(url)) void shell.openExternal(url);
+    else if (isLocalPage(url)) contents.loadURL(url).catch(() => undefined);
+    return { action: "deny" };
+  });
+  const offMachine = (e: Electron.Event, url: string) => {
+    if (isLocalPage(url)) return;
+    e.preventDefault();
+    if (/^https?:/.test(url)) void shell.openExternal(url);
+  };
+  contents.on("will-navigate", offMachine);
+  contents.on("will-redirect", (e, url) => {
+    if (!isLocalPage(url)) e.preventDefault();
   });
 });
 
 let terminalsClosed = false;
 app.on("before-quit", (e) => {
+  pageBrowser.destroy();
   watching.stop();
   void copilot.stop();
   // Turns under way are marked cut short; queued messages and open hand-overs are kept for the next start.
