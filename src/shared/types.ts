@@ -1566,7 +1566,8 @@ export type MenuCommand =
   | "nextFeature"
   | "prevFeature"
   | "back"
-  | "forward";
+  | "forward"
+  | "nextUnread";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 

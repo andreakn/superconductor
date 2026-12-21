@@ -83,7 +83,12 @@ and `*.local.*`; .gitignore-style patterns, with a live preview).
 
 A sound (Configure → Sounds) plays when an agent is done or needs you; a wish worked unsupervised only gets a very subtle tick as it moves between steps.
 
-The **Board** shows every feature at a glance (a dot per repo, badges only
+Every chat and feature is **needs you / failing / ready for review / working / done**, with a
+one-line "waiting for: …" (the question it asks, what the PR waits for): on the sidebar's rows (which
+can be grouped by it: **Group by attention**), the Board and Offstage. The 🔔 is the inbox of the
+last 50 asks, stops and finishes; Next unread (Shift+U, View menu) opens the most urgent one.
+
+The **Board** shows every feature at a glance (its state and what it waits for, a dot per repo, badges only
 for what needs you); a feature's repo rows are one line each with the action
 that matters now, and its **Pull requests** and **Activity** tabs gather every
 PR and every chat in one place.
@@ -232,6 +237,7 @@ Cmd on macOS, Ctrl on Windows/Linux.
 | Focus the message box | L |
 | Next / previous chat tab | Shift+] / Shift+[ |
 | Next / previous workspace | Alt+Down / Alt+Up |
+| Next unread (the 🔔 inbox) | Shift+U |
 | Run every program of the feature (Run tab) | R |
 | Stop Claude | . (or Esc in the message box) |
 | Settings | , |

@@ -17,6 +17,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { networkInterfaces } from "node:os";
 import { CLIENT_HEADER, EtherClient, type EtherIdentity, type EtherStatus, SECRET_HEADER } from "./ether.ts";
 import { extname, join, relative, resolve, sep } from "node:path";
+import type { AttentionState } from "../../shared/attention.ts";
 import { type ChatShow, type ChatView, EFFORTS, visibleItems } from "../../shared/chat.ts";
 import { COLOR_SCHEMES, type ColorScheme, type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type Theme, type AuditionsOverview, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents, type WishCarrier } from "../../shared/types.ts";
 import { cleanName, type InstanceIdentity } from "../../shared/claims.ts";
@@ -66,10 +67,13 @@ export type RemoteOverview = {
     /** Its status, as the sidebar sorts it (shared/sidebar.ts `statusOf`). */
     status?: FeatureStatus;
     /** Its PRs as its last overview saw them (no GitHub look-up for this): absent until one was made. */
-    prs?: RemotePrSummary[] }[];
+    prs?: RemotePrSummary[];
+    /** Its state (shared/attention.ts) and what it waits for, as the window shows them. */
+    attention?: AttentionState;
+    waitingFor?: string }[];
   /** The desktop sidebar's folders and order (fitted to the live features): the page groups by it. */
   tree: Sidebar;
-  chats: { id: string; featureId: string; title: string; repo?: string; agent: string; running: boolean; waiting: boolean; lastAt?: string }[];
+  chats: { id: string; featureId: string; title: string; repo?: string; agent: string; running: boolean; waiting: boolean; /** What it waits for: the question it asks (shared/attention.ts). */ waitingFor?: string; lastAt?: string }[];
   /** The Wishes tab is shown: some orchestra works its wishlist unsupervised (shared/panes.ts `anyAutoHandled`). */
   wishesTab: boolean;
   /** Wishes worked unsupervised that wait for the user: the questions triage asked, or what else it needs. */

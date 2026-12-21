@@ -1,10 +1,25 @@
 import { type ReactNode, useState } from "react";
-import { byStatus, countIn, type Drop, type Key, move, normalize, parentOf, ROOT, STATUS_KEY, sectionsShown, statusOf, sumIn } from "../../shared/sidebar.ts";
+import { ATTENTION_LABEL, ATTENTION_STATES, type AttentionLine, type AttentionState } from "../../shared/attention.ts";
+import { byStatus, countIn, type Drop, featureOrder, type Key, move, normalize, parentOf, ROOT, STATUS_KEY, sectionsShown, statusOf, sumIn } from "../../shared/sidebar.ts";
 import type { Feature, FeatureStatus, Sidebar } from "../../shared/types.ts";
+import { useActivityVersion } from "./activity.ts";
 import { askConfirm, askText } from "./Dialog.tsx";
 import { type MenuAt, MenuButton, type MenuItem, MenuPopup } from "./Menu.tsx";
+import { useOverview } from "./Overview.tsx";
+import { useOverviewVersion } from "./overviewCache.ts";
 
 const api = window.superconductor;
+
+/** How the Music tab groups its features: by status (the folders' sections) or by what they want of the user. */
+export type SidebarGroup = "status" | "attention";
+const COLLAPSED_KEY = "superconductor-attention-collapsed";
+const readCollapsed = (): AttentionState[] => {
+  try {
+    return (JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as AttentionState[]).filter((s) => ATTENTION_STATES.includes(s));
+  } catch {
+    return [];
+  }
+};
 const sectionLabel = (s: FeatureStatus) => (s === "paused" ? "𝄐 Paused" : s === "waiting" ? "Waiting for deploy" : s[0].toUpperCase() + s.slice(1));
 
 /**
@@ -23,6 +38,11 @@ export function FeatureTree(props: {
   /** How many programs the feature has running (its row's ▶ mark). */
   programs?: (f: Feature) => number;
   onMakeMusic?: (folderId: string) => void;
+  /** Grouped by attention, the features are listed under their state (no folders, no dragging); by status is the default. */
+  groupBy?: SidebarGroup;
+  onGroupBy?: (g: SidebarGroup) => void;
+  /** A feature's state and "waiting for" line (shared/attention.ts), for the attention groups. */
+  lineOf?: (f: Feature) => AttentionLine;
 }) {
   const sb = normalize(props.sidebar, props.features);
   const byId = new Map(props.features.map((f) => [f.id, f]));
@@ -253,6 +273,24 @@ export function FeatureTree(props: {
     );
   };
 
+  const grouped = props.groupBy === "attention" && props.lineOf;
+  const groupToggle = props.onGroupBy && (
+    <button
+      className="link new-folder"
+      onClick={() => props.onGroupBy!(grouped ? "status" : "attention")}
+      title={grouped ? "Back to the status sections and your folders" : "Group the features by what they want of you: needs you, failing, ready for review, working, done"}
+    >
+      {grouped ? "Group by status" : "Group by attention"}
+    </button>
+  );
+  if (grouped) {
+    return (
+      <div className="feature-tree">
+        <AttentionGroups features={featureOrder(sb, props.features).flatMap((id) => byId.get(id) ?? [])} lineOf={props.lineOf!} renderFeature={props.renderFeature} />
+        {groupToggle}
+      </div>
+    );
+  }
   return (
     <div
       className={`feature-tree${drop && drop.section === null ? " drop-end" : ""}`}
@@ -269,6 +307,7 @@ export function FeatureTree(props: {
       <button className="link new-folder" onClick={() => void newFolder()} title="A folder to group features in; drag features and folders to arrange them">
         + Folder
       </button>
+      {groupToggle}
       <MenuButton
         className="folder-menu"
         label="⋯"
@@ -277,4 +316,45 @@ export function FeatureTree(props: {
       />
     </div>
   );
+}
+
+/**
+ * The features under the state they are in (shared/attention.ts), most urgent first; a group opens and closes. A
+ * feature in a closed group still loads its overview, so a PR that failed moves it up without opening the group.
+ */
+function AttentionGroups(props: { features: Feature[]; lineOf: (f: Feature) => AttentionLine; renderFeature: (f: Feature) => ReactNode }) {
+  useActivityVersion();
+  useOverviewVersion();
+  const [closed, setClosed] = useState<AttentionState[]>(readCollapsed);
+  const toggle = (s: AttentionState) => {
+    const next = closed.includes(s) ? closed.filter((x) => x !== s) : [...closed, s];
+    setClosed(next);
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
+  };
+  const lines = new Map(props.features.map((f) => [f.id, props.lineOf(f)]));
+  return (
+    <>
+      {ATTENTION_STATES.map((state) => {
+        const here = props.features.filter((f) => lines.get(f.id)!.state === state);
+        if (!here.length) return null;
+        const open = !closed.includes(state);
+        return (
+          <div key={state} className={`status-section attn-section sec-attn-${state}${open ? " open" : ""}`}>
+            <div className="folder-row section-row" onClick={() => toggle(state)} title={`${ATTENTION_LABEL[state]}: ${here.length} feature${here.length === 1 ? "" : "s"}. Click to open or close`}>
+              <span className="twisty">{open ? "▾" : "▸"}</span>
+              <span className="folder-name">{ATTENTION_LABEL[state]}</span>
+              <span className="folder-count">{here.length}</span>
+            </div>
+            {open ? here.map((f) => <div key={f.id} className="tree-item">{props.renderFeature(f)}</div>) : here.map((f) => <OverviewWatch key={f.id} f={f} />)}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** Keeps a feature's overview loading while its row is not shown. */
+function OverviewWatch({ f }: { f: Feature }) {
+  useOverview(f);
+  return null;
 }

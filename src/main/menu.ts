@@ -57,6 +57,9 @@ export function installMenu(win: () => BrowserWindow | null): void {
         { ...item("Back", mac ? "Cmd+[" : "Alt+Left", "back"), registerAccelerator: false },
         { ...item("Forward", mac ? "Cmd+]" : "Alt+Right", "forward"), registerAccelerator: false },
         { type: "separator" },
+        // The inbox's "next unread" (the 🔔): the most urgent chat that asked, stopped or finished while you were away.
+        item("Next Unread", "CmdOrCtrl+Shift+U", "nextUnread"),
+        { type: "separator" },
         item("Next Chat Tab", "CmdOrCtrl+Shift+]", "nextChat"),
         item("Previous Chat Tab", "CmdOrCtrl+Shift+[", "prevChat"),
         { type: "separator" },

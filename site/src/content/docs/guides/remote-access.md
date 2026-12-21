@@ -19,7 +19,7 @@ Then scan the QR code with the phone and enter the one-time pairing code (6 digi
 
 ## What you can do from the phone
 
-- See what needs you: questions, permissions (a wish's triage questions too: **Fully answered** removes `sc:needs-human` so it carries on), chats working or waiting.
+- See what needs you, and what each is waiting for (the question it asks): questions, permissions (a wish's triage questions too: **Fully answered** removes `sc:needs-human` so it carries on), chats working or waiting.
 - Send messages, stop a chat, close a chat.
 - Add a wish (**+ Wish**, with **Needs** for the tags it requires), start a feature (**+ New feature**: pick its repos, optionally say what you want, choose a size), take over or let go of wishes.
 - Tap a feature for its PRs and its header's buttons, offered as on the desktop: ✈ Autopilot and Manual control, Create PR(s) (with the Jira keys it already has), Merge PRs, Archive or delete. The ones that apply also show above its chats.

@@ -8,6 +8,8 @@ import { StatusChip } from "./Plan.tsx";
 import { repoLabel } from "./labels.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { OverlapChips } from "./Overlaps.tsx";
+import { featureLine, StateTag, WaitingLine } from "./attentionUi.tsx";
+import { rememberOverview } from "./overviewCache.ts";
 
 const api = window.superconductor;
 
@@ -21,7 +23,9 @@ export function useOverview(f: Feature | undefined, active = true) {
       if (!id) return;
       setLoading(true);
       try {
-        setOv(await api.overview(id, fresh));
+        const loaded = await api.overview(id, fresh);
+        rememberOverview(id, loaded);
+        setOv(loaded);
       } finally {
         setLoading(false);
       }
@@ -317,6 +321,8 @@ function BoardRow({ f, chats, onOpen, onOpenFeature }: { f: Feature; chats: Chat
   const running = chats.some((c) => activityOf([c.id]).running);
   const attention = ov?.repos.filter((r) => repoHealth(r).health === "attention") ?? [];
   const p = ov?.progress;
+  // The state and what it waits for are the sidebar's (shared/attention.ts): every view agrees.
+  const line = featureLine(f, chats, ov);
   return (
     <div className="board-row">
       <div className="board-line" onClick={onOpen}>
@@ -333,6 +339,8 @@ function BoardRow({ f, chats, onOpen, onOpenFeature }: { f: Feature; chats: Chat
           <b>{nameLabel(f.name)}</b>
           {f.title && <span className="muted"> {f.title}</span>}
         </span>
+        <StateTag line={line} />
+        <WaitingLine line={line} />
         <span className={`status-mini st-${f.status ?? "active"}`}>{f.status ?? "active"}</span>
         {allMerged(ov) && <span className="chip merged-chip" title="Every branch is merged: ready to archive">all merged</span>}
         <OverlapChips featureId={f.id} open={onOpenFeature} />
