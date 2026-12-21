@@ -45,6 +45,36 @@ export function sealedSecrets(c: unknown): string[] {
   return out;
 }
 
+/**
+ * A copy of `json` (the config, or the ether key) with each sealed secret in `map` (old ciphertext → new) replaced:
+ * every { enc }, and an early build's bare radio station (where sealedSecrets looks). The input is not changed;
+ * when nothing matches, it is returned as it is.
+ */
+export function resealIn<T>(json: T, map: ReadonlyMap<string, string>): T {
+  if (map.size === 0) return json;
+  const walk = (v: unknown): unknown => {
+    if (!v || typeof v !== "object") return v;
+    if (Array.isArray(v)) {
+      const a = v.map(walk);
+      return a.some((x, i) => x !== v[i]) ? a : v;
+    }
+    let out: Record<string, unknown> | undefined;
+    for (const [k, x] of Object.entries(v)) {
+      const y = k === "enc" && typeof x === "string" ? (map.get(x) ?? x) : walk(x);
+      if (y !== x) (out ??= { ...v })[k] = y;
+    }
+    return out ?? v;
+  };
+  let out = walk(json) as T;
+  const station = (out as LocalConfig | undefined)?.radio?.station as unknown;
+  const next = typeof station === "string" ? map.get(station) : undefined;
+  if (next !== undefined) {
+    const c = out as LocalConfig;
+    out = { ...c, radio: { ...c.radio, station: next as never } } as T;
+  }
+  return out;
+}
+
 const FILE = "superconductor.local.json";
 
 function readJson<T>(file: string): T {
