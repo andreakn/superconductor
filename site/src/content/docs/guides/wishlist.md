@@ -11,11 +11,41 @@ A **wish** is a GitHub issue labelled `wish` in one of your repos. The **Wishlis
 
 An orchestra with **Unsupervised** on (Configure → Orchestras) works its wishes by itself:
 
-1. **Triage**: the wish is read and either planned, or questions are asked on the issue.
-2. **Plan and implement**: a feature is made for it, and its chats do the work.
-3. **Verify**: another model checks the work against a rubric (requirements, build, tests, coverage, test quality, code quality, scope, and that the change is recorded where the repo keeps its decisions or docs; at most N rounds), grades it and gives a **merge risk**.
+1. **Triage**: the wish is read and either planned, or questions are asked on the issue. A plan always ends with a **Done means** list: each item a checkable outcome and how it is checked (a command, a test, a file to read).
+2. **Plan and implement**: a feature is made for it, its `plan.md` holds the plan with the Done means checklist, and its chats do the work.
+3. **Verify**: another model checks the work against a rubric (requirements, build, tests, coverage, test quality, code quality, scope, and that the change is recorded where the repo keeps its decisions or docs; at most N rounds), grades each Done means item pass or fail, and gives a **merge risk**. A failed or ungraded Done means item means the work is not approved. If it is not approved, a second fresh chat first tries to reproduce each fix it asked for (see below).
 4. **PR**: opened, Copilot's comments and failing CI fixed, and what was pushed after the approval verified again.
 5. **Merge** once CI passes. Only **low** risk is merged by itself (Configure → Unsupervised); at medium the PR waits for you (OK at Medium), at high it is yours to merge.
+
+## Reproducing what blocks
+
+A verifier that does not approve the work asks for fixes. Before any of them goes back to the implementer, a second chat with the verifier's agent and model, but none of its context, gets the wish, the plan with its Done means list and the fixes, and checks each one itself (it runs the command, reads the code) without changing anything:
+
+- **Some reproduced**: only those go back to the implementer. The issue's 🔁 **Not yet** comment lists the others, struck through, under **Not reproduced**.
+- **None reproduced**: the work counts as approved, with the verifier's rubric (the failed criteria it cleared are shown as overridden), at 🟠 **Medium** risk or higher, so a person looks before it is merged.
+- **No answer** (it ended its turn twice without one): all of the verifier's fixes count.
+
+A round gets one reproduction, and it is not a round of its own: it never uses up **Rounds**. Its cost counts against the wish's budget.
+
+## Calibrating the verifier: scored example verdicts
+
+Put a file `verifier-examples.md` in the repo's Coda folder (`<coda>/<repo>/verifier-examples.md`, beside `lessons.json`) and every wish verifier of that repo is shown it after the rubric, as "Scored example verdicts for this repo (calibration: grade as strictly as these; they are examples, not this work)". It is free markdown you write by hand; Superconductor only reads it, and only its first 8000 characters. Without the file nothing changes. A few short verdicts, each with its grade and why, work best:
+
+```markdown
+### 1. Approve, 🟢 Low
+A one-line fix to the date parser, with a test that fails without it. Build and tests pass; nothing else touched.
+
+### 2. Reject: tests prove nothing
+The feature works by hand, but its only test asserts `expect(result).toBeDefined()`.
+Fix: [Test quality] Assert the parsed value, and add a test that fails without the change.
+
+### 3. Reject: a Done means item not met
+Done means said "`npm run build` passes on a clean checkout"; it fails on a missing import.
+Fix: [Done: npm run build passes] Import `formatDate` in `src/report.ts`.
+
+### 4. Approve, 🟠 Medium
+Correct and tested, but it changes how sessions are stored, which every chat uses: a person should read it.
+```
 
 ## Raising "Merges up to": the shadow trial
 

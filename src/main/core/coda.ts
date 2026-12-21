@@ -1,6 +1,8 @@
 // Coda: what a repo's features leave behind, on this machine only (never in the repos).
 //   <coda>/<repo>/lessons.json   the lessons, told to every new chat in the repo
 //   <coda>/<repo>/feedback.jsonl every review comment seen on the repo's PRs (appended, once per thread)
+//   <coda>/<repo>/verifier-examples.md  scored example verdicts the user writes by hand: told to every wish
+//                                verifier of the repo, to calibrate it (Superconductor only reads it)
 //   <coda>/runs/<song>-<time>/   a Coda run's folder: its input, and its transcript once it ends
 //   <coda>/runs.json             the runs that failed (until the user dismisses them)
 // The feedback is kept by Superconductor itself, as PRs are looked at; the lessons are written by the
@@ -30,6 +32,9 @@ export type LessonPatch = Partial<Pick<Lesson, "rule" | "why" | "source" | "evid
 /** A repo name as a folder name (repos are named by the user; keep it to one safe path segment). */
 const folderName = (repo: string) => repo.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "_") || "_";
 
+/** At most this much of a repo's verifier-examples.md is told to its verifiers (about 8 KB). */
+export const VERIFIER_EXAMPLES_MAX = 8000;
+
 export class Coda {
   /** Thread URLs already in each repo's feedback.jsonl (read once). */
   private seen = new Map<string, Set<string>>();
@@ -45,6 +50,22 @@ export class Coda {
 
   folder(repo: string): string {
     return join(this.root(), folderName(repo));
+  }
+
+  /**
+   * The repo's scored example verdicts (verifier-examples.md, free markdown the user edits by hand), cut at
+   * VERIFIER_EXAMPLES_MAX characters with a note saying so. Missing, empty or unreadable: undefined.
+   */
+  verifierExamples(repo: string): string | undefined {
+    let text: string;
+    try {
+      text = readFileSync(join(this.folder(repo), "verifier-examples.md"), "utf8").trim();
+    } catch {
+      return undefined;
+    }
+    if (!text) return undefined;
+    if (text.length <= VERIFIER_EXAMPLES_MAX) return text;
+    return `${text.slice(0, VERIFIER_EXAMPLES_MAX).trimEnd()}\n\n(verifier-examples.md is longer than ${VERIFIER_EXAMPLES_MAX} characters: the rest is cut.)`;
   }
 
   lessons(repo: string): Lesson[] {
