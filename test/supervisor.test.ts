@@ -724,10 +724,10 @@ test("an implementer that gave up on merging the base goes to the user at once, 
 });
 
 // Several instances on one wishlist: claims on the issue (shared/claims.ts), the same fake issue and clock for both.
-const two = (opts: { a?: Partial<InstanceIdentity>; b?: Partial<InstanceIdentity>; repoNeeds?: string[]; evidenceB?: Partial<TakeoverEvidence> } = {}) => {
+const two = (opts: { a?: Partial<InstanceIdentity>; b?: Partial<InstanceIdentity>; repoNeeds?: string[]; evidenceB?: Partial<TakeoverEvidence>; settings?: UnsupervisedSettings } = {}) => {
   const issue = fakeIssue();
-  const a = world(undefined, undefined, { issue, me: { name: "pc", tags: ["windows"], ...opts.a }, repoNeeds: opts.repoNeeds });
-  const b = world(undefined, undefined, { issue, me: { name: "mac", tags: ["mac"], ...opts.b }, repoNeeds: opts.repoNeeds, shared: true, evidence: opts.evidenceB });
+  const a = world(opts.settings, undefined, { issue, me: { name: "pc", tags: ["windows"], ...opts.a }, repoNeeds: opts.repoNeeds });
+  const b = world(opts.settings && { ...opts.settings }, undefined, { issue, me: { name: "mac", tags: ["mac"], ...opts.b }, repoNeeds: opts.repoNeeds, shared: true, evidence: opts.evidenceB });
   return { a, b, issue };
 };
 
@@ -1646,6 +1646,34 @@ test("a quiet holder at the takeover cap is not taken over: needs-human and one 
   assert.deepEqual(b.runs(), []);
   assert.ok(issue.labels.includes("sc:needs-human"));
   assert.equal(b.comments.filter((c) => /taken over 3 times/.test(c)).length, 1, "commented once");
+});
+
+test("the orchestra's maxTakeovers caps takeovers by hand: with 1, the 2nd is refused", async () => {
+  const { a, b, issue } = two({ settings: { enabled: true, maxRounds: 2, maxTakeovers: 1 } });
+  await a.s.tick();
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  assert.equal(holderOf(issue.claims)?.n, 1);
+  const before = issue.claims.length;
+  const r = await a.s.takeOver("web", 1);
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.error : "", /taken over 1 times already \(the limit is 1\)/);
+  assert.equal(issue.claims.length, before, "no new claim");
+  assert.equal(holderOf(issue.claims)?.by, "mac", "the claim is untouched");
+});
+
+test("a quiet holder at the orchestra's maxTakeovers is not taken over: needs-human and one comment naming the cap", async () => {
+  const { a, b, issue } = two({ settings: { enabled: true, maxRounds: 2, maxTakeovers: 2 } });
+  await a.s.tick();
+  issue.claims[0] = { ...issue.claims[0], n: 2 };
+  a.tick(3 * 3_600_000);
+  await b.s.tick();
+  await b.s.tick();
+  assert.equal(issue.claims.length, 1, "no new claim");
+  assert.deepEqual(b.runs(), []);
+  assert.ok(issue.labels.includes("sc:needs-human"));
+  const capped = b.comments.filter((c) => /taken over 2 times/.test(c));
+  assert.equal(capped.length, 1, "commented once");
+  assert.match(capped[0], /at most 2\)/);
 });
 
 test("a takeover rolls an issue that is ahead of what exists back, and resumes from the plan on the issue", async () => {

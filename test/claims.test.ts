@@ -1,7 +1,7 @@
 // Claims on a wish's issue, shared by the instances working one wishlist: who holds it, and what an instance can do.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { avoids, type Claim, claimBody, cleanName, commentIdOf, holderOf, identity, isStale, missingTags, needsOf, notByLabel, notByOf, parseClaim, MAX_TAKEOVERS, canTakeOver, takeoversOf } from "../src/shared/claims.ts";
+import { avoids, type Claim, claimBody, cleanName, commentIdOf, holderOf, identity, isStale, missingTags, needsOf, notByLabel, notByOf, parseClaim, DEFAULT_MAX_TAKEOVERS, canTakeOver, takeoversOf } from "../src/shared/claims.ts";
 import { claimsIn } from "../src/main/core/wishes.ts";
 
 const c = (id: number, by: string, over?: string): Claim => ({ id, by, at: "2026-11-14T10:00:00Z", beat: "2026-11-14T10:00:00Z", ...(over ? { over } : {}) });
@@ -63,11 +63,18 @@ test("a claim's takeover count n round-trips; old claims without it read as 0", 
   assert.equal(parseClaim(1, '<!-- superconductor:claim {"by":"pc","at":"x"} -->')?.n, 0);
 });
 
-test("takeovers are capped at MAX_TAKEOVERS", () => {
+test("takeovers are capped at DEFAULT_MAX_TAKEOVERS (3) unless a cap is passed", () => {
   const c = (id: number, by: string, n: number, over?: string): Claim => ({ id, by, at: "a", beat: "a", n, ...(over ? { over } : {}) });
   const claims = [c(1, "pc", 0), c(2, "mac", 1, "pc"), c(3, "pc", 2, "mac")];
   assert.equal(takeoversOf(claims), 2);
   assert.equal(canTakeOver(holderOf(claims)), true);
-  assert.equal(canTakeOver(c(4, "mac", MAX_TAKEOVERS)), false);
+  assert.equal(DEFAULT_MAX_TAKEOVERS, 3);
+  assert.equal(canTakeOver(c(4, "mac", DEFAULT_MAX_TAKEOVERS)), false);
   assert.equal(canTakeOver(undefined), true);
+  // The orchestra's maxTakeovers, passed in.
+  assert.equal(canTakeOver(c(4, "mac", 1), 1), false);
+  assert.equal(canTakeOver(c(4, "mac", 0), 1), true);
+  assert.equal(canTakeOver(c(4, "mac", 4), 5), true);
+  assert.equal(canTakeOver(c(4, "mac", 5), 5), false);
+  assert.equal(canTakeOver(undefined, 1), true);
 });

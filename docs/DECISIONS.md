@@ -3729,8 +3729,10 @@ unless one below says otherwise.
 347. **Takeovers are counted on the issue, and audited (wish #59).** The claim
      marker carries `n`, the takeovers so far (first claim 0; a takeover is its
      holder's n + 1; old claims read as 0), so the count is shared by every
-     instance. `MAX_TAKEOVERS = 3` (`shared/claims.ts`, a constant for now): a
-     fourth is refused by hand ("Take over" returns an error, the Wishlist button
+     instance. The cap is the orchestra's Unsupervised setting `maxTakeovers`
+     (Configure → Orchestras → Unsupervised → Takeovers; default 3,
+     `DEFAULT_MAX_TAKEOVERS` in `shared/claims.ts`, #137; the Wishlist gets each
+     repo's cap with its wishes). One past it is refused by hand ("Take over" returns an error, the Wishlist button
      is disabled with a tooltip) and automatically (a quiet holder: no claim, the
      wish goes to `sc:needs-human` with one comment). After a takeover wins its
      claim, `auditTakeover` (`shared/takeover-audit.ts`, pure; evidence gathered
