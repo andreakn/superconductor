@@ -830,7 +830,7 @@ export type WishVerdict =
   | { kind: "verification"; approved: boolean; summary: string; fixes?: string[]; rubric?: Rubric; risk?: Risk; riskReason?: string };
 
 /** What the verifier grades, each criterion on its own (shared/verdict.ts). */
-export const RUBRIC_CRITERIA = ["requirements", "builds", "tests", "coverage", "testQuality", "codeQuality", "scope"] as const;
+export const RUBRIC_CRITERIA = ["requirements", "builds", "tests", "coverage", "testQuality", "codeQuality", "scope", "recorded"] as const;
 export type RubricCriterion = (typeof RUBRIC_CRITERIA)[number];
 export type RubricGrade = "pass" | "fail" | "n/a";
 export type RubricEntry = { grade: RubricGrade; note: string };

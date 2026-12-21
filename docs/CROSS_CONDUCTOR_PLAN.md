@@ -1,3 +1,5 @@
+> Historical (Caboose era, Nov 2026). Phases 1–5 shipped; the open items are issues now: repo dependencies and waves #141, agents outside the app #122.
+
 # Making Caboose feature-complete with cross_conductor
 
 cross_conductor (xc), a set of cross-repo scripts, is how cross-repo work was run before Caboose:
