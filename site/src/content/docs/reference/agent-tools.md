@@ -46,8 +46,8 @@ Every chat gets Superconductor's tools beside the agent's own, from one table of
 
 | Tool | What it does |
 | --- | --- |
-| `ListLessons`, `RecordLesson`, `UpdateLesson`, `RetireLesson`, `GetRepoFeedback` | A repo's lessons, and the review feedback behind them |
-| `TriageVerdict`, `VerificationVerdict` | How an unsupervised wish's triage and verification report their findings |
+| `ListLessons`, `RecordLesson`, `UpdateLesson`, `RetireLesson`, `GetRepoFeedback` | A repo's lessons (each with its stage: on trial with its progress, or in force), and the review feedback behind them. A Coda run's `RecordLesson` must cite its `evidence` (a review comment URL, or the feature and file, e.g. `finse: you.md`) or it is refused |
+| `TriageVerdict`, `VerificationVerdict` | How an unsupervised wish's triage and verification report their findings. Each of the verifier's `fixes` starts with what it cites in brackets, a rubric criterion (`[Tests pass] …`) or a done-means item (`[Done: <the item>] …`); a verdict with an uncited fix is refused |
 
 ## Auditions
 

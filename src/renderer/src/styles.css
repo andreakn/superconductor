@@ -2302,6 +2302,10 @@ button.planning-chip { font: inherit; background: var(--card); padding: 1px 2px;
 .lesson-verdict.verdict-holding { background: color-mix(in srgb, var(--ok, #3fb950) 12%, transparent); }
 .lesson-verdict.verdict-leaking { background: color-mix(in srgb, var(--warn, #d29922) 14%, transparent); }
 .lesson-verdict.verdict-new { color: var(--muted); }
+/* A lesson's stage: on trial (learnt, told, not yet proven) or in force. */
+.lesson-stage { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; font-weight: 400; vertical-align: 1px; border: 1px solid var(--border); white-space: nowrap; }
+.lesson-stage.stage-trial { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.lesson-stage.stage-force { color: var(--ok, #3fb950); border-color: color-mix(in srgb, var(--ok, #3fb950) 45%, var(--border)); }
 
 /* The Coda view: proposals to learn or forget, runs under way, the lessons in force. */
 .coda-view .coda-group h2 { display: flex; align-items: baseline; gap: 10px; }

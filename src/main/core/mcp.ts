@@ -9,10 +9,10 @@ import { defineTool, type Tool } from "@github/copilot-sdk";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { RUBRIC_TEXT } from "../../shared/verdict.ts";
+import { fixCites, RUBRIC_TEXT } from "../../shared/verdict.ts";
 import { type Agent, type Chat, ATTACHED_MARK } from "../../shared/chat.ts";
 import { FEATURE_SIZES, RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type Feature, type FeatureRepo, type FeatureSize, type JiraAlignment, REPO_STATUSES, type WishVerdict, type RepoEntry, type RepoStatus, type Result, type RunOverview, type RunRepo, type RunScript, type Terminal, isChat, sizeOf } from "../../shared/types.ts";
-import { activeLessons, inForce, isProposal, type Lesson, type LessonSource, lawsText, lessonsText } from "../../shared/coda.ts";
+import { activeLessons, isProposal, type Lesson, type LessonSource, lawsText, lessonsText, stage, TRIAL_FEATURES } from "../../shared/coda.ts";
 import type { Coda } from "./coda.ts";
 import type { Comments } from "./comments.ts";
 import type { Coordinator } from "./coordination.ts";
@@ -297,6 +297,8 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
 
     verificationVerdict(args: { approved: boolean; summary: string; fixes?: string[]; rubric?: Rubric; risk?: Risk; riskReason?: string }): string {
       if (!ctx.wishVerdict) return "Only unsupervised wishes have verdicts.";
+      const uncited = (args.fixes ?? []).filter((x) => !fixCites(x));
+      if (uncited.length) return `Not recorded: ${FIX_CITE_RULE} These do not: ${uncited.map((x) => JSON.stringify(x)).join("; ")}. Send the whole verdict again with every fix citing.`;
       return ctx.wishVerdict(feature().id, chat()?.id, { kind: "verification", ...args });
     },
 
@@ -454,14 +456,15 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       try {
         const f = feature();
         const { replaces, ...input } = args;
-        // A Coda run proposes: the user learns or forgets each lesson in the Coda view.
+        // A Coda run proposes: the user learns or forgets each lesson in the Coda view. Each proposal cites what it rests on.
         if (f.codaFor) {
+          if (!input.evidence?.some((e) => e.trim())) return `Not proposed: ${CITE_RULE}`;
           const l = coda.add(repo, {
             ...input,
             feature: f.codaFor.name,
             proposed: { run: f.id, ...(f.codaFor.title ? { title: f.codaFor.title } : {}), ...(replaces ? { replaces } : {}) },
           });
-          return `Proposed lesson ${l.id} for ${repo}${replaces ? `, to replace ${replaces}` : ""}. The user learns or forgets it in the Coda view; until then nobody is told it.`;
+          return `Proposed lesson ${l.id} for ${repo}${replaces ? `, to replace ${replaces}` : ""}. The user learns or forgets it in the Coda view; until then nobody is told it, and once learnt it is on trial for ${TRIAL_FEATURES} features before it is in force.`;
         }
         if (replaces) return "replaces is only for Coda runs: update the lesson instead.";
         const l = coda.add(repo, { ...input, feature: f.name });
@@ -483,7 +486,7 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
         const target = coda.lessons(repo).find((l) => l.id === id);
         if (f.codaFor && target && (patch.rule || patch.why !== undefined || patch.source)) {
           if (!target.proposed || target.proposed.run !== f.id)
-            return `Lesson ${id} is ${inForce(target) ? "in force" : "not yours to change"}: only add evidence, seen and recurred to it. To reword it, propose a new lesson with replaces: "${id}".`;
+            return `Lesson ${id} is ${stage(target) === "in force" || stage(target) === "on trial" ? stage(target) : "not yours to change"}: only add evidence, seen and recurred to it. To reword it, propose a new lesson with replaces: "${id}".`;
         }
         const l = coda.update(repo, id, patch);
         return `Updated lesson ${l.id} of ${repo}: ${l.rule}`;
@@ -665,9 +668,15 @@ const rubricShape = z.object(Object.fromEntries(RUBRIC_CRITERIA.map((c) => [c, g
 const repoArg = z.string().describe("The repo (its folder name in the feature)");
 const sourceArg = z.enum(["people", "copilot", "ci", "you"]).describe("What it comes from: people's review comments, Copilot's, failing CI, or the user's own correction");
 const noCoda = "Lessons are not kept here.";
+/** What a Coda proposal must carry (RecordLesson refuses one without). */
+const CITE_RULE =
+  'each proposal must cite where it came from in evidence: a review comment URL, or for a correction or CI failure the feature and the file of the input it is in, e.g. "<song>: you.md" or "<song>: chats/02-<chat>.md".';
+/** What every verifier fix must start with (VerificationVerdict refuses a verdict without). */
+const FIX_CITE_RULE =
+  "each fix must start with what it cites in brackets: a rubric criterion ([Builds], [Tests pass], [Meets requirements], …) or a done-means item from the wish or the plan ([Done: <the item, short>]).";
 const noAudition = "This is not an audition: there is no review to draft here.";
 const lessonEntry = (l: Lesson) =>
-  `- [${l.id}] ${l.rule}${l.why ? ` — why: ${l.why}` : ""} (from ${l.source}, seen ${l.seen}×, made ${l.createdAt.slice(0, 10)}${l.feature ? ` in ${l.feature}` : ""}; told in ${l.toldIn?.length ?? 0} feature(s), came back ${l.since?.length ?? 0}× since${l.retired ? `; retired ${l.retired.at.slice(0, 10)}${l.retired.reason ? `: ${l.retired.reason}` : ""}` : ""})${l.evidence.length ? `\n  evidence: ${l.evidence.join(" ")}` : ""}`;
+  `- [${l.id}] ${l.rule}${l.why ? ` — why: ${l.why}` : ""} (${l.trial ? `on trial, passed ${l.trial.passed.length}/${TRIAL_FEATURES}; ` : ""}from ${l.source}, seen ${l.seen}×, made ${l.createdAt.slice(0, 10)}${l.feature ? ` in ${l.feature}` : ""}; told in ${l.toldIn?.length ?? 0} feature(s), came back ${l.since?.length ?? 0}× since${l.retired ? `; retired ${l.retired.at.slice(0, 10)}${l.retired.reason ? `: ${l.retired.reason}` : ""}` : ""})${l.evidence.length ? `\n  evidence: ${l.evidence.join(" ")}` : ""}`;
 
 /** Every Superconductor tool, for both agents. */
 const TOOLS: ToolDef[] = [
@@ -795,11 +804,14 @@ const TOOLS: ToolDef[] = [
     claude: "VerificationVerdict",
     copilot: "superconductor_verification_verdict",
     description:
-      "Only when asked to verify an unsupervised wish: your verdict, after reading the diff and running the build and tests yourself. approved=true only if it builds, the tests pass and it does what the wish and plan ask; else approved=false with the concrete fixes. Always grade the rubric (each criterion pass, fail or n/a, with a note) and give the merge risk (low, medium or high) with its reason: a failed requirements, builds or tests criterion makes it not approved, and only low risk is merged without a person reading it.",
+      "Only when asked to verify an unsupervised wish: your verdict, after reading the diff and running the build and tests yourself. approved=true only if it builds, the tests pass and it does what the wish and plan ask; else approved=false with the concrete fixes, each starting with what it cites in brackets: a rubric criterion ([Builds], [Tests pass], …) or a done-means item of the wish or plan ([Done: <the item, short>]); a verdict with a fix that cites nothing is refused. Always grade the rubric (each criterion pass, fail or n/a, with a note) and give the merge risk (low, medium or high) with its reason: a failed requirements, builds or tests criterion makes it not approved, and only low risk is merged without a person reading it.",
     shape: {
       approved: z.boolean(),
       summary: z.string().describe("What you checked and found, in a few sentences"),
-      fixes: z.array(z.string()).optional().describe("What must be fixed (when not approved), one per item"),
+      fixes: z
+        .array(z.string())
+        .optional()
+        .describe('What must be fixed (when not approved), one per item, each starting with what it cites: "[Tests pass] …", "[Meets requirements] …" or "[Done: <the done-means item, short>] …"'),
       rubric: rubricShape.describe("Each criterion graded: pass, fail or n/a (does not apply), with a one-line note of what you checked"),
       risk: z.enum(RISKS).describe("low: small, well tested, easy to undo; medium: touches shared or important code, or is thinly tested; high: data, auth, money, migrations, deletes, wide changes, or tests that prove little"),
       riskReason: z.string().describe("Why that risk, in one sentence"),
@@ -998,7 +1010,10 @@ const TOOLS: ToolDef[] = [
       rule: z.string().describe("The rule, as one imperative sentence specific to this repo"),
       why: z.string().optional().describe("Why, in a line: what went wrong without it"),
       source: sourceArg,
-      evidence: z.array(z.string()).optional().describe("Review comment URLs, PR URLs, or other pointers it rests on"),
+      evidence: z
+        .array(z.string())
+        .optional()
+        .describe('Review comment URLs, PR URLs, or other pointers it rests on. Required for a Coda run\'s proposal: a review comment URL, or the feature and the file, e.g. "<song>: you.md"'),
       seen: z.number().int().optional().describe("How many times the feedback behind it has come up"),
       replaces: z.string().optional().describe("Coda runs only: the id of a lesson in force this one rewords or sharpens (retired once the user learns this one)"),
     },
@@ -1302,7 +1317,7 @@ function codaInstructions(f: Feature, agent: "claude" | "copilot", available: Re
   const checkouts = available.filter((r) => c.repos.includes(r.name));
   return [
     `You are running inside Superconductor, a desktop app where the user works on several features side by side with coding agents. You run the coda of the feature "${c.title || c.name}" (${c.name}), which ${c.archived ? "has ended" : "has merged its PRs"}: you find what its work should teach later work in its repos (${c.repos.join(", ")}), if anything.`,
-    `Each repo keeps lessons from earlier work: short rules learnt from review comments, failing CI and the user's corrections. They are kept on the user's machine only, never in the repos, and every new chat working in a repo is told the ones in force.`,
+    `Each repo keeps lessons from earlier work: short rules learnt from review comments, failing CI and the user's corrections. They are kept on the user's machine only, never in the repos, and every new chat working in a repo is told the ones in force and the ones on trial. A proposal the user learns goes on trial: it is in force once ${TRIAL_FEATURES} features it was told in have had their coda with its feedback not coming back, and retired as soon as a coda reports that its feedback came back (recurred).`,
     `You work in the background: nobody reads this conversation and nobody answers questions or permission requests. You only propose lessons: the user reads each proposal in Superconductor's Coda view and learns it or forgets it. A run that proposes nothing does not show there at all, and that is the usual, good outcome: the user's attention is the cost of every proposal.`,
     "Method:",
     `1. Read the input the first message points to: the PRs' reviews and threads (with how each ended), the log (revisions: CI that failed and was fixed, comments answered), what the user said in the chats, and the chats themselves where you need the detail.`,
@@ -1310,7 +1325,7 @@ function codaInstructions(f: Feature, agent: "claude" | "copilot", available: Re
     `3. Look for what will matter again: feedback reviewers gave, what CI caught, where the user corrected or steered the agents, conventions the work had to learn the hard way. Feedback that came back across features is the strongest signal: say how many times it was seen, and give the threads as evidence.`,
     `4. People over Copilot: people's review comments and the user's corrections weigh most. Copilot's alone become a lesson only when the same point came up more than once (here or in earlier features) and was acted on. A comment that was rightly rejected is not a lesson.`,
     `5. Propose only what is significant: a mistake that cost a revision, a review round or the user's correction, and that later work in the repo would plausibly repeat without the rule. Nothing about this change alone, nothing generic every programmer knows, nothing already in the repo's own docs (CLAUDE.md, CONTRIBUTING), nothing the user forgot before. At most two per repo; none is a fine outcome.`,
-    `6. Propose with ${n("RecordLesson")} (repo, rule, why, source, evidence: thread URLs, seen): one imperative sentence specific to the repo, saying what to do, and in why what went wrong without it. Where a lesson in force covers the point already, ${n("UpdateLesson")} it instead (add the new evidence, raise seen): when the same point came back AFTER the lesson was made (compare the comment's date with the lesson's), pass those comments as recurred, which is how the user sees whether lessons work. When such a lesson needs a sharper rule, propose the sharper one with replaces: its id.`,
+    `6. Propose with ${n("RecordLesson")} (repo, rule, why, source, evidence, seen): one imperative sentence specific to the repo, saying what to do, and in why what went wrong without it. Every proposal must cite where it came from in evidence, or it is refused: the review comment URLs, or for a correction or a CI failure the feature and the file of the input it is in, e.g. "${c.name}: you.md" or "${c.name}: chats/02-<chat>.md". Where a lesson in force or on trial covers the point already, ${n("UpdateLesson")} it instead (add the new evidence, raise seen): when the same point came back AFTER the lesson was made (compare the comment's date with the lesson's), pass those comments as recurred, which is how the user sees whether lessons work. When such a lesson needs a sharper rule, propose the sharper one with replaces: its id.`,
     checkouts.length ? `The repos' main checkouts (to read, not to change): ${checkouts.map((r) => `${r.name}: ${r.path}`).join(", ")}.` : "",
     "Read whatever you need (the input, the repos' main checkouts), but do not change any code or files, and do not run commands, builds or tests: they are refused.",
   ]

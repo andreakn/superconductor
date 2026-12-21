@@ -39,7 +39,20 @@ export type Lesson = {
   proposed?: { run: string; at: string; title?: string; replaces?: string };
   /** A proposal the user forgot: kept so later Coda runs do not propose it again, shown nowhere. */
   forgotten?: { at: string };
+  /**
+   * On trial: learnt from a Coda proposal, told to the agents, but not yet in force. `passed`: the features (songs)
+   * it was told in whose Coda run ended without its feedback coming back; at TRIAL_FEATURES it is promoted.
+   */
+  trial?: { since: string; passed: string[] };
+  /** When it passed its trial and was put in force. */
+  promotedAt?: string;
 };
+
+/** How many features a learnt lesson must be told in, with its feedback not coming back, before it is in force. */
+export const TRIAL_FEATURES = 3;
+
+/** Where a lesson stands: a proposal waiting for the user, on trial, in force, or retired (a forgotten proposal is retired). */
+export type LessonStage = "proposed" | "on trial" | "in force" | "retired";
 
 /** A Coda run: running in the background, or ended with an error (runs that end well leave only their proposals). */
 export type CodaRun = {
@@ -87,10 +100,24 @@ export type Feedback = {
 /** Copilot or another bot, by login. */
 export const isBot = (login: string) => /copilot|\[bot\]$|-bot$|^github-actions/i.test(login);
 
-/** A lesson the agents are told: learnt (not a proposal), not retired. */
+/** A lesson the agents are told: learnt (not a proposal), not retired. Includes the lessons on trial (see `stage`). */
 export const inForce = (l: Lesson) => !l.retired && !l.proposed && !l.forgotten;
 /** A Coda run's proposal still waiting for the user. */
 export const isProposal = (l: Lesson) => Boolean(l.proposed) && !l.forgotten;
+/** A learnt lesson still on trial: told to the agents, not yet in force for good. */
+export const onTrial = (l: Lesson) => inForce(l) && Boolean(l.trial);
+
+export function stage(l: Lesson): LessonStage {
+  if (l.retired || l.forgotten) return "retired";
+  if (l.proposed) return "proposed";
+  return l.trial ? "on trial" : "in force";
+}
+
+/** The stage as the user reads it: "on trial · passed 1 of 3", "in force". */
+export function stageLabel(l: Lesson): string {
+  const s = stage(l);
+  return s === "on trial" ? `on trial · passed ${l.trial!.passed.length} of ${TRIAL_FEATURES}` : s;
+}
 
 export const activeLessons = (ls: Lesson[]) => ls.filter(inForce);
 
@@ -104,7 +131,7 @@ export function rankLessons(ls: Lesson[]): Lesson[] {
 }
 
 /** A lesson as one line for the agents' instructions. */
-export const lessonLine = (l: Lesson) => `- ${l.rule}${l.why ? ` (${l.why})` : ""}`;
+export const lessonLine = (l: Lesson) => `- ${l.rule}${l.why ? ` (${l.why})` : ""}${l.trial ? " (on trial)" : ""}`;
 
 /** The lessons in force as lines, best first, cut to `max` characters; `left` is how many did not fit. */
 function fitLessons(ls: Lesson[], max: number): { lines: string[]; left: number } {
@@ -149,12 +176,13 @@ export function lawsText(ls: Lesson[], max = LESSONS_MAX_CHARS): string {
 }
 
 /** How a lesson is doing: told in how many features, and whether its feedback came back since. */
-export function lessonVerdict(l: Lesson): { told: number; since: number; label: string; kind: "new" | "holding" | "leaking" } {
+export function lessonVerdict(l: Lesson): { told: number; since: number; label: string; kind: "new" | "holding" | "leaking"; stage: LessonStage } {
   const told = l.toldIn?.length ?? 0;
   const since = l.since?.length ?? 0;
-  if (since > 0) return { told, since, kind: "leaking", label: `came back ${since}× since` };
-  if (told === 0) return { told, since, kind: "new", label: "not put to the test yet" };
-  return { told, since, kind: "holding", label: `holding: not seen again in ${told} feature${told === 1 ? "" : "s"}` };
+  const s = stage(l);
+  if (since > 0) return { told, since, stage: s, kind: "leaking", label: `came back ${since}× since` };
+  if (told === 0) return { told, since, stage: s, kind: "new", label: "not put to the test yet" };
+  return { told, since, stage: s, kind: "holding", label: `holding: not seen again in ${told} feature${told === 1 ? "" : "s"}` };
 }
 
 /** A repo's lessons with their numbers, as markdown to share (e.g. with colleagues, to show what they are worth). */
@@ -162,14 +190,15 @@ export function lessonsReport(repo: string, ls: Lesson[], feedback: { total: num
   const active = rankLessons(activeLessons(ls));
   const holding = active.filter((l) => lessonVerdict(l).kind === "holding").length;
   const leaking = active.filter((l) => lessonVerdict(l).kind === "leaking").length;
+  const trial = active.filter(onTrial).length;
   return [
     `# Lessons learnt in ${repo}`,
     "",
-    `${active.length} lesson${active.length === 1 ? "" : "s"} in force, from ${feedback.total} review comment${feedback.total === 1 ? "" : "s"} (${feedback.people} by people). ${holding} holding (their feedback not seen again since), ${leaking} came back.`,
+    `${active.length} lesson${active.length === 1 ? "" : "s"} ${trial ? `told (${active.length - trial} in force, ${trial} on trial)` : "in force"}, from ${feedback.total} review comment${feedback.total === 1 ? "" : "s"} (${feedback.people} by people). ${holding} holding (their feedback not seen again since), ${leaking} came back.`,
     "",
-    "| Lesson | From | Seen before | Told in | Came back since |",
-    "| --- | --- | --- | --- | --- |",
-    ...active.map((l) => `| ${l.rule.replace(/\|/g, "\\|")}${l.why ? ` — ${l.why.replace(/\|/g, "\\|")}` : ""} | ${LESSON_SOURCES.find((s) => s.value === l.source)?.label ?? l.source} | ${l.seen}× | ${l.toldIn?.length ?? 0} feature${(l.toldIn?.length ?? 0) === 1 ? "" : "s"} | ${l.since?.length ?? 0}× |`),
+    "| Lesson | Stage | From | Seen before | Told in | Came back since |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...active.map((l) => `| ${l.rule.replace(/\|/g, "\\|")}${l.why ? ` — ${l.why.replace(/\|/g, "\\|")}` : ""} | ${stageLabel(l)} | ${LESSON_SOURCES.find((s) => s.value === l.source)?.label ?? l.source} | ${l.seen}× | ${l.toldIn?.length ?? 0} feature${(l.toldIn?.length ?? 0) === 1 ? "" : "s"} | ${l.since?.length ?? 0}× |`),
     "",
   ].join("\n");
 }

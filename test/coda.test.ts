@@ -9,7 +9,7 @@ import { Comments } from "../src/main/core/comments.ts";
 import { superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
 import { Store } from "../src/main/core/store.ts";
 import type { Chat } from "../src/shared/chat.ts";
-import { activeLessons, isBot, LAWS_KEY, lawsText, type Lesson, lessonsText } from "../src/shared/coda.ts";
+import { activeLessons, isBot, LAWS_KEY, lawsText, type Lesson, lessonsReport, lessonsText, onTrial, stage, stageLabel, TRIAL_FEATURES } from "../src/shared/coda.ts";
 import type { PrThread } from "../src/shared/github.ts";
 import type { Feature } from "../src/shared/types.ts";
 
@@ -124,7 +124,7 @@ test("lessons count the features they were told in (once each), and the feedback
   assert.equal(lessonVerdict(leaking).kind, "leaking");
   const report = lessonsReport("web", c.lessons("web"), { total: 12, people: 5 });
   assert.match(report, /1 lesson in force, from 12 review comments \(5 by people\)\. 0 holding \(their feedback not seen again since\), 1 came back\./);
-  assert.match(report, /\| Use execFile \\\| never exec \| reviewers \| 3× \| 2 features \| 2× \|/);
+  assert.match(report, /\| Use execFile \\\| never exec \| in force \| reviewers \| 3× \| 2 features \| 2× \|/);
   assert.doesNotMatch(report, /Old rule/);
 });
 
@@ -173,4 +173,80 @@ test("a chat is told its hall's lessons and the laws; a retired law is not told,
   assert.equal(keep.id.length > 0, true);
   // lessonsText alone (the hall's) never carries the laws.
   assert.doesNotMatch(lessonsText("web", hallB.lessons("web")), /Write terse PRs/);
+});
+
+// The trial: a learnt proposal is told at once, but in force only once it has held in TRIAL_FEATURES features.
+const proposal = (c: Coda, rule: string) => c.add("web", { rule, source: "people", evidence: ["https://github.com/x/web/pull/1#discussion_r1"], proposed: { run: "r1" } });
+const find = (c: Coda, id: string) => c.lessons("web").find((l) => l.id === id)!;
+
+test("learning a proposal puts it on trial: it is told (and counts the features), marked, but not yet in force", () => {
+  const c = new Coda(() => join(root, "trial-1"));
+  const p = proposal(c, "Use execFile");
+  assert.equal(stage(find(c, p.id)), "proposed");
+  const l = c.learn("web", p.id);
+  assert.deepEqual(l.trial, { since: l.createdAt, passed: [] });
+  assert.equal(stage(l), "on trial");
+  assert.equal(stageLabel(l), `on trial · passed 0 of ${TRIAL_FEATURES}`);
+  assert.ok(onTrial(l));
+  c.toldTo("web", "finse");
+  assert.deepEqual(find(c, p.id).toldIn, ["finse"], "a lesson on trial is told to new chats");
+  assert.match(lessonsText("web", c.lessons("web")), /- Use execFile \(on trial\)/);
+  assert.match(lessonsReport("web", c.lessons("web"), { total: 1, people: 1 }), /1 lesson told \(0 in force, 1 on trial\)[^]*\| Use execFile \| on trial · passed 0 of 3 \|/);
+});
+
+test("a lesson on trial passes the features it was told in, each once, when their Coda run ends; at 3 it is in force", () => {
+  const c = new Coda(() => join(root, "trial-2"), () => new Date("2026-12-01T10:00:00Z"));
+  const id = c.learn("web", proposal(c, "Run the tests").id).id;
+  for (const f of ["a", "b", "c"]) c.toldTo("web", f);
+  assert.deepEqual(c.trialRunEnded("web", "elsewhere"), [], "a feature it was not told in does not count");
+  assert.deepEqual(find(c, id).trial?.passed, []);
+  c.trialRunEnded("web", "a");
+  c.trialRunEnded("web", "a");
+  assert.deepEqual(find(c, id).trial?.passed, ["a"], "each feature counts once");
+  assert.equal(stageLabel(find(c, id)), "on trial · passed 1 of 3");
+  c.trialRunEnded("web", "b");
+  const promoted = c.trialRunEnded("web", "c");
+  assert.deepEqual(promoted.map((l) => l.id), [id]);
+  const l = find(c, id);
+  assert.equal(l.trial, undefined);
+  assert.equal(stage(l), "in force");
+  assert.equal(l.promotedAt, "2026-12-01T10:00:00.000Z");
+  assert.doesNotMatch(lessonsText("web", c.lessons("web")), /on trial/);
+  c.toldTo("web", "d");
+  assert.deepEqual(c.trialRunEnded("web", "d"), [], "a lesson in force has no trial to pass");
+});
+
+test("feedback that comes back during the trial retires the lesson at once, and it is never promoted", () => {
+  const c = new Coda(() => join(root, "trial-3"));
+  const id = c.learn("web", proposal(c, "Quote paths").id).id;
+  for (const f of ["a", "b", "c"]) c.toldTo("web", f);
+  c.trialRunEnded("web", "a");
+  const l = c.update("web", id, { recurred: ["https://github.com/x/web/pull/9#discussion_r2"] });
+  assert.deepEqual(l.retired?.reason, "came back during its trial");
+  assert.equal(stage(l), "retired");
+  c.trialRunEnded("web", "b");
+  c.trialRunEnded("web", "c");
+  assert.ok(find(c, id).retired, "still retired");
+  assert.ok(find(c, id).trial, "kept for the record, not promoted");
+  assert.deepEqual(find(c, id).trial?.passed, ["a"]);
+  // The user may revive it: their call puts it in force, not on a trial it already failed.
+  const back = c.revive("web", id);
+  assert.equal(stage(back), "in force");
+  // Evidence alone (no recurrence) does not retire a lesson on trial.
+  const other = c.learn("web", proposal(c, "Other").id).id;
+  assert.equal(c.update("web", other, { evidence: ["more"], seen: 3 }).retired, undefined);
+});
+
+test("lessons recorded directly, and old lessons without a trial, are in force; a lesson on trial cannot be made a law", () => {
+  const c = new Coda(() => join(root, "trial-4"));
+  const laws = new Coda(() => join(root, "trial-4-laws"));
+  const direct = c.add("web", { rule: "Asked to remember", source: "you" });
+  assert.equal(stage(direct), "in force");
+  assert.equal(stage(lesson({})), "in force", "a lesson from before trials");
+  assert.equal(stage(lesson({ retired: { at: "x" } })), "retired");
+  const id = c.learn("web", proposal(c, "On trial").id).id;
+  assert.throws(() => makeLaw(c, laws, "web", id), /still on trial \(passed 0 of 3\)/);
+  assert.equal(find(c, id).retired, undefined, "a refused law leaves the lesson as it was");
+  assert.deepEqual(laws.lessons(LAWS_KEY), []);
+  assert.equal(makeLaw(c, laws, "web", direct.id).rule, "Asked to remember");
 });
