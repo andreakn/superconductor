@@ -126,6 +126,8 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "supervisor:answer": t(s, strs, b),
   "supervisor:answerFromChat": t(s, s),
   "supervisor:acceptRisk": one,
+  "supervisor:rejectShadow": one,
+  "supervisor:verdictStats": one,
   "supervisor:pauseAll": none,
   "supervisor:setEnabled": t(s, b),
   "repo:starts": t(s, s),

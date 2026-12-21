@@ -33,7 +33,7 @@ const REMOTE_ALLOWED_LIST = [
   "tuning:overview", "tuning:tuneUp", "tuning:mute",
   "auditions:overview", "auditions:autopilot", "auditions:postpone", "auditions:start", "auditions:edit", "auditions:post", "auditions:discard",
   "commissions:status",
-  "supervisor:runs", "supervisor:takeOver", "supervisor:release", "supervisor:answer", "supervisor:answerFromChat", "supervisor:acceptRisk", "supervisor:pauseAll", "supervisor:setEnabled",
+  "supervisor:runs", "supervisor:takeOver", "supervisor:release", "supervisor:answer", "supervisor:answerFromChat", "supervisor:acceptRisk", "supervisor:rejectShadow", "supervisor:verdictStats", "supervisor:pauseAll", "supervisor:setEnabled",
   "features:usage",
   "repo:starts",
   "linernotes:rebuild", "linernotes:info", "linernotes:ofArchived",

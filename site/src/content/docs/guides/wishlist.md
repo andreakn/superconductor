@@ -17,6 +17,17 @@ An orchestra with **Unsupervised** on (Configure → Orchestras) works its wishe
 4. **PR**: opened, Copilot's comments and failing CI fixed, and what was pushed after the approval verified again.
 5. **Merge** once CI passes. Only **low** risk is merged by itself (Configure → Unsupervised); at medium the PR waits for you (OK at Medium), at high it is yours to merge.
 
+## Raising "Merges up to": the shadow trial
+
+**Merges up to** (Configure → Orchestras → Unsupervised) is the highest risk merged by itself. Raise it (low → medium, say) and the orchestra first runs a **shadow trial**: the next **Trial merges** verdicts at the new level (3 by default; 0 skips the trial) are not merged. Each comments 🧪 **Would have merged** on its issue and waits for you:
+
+- **OK at medium risk** (in the app, on the phone, or 👍 in a Commission's thread), or merging the PR yourself, counts as an agreement. After as many agreements in a row as Trial merges, the new level merges by itself.
+- **Would not merge**, or closing the PR or the issue, is a disagreement: the count starts again, and the wish waits for you with `sc:needs-human`.
+
+Lowering the setting back ends the trial. Low risk merges as before throughout.
+
+Every wish's end (merged by itself or by you, marked OK, Would not merge, closed, let go) appends one line to `verdicts.jsonl` in the app's data folder: the verifier's verdict and risk, what was decided, and the PR's fate. Under the risk settings, the view shows the trial's progress and the **agreement** rate: of the verdicts the setting would have merged and you decided, how many you agreed with.
+
 The cost per wish is shown (🔁 in the sidebar, the feature header, the phone) and can be capped with **Budget $**. How many wishes a repo works at once is its **parallel** setting; a repo can be left out of its orchestra's wishlist.
 
 ## When it is stuck

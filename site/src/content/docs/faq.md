@@ -29,7 +29,7 @@ Yes. Every feature has its own worktrees, branches and ports, so any number of f
 
 ### How does unsupervised work stay safe?
 
-A wish is verified by another model against a rubric before its PR is opened, and graded for merge risk; only **low** risk is merged by itself, and only where the orchestra allows it. The cost per wish is shown and can be capped. Anything the agent is unsure about gets `sc:needs-human` on the issue and waits for you. See [Wishlist](../guides/wishlist/).
+A wish is verified by another model against a rubric before its PR is opened, and graded for merge risk; only **low** risk is merged by itself, and only where the orchestra allows it. Raising that level starts a shadow trial: the first few verdicts at the new level wait for your OK before it merges them by itself. The cost per wish is shown and can be capped. Anything the agent is unsure about gets `sc:needs-human` on the issue and waits for you. See [Wishlist](../guides/wishlist/).
 
 ### Do I need Jira? Slack? Cloudflare?
 

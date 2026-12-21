@@ -22,7 +22,7 @@ import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
-import { AUTO_STEPS, type AutoSteps, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
+import { AUTO_STEPS, type AutoSteps, isChat, type MergeShadow, type Risk, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
 import { freshRevisions, reviewThreadsMessage } from "./core/revise.ts";
 import { sendableThread, threadsToSend } from "../shared/prthreads.ts";
 import { greenlight } from "./core/autopilot.ts";
@@ -69,6 +69,7 @@ import {
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
 import { identity } from "../shared/claims.ts";
 import { agentsFor, FROM_CHAT, isHeld, Supervisor } from "./core/supervisor.ts";
+import { appendVerdict, nextShadow, readVerdicts, verdictStats } from "./core/verdictlog.ts";
 import { type ComposerMessage, sendFromComposer } from "./core/wishreply.ts";
 import { remoteBranch } from "./core/github.ts";
 import QRCode from "qrcode";
@@ -717,6 +718,8 @@ handle("config:save", (_e, input: ConfigInput) =>
     // So is Spotify (spotify:*).
     const { radio: _formRadio, ...fromForm } = await keychain.sealing((c) => applyConfigInput(stored, withSwitch, c));
     saveLocalConfig(configDir, { ...fromForm, ...(stored.radio ? { radio: stored.radio } : {}), ...(stored.spotify ? { spotify: stored.spotify } : {}) });
+    // A raised "Merges up to" starts its orchestra's shadow trial; lowered to where the trial began, it ends it.
+    if (withSwitch.lines) updateShadows(stored, withSwitch.lines);
     const remoteBefore = JSON.stringify(localConfig.remote ?? {});
     reloadConfig();
     if (JSON.stringify(localConfig.remote ?? {}) !== remoteBefore) void applyRemote();
@@ -1974,6 +1977,28 @@ handle("commissions:status", async () => {
   return commissionsStatus();
 });
 
+// The verdict log (core/verdictlog.ts): one file for every hall, in the app's data folder.
+const verdictsFile = join(dataDir, "verdicts.jsonl");
+const setMergeShadow = (line: string, sh: MergeShadow | undefined) =>
+  store.update((s) => {
+    const { [line]: _was, ...rest } = s.mergeShadows ?? {};
+    return { ...s, mergeShadows: sh ? { ...rest, [line]: sh } : rest };
+  });
+/** Each orchestra's shadow trial after a save of the settings (`stored`: before it; `lines`: the form's, by new name). */
+function updateShadows(stored: LocalConfig, lines: NonNullable<ConfigInput["lines"]>): void {
+  const now = new Date().toISOString();
+  for (const [name, l] of Object.entries(lines)) {
+    const old = l.renamedFrom ?? name;
+    const prev: Risk = stored.lines?.[old]?.unsupervised?.maxMergeRisk ?? UNSUPERVISED_DEFAULTS.maxMergeRisk;
+    const next: Risk = l.unsupervised?.maxMergeRisk ?? UNSUPERVISED_DEFAULTS.maxMergeRisk;
+    const needed = l.unsupervised?.shadowMerges ?? UNSUPERVISED_DEFAULTS.shadowMerges;
+    const was = store.get().mergeShadows?.[old];
+    const sh = nextShadow(was, prev, next, needed, now);
+    if (old !== name && was) setMergeShadow(old, undefined);
+    if (JSON.stringify(sh) !== JSON.stringify(store.get().mergeShadows?.[name])) setMergeShadow(name, sh);
+  }
+}
+
 // Unsupervised work on the wishlists (core/supervisor.ts): every 30 s, for the orchestras that have it on.
 const wishChatTitle = WISH_CHAT_TITLE;
 const supervisor = new Supervisor({
@@ -2080,6 +2105,9 @@ const supervisor = new Supervisor({
     if (f) appendLog(f.folder, { from: "superconductor", text });
   },
   notify: (text) => toWindow("supervisor:news", text),
+  shadow: (line) => store.get().mergeShadows?.[line],
+  setShadow: setMergeShadow,
+  logVerdict: (rec) => void appendVerdict(verdictsFile, rec).catch((e) => appLog.warn("main.logVerdict", "could not append to verdicts.jsonl", e)),
 });
 // Wish features whose runs were lost (kept across restarts only since decision 243): paused for the user.
 supervisor.restore(store.get().features, (featureId) => store.get().chats.find((c) => c.featureId === featureId && c.title === "Triage")?.id);
@@ -2149,6 +2177,17 @@ handle("supervisor:acceptRisk", async (_e, key: string) => {
   const r = await supervisor.acceptRisk(String(key), "you (Superconductor)").catch((e: Error) => ({ ok: false as const, error: e.message }));
   void supervisor.tick();
   return r;
+});
+// "Would not merge" on a PR held in its orchestra's shadow trial.
+handle("supervisor:rejectShadow", async (_e, key: string) => {
+  const r = await supervisor.rejectShadow(String(key), "you (Superconductor)").catch((e: Error) => ({ ok: false as const, error: e.message }));
+  void supervisor.tick();
+  return r;
+});
+// The Unsupervised view's agreement rate and shadow trial, from verdicts.jsonl and the app's state.
+handle("supervisor:verdictStats", async (_e, line: string) => {
+  const needed = localConfig.lines[line]?.unsupervised?.shadowMerges ?? UNSUPERVISED_DEFAULTS.shadowMerges;
+  return verdictStats(await readVerdicts(verdictsFile), String(line), store.get().mergeShadows?.[line], needed);
 });
 handle("supervisor:pauseAll", async () => {
   // Off in every orchestra (saved), and every wish in flight paused.
@@ -3675,7 +3714,7 @@ function waitingWishOf(r: WishRun): RemoteWaitingWish {
     ...(r.note ? { note: r.note } : {}),
     ...(r.questions?.length ? { questions: r.questions } : {}),
     ...(r.stage === "pr" && r.riskNoted && r.waitingFor ? { holds: r.waitingFor } : {}),
-    ...(r.stage === "pr" && r.riskNoted === "medium" && r.verified?.risk === "medium" && !r.acceptedRisk ? { canAcceptRisk: true } : {}),
+    ...(r.stage === "pr" && r.riskNoted && r.verified?.risk === r.riskNoted && (r.riskNoted === "medium" || r.shadowHeld) && !r.acceptedRisk ? { canAcceptRisk: true } : {}),
     ...(r.verified?.riskReason ? { riskReason: r.verified.riskReason } : {}),
     ...(r.verified ? { risk: rubricLine(r.verified.rubric, r.verified.risk) } : {}),
     ...(usageText(r.usage) ? { cost: usageText(r.usage) } : {}),
