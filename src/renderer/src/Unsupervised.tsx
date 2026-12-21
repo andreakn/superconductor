@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { wishName } from "../../shared/wishes.ts";
-import { RISKS, type Risk, type RepoEntry, UNSUPERVISED_DEFAULTS, type UnsupervisedSettings, type WishRun } from "../../shared/types.ts";
+import { RISKS, type Risk, type RepoEntry, UNSUPERVISED_DEFAULTS, type UnsupervisedSettings, type VerdictStats, type WishRun } from "../../shared/types.ts";
+import { RISK_MARK } from "../../shared/verdict.ts";
 import { AgentModel } from "./AgentModel.tsx";
 import { repoLabel } from "./labels.ts";
 import { tagsFrom } from "./Instance.tsx";
@@ -19,6 +20,36 @@ function TagsInput({ value, onChange }: { value: string[]; onChange: (tags: stri
 }
 
 const api = window.superconductor;
+
+/** The orchestra's verdict log in a line or two: its shadow trial (while one runs), and how often you agreed. */
+function VerdictLine({ line, saved }: { line: string; saved: unknown }) {
+  const [stats, setStats] = useState<VerdictStats | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () => void api.verdictStats(line).then((s) => live && setStats(s)).catch(() => undefined);
+    load();
+    const t = setInterval(load, 30_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [line, JSON.stringify(saved)]);
+  if (!stats) return null;
+  const sh = stats.shadow;
+  return (
+    <div className="unsupervised-verdicts muted small">
+      {sh && (
+        <div title={`"Merges up to" was raised from ${sh.from} to ${sh.to}: until the trial is passed, each verdict above ${sh.from} comments "Would have merged" on its issue and waits for your OK or "Would not merge" (which starts the count again)`}>
+          🧪 Shadow trial: {RISK_MARK[sh.to]} merges by itself after {sh.needed} agreement{sh.needed === 1 ? "" : "s"} ({sh.agreed} so far); until then each one waits for you.
+        </div>
+      )}
+      <div title="Where the setting would have merged a wish and you decided: how often you agreed (merged it, or marked it OK). Every wish's end is a line in verdicts.jsonl, in the app's data folder">
+        Agreement:{" "}
+        {stats.decided ? `${stats.agreed} of ${stats.decided} decided verdict${stats.decided === 1 ? "" : "s"} (${Math.round((stats.rate ?? 0) * 100)}%)` : "no decided verdicts yet"} · <code>verdicts.jsonl</code>
+      </div>
+    </div>
+  );
+}
 
 export function UnsupervisedSection(props: {
   line: string;
@@ -92,11 +123,24 @@ export function UnsupervisedSection(props: {
             ))}
           </select>
         </label>
+        <label>
+          <span className="muted small">Trial merges</span>
+          <input
+            type="number"
+            min={0}
+            max={50}
+            value={v.shadowMerges ?? ""}
+            placeholder={String(UNSUPERVISED_DEFAULTS.shadowMerges)}
+            title={'When you raise "Merges up to", this many verdicts at the new level first wait for you ("Would have merged") before it merges by itself; a "Would not merge" starts the count again. 0: the new level applies at once.'}
+            onChange={(e) => set({ shadowMerges: e.target.value === "" ? undefined : Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+          />
+        </label>
         <label className="check">
           <input type="checkbox" checked={v.merge !== false} onChange={(e) => set({ merge: e.target.checked ? undefined : false })} />
           Merge when CI passes
         </label>
       </div>
+      <VerdictLine line={props.line} saved={props.value?.maxMergeRisk} />
       <div className="unsupervised-agents">
         <label>
           <span>Triage</span>

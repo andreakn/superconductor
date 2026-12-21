@@ -218,6 +218,7 @@ export class Store {
       // wishes being worked unsupervised).
       ...(s.releaseNews ? { releaseNews: s.releaseNews } : {}),
       ...(s.wishRuns ? { wishRuns: s.wishRuns } : {}),
+      ...(s.mergeShadows ? { mergeShadows: s.mergeShadows } : {}),
       ...(s.planningSeen ? { planningSeen: s.planningSeen } : {}),
       ...(s.planningCurrent ? { planningCurrent: s.planningCurrent } : {}),
       ...(s.recentReviewers ? { recentReviewers: s.recentReviewers } : {}),

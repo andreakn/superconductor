@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { type Ask, describeAsk } from "../src/shared/asks.ts";
 import type { Chat } from "../src/shared/chat.ts";
 import type { PrDetails } from "../src/shared/github.ts";
-import type { Feature, UnsupervisedSettings, Wish, WishAgents, WishRun, WishStage } from "../src/shared/types.ts";
+import type { Feature, MergeShadow, UnsupervisedSettings, VerdictRecord, Wish, WishAgents, WishRun, WishStage } from "../src/shared/types.ts";
 import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, Supervisor, type SupervisorDeps, type WishIssue } from "../src/main/core/supervisor.ts";
 import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
@@ -103,7 +103,7 @@ const clock = { now: Date.parse("2026-11-14T10:00:00Z") };
 function world(
   settings: UnsupervisedSettings = { enabled: true, maxRounds: 2 },
   agents: { repo?: WishAgents; wish?: WishAgents } = {},
-  as: { me?: Partial<InstanceIdentity>; issue?: FakeIssue; repoNeeds?: string[]; shared?: boolean; list?: () => Wish[]; untrustedIssue?: boolean; evidence?: Partial<TakeoverEvidence> } = {},
+  as: { me?: Partial<InstanceIdentity>; issue?: FakeIssue; repoNeeds?: string[]; shared?: boolean; list?: () => Wish[]; untrustedIssue?: boolean; evidence?: Partial<TakeoverEvidence>; shadows?: Record<string, MergeShadow | undefined> } = {},
 ) {
   if (!as.shared) clock.now = Date.parse("2026-11-14T10:00:00Z");
   const issue = as.issue ?? fakeIssue();
@@ -122,6 +122,10 @@ function world(
   const logs: string[] = [];
   const resumed: string[] = [];
   const followed: string[] = [];
+  const shadows: Record<string, MergeShadow | undefined> = as.shadows ?? {};
+  const verdicts: VerdictRecord[] = [];
+  const notes: string[] = [];
+  let issueOpen = true;
   const d: SupervisorDeps = {
     now: () => clock.now,
     me: () => me,
@@ -159,7 +163,7 @@ function world(
       unclaim: async (_p, id) => void (issue.claims = issue.claims.filter((x) => x.id !== id)),
       setHolder: async (_p, _n, by) => void (issue.labels = [...issue.labels.filter((l) => !l.startsWith("sc:by:")), ...(by ? [`sc:by:${by}`] : [])]),
       addNeeds: async (_p, _n, tags) => void (issue.labels = [...new Set([...issue.labels, ...tags.map((t) => `sc:on:${t}`)])]),
-      open: async () => true,
+      open: async () => issueOpen,
       view: async () => ({ title: "Wish 1", body: "Do it", comments: comments.map((body) => ({ author: "sc", body })), trusted: !as.untrustedIssue, ...(as.untrustedIssue ? { untrustedWhy: "edited by mallory" } : {}), ...(agents.wish ? { agents: agents.wish } : {}) }),
     },
     createFeature: async (input) => {
@@ -203,7 +207,10 @@ function world(
     stageChanged: (id, stage) => void followed.push(`${id}:${stage}`),
     resume: (id) => void resumed.push(id),
     log: (_f, text) => void logs.push(text),
-    notify: () => {},
+    notify: (text) => void notes.push(text),
+    shadow: (line) => shadows[line],
+    setShadow: (line, s) => void (shadows[line] = s),
+    logVerdict: (rec) => void verdicts.push(rec),
   };
   /** A chat finishes its turn. */
   const finish = (title: string | RegExp) => {
@@ -232,6 +239,10 @@ function world(
     logs,
     resumed,
     followed,
+    shadows,
+    verdicts,
+    notes,
+    setIssueOpen: (v: boolean) => void (issueOpen = v),
     d,
   };
 }
@@ -1904,4 +1915,169 @@ test("a wish whose chat the usage limit stopped waits for the limit: no verifica
   delete (main as { quota?: boolean }).quota;
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "verifying", "resumed and finished: on to verification");
+});
+
+// The shadow trial of a raised "Merges up to" (core/verdictlog.ts), and the verdict log.
+const TRIAL: MergeShadow = { from: "low", to: "medium", since: "2026-11-14T09:00:00Z", agreed: 0 };
+const MEDIUM = { ...GOOD, risk: "medium" as const, riskReason: "shared code" };
+
+/** A world in a shadow trial (low → medium), driven to an open, otherwise-ready PR at `risk`, held or merged. */
+async function inTrial(risk: typeof MEDIUM | typeof GOOD = MEDIUM, shadow: Partial<MergeShadow> = {}, settings: UnsupervisedSettings = { enabled: true, maxMergeRisk: "medium" }) {
+  const w = world(settings, {}, { shadows: { chn: { ...TRIAL, ...shadow } } });
+  await toOpenPrWith(w, risk);
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  return w;
+}
+
+test("in a shadow trial a medium PR is not merged: it says once that it would have merged, and waits for you", async () => {
+  const w = await inTrial();
+  assert.deepEqual(w.merged, [], "held, though the orchestra now merges medium");
+  assert.equal(w.runs()[0].stage, "pr");
+  assert.equal(w.runs()[0].shadowHeld, true);
+  const said = w.comments.filter((c) => c.startsWith("🧪"));
+  assert.equal(said.length, 1);
+  assert.match(said[0], /Would have merged\*\* PR #12 \(🟠 Medium: shared code\) — shadow trial for "Merges up to 🟠 Medium": 0 of 3 agreements/);
+  assert.match(String(w.runs()[0].waitingFor), /would have merged PR #12/);
+  await w.s.tick();
+  await w.s.tick();
+  assert.equal(w.comments.filter((c) => c.startsWith("🧪")).length, 1, "said once");
+  assert.equal(w.paused.length, 0, "it waits; it is not an escalation");
+});
+
+test("in a shadow trial low-risk PRs merge as before", async () => {
+  const w = await inTrial(GOOD);
+  assert.deepEqual(w.merged, [12]);
+  assert.equal(w.comments.filter((c) => c.startsWith("🧪")).length, 0);
+  assert.equal(w.shadows.chn?.agreed, 0, "an auto-merge is no agreement");
+  assert.equal(w.verdicts.length, 1);
+  assert.equal(w.verdicts[0].decision, "auto-merged");
+  assert.equal(w.verdicts[0].agreed, undefined, "nobody decided");
+});
+
+test("marking it OK counts one agreement and merges it; the record says so once", async () => {
+  const w = await inTrial();
+  const r = await w.s.acceptRisk("web#1", "you");
+  assert.equal(r.ok, true);
+  assert.match(r.ok ? r.value : "", /1 of 3 agreements/);
+  assert.equal(w.shadows.chn?.agreed, 1);
+  assert.match(w.comments.at(-1)!, /Marked OK at 🟠 Medium risk by you\*\* \(shadow trial for "Merges up to 🟠 Medium": 1 of 3 agreements\)/);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+  await w.s.tick();
+  assert.equal(w.shadows.chn?.agreed, 1, "not counted again at the merge");
+  assert.equal(w.verdicts.length, 1, "one record per wish end");
+  assert.deepEqual(
+    { decision: w.verdicts[0].decision, fate: w.verdicts[0].fate, risk: w.verdicts[0].risk, shadow: w.verdicts[0].shadow, agreed: w.verdicts[0].agreed, by: w.verdicts[0].by, pr: w.verdicts[0].pr, approved: w.verdicts[0].approved },
+    { decision: "marked-ok", fate: "merged", risk: "medium", shadow: true, agreed: true, by: "you", pr: 12, approved: true },
+  );
+});
+
+test("after the trial's agreements medium merges by itself, with no hold", async () => {
+  const w = await inTrial(MEDIUM, { agreed: 2 });
+  await w.s.acceptRisk("web#1");
+  assert.equal(w.shadows.chn, undefined, "the third agreement ends the trial");
+  assert.ok(w.notes.some((n) => /🟠 Medium now merges by itself in chn/.test(n)));
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12]);
+  // The next medium wish, in the same orchestra (the same state): merged by itself.
+  const n2 = world({ enabled: true, maxMergeRisk: "medium" }, {}, { shadows: w.shadows });
+  await toOpenPrWith(n2, MEDIUM);
+  n2.setPr(pr());
+  await n2.s.tick();
+  n2.tick(20_000);
+  await n2.s.tick();
+  assert.deepEqual(n2.merged, [12]);
+  assert.equal(n2.comments.filter((c) => c.startsWith("🧪") || c.startsWith("⏸")).length, 0);
+  assert.equal(n2.verdicts[0].decision, "auto-merged");
+});
+
+test("a merge by hand in a shadow hold is an agreement", async () => {
+  const w = await inTrial(MEDIUM, { agreed: 1 });
+  w.setPr(pr({ state: "MERGED" }));
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "merged");
+  assert.equal(w.shadows.chn?.agreed, 2);
+  assert.equal(w.verdicts.length, 1);
+  assert.equal(w.verdicts[0].decision, "merged-by-you");
+  assert.equal(w.verdicts[0].agreed, true);
+});
+
+test("Would not merge resets the count and escalates; logged once as a disagreement", async () => {
+  const w = await inTrial(MEDIUM, { agreed: 2 });
+  assert.equal((await w.s.rejectShadow("web#9")).ok, false, "no such wish");
+  const r = await w.s.rejectShadow("web#1", "you");
+  assert.equal(r.ok, true);
+  assert.equal(w.shadows.chn?.agreed, 0, "the count starts again");
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.deepEqual(w.paused, ["f1"]);
+  assert.ok(w.issue.labels.includes("sc:needs-human"));
+  assert.match(w.comments.at(-1)!, /⏸ \*\*Superconductor needs you:\*\* you would not merge PR #12 \(🟠 Medium: shared code\).*starts its count again \(0 of 3\)/);
+  assert.deepEqual(w.merged, []);
+  assert.equal(w.verdicts.length, 1);
+  assert.deepEqual({ decision: w.verdicts[0].decision, fate: w.verdicts[0].fate, agreed: w.verdicts[0].agreed, shadow: w.verdicts[0].shadow }, { decision: "would-not-merge", fate: "open", agreed: false, shadow: true });
+  // Merged by you later: the decision was already recorded.
+  w.setPr(pr({ state: "MERGED" }));
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "merged");
+  assert.equal(w.verdicts.length, 1);
+  assert.equal(w.shadows.chn?.agreed, 0);
+});
+
+test("a PR closed in a shadow hold is a disagreement: the count resets and the wish asks you, no new PR", async () => {
+  const w = await inTrial(MEDIUM, { agreed: 2 });
+  const asked = w.sent.length;
+  w.setPr(pr({ state: "CLOSED" }));
+  await w.s.tick();
+  assert.equal(w.shadows.chn?.agreed, 0);
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.match(w.comments.at(-1)!, /PR #12 was closed without merging while it waited in the shadow trial/);
+  assert.equal(w.sent.length, asked, "the implementer is not asked for a new PR");
+  assert.deepEqual({ decision: w.verdicts[0].decision, fate: w.verdicts[0].fate, agreed: w.verdicts[0].agreed }, { decision: "closed", fate: "closed", agreed: false });
+  assert.equal(w.verdicts.length, 1);
+});
+
+test("an issue closed in a shadow hold is a disagreement, and ends the wish", async () => {
+  const w = await inTrial(MEDIUM, { agreed: 1 });
+  w.setIssueOpen(false);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "merged");
+  assert.equal(w.runs()[0].note, "Its issue was closed.");
+  assert.equal(w.shadows.chn?.agreed, 0);
+  assert.deepEqual({ decision: w.verdicts[0].decision, fate: w.verdicts[0].fate }, { decision: "issue-closed", fate: "open" });
+  await w.s.tick();
+  assert.equal(w.verdicts.length, 1);
+});
+
+test("a setting lowered back to where the trial began holds as before: no trial", async () => {
+  const w = await inTrial(MEDIUM, {}, { enabled: true, maxMergeRisk: "low" });
+  assert.deepEqual(w.merged, []);
+  assert.equal(w.comments.filter((c) => c.startsWith("🧪")).length, 0);
+  assert.equal(w.comments.filter((c) => c.startsWith("⏸")).length, 1, "the plain hold");
+  assert.equal((await w.s.rejectShadow("web#1")).ok, false, "nothing to reject outside a trial");
+  const ok = await w.s.acceptRisk("web#1");
+  assert.match(ok.ok ? ok.value : "", /Marked OK at 🟠 Medium risk/);
+  assert.equal(w.shadows.chn?.agreed, 0, "no trial counts");
+});
+
+test("a trial raised to high holds medium and high; Trial merges 0 means no trial", async () => {
+  const h = await inTrial({ ...GOOD, risk: "high" as never, riskReason: "migrates data" } as never, { to: "high" }, { enabled: true, maxMergeRisk: "high" });
+  assert.deepEqual(h.merged, []);
+  assert.match(h.comments.find((c) => c.startsWith("🧪")) ?? "", /🔴 High: migrates data\) — shadow trial for "Merges up to 🔴 High"/);
+  const ok = await h.s.acceptRisk("web#1");
+  assert.equal(ok.ok, true, "high can be marked OK in a trial");
+  await h.s.tick();
+  assert.deepEqual(h.merged, [12]);
+  const none = await inTrial(MEDIUM, {}, { enabled: true, maxMergeRisk: "medium", shadowMerges: 0 });
+  assert.deepEqual(none.merged, [12]);
+});
+
+test("letting a wish go is logged as abandoned, once", async () => {
+  const w = await inTrial();
+  await w.s.release("web#1");
+  assert.equal(w.verdicts.length, 1);
+  assert.deepEqual({ decision: w.verdicts[0].decision, fate: w.verdicts[0].fate, agreed: w.verdicts[0].agreed }, { decision: "abandoned", fate: "open", agreed: undefined });
+  assert.equal(w.shadows.chn?.agreed, 0, "letting go is no decision on the verdict");
 });

@@ -51,9 +51,10 @@ export function WishFacts({ run }: { run: Pick<WishRun, "verified" | "usage"> })
 
 /**
  * A PR held for its 🟠 Medium merge risk: after reading the verifier's warning (asked again in the dialog), mark the wish OK
- * at that risk, so only 🔴 High pauses it from now on. Once marked, a note says so. Nothing for other holds.
+ * at that risk, so only 🔴 High pauses it from now on. Once marked, a note says so. Held in its orchestra's shadow trial
+ * (the raised "Merges up to" would have merged it), also "Would not merge". Nothing for other holds.
  */
-export function AcceptRisk({ run }: { run: Pick<WishRun, "key" | "stage" | "verified" | "riskNoted" | "acceptedRisk"> }) {
+export function AcceptRisk({ run }: { run: Pick<WishRun, "key" | "stage" | "verified" | "riskNoted" | "acceptedRisk" | "shadowHeld"> }) {
   const [said, setSaid] = useState<string | null>(null);
   if (run.acceptedRisk) {
     return (
@@ -62,21 +63,43 @@ export function AcceptRisk({ run }: { run: Pick<WishRun, "key" | "stage" | "veri
       </span>
     );
   }
-  if (run.stage !== "pr" || run.riskNoted !== "medium" || run.verified?.risk !== "medium") return null;
-  const why = run.verified.riskReason;
+  const risk = run.verified?.risk;
+  const shadow = Boolean(run.shadowHeld);
+  if (run.stage !== "pr" || !risk || run.riskNoted !== risk || !(risk === "medium" || shadow)) return null;
+  const why = run.verified?.riskReason;
   return (
     <>
       <button
         className="small"
-        title="Read the verifier's warning first. Merges this wish's PR by itself and carries on through later rounds (conflicts, CI fixes, Copilot, re-verifications); only 🔴 High pauses it"
+        title={
+          shadow
+            ? "The shadow trial: the orchestra's raised \"Merges up to\" would have merged this. OK counts as one agreement toward the trial, and merges it now"
+            : "Read the verifier's warning first. Merges this wish's PR by itself and carries on through later rounds (conflicts, CI fixes, Copilot, re-verifications); only 🔴 High pauses it"
+        }
         onClick={async () => {
-          if (!(await askConfirm(`Mark ${run.key} OK at ${RISK_MARK.medium} risk?\n\nThe verifier's warning: ${why ?? "(no reason given)"}\n\nIts PR merges by itself now, and in later rounds too unless one comes back ${RISK_MARK.high}.`))) return;
+          const ask = shadow
+            ? `Would you merge ${run.key} at ${RISK_MARK[risk]} risk?\n\nThe verifier's warning: ${why ?? "(no reason given)"}\n\nOK merges its PR now, and counts as one agreement in the shadow trial.`
+            : `Mark ${run.key} OK at ${RISK_MARK.medium} risk?\n\nThe verifier's warning: ${why ?? "(no reason given)"}\n\nIts PR merges by itself now, and in later rounds too unless one comes back ${RISK_MARK.high}.`;
+          if (!(await askConfirm(ask))) return;
           const r = await api.acceptWishRisk(run.key).catch((e: Error) => ({ ok: false as const, error: e.message }));
           setSaid(r.ok ? r.value : r.error);
         }}
       >
-        OK at medium risk
+        OK at {risk} risk
       </button>
+      {shadow && (
+        <button
+          className="small"
+          title="You would not merge this: the shadow trial starts its count again, and the wish waits for you (sc:needs-human) to say what should change"
+          onClick={async () => {
+            if (!(await askConfirm(`Would not merge ${run.key}?\n\nThe shadow trial starts its count again, and the wish waits for you (sc:needs-human): say on its issue what should change.`))) return;
+            const r = await api.rejectWishShadow(run.key).catch((e: Error) => ({ ok: false as const, error: e.message }));
+            setSaid(r.ok ? r.value : r.error);
+          }}
+        >
+          Would not merge
+        </button>
+      )}
       {said && <span className="muted small">{said}</span>}
     </>
   );

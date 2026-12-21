@@ -567,6 +567,8 @@ export type State = {
   releaseNews?: string[];
   /** Wishes being worked unsupervised (see core/supervisor.ts). */
   wishRuns?: WishRun[];
+  /** Per orchestra: the shadow trial of a raised "Merges up to" (see core/verdictlog.ts), while it runs. */
+  mergeShadows?: Record<string, MergeShadow>;
   /** Planning: the open issues assigned to the user last seen, per Jira setup (see core/planning.ts). */
   planningSeen?: Record<string, string[]>;
   /** Planning: the URLs of the issues the user marked as current (unique per Jira site; see core/planning.ts). */
@@ -631,6 +633,10 @@ export type WishRun = {
   reverifies?: number;
   /** The risk the issue was told is waiting for the user (said once per level). */
   riskNoted?: Risk;
+  /** Its PR was held in its orchestra's shadow trial (the risk merges by itself once the trial is passed): "Would not merge" applies, and its verdict record says so. */
+  shadowHeld?: boolean;
+  /** Its verdict record (core/verdictlog.ts) was written for how it ended; a later approval (it was worked again) allows the next. */
+  verdictLogged?: boolean;
   /** The user marked this wish OK at this risk after reading the verifier's warning: it merges by itself up to it, in every later round too (a higher verdict still pauses it). */
   acceptedRisk?: { risk: Risk; by: string; at: string };
   /** The cost already spent when the user last let it carry on: the budget counts from there. */
@@ -796,6 +802,11 @@ export type UnsupervisedSettings = {
   maxMergeRisk?: Risk;
   /** Merges the PR once GitHub would, its CI has run and passed (true unless false). */
   merge?: boolean;
+  /**
+   * After "Merges up to" is raised, the first this many verdicts at the new level wait for you ("Would have merged")
+   * before it merges by itself (default 3; 0: at once). A "Would not merge" starts the count again.
+   */
+  shadowMerges?: number;
 } & WishAgents;
 /** Who does an unsupervised step: an agent and (optionally) its model and effort. */
 export type AgentPick = { agent: Agent; model?: string; effort?: Effort };
@@ -810,7 +821,39 @@ export type WishAgents = {
   verifier?: AgentPick;
 };
 export const WISH_AGENT_ROLES = ["triage", "verifier"] as const;
-export const UNSUPERVISED_DEFAULTS = { label: "wish", parallel: 1, maxRounds: 3, maxHours: 2, maxMergeRisk: "low" } as const;
+export const UNSUPERVISED_DEFAULTS = { label: "wish", parallel: 1, maxRounds: 3, maxHours: 2, maxMergeRisk: "low", shadowMerges: 3 } as const;
+/**
+ * An orchestra's shadow trial: "Merges up to" was raised from `from` to `to`; until `agreed` reaches its
+ * shadowMerges, a verdict above `from` waits for you as if the setting were still `from`.
+ */
+export type MergeShadow = { from: Risk; to: Risk; since: string; agreed: number };
+/** What the user (or the setting) did with a wish's last verdict. */
+export type VerdictDecision = "auto-merged" | "marked-ok" | "merged-by-you" | "would-not-merge" | "closed" | "issue-closed" | "abandoned";
+/** One line of verdicts.jsonl: how a wish ended, against what its verifier said. */
+export type VerdictRecord = {
+  at: string;
+  line: string;
+  repo: string;
+  number: number;
+  key: string;
+  title: string;
+  /** Whether its last verification approved the work. */
+  approved: boolean;
+  risk?: Risk;
+  riskReason?: string;
+  decision: VerdictDecision;
+  /** Who decided (as the app says it: "you (Offstage)"). */
+  by?: string;
+  pr?: number;
+  /** The PR's fate when the record was written. */
+  fate: "merged" | "closed" | "open" | "none";
+  /** It was held in a shadow trial. */
+  shadow?: boolean;
+  /** Where the setting would have merged it and a person decided: whether they agreed (merged it, or marked it OK). */
+  agreed?: boolean;
+};
+/** An orchestra's verdict log, summed up for the Unsupervised view. */
+export type VerdictStats = { total: number; decided: number; agreed: number; rate?: number; shadow?: { agreed: number; needed: number; from: Risk; to: Risk } };
 /** How many short verification rounds of commits pushed after approval a wish gets before it asks the user. */
 export const REVERIFY_MAX = 3;
 
@@ -1576,6 +1619,10 @@ export type SuperconductorApi = {
   answerWish(key: string, answers: string[], fullyAnswered: boolean): Promise<Result<string>>;
   /** Marks a wish held for its 🟠 Medium merge risk as OK at that risk: it merges now, and in later rounds unless one is 🔴 High. */
   acceptWishRisk(key: string): Promise<Result<string>>;
+  /** "Would not merge" on a wish's PR held in its orchestra's shadow trial: the trial's count starts again, and the wish waits for you. */
+  rejectWishShadow(key: string): Promise<Result<string>>;
+  /** An orchestra's verdict log summed up (agreement rate), and its shadow trial's progress. */
+  verdictStats(line: string): Promise<VerdictStats>;
   /** Posts a reply on a waiting wish's issue as given in its chat, Fully answered (the chat already has it). */
   answerWishFromChat(key: string, text: string): Promise<Result<string>>;
   /** The stop switch: unsupervised off everywhere, and every wish in flight paused. */
