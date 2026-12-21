@@ -303,14 +303,14 @@ export function Board(props: { features: Feature[]; chats: Chat[]; onOpen: (id: 
       {live.length === 0 && <p className="muted">No music yet.</p>}
       <div className="board-rows">
         {live.map((f) => (
-          <BoardRow key={f.id} f={f} chats={props.chats.filter((c) => c.featureId === f.id)} onOpen={() => props.onOpen(f.id)} />
+          <BoardRow key={f.id} f={f} chats={props.chats.filter((c) => c.featureId === f.id)} onOpen={() => props.onOpen(f.id)} onOpenFeature={props.onOpen} />
         ))}
       </div>
     </div>
   );
 }
 
-function BoardRow({ f, chats, onOpen }: { f: Feature; chats: Chat[]; onOpen: () => void }) {
+function BoardRow({ f, chats, onOpen, onOpenFeature }: { f: Feature; chats: Chat[]; onOpen: () => void; onOpenFeature: (id: string) => void }) {
   const { ov } = useOverview(f);
   const [open, setOpen] = useState(false);
   const waiting = chats.filter((c) => activityOf([c.id]).waiting > 0).length;
@@ -335,7 +335,7 @@ function BoardRow({ f, chats, onOpen }: { f: Feature; chats: Chat[]; onOpen: () 
         </span>
         <span className={`status-mini st-${f.status ?? "active"}`}>{f.status ?? "active"}</span>
         {allMerged(ov) && <span className="chip merged-chip" title="Every branch is merged: ready to archive">all merged</span>}
-        <OverlapChips featureId={f.id} compact />
+        <OverlapChips featureId={f.id} open={onOpenFeature} />
         {p && p.total > 0 && (
           <span className="mini-progress" title={`plan ${p.done}/${p.total}`}>
             <span style={{ width: `${(100 * p.done) / p.total}%` }} />
