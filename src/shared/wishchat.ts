@@ -5,10 +5,10 @@ import type { Feature, WishRun } from "./types.ts";
 
 /**
  * The titles of a wish's own step chats (triage, each verification, the verification of a conflict resolution,
- * a re-verification of what was pushed after one; "(fresh)": started again after one ended without a verdict):
- * none of them is the implementer.
+ * a re-verification of what was pushed after one, the reproduction of a verifier's findings; "(fresh)": started
+ * again after one ended without a verdict): none of them is the implementer.
  */
-export const WISH_CHAT_TITLE = /^(Triage|Verify \d+|Verify merge \d+|Re-verify \d+)( \(fresh\))?$/;
+export const WISH_CHAT_TITLE = /^(Triage|Verify \d+|Verify merge \d+|Re-verify \d+|Reproduce \d+)( \(fresh\))?$/;
 
 /** A run this instance still holds the wish for (in flight, or waiting for the user). */
 export const isHeld = (r: WishRun) => !r.handedOff && r.stage !== "merged";

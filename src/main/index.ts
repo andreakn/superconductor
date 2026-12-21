@@ -2124,6 +2124,8 @@ const supervisor = new Supervisor({
   usage: featureUsage,
   turns: featureTurns,
   qaSkill: qaSkillOf,
+  verifierExamples: (f, repo) => codaOfFeature(f).verifierExamples(repo),
+  writePlan: (f, text) => writeDoc(f.folder, "plan", text),
   merge: (path, pr, method) => github.merge(path, pr, method),
   prMessage: (f) => {
     const r = f.repos[0];

@@ -1,7 +1,7 @@
 // The verifier's rubric and risk (shared/verdict.ts): what counts, and how it reads on the issue and the wish card.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowedRisk, enforceRubric, fixCites, riskWithin, rubricEntry, rubricLine, rubricMarkdown } from "../src/shared/verdict.ts";
+import { allowedRisk, applyReproduction, doneMarkdown, enforceDone, enforceRubric, fixCites, planWithDone, riskWithin, rubricEntry, rubricLine, rubricMarkdown, verifierExampleLines, verifierRubricLines } from "../src/shared/verdict.ts";
 import type { Rubric, WishVerdict } from "../src/shared/types.ts";
 
 const g = (grade: "pass" | "fail" | "n/a", note = "ok") => ({ grade, note });
@@ -91,4 +91,69 @@ test("fixCites: a fix starts with a rubric criterion or a done-means item in bra
   assert.ok(!fixCites("[Done:] something"), "a done-means item needs its text");
   assert.ok(!fixCites("[Vibes] it feels off"), "only the rubric's criteria");
   assert.ok(!fixCites("Builds: tsc fails"));
+});
+
+// ---- what done means, and reproduction (#118)
+
+test("planWithDone: the plan ends with a Done means checklist, once", () => {
+  const plan = planWithDone("1. Add it.\n2. npm test\n", ["npm test passes", "- [ ] README.md says how", "  ", "* the CLI prints 2"]);
+  assert.equal(plan, "1. Add it.\n2. npm test\n\n## Done means\n- [ ] npm test passes\n- [ ] README.md says how\n- [ ] the CLI prints 2");
+  assert.equal(planWithDone(plan, ["npm test passes"]), "1. Add it.\n2. npm test\n\n## Done means\n- [ ] npm test passes", "a list already at the end is replaced, not doubled");
+  assert.equal(planWithDone("1. Add it.", []), "1. Add it.", "no items: the plan as it is");
+});
+
+test("enforceDone: a failed done item makes it not approved, with a [Done: …] fix that cites", () => {
+  const items = ["npm test passes", "README.md says how"];
+  const r = enforceDone(v({ done: [{ item: "npm test passes", grade: "pass", note: "ran it" }, { item: "README.md says how", grade: "fail", note: "unchanged" }] }), items);
+  assert.equal(r.verdict.approved, false);
+  assert.deepEqual(r.verdict.fixes, ["[Done: README.md says how] unchanged"]);
+  assert.ok(r.verdict.fixes!.every(fixCites));
+  assert.match(r.changed ?? "", /approved overridden: done-means item\(s\) failed: README\.md says how/);
+  const all = enforceDone(v({ done: items.map((item) => ({ item, grade: "pass" as const, note: "ok" })) }), items);
+  assert.equal(all.verdict.approved, true, "every item passed: as it was");
+  assert.equal(all.changed, undefined);
+  const cited = enforceDone(v({ approved: false, fixes: ["[Done: README.md says how] write it"], done: [{ item: "npm test passes", grade: "pass", note: "" }, { item: "README.md says how", grade: "fail", note: "x" }] }), items);
+  assert.deepEqual(cited.verdict.fixes, ["[Done: README.md says how] write it"], "a fix citing it already: none added");
+  assert.equal(enforceDone(v(), undefined).verdict.approved, true, "nothing expected (a run from before): as it was");
+});
+
+test("enforceDone: expected items without grades fail closed", () => {
+  const r = enforceDone(v({ done: undefined }), ["npm test passes"]);
+  assert.equal(r.verdict.approved, false);
+  assert.deepEqual(r.verdict.fixes, ["[Done: npm test passes] not graded by the verifier"]);
+  assert.match(r.changed ?? "", /1 done-means item\(s\) were not graded, counted as failed/);
+  const byPlace = enforceDone(v({ done: [{ item: "tests (short)", grade: "pass", note: "ok" }] }), ["npm test passes"]);
+  assert.equal(byPlace.verdict.approved, true, "as many grades as items: matched by position when the text differs");
+});
+
+test("verifierRubricLines lists the done items to grade; the examples follow the rubric only when there are some", () => {
+  const lines = verifierRubricLines(undefined, ["npm test passes", "- [ ] README.md says how"]).join("\n");
+  assert.match(lines, /grade each item of the plan's "Done means" list pass or fail in done[^\n]*\n- npm test passes\n- README\.md says how/);
+  assert.doesNotMatch(verifierRubricLines().join("\n"), /Done means/, "no items: nothing about them");
+  assert.deepEqual(verifierExampleLines(undefined), []);
+  assert.deepEqual(verifierExampleLines("  \n"), []);
+  assert.match(verifierExampleLines("### Approve\nok").join("\n"), /^\nScored example verdicts for this repo \(calibration: grade as strictly as these; they are examples, not this work\):\n\n### Approve/);
+});
+
+test("doneMarkdown: a table of the grades, empty without any", () => {
+  assert.equal(doneMarkdown(undefined), "");
+  assert.equal(doneMarkdown([{ item: "a | b", grade: "pass", note: "ok" }, { item: "c", grade: "fail", note: "x\ny" }]), "| Done means | | Note |\n|---|---|---|\n| a \\| b | ✅ | ok |\n| c | ❌ | x y |");
+});
+
+test("applyReproduction: only reproduced (or unanswered) fixes are kept; none reproduced is approved at medium or higher", () => {
+  const notOk = v({ approved: false, fixes: ["[Tests pass] a", "[Scope] b", "[Builds] c"], rubric: rubric({ tests: g("fail", "red") }), done: [{ item: "x", grade: "fail", note: "n" }] });
+  const some = applyReproduction(notOk, [{ fix: "[Tests pass] a", reproduced: true, note: "saw it" }, { fix: "[Scope]  b", reproduced: false, note: "fine" }]);
+  assert.equal(some.verdict.approved, false);
+  assert.deepEqual(some.verdict.fixes, ["[Tests pass] a (reproduced: saw it)", "[Builds] c"], "c had no finding: kept (fail closed)");
+  assert.deepEqual(some.dropped, [{ fix: "[Scope] b", note: "fine" }]);
+  assert.equal(some.cleared, false);
+  const none = applyReproduction(notOk, ["[Tests pass] a", "[Scope] b", "[Builds] c"].map((fix) => ({ fix, reproduced: false, note: "no" })));
+  assert.equal(none.verdict.approved, true);
+  assert.deepEqual(none.verdict.fixes, []);
+  assert.equal(none.verdict.risk, "medium", "low raised: the two contexts disagreed");
+  assert.match(String(none.verdict.riskReason), /could not reproduce the verifier's 3 finding\(s\)/);
+  assert.deepEqual(none.overridden, ["Tests pass", "Done: x"]);
+  assert.equal(none.cleared, true);
+  assert.equal(applyReproduction({ ...notOk, risk: "high", riskReason: "auth" }, ["[Tests pass] a", "[Scope] b", "[Builds] c"].map((fix) => ({ fix, reproduced: false, note: "no" }))).verdict.risk, "high", "never lowered");
+  assert.deepEqual(applyReproduction(notOk, undefined).verdict.fixes, notOk.fixes, "no findings at all: every fix counts");
 });

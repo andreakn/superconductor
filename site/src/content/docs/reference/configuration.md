@@ -12,7 +12,7 @@ Configure writes `superconductor.local.json` in the clone. It is gitignored and 
 | `featuresRoot` | `~/superconductor/features` | Where feature folders go |
 | `chatsRoot` | the features folder | Where standalone chats' folders go |
 | `archiveRoot` | `~/superconductor/archive` | Where archived features go |
-| `codaRoot` | `coda/` beside the features folder | Each repo's lessons and review feedback |
+| `codaRoot` | `coda/` beside the features folder | Each repo's lessons and review feedback, and the scored example verdicts you write for its wish verifiers (`<repo>/verifier-examples.md`, see [Wishlist](../../guides/wishlist/#calibrating-the-verifier-scored-example-verdicts)) |
 | `linerNotesRoot` | `liner-notes/` beside the archive | The liner notes site |
 
 ## Repos

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { fixCites, RUBRIC_TEXT } from "../../shared/verdict.ts";
 import { type Agent, type Chat, ATTACHED_MARK } from "../../shared/chat.ts";
-import { FEATURE_SIZES, RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type Feature, type FeatureRepo, type FeatureSize, type JiraAlignment, REPO_STATUSES, type WishVerdict, type RepoEntry, type RepoStatus, type Result, type RunOverview, type RunRepo, type RunScript, type Terminal, isChat, sizeOf } from "../../shared/types.ts";
+import { type DoneGrade, FEATURE_SIZES, type ReproFinding, RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type Feature, type FeatureRepo, type FeatureSize, type JiraAlignment, REPO_STATUSES, type WishVerdict, type RepoEntry, type RepoStatus, type Result, type RunOverview, type RunRepo, type RunScript, type Terminal, isChat, sizeOf } from "../../shared/types.ts";
 import { activeLessons, auditionLessonsText, isProposal, type Lesson, type LessonSource, lawsText, lessonsText, stage, TRIAL_FEATURES } from "../../shared/coda.ts";
 import type { Coda } from "./coda.ts";
 import type { Comments } from "./comments.ts";
@@ -290,16 +290,21 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       return list.length ? JSON.stringify(list, null, 2) : "The user has left no comments.";
     },
 
-    triageVerdict(args: { ready: boolean; plan?: string; questions?: string[]; needs?: string[] }): string {
+    triageVerdict(args: { ready: boolean; plan?: string; questions?: string[]; needs?: string[]; done?: string[] }): string {
       if (!ctx.wishVerdict) return "Only unsupervised wishes have verdicts.";
       return ctx.wishVerdict(feature().id, chat()?.id, { kind: "triage", ...args });
     },
 
-    verificationVerdict(args: { approved: boolean; summary: string; fixes?: string[]; rubric?: Rubric; risk?: Risk; riskReason?: string }): string {
+    verificationVerdict(args: { approved: boolean; summary: string; fixes?: string[]; rubric?: Rubric; risk?: Risk; riskReason?: string; done?: DoneGrade[] }): string {
       if (!ctx.wishVerdict) return "Only unsupervised wishes have verdicts.";
       const uncited = (args.fixes ?? []).filter((x) => !fixCites(x));
       if (uncited.length) return `Not recorded: ${FIX_CITE_RULE} These do not: ${uncited.map((x) => JSON.stringify(x)).join("; ")}. Send the whole verdict again with every fix citing.`;
       return ctx.wishVerdict(feature().id, chat()?.id, { kind: "verification", ...args });
+    },
+
+    reproductionVerdict(args: { findings: ReproFinding[] }): string {
+      if (!ctx.wishVerdict) return "Only unsupervised wishes have verdicts.";
+      return ctx.wishVerdict(feature().id, chat()?.id, { kind: "reproduction", findings: args.findings ?? [] });
     },
 
     reportStatus(args: { status: RepoStatus; note: string; repo?: string }): string {
@@ -795,17 +800,21 @@ const TOOLS: ToolDef[] = [
     claude: "TriageVerdict",
     copilot: "superconductor_triage_verdict",
     description:
-      "Only when asked to triage an unsupervised wish: your verdict. ready=true with a plan (concrete steps, files, the build and test commands that prove it works, acceptance criteria) when it is specified well enough to implement and verify without asking anyone; else ready=false with the questions that block you. needs: the machine tags the work truly requires to build and test (e.g. [\"mac\"] for an iOS app); only when it cannot be done elsewhere.",
+      "Only when asked to triage an unsupervised wish: your verdict. ready=true with a plan (concrete steps, files, the build and test commands that prove it works, acceptance criteria) and what done means (done: the checkable outcomes the verifier grades one by one) when it is specified well enough to implement and verify without asking anyone; else ready=false with the questions that block you. needs: the machine tags the work truly requires to build and test (e.g. [\"mac\"] for an iOS app); only when it cannot be done elsewhere.",
     shape: {
       ready: z.boolean(),
       plan: z.string().optional().describe("Markdown: steps, files, how to verify (commands), acceptance criteria"),
+      done: z
+        .array(z.string())
+        .optional()
+        .describe("Done means (needed when ready): each item a checkable outcome and how it is verified (a command, a test, a file to read). Superconductor ends the plan with them as a checklist"),
       questions: z.array(z.string()).optional().describe("What must be answered before it can be done"),
       needs: z
         .array(z.string())
         .optional()
         .describe("Tags of the machine it must be done on (lower case: mac, windows, linux, or another tag), only when it truly cannot be built and tested elsewhere"),
     },
-    run: (h, a: { ready: boolean; plan?: string; questions?: string[]; needs?: string[] }) => h.triageVerdict(a),
+    run: (h, a: { ready: boolean; plan?: string; questions?: string[]; needs?: string[]; done?: string[] }) => h.triageVerdict(a),
   },
   {
     claude: "VerificationVerdict",
@@ -822,8 +831,30 @@ const TOOLS: ToolDef[] = [
       rubric: rubricShape.describe("Each criterion graded: pass, fail or n/a (does not apply), with a one-line note of what you checked"),
       risk: z.enum(RISKS).describe("low: small, well tested, easy to undo; medium: touches shared or important code, or is thinly tested; high: data, auth, money, migrations, deletes, wide changes, or tests that prove little"),
       riskReason: z.string().describe("Why that risk, in one sentence"),
+      done: z
+        .array(z.object({ item: z.string().describe("The done-means item, as written in the plan"), grade: z.enum(["pass", "fail"]), note: z.string().describe("One line: how you checked it and what you found") }))
+        .optional()
+        .describe("When the plan has a \"Done means\" list: each item graded pass or fail. A failed or ungraded item makes it not approved"),
     },
     run: (h, a: Parameters<Handlers["verificationVerdict"]>[0]) => h.verificationVerdict(a),
+  },
+  {
+    claude: "ReproductionVerdict",
+    copilot: "superconductor_reproduction_verdict",
+    description:
+      "Only when asked to reproduce a verifier's findings on an unsupervised wish: for each fix it asked for, whether you reproduced the problem yourself (ran the command, read the code, ran the test) and what you saw. Only reproduced fixes go back to the implementer; if none is reproduced, the work counts as approved and a person looks before merge.",
+    shape: {
+      findings: z
+        .array(
+          z.object({
+            fix: z.string().describe("The fix, copied exactly as it was listed to you"),
+            reproduced: z.boolean().describe("true: you saw the problem yourself; false: you checked and it does not hold"),
+            note: z.string().describe("One line: what you ran or read, and what you found"),
+          }),
+        )
+        .describe("One per fix you were given"),
+    },
+    run: (h, a: { findings: ReproFinding[] }) => h.reproductionVerdict(a),
   },
   {
     claude: "Log",
