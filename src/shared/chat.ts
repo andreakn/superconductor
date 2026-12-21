@@ -147,6 +147,11 @@ export type Chat = {
   createdAt: string;
   /** Its last turn ended on the agent's usage limit, and nothing was sent to it since (core/quotaresume.ts resumes it). */
   quotaStop?: QuotaStop;
+  /**
+   * The conversation before this chat's current session, as markdown (a path in the feature folder): set when the
+   * chat was rewound to a turn or forked from another feature's, so the agent (a new session) can read it.
+   */
+  history?: string;
 };
 
 /** Events that are saved and replayed. */
@@ -169,8 +174,17 @@ export type LastingEvent =
   /** `quota`: it ended on the agent's usage limit, which resets then (ISO) when the agent said (see shared/quota.ts). */
   | ({ t: "result"; id: string; ok: boolean; durationMs: number; turns: number; error?: string; quota?: { resetsAt?: string }; at?: string } & TurnUsage)
   | { t: "error"; id: string; text: string }
-  /** Above here: the conversation in the archived feature this one continues; the agent starts a new session. */
-  | { t: "continued"; id: string; from: string; archivedAt: string; history?: string; at?: string };
+  /**
+   * Above here: the conversation in the archived feature this one continues; the agent starts a new session.
+   * `how`: "rewind", the chat was rewound to turn `turn` (it is still the same feature's); "fork", a new feature
+   * forked from `from` at turn `turn`. `archivedAt` is then when that happened.
+   */
+  | { t: "continued"; id: string; from: string; archivedAt: string; history?: string; how?: "rewind" | "fork"; turn?: number; at?: string }
+  /**
+   * The worktrees were saved as turn `n` here (core/checkpoints.ts: refs/devtools/turns/<chat>/<n>): after a turn's
+   * result, or before the first message. `n` is the number of turns (results) the chat had then.
+   */
+  | { t: "checkpoint"; id: string; n: number; at?: string };
 
 /** Events that only matter while the app is open. */
 export type LiveEvent =
@@ -198,7 +212,7 @@ export type Question = {
 
 export type ChatItem =
   | { kind: "user"; id: string; text: string }
-  | { kind: "continued"; id: string; from: string; archivedAt: string; history?: string }
+  | { kind: "continued"; id: string; from: string; archivedAt: string; history?: string; how?: "rewind" | "fork"; turn?: number }
   | { kind: "text"; id: string; text: string }
   | { kind: "thinking"; id: string; text: string }
   | { kind: "tool"; id: string; name: string; input: unknown; result?: { content: string; isError: boolean } }
@@ -242,7 +256,15 @@ export function applyEvent(v: ChatView, e: ChatEvent): ChatView {
     case "permission":
       return { ...v, items: upsert(v.items, { kind: "permission", id: e.id, tool: e.tool, input: e.input, ...(e.reason ? { reason: e.reason } : {}) }) };
     case "continued":
-      return { ...v, items: [...v.items, { kind: "continued", id: e.id, from: e.from, archivedAt: e.archivedAt, ...(e.history ? { history: e.history } : {}) }] };
+      return {
+        ...v,
+        items: [
+          ...v.items,
+          { kind: "continued", id: e.id, from: e.from, archivedAt: e.archivedAt, ...(e.history ? { history: e.history } : {}), ...(e.how ? { how: e.how } : {}), ...(e.turn !== undefined ? { turn: e.turn } : {}) },
+        ],
+      };
+    case "checkpoint":
+      return v;
     case "permission_answer":
       return {
         ...v,

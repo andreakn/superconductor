@@ -138,7 +138,8 @@ export type LiveChat = { repo?: string; createdAt?: string; events: LastingEvent
 export function liveRows(f: LiveFeature, chats: LiveChat[]): UsageRow[] {
   const out: UsageRow[] = [];
   for (const c of chats) {
-    const from = c.events.findLastIndex((e) => e.t === "continued") + 1;
+    // A rewind's marker is not such a boundary: what came before it is this feature's own.
+    const from = c.events.findLastIndex((e) => e.t === "continued" && e.how !== "rewind") + 1;
     let lastAt = c.createdAt ?? f.createdAt;
     for (const e of c.events.slice(from)) {
       if (e.t === "user" && e.at) lastAt = e.at;

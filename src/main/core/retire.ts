@@ -9,6 +9,7 @@ import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { applyEvent, type Chat, type ChatEvent, type ChatItem, emptyView } from "../../shared/chat.ts";
 import type { Feature, FeatureRepo, RetireMode, RetireOutcome, RetirePlan, RetireRepo } from "../../shared/types.ts";
+import { dropTurns } from "./checkpoints.ts";
 import { removeWorktree } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import { git, gitLong } from "./run.ts";
@@ -143,6 +144,9 @@ export async function retire(f: Feature, mode: RetireMode, d: RetireDeps): Promi
     }),
   );
 
+  // Its chats' turn checkpoints (hidden refs) go with it, in every repo it had.
+  await dropTurns(f, d.chats.filter((c) => c.featureId === f.id).map((c) => c.id));
+
   // Repos it had dropped (archived) keep their branches when it is archived (findable in the
   // repertoire); deleting the feature deletes them too.
   if (mode === "delete") {
@@ -233,7 +237,8 @@ function move(from: string, to: string): void {
   }
 }
 
-const slug = (s: string) =>
+/** A file-name-safe form of a chat's title. */
+export const slug = (s: string) =>
   s
     .toLowerCase()
     .replace(/[^a-z0-9æøåäö]+/g, "-")

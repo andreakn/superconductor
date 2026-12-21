@@ -305,6 +305,7 @@ Deliberately not on the list, so `/api/invoke` refuses them:
 | `feature:retirePlan` | `id: string` |
 | `feature:retire` | `id: string, mode: archive\|delete` |
 | `feature:restore` | `id: string` |
+| `feature:fork` | `featureId: string, chatId: string, n: number, opts: {repos: string[], title?: string}` |
 | `feature:setupLog` | `id: string, repo: string` |
 | `feature:overview` | `featureId: string, fresh?: boolean` |
 | `feature:copyLocalFiles` | `featureId: string, repo: string` |
@@ -474,6 +475,8 @@ Deliberately not on the list, so `/api/invoke` refuses them:
 | `chat:commands` | `chatId: string` |
 | `chat:remove` | `chatId: string` |
 | `chat:events` | `chatId: string` |
+| `chat:turns` | `chatId: string` |
+| `chat:rewind` | `chatId: string, n: number` |
 | `chat:usage` | `chatId: string` |
 | `chat:activity` | none |
 | `chat:send` | `chatId: string, text: string` |

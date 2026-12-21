@@ -48,6 +48,26 @@ Permission prompts show in the chat and on the phone ([Offstage](../remote-acces
 
 Text, thinking, tool calls and their results stream in as they happen. Stop a chat with Cmd/Ctrl+. (or Esc in the message box); what you type while it works is queued. Chats resume by session id after a restart; quit while a chat works and its turn is marked as cut short, and messages still queued are sent when Superconductor starts again, and every chat's transcript is kept on disk in Superconductor's own format. Attach files with 📎, a drop or a paste.
 
+## Turns: rewind a chat, fork a feature
+
+Every turn is saved when it ends: a chat in a feature keeps, per turn, how its worktrees were (a central chat's every worktree, a repo chat's its own), committed and uncommitted work alike, but not ignored files. The saves are hidden git refs (`refs/devtools/turns/…`): no branch, nothing in `git log` of your branch, nothing pushed, nothing in the PR. They go when the chat is closed or the feature archived or deleted.
+
+**Turns** in the message bar lists them, newest first: the turn's number, the first line of the message that started it, and when it ended.
+
+![A chat's Turns list, with Rewind on each turn](../../../assets/screenshots/turns-dark.png)
+
+**Rewind** takes the chat back to a turn, after a confirm that says what goes:
+
+- the worktrees are as they were after that turn: the branch where it was then (commits made since go), the files as they were, uncommitted again; untracked files made since are deleted, ignored files (`.env`, `node_modules`) stay;
+- the conversation after that turn is removed from the chat;
+- the agent (Claude or Copilot) starts a new session with your next message, and reads the conversation so far from `history/` in the feature folder.
+
+Rewind is refused while any chat of the feature is working, and when commits made since that turn are already pushed: pushed history is never rewritten.
+
+**Fork…** in the feature header makes a new feature as this one was after a turn: pick the chat and the turn, the title and the musicians. Each gets a new branch from where it was at that turn, with that turn's uncommitted work; the chats come along up to then, and the agents read them in `history/`. It plays in the same orchestra, with the same Jira task, brief and plan, as [Encore](../features/#archive-or-delete) does for an archived feature. The feature you forked stays as it is.
+
+![The Fork… dialog: chat, turn, title and musicians](../../../assets/screenshots/fork-dark.png)
+
 ## When the usage limit stops a chat
 
 When the agent's usage limit (Claude's 5-hour window, a weekly limit, a Copilot rate limit) stops a chat, a banner under it says when the limit resets. With **Resume when it resets** the chat carries on by itself once it does; **Resume now** tells it to carry on at once.

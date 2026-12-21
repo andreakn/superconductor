@@ -117,6 +117,7 @@ import { autopilotStage, autoStepsPassed, featureAutopilotAllowed } from "../../
 import { nameLabel } from "../../shared/songs.ts";
 import { shortSummary } from "../../shared/jirakey.ts";
 import { NextPlatformDialog, PlatformStrip } from "./Platforms.tsx";
+import { ForkDialog, hasTurns } from "./Turns.tsx";
 import { AddRepoDialog } from "./RepoPicker.tsx";
 import { ArtifactsView, AttachmentsView, useArtifacts, useAttachments } from "./Artifacts.tsx";
 import { LessonsView } from "./Lessons.tsx";
@@ -1918,6 +1919,7 @@ function FeatureView(props: {
 
   const [jira, setJira] = useState<FeatureJira>({ subtasks: {} });
   const [nextPlatform, setNextPlatform] = useState(false);
+  const [forking, setForking] = useState(false);
   const [addingRepo, setAddingRepo] = useState(false);
   const loadJira = () => api.featureJira(f.id).then(setJira);
   // Again whenever the overview refreshes: an agent may have linked an issue (LinkJira).
@@ -2359,6 +2361,11 @@ function FeatureView(props: {
                 </button>
               )}
               <FeatureInfo f={f} />
+              {props.chats.some((c) => c.featureId === f.id && hasTurns(c, f)) && (
+                <button onClick={() => setForking(true)} title="A new feature as this one was after a turn of one of its chats: its worktrees and chats as they were then. This one stays as it is">
+                  Fork…
+                </button>
+              )}
               <button className="danger" onClick={props.onArchive} title="Archive or delete the feature: closes its open PRs and deletes its branches" aria-label="Archive">
                 <ArchiveIcon />
               </button>
@@ -2385,6 +2392,7 @@ function FeatureView(props: {
           }}
         />
       )}
+      {forking && <ForkDialog f={f} chats={props.chats} onCancel={() => setForking(false)} />}
       {nextPlatform && (
         <NextPlatformDialog
           f={f}

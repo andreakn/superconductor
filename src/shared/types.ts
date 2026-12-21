@@ -1926,6 +1926,12 @@ export type SuperconductorApi = {
   commands(chatId: string): Promise<ChatCommand[]>;
   removeChat(chatId: string): Promise<void>;
   chatEvents(chatId: string): Promise<ChatEvent[]>;
+  /** A chat's turns that have checkpoints (core/checkpoints.ts), oldest first, with the repos each was saved in. */
+  chatTurns(chatId: string): Promise<ChatTurn[]>;
+  /** Rewinds a chat to turn `n`: its worktrees as they were then, its transcript cut there, a fresh agent session next. */
+  rewindChat(chatId: string, n: number): Promise<Result<{ restored: string[]; history: string }>>;
+  /** A new feature forked from this one at turn `n` of one of its chats: its worktrees and chats as they were then. */
+  forkFeature(featureId: string, chatId: string, n: number, opts: { repos: string[]; title?: string }): Promise<Result<Feature>>;
   /** What a chat's turns used since its conversation last started over (cost, tokens, models). */
   chatUsage(chatId: string): Promise<TurnUsage>;
   /** The shown hall's chats at work: whether a turn runs (not only queued) and the questions/approvals they wait on. */
@@ -2171,3 +2177,6 @@ export const copilotWanted = (pr: { requested: string[]; copilot?: { current: bo
 
 /** A repo's files: what git sees, and what it ignores (files, and whole folders as one entry). */
 export type RepoFiles = { files: string[]; truncated: boolean; ignored: string[]; ignoredDirs: string[] };
+
+/** One turn of a chat with a checkpoint: `text` the first line of the message that started it (none: before the first one), `repos` the worktrees it was saved in. */
+export type ChatTurn = { n: number; id: string; text?: string; at?: string; repos: string[] };

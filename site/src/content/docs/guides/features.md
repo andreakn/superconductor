@@ -49,4 +49,4 @@ When adding a repo (Make music, or a feature's "+"), "⎇ new from master ▾" p
 
 ## Archive or delete
 
-**Archive…** closes the feature's open PRs and deletes its branches, here and on GitHub, then either moves its folder and chat logs to `<archive>/yyyy-mm-dd_hh-mm_<song>/` or deletes them. It shows first what would be lost. Archived features are the **Repertoire**; **Encore…** plays one again as a new feature with its history.
+**Archive…** closes the feature's open PRs and deletes its branches, here and on GitHub, then either moves its folder and chat logs to `<archive>/yyyy-mm-dd_hh-mm_<song>/` or deletes them. It shows first what would be lost. Archived features are the **Repertoire**; **Encore…** plays one again as a new feature with its history. To copy a live feature as it was at one of its chats' turns, use **Fork…** in its header (see [Turns](../chats/#turns-rewind-a-chat-fork-a-feature)).

@@ -1,6 +1,7 @@
 // Chats against a fake SDK query(), so no Claude usage and no network.
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -990,4 +991,122 @@ test("state() says when the live session last showed a sign of life, and the age
   chats.send(chatId, "again");
   await until(() => events.filter((e) => e.t === "result").length === 2);
   assert.equal(chats.agentTurnsOf(chatId), 2);
+});
+
+/** A feature whose one repo is a real git worktree (a plain repo here), for checkpoints. */
+function gitSetup() {
+  const repo = mkdtempSync(join(tmp, "repo-"));
+  const sh = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@e", "-c", "user.name=T", ...args], { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
+  sh("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "a.txt"), "a0\n");
+  sh("add", ".");
+  sh("commit", "-q", "-m", "first");
+  const folder = mkdtempSync(join(tmp, "feature-"));
+  const store = new Store(join(tmp, `${Math.random()}`, "state.json"));
+  store.update((s) => ({
+    ...s,
+    features: [{ id: "w1", name: "finse", folder, createdAt: "", archived: false, port: 41000, repos: [{ name: "web", source: repo, path: repo, branch: "main", baseRef: "main", setup: "none" }] }],
+  }));
+  const fake = fakeQuery();
+  const events: ChatEvent[] = [];
+  const chats = new Chats(store, join(tmp, `${Math.random()}`), { claude: new ClaudeProvider(fake.fn) }, (_id, e) => events.push(e));
+  const chat = chats.create("w1");
+  assert.ok(chat.ok);
+  return { store, chats, fake, events, chatId: chat.value.id, repo, folder, sh };
+}
+
+test("checkpoints: one before the first message and one after each turn, on hidden refs, mapped to the transcript", async () => {
+  const { chats, events, chatId, sh } = gitSetup();
+  chats.send(chatId, "first message\nmore");
+  await until(() => events.filter((e) => e.t === "result").length === 1);
+  chats.send(chatId, "second");
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  await chats.settled(chatId);
+  const saved = chats.events(chatId).filter((e) => e.t !== "status");
+  assert.deepEqual(
+    saved.map((e) => (e.t === "checkpoint" ? `cp${e.n}` : e.t)),
+    ["cp0", "user", "text", "result", "cp1", "user", "text", "result", "cp2"],
+  );
+  assert.deepEqual(sh("for-each-ref", "--format=%(refname)", `refs/devtools/turns/${chatId}/`).split("\n").sort(), [0, 1, 2].map((n) => `refs/devtools/turns/${chatId}/${n}`));
+  assert.equal(sh("branch", "--list"), "* main", "no branch made");
+  const turns = await chats.turns(chatId);
+  assert.deepEqual(
+    turns.map((t) => [t.n, t.text, t.repos]),
+    [
+      [0, undefined, ["web"]],
+      [1, "first message", ["web"]],
+      [2, "second", ["web"]],
+    ],
+  );
+});
+
+test("truncateAfter keeps the events up to the turn and drops the rest; the summary follows", async () => {
+  const { chats, events, chatId } = gitSetup();
+  chats.send(chatId, "one");
+  await until(() => events.filter((e) => e.t === "result").length === 1);
+  chats.send(chatId, "two");
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  const cp1 = chats.events(chatId).find((e) => e.t === "checkpoint" && e.n === 1)!;
+  assert.ok(chats.truncateAfter(chatId, (cp1 as { id: string }).id));
+  assert.deepEqual(
+    chats.events(chatId).map((e) => (e.t === "checkpoint" ? `cp${e.n}` : e.t)),
+    ["cp0", "user", "text", "result", "cp1", "status"],
+  );
+  assert.equal(chats.state(chatId).turns, 1);
+  assert.equal(chats.truncateAfter(chatId, "no-such-event"), false);
+});
+
+test("rewind: the worktree goes back to the turn, the transcript is cut there, later turns go, and the next message starts a fresh session", async () => {
+  const { store, chats, fake, events, chatId, repo, folder, sh } = gitSetup();
+  chats.send(chatId, "cost");
+  await until(() => events.filter((e) => e.t === "result").length === 1);
+  await chats.settled(chatId);
+  // The agent's second turn changes things (here by hand: the fake agent writes nothing).
+  writeFileSync(join(repo, "a.txt"), "a2\n");
+  writeFileSync(join(repo, "later.txt"), "l\n");
+  chats.send(chatId, "two");
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  await chats.settled(chatId);
+  assert.equal(store.get().chats[0].sessionId, "sess-1");
+
+  const r = await chats.rewind(chatId, 1);
+  assert.ok(r.ok, r.ok ? "" : r.error);
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "a0\n");
+  assert.equal(sh("status", "--porcelain"), "");
+  assert.deepEqual(
+    chats
+      .events(chatId)
+      .filter((e) => e.t !== "status")
+      .map((e) => (e.t === "checkpoint" ? `cp${e.n}` : e.t === "continued" ? `${e.t}:${e.how}:${e.turn}` : e.t)),
+    ["cp0", "user", "text", "result", "cp1", "continued:rewind:1"],
+  );
+  assert.deepEqual(sh("for-each-ref", "--format=%(refname)", `refs/devtools/turns/${chatId}/`).split("\n").sort(), [0, 1].map((n) => `refs/devtools/turns/${chatId}/${n}`));
+  const chat = store.get().chats[0];
+  assert.equal(chat.sessionId, undefined, "the session id is dropped");
+  assert.equal(chat.history, r.value.history);
+  assert.match(readFileSync(join(folder, r.value.history), "utf8"), /## You[\s\S]*cost/);
+  assert.equal(chats.state(chatId).turns, 1);
+  assert.equal(chats.usageOf(chatId).costUsd, 0.5, "the kept turn's cost still counts: a rewind is not a new start for usage");
+
+  const starts = fake.calls.starts;
+  chats.send(chatId, "three");
+  await until(() => events.filter((e) => e.t === "result").length === 3);
+  await chats.settled(chatId);
+  assert.equal(fake.calls.starts, starts + 1, "a new session");
+  assert.equal(fake.calls.options.resume, undefined, "not a resumed one");
+  assert.deepEqual((await chats.turns(chatId)).map((t) => t.n), [0, 1, 2], "the next turn is turn 2 again");
+});
+
+test("rewind is refused while an agent in the feature is working", async () => {
+  const { chats, fake, events, chatId } = gitSetup();
+  chats.send(chatId, "one");
+  await until(() => events.filter((e) => e.t === "result").length === 1);
+  chats.send(chatId, "slow");
+  await until(() => chats.state(chatId).running);
+  const r = await chats.rewind(chatId, 1);
+  assert.equal(r.ok, false);
+  assert.match(r.ok ? "" : r.error, /Agents are working/);
+  fake.release();
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  assert.equal((await chats.rewind(chatId, 7)).ok, false, "no such turn");
 });

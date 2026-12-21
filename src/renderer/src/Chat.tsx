@@ -34,6 +34,7 @@ import { askConfirm, askText, tell } from "./Dialog.tsx";
 import { MenuButton } from "./Menu.tsx";
 import { repoLabel } from "./labels.ts";
 import { QuotaBanner } from "./Quota.tsx";
+import { hasTurns, TurnsPanel } from "./Turns.tsx";
 import { ModelOptions } from "./Profiles.tsx";
 import { findKey, findMatches, locate, searchedKeys, step } from "./chatSearch.ts";
 import { count, money, tokenSum, type TurnUsage, usageText } from "../../shared/linernotes.ts";
@@ -301,6 +302,8 @@ function ChatPanel({ chat, ws }: { chat: Chat; ws: Feature }) {
 
   const rel = (p: string) => (p.startsWith(ws.folder) ? p.slice(ws.folder.length + 1) || "." : p);
   const wish = useWishMode(ws);
+  const [turnsOpen, setTurnsOpen] = useState(false);
+  const turns = hasTurns(chat, ws);
 
   return (
     <div className="chat">
@@ -403,12 +406,14 @@ function ChatPanel({ chat, ws }: { chat: Chat; ws: Feature }) {
       {view.mcpAuth && view.mcpAuth.length > 0 && <McpSignInStrip chatId={chat.id} servers={view.mcpAuth} />}
       <WishBanner ws={ws} wish={wish} chatId={chat.id} />
       <QuotaBanner chat={chat} ws={ws} />
+      {turns && turnsOpen && <TurnsPanel chat={chat} running={view.running} onClose={() => setTurnsOpen(false)} onRewound={() => setReloads((n) => n + 1)} />}
       <Composer
         chat={chat}
         running={view.running}
         asking={view.items.some((i) => i.kind === "question" && !i.answered)}
         disabled={ws.archived}
         wish={wish}
+        {...(turns ? { onTurns: () => setTurnsOpen((o) => !o), turnsOpen } : {})}
       />
     </div>
   );
@@ -582,6 +587,28 @@ export function Item(props: { item: ChatItem; chatId: string; agent: string; rel
   const { item, chatId, agent, rel } = props;
   switch (item.kind) {
     case "continued":
+      if (item.how)
+        return (
+          <div className="continued-marker">
+            <span data-find={findKey(item)}>
+              {item.how === "rewind" ? (
+                <>Rewound to turn {item.turn}, {item.archivedAt.slice(0, 10)}. Above: the conversation so far.</>
+              ) : (
+                <>
+                  Forked from <b>{nameLabel(item.from)}</b>
+                  {item.turn !== undefined ? ` at turn ${item.turn}` : ""}, {item.archivedAt.slice(0, 10)}. Above: that conversation.
+                </>
+              )}{" "}
+              {agent} starts a new session here{item.history ? (
+                <>
+                  {" "}
+                  and can read it in <code>{item.history}</code>
+                </>
+              ) : null}
+              .
+            </span>
+          </div>
+        );
       return (
         <div className="continued-marker">
           <span data-find={findKey(item)}>
@@ -1101,7 +1128,7 @@ function ChatUsage({ chatId, running }: { chatId: string; running: boolean }) {
   ) : null;
 }
 
-function Composer(props: { chat: Chat; running: boolean; asking: boolean; disabled: boolean; wish: WishMode }) {
+function Composer(props: { chat: Chat; running: boolean; asking: boolean; disabled: boolean; wish: WishMode; onTurns?: () => void; turnsOpen?: boolean }) {
   const { chat, running, disabled } = props;
   const [fullyAnswered, setFullyAnswered] = useState(true);
   const [sending, setSending] = useState(false);
@@ -1286,6 +1313,11 @@ function Composer(props: { chat: Chat; running: boolean; asking: boolean; disabl
           ))}
         </select>
         <ShowPicker />
+        {props.onTurns && (
+          <button className={`turns-button${props.turnsOpen ? " on" : ""}`} onClick={props.onTurns} title="This chat's turns, each saved when it ends: rewind to one">
+            Turns
+          </button>
+        )}
         <ChatUsage chatId={chat.id} running={running} />
         <span className="spacer" />
         {running && (

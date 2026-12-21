@@ -43,6 +43,7 @@ import { movementName, roman } from "../../shared/movements.ts";
 import { MAX_QUOTA_RESUMES } from "../../shared/quota.ts";
 import { addPlatformToPlan, appendLog } from "./docs.ts";
 import * as g from "./git.ts";
+import * as checkpoints from "./checkpoints.ts";
 import { currentPlatform, endedPlatform, platformBlockers } from "./platforms.ts";
 import { branchFor, branchTag, namingRules } from "./naming.ts";
 import { addToConcertSprint, type IssueExtra, type Jira, leadingKey, parseKey, readFeatureJira, writeFeatureJira } from "./jira.ts";
@@ -124,7 +125,8 @@ export class Features {
   }
 
   /** `carry`: what a continued feature brings along (its Jira subtasks, where it came from). */
-  async create(input: NewFeature, carry: { subtasks?: Record<string, string>; continuedFrom?: Feature["continuedFrom"] } = {}): Promise<Result<Feature>> {
+  /** `startAt`: per repo, the commit its branch starts from and a checkpoint laid over it as uncommitted changes (a fork). */
+  async create(input: NewFeature, carry: { subtasks?: Record<string, string>; continuedFrom?: Feature["continuedFrom"]; startAt?: Record<string, StartAt> } = {}): Promise<Result<Feature>> {
     try {
       const repos = (input.repos ?? []).map((name) => this.repoEntry(name));
       // No line chosen: the line of the first repo on one (so its folder and Jira are the line's from the start).
@@ -196,7 +198,7 @@ export class Features {
       };
       this.store.update((s) => ({ ...s, features: [...s.features, feature] }));
       for (const repo of repos) {
-        const r = await this.addRepo(feature.id, repo.name, input.from?.[repo.name]);
+        const r = await this.addRepo(feature.id, repo.name, input.from?.[repo.name], carry.startAt?.[repo.name]);
         if (!r.ok) return fail(`${repo.name}: ${r.error}`);
       }
       return ok(this.get(feature.id)!);
@@ -206,7 +208,7 @@ export class Features {
   }
 
   /** Adds a repo's worktree to the feature, its branch named with the feature's Jira task (its subtask comes with its PR). */
-  async addRepo(featureId: string, repoName: string, from?: StartFrom): Promise<Result<void>> {
+  async addRepo(featureId: string, repoName: string, from?: StartFrom, start?: StartAt): Promise<Result<void>> {
     const f = this.get(featureId);
     if (!f || f.archived) return fail("Unknown or archived feature.");
     if (f.repos.some((r) => r.name === repoName)) return fail(`${repoName} is already in this feature.`);
@@ -247,6 +249,10 @@ export class Features {
           from: "superconductor",
           text: `New branch ${branch} for ${repo.name} from tag ${name}; PRs into ${target}${created ? " (created on origin)" : ""}.${target === g.shortBranch(defaultBase) ? "" : ` Once merged there, ${target} is to be merged into ${g.shortBranch(defaultBase)}.`}`,
         });
+      } else if (start) {
+        // A fork: from the commit the source was at, its uncommitted work laid over it (before setup runs).
+        await g.addWorktree(root, path, branch, start.commit);
+        if (start.snapshot) await checkpoints.applyTree(path, start.snapshot);
       } else await g.addWorktree(root, path, branch, baseRef);
 
       // The gitignored files it needs to run (.env, *.local.*), before setup runs.
@@ -541,6 +547,7 @@ export class Features {
         }
         if (existsSync(r.path)) await g.removeWorktree(r.source, r.path);
       }
+      await checkpoints.dropTurns(f, this.store.get().chats.filter((c) => c.featureId === featureId).map((c) => c.id));
       this.patch(featureId, (x) => ({ ...x, archived: true }));
       return ok(undefined);
     } catch (e) {
@@ -1168,35 +1175,85 @@ export class Features {
    * the caller (Chats).
    */
   async continueFrom(a: ArchivedFeature, opts: { repos: string[]; title?: string }): Promise<Result<Feature>> {
-    const known = opts.repos.filter((r) => this.config.repos.some((x) => x.name === r));
-    const jira = readFeatureJira(a.folder);
-    const level = this.eff(a.line).jira.level;
-    const r = await this.create(
-      {
-        repos: known,
-        ...(a.line ? { line: a.line } : {}),
-        ...((opts.title ?? a.title) ? { title: opts.title ?? a.title } : {}),
-        ...(jira.task && level !== "off" ? { jira: { key: jira.task } } : {}),
-      },
-      {
-        subtasks: Object.fromEntries(Object.entries(jira.subtasks).filter(([repo]) => known.includes(repo))),
-        continuedFrom: { name: a.name, folder: a.folder, archivedAt: a.archivedAt },
-      },
-    );
+    const r = await this.carryOn(a, { repos: opts.repos, ...((opts.title ?? a.title) ? { title: opts.title ?? a.title } : {}) }, {
+      subtasks: true,
+      continuedFrom: { name: a.name, folder: a.folder, archivedAt: a.archivedAt },
+      note: `Continues ${a.name} (archived ${a.archivedAt.slice(0, 10)}, ${a.folder}). Its chats are in history/.`,
+    });
     if (!r.ok) return r;
     const to = r.value.folder;
-    const copy = (rel: string) => {
-      const from = join(a.folder, rel);
-      if (existsSync(from) && !existsSync(join(to, rel))) cpSync(from, join(to, rel), { recursive: true });
-    };
-    for (const rel of ["brief.md", "plan.md", "briefs"]) copy(rel);
     // Every chat's transcript, as the agents' way back into the conversation.
     if (existsSync(join(a.folder, "chats"))) {
       mkdirSync(join(to, "history"), { recursive: true });
       for (const f of readdirSync(join(a.folder, "chats")).filter((n) => n.endsWith(".md"))) cpSync(join(a.folder, "chats", f), join(to, "history", f));
     }
-    const old = existsSync(join(a.folder, "log.md")) ? readFileSync(join(a.folder, "log.md"), "utf8") : "";
-    const note = `\n- ${new Date().toISOString().slice(0, 16).replace("T", " ")} superconductor: Continues ${a.name} (archived ${a.archivedAt.slice(0, 10)}, ${a.folder}). Its chats are in history/.\n`;
+    return r;
+  }
+
+  /**
+   * A new live feature forked from one at turn `n` of its chat `chatId`: Encore (continueFrom) applied to a live
+   * feature. The same line, Jira task, brief, plan, per-repo briefs and log; each chosen repo on a new branch from
+   * where its branch was at that turn, with that turn's uncommitted work laid over it (the turn's checkpoint,
+   * core/checkpoints.ts). A repo the chat has no checkpoint in (a repo chat's fork, for the other repos) starts
+   * from its branch as it is now, committed work only. The source feature is not touched. The chats are carried
+   * over by the caller (Chats.importHistory).
+   */
+  async forkAt(featureId: string, chatId: string, n: number, opts: { repos: string[]; title?: string }): Promise<Result<Feature>> {
+    const src = this.get(featureId);
+    if (!src || src.archived) return fail("Unknown or archived feature.");
+    const repos = src.repos.filter((r) => opts.repos.includes(r.name));
+    if (repos.length !== opts.repos.length) return fail(`Not in ${src.name}: ${opts.repos.filter((x) => !src.repos.some((r) => r.name === x)).join(", ")}.`);
+    const startAt: Record<string, StartAt> = {};
+    try {
+      for (const r of repos) {
+        const cp = await checkpoints.find(r.path, chatId, n);
+        startAt[r.name] = cp ? { commit: cp.parent, snapshot: cp.sha } : { commit: await git(r.path, "rev-parse", "HEAD") };
+      }
+    } catch (e) {
+      return fail(e);
+    }
+    if (!repos.some((r) => startAt[r.name].snapshot) && repos.length) return fail(`Turn ${n} of that chat was not saved in ${repos.map((r) => r.name).join(", ")}.`);
+    const title = opts.title?.trim() || `${src.title || src.name} (fork)`;
+    const chat = this.store.get().chats.find((c) => c.id === chatId);
+    const which = chat ? `its chat "${chat.title}"` : "one of its chats";
+    return this.carryOn(src, { repos: opts.repos, title }, { startAt, note: `Forked from ${src.name} (${src.folder}) at turn ${n} of ${which}. Its chats up to then are in history/.` });
+  }
+
+  /**
+   * What Encore and Fork share: a new feature on the same line with the source's Jira task (and, for Encore, the
+   * repos' subtasks: the old branches are gone; a fork's source still has its own), its brief, plan and per-repo
+   * briefs, and its log with a note at the end.
+   */
+  private async carryOn(
+    src: Pick<Feature, "name" | "folder" | "line">,
+    opts: { repos: string[]; title?: string },
+    carry: { subtasks?: boolean; continuedFrom?: Feature["continuedFrom"]; startAt?: Record<string, StartAt>; note: string },
+  ): Promise<Result<Feature>> {
+    const known = opts.repos.filter((r) => this.config.repos.some((x) => x.name === r));
+    const jira = readFeatureJira(src.folder);
+    const level = this.eff(src.line).jira.level;
+    const r = await this.create(
+      {
+        repos: known,
+        ...(src.line ? { line: src.line } : {}),
+        ...(opts.title ? { title: opts.title } : {}),
+        ...(jira.task && level !== "off" ? { jira: { key: jira.task } } : {}),
+      },
+      {
+        ...(carry.subtasks ? { subtasks: Object.fromEntries(Object.entries(jira.subtasks).filter(([repo]) => known.includes(repo))) } : {}),
+        ...(carry.continuedFrom ? { continuedFrom: carry.continuedFrom } : {}),
+        ...(carry.startAt ? { startAt: carry.startAt } : {}),
+      },
+    );
+    if (!r.ok) return r;
+    const to = r.value.folder;
+    const copy = (rel: string) => {
+      const from = join(src.folder, rel);
+      if (existsSync(from) && !existsSync(join(to, rel))) cpSync(from, join(to, rel), { recursive: true });
+    };
+    for (const rel of ["brief.md", "plan.md", "briefs"]) copy(rel);
+    const old = existsSync(join(src.folder, "log.md")) ? readFileSync(join(src.folder, "log.md"), "utf8") : "";
+    const note = `\n- ${new Date().toISOString().slice(0, 16).replace("T", " ")} superconductor: ${carry.note}\n`;
     const current = existsSync(join(to, "log.md")) ? readFileSync(join(to, "log.md"), "utf8") : "";
     writeFileSync(join(to, "log.md"), `${old.trimEnd()}${old ? "\n" : ""}${current}${note}`);
     return ok(this.get(r.value.id)!);
@@ -1693,6 +1750,9 @@ function namesRepo(summary: string, repo: string): boolean {
   const r = repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(^|[^A-Za-z0-9_-])${r}($|[^A-Za-z0-9_-])`, "i").test(summary);
 }
+
+/** Where a fork's repo starts: its branch from `commit`, with a checkpoint's files laid over it as uncommitted changes. */
+export type StartAt = { commit: string; snapshot?: string };
 
 export const noAlignment = (): JiraAlignment => ({ created: [], renamed: [], skipped: [], repushed: [], movedPr: [], refused: [] });
 

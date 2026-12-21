@@ -23,7 +23,7 @@ export type WorkedMusic = {
 export function userDays(lines: Iterable<string>, from: string, to: string): string[] {
   let days = new Set<string>();
   for (const l of lines) {
-    if (l.startsWith('{"t":"continued"')) {
+    if (l.startsWith('{"t":"continued"') && !l.includes('"how":"rewind"')) {
       days = new Set();
       continue;
     }

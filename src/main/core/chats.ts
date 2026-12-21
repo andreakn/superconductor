@@ -3,9 +3,9 @@
 // agent adapters in ./agents translate their SDKs. Electron-free.
 import { auditionReadRefusal } from "./auditions.ts";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Agent, applyEvent, type Chat, closeOpen, type ChatCommand, type ChatEvent, type Effort, emptyView, type LastingEvent, type McpSignIn, type Mode, type Model, type ModelChoice, type ModelOption } from "../../shared/chat.ts";
+import { type Agent, applyEvent, type Chat, closeOpen, type ChatCommand, type ChatEvent, type Effort, emptyView, eventTime, type LastingEvent, type McpSignIn, type Mode, type Model, type ModelChoice, type ModelOption } from "../../shared/chat.ts";
 import { addUsage, type TurnUsage } from "../../shared/linernotes.ts";
 import { type Subagent, visibleSubagents } from "../../shared/subagents.ts";
 import type { Feature, Result } from "../../shared/types.ts";
@@ -13,6 +13,8 @@ import { type AgentHost, type AgentProvider, type AgentSession, chatCwd, type Pe
 import type { Handover } from "./handovers.ts";
 import type { StateStore } from "./hallstores.ts";
 import { log } from "./log.ts";
+import * as checkpoints from "./checkpoints.ts";
+import { slug, transcriptMarkdown } from "./retire.ts";
 
 /** Who sent a message to a chat: the user ("you"), or Superconductor (a cue: coordination, wishes, autopilot, PR and CI messages…). */
 export type SentBy = "you" | "superconductor";
@@ -59,6 +61,26 @@ export type ChatDefaults = { agent: Agent; mode: Mode; model?: (feature: Feature
 
 export const agentOf = (chat: Chat): Agent => chat.agent ?? "claude";
 
+/** One turn of a chat that has a checkpoint: `text` the first line of the message that started it (none: the state before the first one). */
+export type TurnRow = { n: number; id: string; text?: string; at?: string };
+
+/** The turns a transcript has checkpoints for, in order (the last of a number when one appears twice). */
+export function turnsOf(events: ChatEvent[]): TurnRow[] {
+  const byN = new Map<number, TurnRow>();
+  let first: string | undefined;
+  for (const e of events) {
+    if (e.t === "user" && first === undefined) first = e.text;
+    else if (e.t === "continued") first = undefined;
+    else if (e.t === "checkpoint") {
+      const line = first?.trim().split("\n")[0];
+      byN.delete(e.n);
+      byN.set(e.n, { n: e.n, id: e.id, ...(line ? { text: line.length > 120 ? `${line.slice(0, 119)}…` : line } : {}), ...(e.at ? { at: e.at } : {}) });
+      first = undefined;
+    }
+  }
+  return [...byN.values()];
+}
+
 export class Chats {
   private store: StateStore;
   /** The folder holding a chat's transcript (each hall keeps its own chats). */
@@ -90,6 +112,8 @@ export class Chats {
   private handoverDirs = new Set<string>();
   /** quitAll ran: pending.json is left as it is, for the next start. */
   private quitting = false;
+  /** Each chat's checkpoints still being written (core/checkpoints.ts), one after another. */
+  private snapping = new Map<string, Promise<void>>();
 
   constructor(
     store: StateStore,
@@ -153,12 +177,180 @@ export class Chats {
    * user sees it all, and the agent (a new session) is pointed at the
    * transcript file in history/ by its instructions.
    */
-  importHistory(chatId: string, events: LastingEvent[], from: { name: string; archivedAt: string; history?: string }): void {
+  importHistory(chatId: string, events: LastingEvent[], from: { name: string; archivedAt: string; history?: string; how?: "fork"; turn?: number }): void {
     // Questions and permissions left open when it was archived are closed, so nothing looks answerable.
     const lines = closeOpen(events).map((e) => JSON.stringify(e)).join("\n");
     mkdirSync(this.dirOf(chatId), { recursive: true });
     if (lines) appendFileSync(this.file(chatId), `${lines}\n`);
-    this.record(chatId, { t: "continued", id: randomUUID(), from: from.name, archivedAt: from.archivedAt, ...(from.history ? { history: from.history } : {}), at: new Date().toISOString() });
+    const marker = { ...(from.history ? { history: from.history } : {}), ...(from.how ? { how: from.how } : {}), ...(from.turn !== undefined ? { turn: from.turn } : {}) };
+    this.record(chatId, { t: "continued", id: randomUUID(), from: from.name, archivedAt: from.archivedAt, ...marker, at: new Date().toISOString() });
+    // A fork's agent is pointed at the history by the chat itself (an Encore's by its feature's continuedFrom).
+    if (from.how && from.history) this.patch(chatId, { history: from.history });
+  }
+
+  /**
+   * The worktrees a chat's turns are saved in: a repo chat's own, a central chat's every one. None for a chat whose
+   * feature has no worktrees (a standalone chat), is archived, or that only reads (lessons, Coda, auditions).
+   */
+  worktreesOf(chatId: string): { name: string; path: string }[] {
+    const chat = this.chat(chatId);
+    const feature = chat && this.store.get().features.find((f) => f.id === chat.featureId);
+    if (!chat || !feature || feature.archived || chat.lessons || chat.coda || chat.audition || feature.codaFor || feature.auditionFor) return [];
+    return feature.repos.filter((r) => (!chat.repo || r.name === chat.repo) && existsSync(join(r.path, ".git"))).map((r) => ({ name: r.name, path: r.path }));
+  }
+
+  /**
+   * Saves the chat's worktrees as turn `n`: its place in the transcript now, the commits a moment later (in the
+   * background, one chat's after another's). A worktree that cannot be saved is logged and has no checkpoint then.
+   */
+  private checkpoint(chatId: string, n: number): void {
+    const trees = this.worktreesOf(chatId);
+    if (!trees.length) return;
+    this.record(chatId, { t: "checkpoint", id: randomUUID(), n, at: new Date().toISOString() });
+    const prev = this.snapping.get(chatId) ?? Promise.resolve();
+    const next = prev.then(async () => {
+      for (const t of trees) {
+        await checkpoints.snapshot(t.path, chatId, n).catch((e) => log.warn("checkpoints", `chat ${chatId}: turn ${n} of ${t.name} not saved: ${e instanceof Error ? e.message : String(e)}`));
+      }
+    });
+    this.snapping.set(chatId, next);
+    void next.then(() => {
+      if (this.snapping.get(chatId) === next) this.snapping.delete(chatId);
+    });
+  }
+
+  /** Once the chat's checkpoints under way are written. */
+  async settled(chatId: string): Promise<void> {
+    await this.snapping.get(chatId);
+  }
+
+  /** The chat's turns that have checkpoints, with the repos each was saved in. */
+  async turns(chatId: string): Promise<(TurnRow & { repos: string[] })[]> {
+    await this.settled(chatId);
+    const rows = turnsOf(this.readSaved(chatId).events);
+    const saved = await Promise.all(this.worktreesOf(chatId).map(async (t) => ({ name: t.name, ns: new Set((await checkpoints.list(t.path, chatId).catch(() => [])).map((c) => c.n)) })));
+    return rows.map((r) => ({ ...r, repos: saved.filter((x) => x.ns.has(r.n)).map((x) => x.name) }));
+  }
+
+  /** Cuts the chat's transcript after the event with this id (kept); false when there is no such event. */
+  truncateAfter(chatId: string, eventId: string): boolean {
+    const file = this.file(chatId);
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      return false;
+    }
+    const lines = text.split("\n");
+    const at = lines.findIndex((l) => {
+      try {
+        return Boolean(l) && (JSON.parse(l) as { id?: string }).id === eventId;
+      } catch {
+        return false;
+      }
+    });
+    if (at < 0) return false;
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${lines.slice(0, at + 1).join("\n")}\n`);
+    renameSync(tmp, file);
+    this.summaries.delete(chatId);
+    return true;
+  }
+
+  /** The chat's saved events up to and with its checkpoint of turn `n` (the last one of that number); null without one. */
+  eventsUpTo(chatId: string, n: number): { events: LastingEvent[]; at?: string } | null {
+    const events = this.readSaved(chatId).events.filter((e): e is LastingEvent => !isLive(e));
+    const i = events.findLastIndex((e) => e.t === "checkpoint" && e.n === n);
+    return i < 0 ? null : { events: events.slice(0, i + 1), ...(eventTime(events[i]) ? { at: eventTime(events[i]) } : {}) };
+  }
+
+  /** The chat's saved events up to a moment (those without a time go with the one before them). */
+  eventsUntil(chatId: string, at: string): LastingEvent[] {
+    const events = this.readSaved(chatId).events.filter((e): e is LastingEvent => !isLive(e));
+    const i = events.findIndex((e) => (eventTime(e) ?? "") > at);
+    return i < 0 ? events : events.slice(0, i);
+  }
+
+  /**
+   * Carries a feature's chats into its fork (Features.forkAt): the chat it was forked at up to turn `n`, the others
+   * up to the same moment, each above a fork marker with its conversation in the fork's history/ for the agent (a new
+   * session). Chats never used then, and repo chats whose repo did not come along, are left behind; the fork always
+   * gets a central chat. Each carried chat keeps its checkpoints, so it can be rewound further back. Returns the
+   * forked chat's id in the fork.
+   */
+  async importFork(from: Feature, chatId: string, n: number, to: Feature): Promise<Result<string>> {
+    const cut = this.eventsUpTo(chatId, n);
+    if (!cut) return { ok: false, error: `That chat has no checkpoint of turn ${n}.` };
+    const at = cut.at ?? new Date().toISOString();
+    const own = this.store.get().chats.filter((c) => c.featureId === from.id && !c.lessons && !c.coda && !c.audition && (!c.repo || to.repos.some((r) => r.name === c.repo)));
+    const ordered = [...own.filter((c) => !c.repo), ...own.filter((c) => c.repo)];
+    let forked: string | undefined;
+    let central = false;
+    for (const c of ordered) {
+      const events = c.id === chatId ? cut.events : this.eventsUntil(c.id, at);
+      if (!events.some((e) => e.t === "user")) continue;
+      const made = this.create(to.id, agentOf(c), c.repo);
+      const chat = made.ok ? made : this.create(to.id, undefined, c.repo); // that agent is not available here
+      if (!chat.ok) continue;
+      const id = chat.value.id;
+      if (c.title && c.title !== "New chat" && c.title !== c.repo) this.rename(id, c.title);
+      const history = join("history", `${slug(c.repo ? `${c.repo}-${c.title}` : c.title)}${c.id === chatId ? `-turn-${n}` : ""}.md`);
+      mkdirSync(join(to.folder, "history"), { recursive: true });
+      writeFileSync(join(to.folder, history), transcriptMarkdown(c, events));
+      this.importHistory(id, events, { name: from.name, archivedAt: at, history, how: "fork", ...(c.id === chatId ? { turn: n } : {}) });
+      const ns = events.flatMap((e) => (e.t === "checkpoint" ? [e.n] : []));
+      for (const r of to.repos.filter((r) => !c.repo || r.name === c.repo)) await checkpoints.copy(r.path, c.id, id, ns).catch((e) => log.warn("checkpoints", `fork: turns of ${r.name} not carried: ${String(e)}`));
+      if (c.id === chatId) forked = id;
+      if (!c.repo) central = true;
+    }
+    if (!central) this.create(to.id);
+    return forked ? { ok: true, value: forked } : { ok: false, error: "That chat could not be carried into the fork." };
+  }
+
+  /**
+   * Rewinds a chat to turn `n`: its worktrees go back to that turn's checkpoint (the branch to where it was, the files
+   * as they were), its transcript is cut after that turn, later checkpoints go, and its next message starts a new
+   * agent session that is pointed at the conversation so far (history/). Refused while any chat in the feature is at
+   * work, and when commits made since are already pushed.
+   */
+  async rewind(chatId: string, n: number): Promise<Result<{ restored: string[]; history: string }>> {
+    const chat = this.chat(chatId);
+    const feature = chat && this.store.get().features.find((f) => f.id === chat.featureId);
+    if (!chat || !feature) return { ok: false, error: "Unknown chat." };
+    if (feature.archived) return { ok: false, error: "This feature is archived." };
+    const busy = this.busyIds().filter((b) => this.chat(b.chatId)?.featureId === feature.id);
+    // A turn waiting on an answer is still running.
+    if (busy.length) return { ok: false, error: `Agents are working in this feature (${busy.map((b) => this.chat(b.chatId)?.title ?? b.chatId).join(", ")}): stop them, or wait for their turns to end, before rewinding.` };
+    await this.settled(chatId);
+    const kept = this.eventsUpTo(chatId, n);
+    if (!kept) return { ok: false, error: `This chat has no checkpoint of turn ${n}.` };
+    const trees = this.worktreesOf(chatId);
+    const snaps = (await Promise.all(trees.map(async (t) => ({ ...t, cp: await checkpoints.find(t.path, chatId, n).catch(() => undefined) })))).filter((t) => t.cp);
+    if (!snaps.length) return { ok: false, error: `Turn ${n} was not saved in any of this chat's worktrees.` };
+    const refusals = (await Promise.all(snaps.map(async (t) => checkpoints.refusal(t.path, t.cp!.sha).then((why) => (why ? `${t.name}: ${why}` : null))))).filter(Boolean);
+    if (refusals.length) return { ok: false, error: `Not rewound. ${refusals.join(" ")}` };
+    const restored: string[] = [];
+    for (const t of snaps) {
+      try {
+        await checkpoints.restore(t.path, t.cp!.sha);
+        restored.push(t.name);
+      } catch (e) {
+        const done = restored.length ? ` (${restored.join(", ")} already went back)` : "";
+        return { ok: false, error: `Could not rewind ${t.name}${done}: ${e instanceof Error ? e.message : String(e)}` };
+      }
+    }
+    for (const t of trees) await checkpoints.drop(t.path, chatId, n).catch((e) => log.warn("checkpoints", `chat ${chatId}: later turns of ${t.name} not dropped: ${String(e)}`));
+    // The session goes, and its id: the next message starts a fresh one (for Claude and Copilot alike).
+    this.stop(chatId);
+    this.truncateAfter(chatId, kept.events.at(-1)!.id);
+    const history = join("history", `${slug(chat.repo ? `${chat.repo}-${chat.title}` : chat.title)}-turn-${n}.md`);
+    mkdirSync(join(feature.folder, "history"), { recursive: true });
+    writeFileSync(join(feature.folder, history), transcriptMarkdown(chat, kept.events));
+    this.store.update((s) => ({ ...s, chats: s.chats.map((c) => (c.id === chatId ? { ...withoutSession(c), history } : c)) }));
+    const at = new Date().toISOString();
+    this.record(chatId, { t: "continued", id: randomUUID(), from: feature.name, archivedAt: at, history, how: "rewind", turn: n, at });
+    this.emit(chatId, { t: "status", running: false, queued: [] });
+    return { ok: true, value: { restored, history } };
   }
 
   /** Shows the agent's repo suggestions as a card in the chat. */
@@ -436,6 +628,8 @@ export class Chats {
   /** Closes the tab: ends its session and forgets the transcript. */
   remove(chatId: string): void {
     this.stop(chatId);
+    // Its turn checkpoints go with it.
+    for (const t of this.worktreesOf(chatId)) void checkpoints.drop(t.path, chatId).catch(() => {});
     this.store.update((s) => ({ ...s, chats: s.chats.filter((c) => c.id !== chatId) }));
     this.summaries.delete(chatId);
     rmSync(this.file(chatId), { force: true });
@@ -633,6 +827,7 @@ export class Chats {
         const resetsAt = quota?.resetsAt && Number.isFinite(quota.resetsAt) ? new Date(quota.resetsAt).toISOString() : undefined;
         const at = new Date().toISOString();
         this.record(chatId, { t: "result", id: randomUUID(), ok, durationMs, turns, ...(error ? { error } : {}), ...(quota ? { quota: resetsAt ? { resetsAt } : {} } : {}), ...usage, at });
+        this.checkpoint(chatId, this.summary(chatId).s.results);
         // Stopped by the usage limit: kept on the chat (it outlives a restart) until something is sent to it.
         if (quota) {
           this.patch(chatId, { quotaStop: { at, ...(resetsAt ? { resetsAt } : {}) } });
@@ -742,6 +937,9 @@ export class Chats {
     if (chat.title === "New chat") this.patch(chat.id, { title: titleFrom(text) });
     // Whoever sends it something resumes it: it no longer waits for the limit (if the limit holds, it stops again).
     if (this.chat(chat.id)?.quotaStop) this.clearQuotaStop(chat.id);
+    // The worktrees as they are before this turn, when no checkpoint was taken since the last turn ended (the first message).
+    const s = this.summary(chat.id).s;
+    if (s.checkpoint !== s.results) this.checkpoint(chat.id, s.results);
     this.record(chat.id, { t: "user", id: randomUUID(), text, at: new Date().toISOString(), by });
     live.running = true;
     live.startedAt = Date.now();
@@ -878,9 +1076,13 @@ export type ChatSummary = {
   agentTurns: number;
   /** What the turns used since the conversation last started over. */
   usage: TurnUsage;
+  /** Turns ended (result events). */
+  results: number;
+  /** The number of the last checkpoint (-1: none yet). */
+  checkpoint: number;
 };
 
-export const emptySummary = (): ChatSummary => ({ running: false, openAsks: new Set(), textIds: new Set(), turns: 0, agentTurns: 0, usage: {} });
+export const emptySummary = (): ChatSummary => ({ running: false, openAsks: new Set(), textIds: new Set(), turns: 0, agentTurns: 0, usage: {}, results: 0, checkpoint: -1 });
 
 /** Folds one event into a summary (in place: a transcript can be long). */
 export function summarize(s: ChatSummary, e: ChatEvent): void {
@@ -908,11 +1110,16 @@ export function summarize(s: ChatSummary, e: ChatEvent): void {
       s.openAsks.delete(`q:${e.id}`);
       return;
     case "result":
+      s.results++;
       s.agentTurns += e.turns > 0 ? e.turns : 1;
       s.usage = addUsage(s.usage, { ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.tokens ? { tokens: e.tokens } : {}), ...(e.models ? { models: e.models } : {}) });
       return;
     case "continued":
-      s.usage = {};
+      // A rewind keeps the feature's own turns above it (their cost is still the feature's); an Encore's or a fork's were another feature's.
+      if (e.how !== "rewind") s.usage = {};
+      return;
+    case "checkpoint":
+      s.checkpoint = e.n;
       return;
     case "status":
       s.running = e.running;
@@ -930,6 +1137,8 @@ function sizeOf(file: string): number {
 }
 
 const withoutSession = ({ sessionId: _s, ...c }: Chat): Chat => c;
+
+const isLive = (e: ChatEvent): boolean => e.t === "status" || e.t === "draft" || e.t === "draft_clear" || e.t === "mcp_auth";
 
 const agentName = (chat: Chat | undefined): string => (chat && agentOf(chat) === "copilot" ? "Copilot" : chat && agentOf(chat) === "claude" ? "Claude" : "agent");
 
