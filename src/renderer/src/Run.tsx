@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AzureStatus, Feature, PortHolder, RunOverview, RunRepo, RunScript, Terminal } from "../../shared/types.ts";
 import { repoLabel } from "./labels.ts";
+import { localPageOf } from "../../shared/pageurls.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { dispatch } from "./commands.ts";
 import { askConfirm, tell } from "./Dialog.tsx";
@@ -38,6 +39,8 @@ export function RunView(props: {
   onShow: (terminalId: string) => void;
   /** Only this repo's programs (the repo's own Run tab). */
   only?: string;
+  /** Opens a running program's page in its repo's Preview tab (absent where the page is on another machine). */
+  onPreview?: (repo: string, scriptId: string, url: string) => void;
 }) {
   const { f, reload, only } = props;
   const [busy, setBusy] = useState<string | null>(null);
@@ -121,7 +124,7 @@ export function RunView(props: {
       )}
       <div className="plan-section">
         {ov.repos.map((r) => (
-          <RepoRun key={r.repo} f={f} r={r} disabled={!!busy || !!f.archived} act={act} onShow={props.onShow} inRepoTab={Boolean(only)} azure={ov.azureTenants ? { tenants: ov.azureTenants, ...azure } : undefined} />
+          <RepoRun key={r.repo} f={f} r={r} disabled={!!busy || !!f.archived} act={act} onShow={props.onShow} onPreview={props.onPreview} inRepoTab={Boolean(only)} azure={ov.azureTenants ? { tenants: ov.azureTenants, ...azure } : undefined} />
         ))}
       </div>
     </div>
@@ -198,7 +201,7 @@ function AzureBar(props: { statuses: AzureStatus[]; signingIn: string | null; on
   );
 }
 
-function RepoRun(props: { f: Feature; r: RunRepo; disabled: boolean; act: Act; onShow: (id: string) => void; inRepoTab: boolean; azure?: Azure }) {
+function RepoRun(props: { f: Feature; r: RunRepo; disabled: boolean; act: Act; onShow: (id: string) => void; onPreview?: Preview; inRepoTab: boolean; azure?: Azure }) {
   const { f, r, disabled, act, onShow } = props;
   const idle = r.scripts.filter((s) => s.state !== "running");
   const running = r.scripts.some((s) => s.state === "running");
@@ -229,7 +232,7 @@ function RepoRun(props: { f: Feature; r: RunRepo; disabled: boolean; act: Act; o
       <div className="run-scripts">
         {r.scripts.length === 0 && <span className="muted small">No run.sh or run_*.sh, and no run script in Configure.</span>}
         {r.scripts.map((s) => (
-          <ScriptChip key={s.id} f={f} repo={r.repo} s={same(s.label) ? { ...s, label: "run" } : s} strays={r.strays} disabled={disabled} act={act} onShow={onShow} azure={props.azure} />
+          <ScriptChip key={s.id} f={f} repo={r.repo} s={same(s.label) ? { ...s, label: "run" } : s} strays={r.strays} disabled={disabled} act={act} onShow={onShow} onPreview={props.onPreview} azure={props.azure} />
         ))}
       </div>
       {r.strays.length > 0 && (
@@ -245,7 +248,9 @@ function RepoRun(props: { f: Feature; r: RunRepo; disabled: boolean; act: Act; o
 
 const same2 = (a: string, names: string[]) => names.some((n) => n.toLowerCase() === a.toLowerCase());
 
-function ScriptChip(props: { f: Feature; repo: string; s: RunScript; strays: PortHolder[]; disabled: boolean; act: Act; onShow: (id: string) => void; azure?: Azure }) {
+type Preview = (repo: string, scriptId: string, url: string) => void;
+
+function ScriptChip(props: { f: Feature; repo: string; s: RunScript; strays: PortHolder[]; disabled: boolean; act: Act; onShow: (id: string) => void; onPreview?: Preview; azure?: Azure }) {
   const { f, repo, s, disabled, act, azure } = props;
   const what = `${s.description ? `${s.description}\n` : ""}${s.command}${s.azure ? `\nAzure: ${s.azure}` : ""}`;
   const signIn = azure?.statuses?.find((x) => x.tenant === s.azure);
@@ -313,16 +318,25 @@ function ScriptChip(props: { f: Feature; repo: string; s: RunScript; strays: Por
           }
         />
       )}
-      {s.urls.map((u) => (
-        <button
-          key={u.url}
-          className={`run-chip browse${s.state === "running" ? "" : " idle"}`}
-          title={`Open ${u.url}${s.state === "running" ? "" : ` (${s.label} is not running)`}`}
-          onClick={() => act("Opening", () => api.runBrowse(f.id, repo, s.id, u.url))}
-        >
-          🌐{u.label ? ` ${u.label}` : ""}
-        </button>
-      ))}
+      {s.urls.map((u) => {
+        const local = props.onPreview && s.state === "running" ? localPageOf(u.url) : undefined;
+        return (
+          <span key={u.url} className="run-url">
+            <button
+              className={`run-chip browse${s.state === "running" ? "" : " idle"}`}
+              title={`Open ${u.url}${s.state === "running" ? "" : ` (${s.label} is not running)`}`}
+              onClick={() => act("Opening", () => api.runBrowse(f.id, repo, s.id, u.url))}
+            >
+              🌐{u.label ? ` ${u.label}` : ""}
+            </button>
+            {local && (
+              <button className="run-chip browse" title={`Show ${local} in ${repo}'s Preview tab, inside Superconductor`} onClick={() => props.onPreview!(repo, s.id, local)}>
+                👁 Preview
+              </button>
+            )}
+          </span>
+        );
+      })}
       {s.state !== "running" &&
         s.elsewhere?.map((e) => (
           <button

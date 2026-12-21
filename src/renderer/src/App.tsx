@@ -109,6 +109,8 @@ import { FeatureTree, type SidebarGroup } from "./Sidebar.tsx";
 import { overviewOf } from "./overviewCache.ts";
 import { LocalFilesOffer } from "./LocalFiles.tsx";
 import { RunView, useRunOverview } from "./Run.tsx";
+import { PagePreview } from "./PagePreview.tsx";
+import { previewUrlOf } from "../../shared/pageurls.ts";
 import { TerminalPanel, useTerminalDrawer, useTerminals } from "./Terminals.tsx";
 import { lineConfig, linesOf, reposFor } from "../../shared/lines.ts";
 import { autopilotStage, autoStepsPassed, featureAutopilotAllowed } from "../../shared/autopilot.ts";
@@ -1238,6 +1240,7 @@ export function App() {
             comments={state.comments.filter((c) => c.featureId === feature.id)}
             terminals={terminals.filter((t) => t.featureId === feature.id)}
             asking={pausedWish(feature.id)?.askingChatId}
+            remote={Boolean(peerId) || inBrowser}
             onArchive={() => setRetiring(feature)}
             onRestore={() => act(`Restoring ${nameLabel(feature.name)}…`, () => api.restoreFeature(feature.id))}
           />
@@ -1783,7 +1786,7 @@ function DeployBars({ repos }: { repos: RepoOverview[] }) {
 }
 
 type FeatureTab = "chat" | "plan" | "todo" | "artifacts" | "run" | "prs" | "jira" | "activity";
-type RepoTab = "files" | "changes" | "commits" | "chat" | "run" | "lessons";
+type RepoTab = "files" | "changes" | "commits" | "chat" | "run" | "preview" | "lessons";
 
 function FeatureView(props: {
   feature: Feature;
@@ -1795,6 +1798,8 @@ function FeatureView(props: {
   terminals: Terminal[];
   /** The chat whose request paused this feature's wish (its tab is marked). */
   asking?: string;
+  /** Shown from another machine (a radio peer, or a browser): its programs' pages are not reachable from here. */
+  remote: boolean;
   onArchive: () => void;
   onRestore: () => void;
 }) {
@@ -1919,7 +1924,27 @@ function FeatureView(props: {
   useEffect(() => void loadJira(), [f.id, overview.ov]);
 
   const artifacts = useArtifacts(f, tab === "artifacts");
-  const runs = useRunOverview(f, props.terminals, tab === "run" || (Boolean(scopeRepo) && repoTab === "run"));
+  const runs = useRunOverview(f, props.terminals, tab === "run" || (Boolean(scopeRepo) && (repoTab === "run" || repoTab === "preview")));
+  // Preview tabs: one per program of the shown repo that runs and declares a URL on this machine.
+  const [previewTarget, setPreviewTarget] = useState<{ repo: string; id: string; url: string } | null>(null);
+  const previews =
+    scopeRepo && !props.remote
+      ? (runs.ov?.repos.find((r) => r.repo === scopeRepo.name)?.scripts ?? []).flatMap((s) => {
+          const url = previewUrlOf(s);
+          return url ? [{ id: s.id, label: s.label, url }] : [];
+        })
+      : [];
+  const picked = previewTarget && scopeRepo && previewTarget.repo === scopeRepo.name ? previewTarget : null;
+  const shownPreview = repoTab === "preview" ? (picked ? previews.find((p) => p.id === picked.id) : previews[0]) : undefined;
+  const previewUrl = shownPreview && picked?.id === shownPreview.id ? picked.url : shownPreview?.url;
+  const openPreview = (repo: string, id: string, url: string) => {
+    setPreviewTarget({ repo, id, url });
+    openRepo(repo, "preview");
+  };
+  // Its program stopped (or another repo is shown): back to the Run tab.
+  useEffect(() => {
+    if (repoTab === "preview" && scopeRepo && runs.ov && !shownPreview) setRepoTab("run");
+  }, [repoTab, scopeRepo?.name, runs.ov, shownPreview?.id]);
   const running = runs.ov?.repos.reduce((n, r) => n + r.scripts.filter((x) => x.state === "running").length, 0) ?? 0;
 
   const drawer = useTerminalDrawer(f);
@@ -2527,6 +2552,19 @@ function FeatureView(props: {
                   return n > 0 ? <span className="badge ok">{n}</span> : null;
                 })()}
               </button>
+              {previews.map((p) => (
+                <button
+                  key={p.id}
+                  className={shownPreview?.id === p.id ? "active" : ""}
+                  title={`${p.label}'s page (${p.url}), shown inside Superconductor`}
+                  onClick={() => {
+                    setPreviewTarget({ repo: scopeRepo.name, id: p.id, url: picked?.id === p.id ? picked.url : p.url });
+                    setRepoTab("preview");
+                  }}
+                >
+                  {previews.length > 1 ? `Preview ${p.label}` : "Preview"}
+                </button>
+              ))}
               <button
                 className={repoTab === "lessons" ? "active" : ""}
                 onClick={() => setRepoTab("lessons")}
@@ -2583,7 +2621,8 @@ function FeatureView(props: {
               {repoTab === "chat" && (
                 <ChatArea key={scopeRepo.name} ws={f} chats={repoChatTabs(props.chats, scopeRepo.name)} repo={scopeRepo.name} asking={props.asking} />
               )}
-              {repoTab === "run" && <RunView f={f} ov={runs.ov} reload={runs.reload} onShow={drawer.show} only={scopeRepo.name} />}
+              {repoTab === "run" && <RunView f={f} ov={runs.ov} reload={runs.reload} onShow={drawer.show} only={scopeRepo.name} onPreview={props.remote ? undefined : openPreview} />}
+              {repoTab === "preview" && shownPreview && previewUrl && <PagePreview key={`${scopeRepo.name}:${shownPreview.id}:${previewUrl}`} url={previewUrl} label={shownPreview.label} />}
               {repoTab === "lessons" && (
                 <LessonsView key={scopeRepo.name} f={f} repo={scopeRepo.name} chat={props.lessonsChats.find((c) => c.repo === scopeRepo.name)} />
               )}
@@ -2649,7 +2688,7 @@ function FeatureView(props: {
                   onTold={(c) => (c.repo ? showChat(c.repo) : openChat(c.id))}
                 />
               )}
-              {tab === "run" && <RunView f={f} ov={runs.ov} reload={runs.reload} onShow={drawer.show} />}
+              {tab === "run" && <RunView f={f} ov={runs.ov} reload={runs.reload} onShow={drawer.show} onPreview={props.remote ? undefined : openPreview} />}
               {tab === "prs" && (
                 <div className="plan-view">
                   <PrTiles

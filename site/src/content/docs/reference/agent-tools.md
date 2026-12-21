@@ -19,6 +19,10 @@ Every chat gets Superconductor's tools beside the agent's own, from one table of
 | --- | --- |
 | `ListPrograms`, `StartProgram`, `StopProgram` | The Run tab's programs, started in the Run tab where you can see them |
 | `FetchLocal` | Calls a program's endpoints to check that it works |
+| `Screenshot` | A picture (1280×800) of a program's page as it renders, to see what was built |
+| `ReadPage` | A program's page as text after its scripts ran: title, visible text, and its headings, links, buttons and form fields |
+
+`Screenshot` and `ReadPage` open only pages on this machine (`localhost`) at a port that a run script of the feature declares, and only while that program runs; without a URL they take the running program's own (a repo chat's repo first). Other sites are refused. They work out of sight, so the Preview tab need not be open.
 
 ## The feature
 
