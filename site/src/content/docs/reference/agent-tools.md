@@ -47,7 +47,8 @@ Every chat gets Superconductor's tools beside the agent's own, from one table of
 | Tool | What it does |
 | --- | --- |
 | `ListLessons`, `RecordLesson`, `UpdateLesson`, `RetireLesson`, `GetRepoFeedback` | A repo's lessons (each with its stage: on trial with its progress, or in force), and the review feedback behind them. A Coda run's `RecordLesson` must cite its `evidence` (a review comment URL, or the feature and file, e.g. `finse: you.md`) or it is refused |
-| `TriageVerdict`, `VerificationVerdict` | How an unsupervised wish's triage and verification report their findings. Each of the verifier's `fixes` starts with what it cites in brackets, a rubric criterion (`[Tests pass] …`) or a done-means item (`[Done: <the item>] …`); a verdict with an uncited fix is refused |
+| `TriageVerdict`, `VerificationVerdict` | How an unsupervised wish's triage and verification report their findings. A ready triage gives `done`, what done means (each item a checkable outcome and how it is checked), or it is refused; the plan ends with it as a checklist. The verifier grades each item in `done` (pass or fail, with a note): a failed or ungraded item means not approved. Each of the verifier's `fixes` starts with what it cites in brackets, a rubric criterion (`[Tests pass] …`) or a done-means item (`[Done: <the item>] …`); a verdict with an uncited fix is refused |
+| `ReproductionVerdict` | How the second fresh chat that checks a not-approved verdict reports: for each fix, whether it reproduced it, with a note. Only the reproduced fixes go back to the implementer; none reproduced counts as approved at medium risk or higher. Taken only from that chat, and only with a finding for every fix |
 
 ## Auditions
 

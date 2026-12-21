@@ -1,7 +1,7 @@
 // The verifier's rubric and risk (decision 337): what each criterion got, whether the work may be called
 // approved, and whether its risk lets it be merged without a person. Pure: the supervisor decides with it, the
 // issue comments, the wish card and the phone page show it.
-import { RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type RubricEntry, type RubricGrade, type WishVerdict } from "./types.ts";
+import { type DoneGrade, type ReproFinding, RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type RubricEntry, type RubricGrade, type WishVerdict } from "./types.ts";
 
 type Verification = Extract<WishVerdict, { kind: "verification" }>;
 
@@ -109,13 +109,134 @@ export function rubricLine(rubric: Rubric | undefined, risk: Risk | undefined): 
  * What every verifier is told about grading, after what to check (a wish's, an autopilot PR's): the repo's own QA
  * skill if it has one, the rubric, when the work is approved, and what the merge risk means.
  */
-export function verifierRubricLines(skill?: string): string[] {
+export function verifierRubricLines(skill?: string, done?: string[]): string[] {
+  const items = (done ?? []).map(doneItem).filter(Boolean);
   return [
     ...(skill ? ["", `This repo has its own QA review skill: read ${skill} first and apply its rules in your review, besides the rubric below.`] : []),
     "",
     "Then call VerificationVerdict. Grade each criterion of the rubric pass, fail or n/a with a one-line note:",
     ...RUBRIC_CRITERIA.map((c) => `- ${RUBRIC_TEXT[c].label}: ${RUBRIC_TEXT[c].ask}`),
+    ...(items.length
+      ? [
+          "Besides the rubric, grade each item of the plan's \"Done means\" list pass or fail in done, with a one-line note of how you checked it (run its command, read its test or file yourself); give each item as written here. A failed or ungraded item makes it not approved, with a [Done: <the item>] fix:",
+          ...items.map((x) => `- ${x}`),
+        ]
+      : []),
     "approved only if it builds, the tests pass, it does what was asked and it is recorded (a failed requirements, builds, tests or recorded criterion makes it not approved whatever you tick); else not, with the concrete fixes. Each fix starts with what it cites in brackets: the rubric criterion it fails ([Builds], [Tests pass], [Meets requirements], …) or the done-means item of the wish or plan it leaves undone ([Done: <the item, short>]); a verdict with a fix that cites nothing is refused. For Recorded, find what the repo's CLAUDE.md or AGENTS.md says it keeps (a decisions log, changelog, docs, site) and read the diff of those files yourself: pass when this change is written there, n/a when the repo keeps no such record or nothing it describes changed.",
     "Also give the merge risk, low, medium or high, with its reason: only low is merged without a person reading it. Low: small, well tested, easy to undo. Medium: shared or important code, or thinly tested. High: data, auth, money, migrations, deletes, wide changes, or tests that prove little. Be honest: a cautious medium costs the user one click, an overconfident low a bad merge.",
   ];
+}
+
+/** A done-means item in one line, without a list marker or checkbox ("- [ ] "). */
+export const doneItem = (s: string): string =>
+  String(s ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(?:[-*+]|\d+[.)])\s*(?:\[[ xX]\]\s*)?/, "")
+    .trim();
+
+const sameItem = (a: string, b: string) => doneItem(a).toLowerCase() === doneItem(b).toLowerCase();
+
+/**
+ * The plan as it is kept and shown: triage's plan, ending with its "## Done means" checklist (a list of its own
+ * at the end of the plan is replaced, so it is there once). No items: the plan as it is.
+ */
+export function planWithDone(plan: string, done: string[] | undefined): string {
+  const items = (done ?? []).map(doneItem).filter(Boolean);
+  const body = plan.trim();
+  if (!items.length) return body;
+  const without = body.replace(/(^|\n)#{1,6}\s*Done means\b[^\n]*(\n[\s\S]*)?$/i, "").trimEnd();
+  return `${without}\n\n## Done means\n${items.map((x) => `- [ ] ${x}`).join("\n")}`;
+}
+
+/** A done item as a fix cites it: no brackets inside the citation. */
+const citeOf = (item: string) => item.replace(/[[\]]/g, "");
+
+/**
+ * The verdict as it counts against the plan's done-means items (`expected`): each item gets its grade (matched by
+ * its text, else by position when the verifier graded as many as there are); an item without one counts as failed
+ * (fail closed). Any failed item makes it not approved and adds a "[Done: <item>] <note>" fix (unless a fix cites
+ * it already). Nothing expected: the verdict as it is. `changed` says what was overridden, for the verifier.
+ */
+export function enforceDone(v: Verification, expected: string[] | undefined): { verdict: Verification; changed?: string } {
+  const items = (expected ?? []).map(doneItem).filter(Boolean);
+  if (!items.length) return { verdict: v };
+  const given = (Array.isArray(v.done) ? v.done : []).filter((g) => g && typeof g.item === "string" && (g.grade === "pass" || g.grade === "fail"));
+  const done: DoneGrade[] = items.map((item, i) => {
+    const g = given.find((x) => sameItem(x.item, item)) ?? (given.length === items.length ? given[i] : undefined);
+    return g ? { item, grade: g.grade, note: String(g.note ?? "") } : { item, grade: "fail", note: "not graded by the verifier" };
+  });
+  const failed = done.filter((g) => g.grade === "fail");
+  const ungraded = failed.filter((g) => g.note === "not graded by the verifier");
+  const notes: string[] = [];
+  if (ungraded.length) notes.push(`${ungraded.length} done-means item(s) were not graded, counted as failed: ${ungraded.map((g) => g.item).join("; ")}`);
+  if (!failed.length) return { verdict: { ...v, done }, ...(notes.length ? { changed: notes.join("; ") } : {}) };
+  const fixes = [...(v.fixes ?? [])];
+  for (const g of failed) {
+    const cited = fixes.some((f) => {
+      const m = /^\s*\[\s*done\s*:\s*([^\]]+)\]/i.exec(f);
+      return m && sameItem(m[1], citeOf(g.item));
+    });
+    if (!cited) fixes.push(`[Done: ${citeOf(g.item)}] ${g.note || "failed"}`);
+  }
+  if (v.approved) notes.push(`approved overridden: done-means item(s) failed: ${failed.map((g) => g.item).join("; ")}`);
+  return { verdict: { ...v, approved: false, fixes, done }, changed: notes.join("; ") };
+}
+
+/** The done-means grades as a markdown table (for the issue, under the rubric). Empty when there are none. */
+export function doneMarkdown(done: DoneGrade[] | undefined): string {
+  if (!done?.length) return "";
+  const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n+/g, " ");
+  return ["| Done means | | Note |", "|---|---|---|", ...done.map((g) => `| ${cell(g.item)} | ${g.grade === "pass" ? "✅" : "❌"} | ${cell(g.note)} |`)].join("\n");
+}
+
+/**
+ * What every wish verifier is told after the rubric when the repo has scored example verdicts
+ * (`<coda>/<repo>/verifier-examples.md`): the user's own, to calibrate how strictly to grade. None: nothing.
+ */
+export function verifierExampleLines(examples: string | undefined): string[] {
+  const text = examples?.trim();
+  if (!text) return [];
+  return ["", "Scored example verdicts for this repo (calibration: grade as strictly as these; they are examples, not this work):", "", text];
+}
+
+const sameFix = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** The reproducer's finding for each fix: matched by its text, else by position when it gave as many as there are fixes. */
+export function matchFindings(fixes: string[], findings: ReproFinding[] | undefined): (ReproFinding | undefined)[] {
+  const list = (Array.isArray(findings) ? findings : []).filter((x) => x && typeof x.fix === "string" && typeof x.reproduced === "boolean");
+  return fixes.map((fix, i) => list.find((x) => sameFix(x.fix, fix)) ?? (list.length === fixes.length ? list[i] : undefined));
+}
+
+/**
+ * A not-approved verdict after a second fresh context tried to reproduce its fixes. A fix it reproduced, or did not
+ * answer for (fail closed), is kept, with the reproducer's note after it; the rest are `dropped`. Some kept: still
+ * not approved, with only those. None: approved, with the verifier's rubric and a risk of at least medium (the two
+ * contexts disagreed, so a person looks before it is merged); `overridden` names the failed criteria and done items
+ * the reproducer cleared.
+ */
+export function applyReproduction(
+  v: Verification,
+  findings: ReproFinding[] | undefined,
+): { verdict: Verification; dropped: { fix: string; note: string }[]; overridden: string[]; cleared: boolean } {
+  const fixes = v.fixes ?? [];
+  const found = matchFindings(fixes, findings);
+  const kept: string[] = [];
+  const dropped: { fix: string; note: string }[] = [];
+  fixes.forEach((fix, i) => {
+    const f = found[i];
+    if (f && !f.reproduced) dropped.push({ fix, note: f.note });
+    else kept.push(f?.note?.trim() ? `${fix} (reproduced: ${f.note.trim()})` : fix);
+  });
+  if (kept.length || !fixes.length) return { verdict: { ...v, approved: false, fixes: kept }, dropped, overridden: [], cleared: false };
+  const overridden = [
+    ...(v.rubric ? RUBRIC_CRITERIA.filter((c) => v.rubric![c]?.grade === "fail").map((c) => RUBRIC_TEXT[c].label) : []),
+    ...(v.done ?? []).filter((g) => g.grade === "fail").map((g) => `Done: ${g.item}`),
+  ];
+  const risk = maxRisk(v.risk, "medium");
+  const riskReason =
+    risk === v.risk && v.riskReason
+      ? v.riskReason
+      : `a second fresh context could not reproduce the verifier's ${fixes.length} finding(s): the two disagreed, so a person looks before merge${v.riskReason ? ` (the verifier said: ${v.riskReason})` : ""}`;
+  return { verdict: { ...v, approved: true, fixes: [], risk, riskReason }, dropped, overridden, cleared: true };
 }

@@ -611,8 +611,15 @@ export type WishRun = {
   verifyChatId?: string;
   /** The verdict the current step's chat gave (cleared when the next step starts). */
   verdict?: WishVerdict;
-  /** The plan triage wrote. */
+  /** The plan triage wrote (ending with its "## Done means" checklist). */
   plan?: string;
+  /** The plan's done-means items: the verifier grades each one. */
+  done?: string[];
+  /**
+   * The verifier did not approve: a second fresh chat (`chatId`) is reproducing its fixes before any of them counts.
+   * `verdict`: the verifier's verdict, as it was recorded.
+   */
+  reproducing?: { chatId: string; verdict: Extract<WishVerdict, { kind: "verification" }> };
   /** This instance's claim on the issue (its comment's id), and when it last said it is alive. */
   claimId?: number;
   beatAt?: string;
@@ -887,8 +894,15 @@ export const WISH_STAGE_LABELS: Record<Exclude<WishStage, "new">, { label: strin
 };
 /** What a triage or verification chat reports through its verdict tool. */
 export type WishVerdict =
-  | { kind: "triage"; ready: boolean; plan?: string; questions?: string[]; needs?: string[] }
-  | { kind: "verification"; approved: boolean; summary: string; fixes?: string[]; rubric?: Rubric; risk?: Risk; riskReason?: string };
+  | { kind: "triage"; ready: boolean; plan?: string; questions?: string[]; needs?: string[]; /** Done means: each item a checkable outcome and how it is verified. */ done?: string[] }
+  | { kind: "verification"; approved: boolean; summary: string; fixes?: string[]; rubric?: Rubric; risk?: Risk; riskReason?: string; /** Each done-means item of the plan, graded. */ done?: DoneGrade[] }
+  /** A second fresh context's attempt to reproduce each of a not-approved verdict's fixes (#118). */
+  | { kind: "reproduction"; findings: ReproFinding[] };
+
+/** A done-means item of a wish's plan, as the verifier graded it. */
+export type DoneGrade = { item: string; grade: "pass" | "fail"; note: string };
+/** One of the verifier's fixes, as the reproducer found it: reproduced (it holds) or not. */
+export type ReproFinding = { fix: string; reproduced: boolean; note: string };
 
 /** What the verifier grades, each criterion on its own (shared/verdict.ts). */
 export const RUBRIC_CRITERIA = ["requirements", "builds", "tests", "coverage", "testQuality", "codeQuality", "scope", "recorded"] as const;

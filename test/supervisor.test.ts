@@ -38,7 +38,14 @@ test("a merged run of an older issue with the same number does not keep the new 
 
 /** What an approving verifier gives besides its words: every criterion passed, low risk. */
 const PASS = { grade: "pass" as const, note: "checked" };
-const GOOD = { rubric: { requirements: PASS, builds: PASS, tests: PASS, coverage: PASS, testQuality: PASS, codeQuality: PASS, scope: PASS, recorded: PASS }, risk: "low" as const, riskReason: "small and tested" };
+/** What done means for the wishes triaged here (a ready triage gives it), and its grade in an approval. */
+const DONE = ["It works: npm test passes"];
+const GOOD = {
+  rubric: { requirements: PASS, builds: PASS, tests: PASS, coverage: PASS, testQuality: PASS, codeQuality: PASS, scope: PASS, recorded: PASS },
+  risk: "low" as const,
+  riskReason: "small and tested",
+  done: [{ item: DONE[0], grade: "pass" as const, note: "ran npm test" }],
+};
 
 const pr = (over: Partial<PrDetails> = {}): PrDetails =>
   ({ number: 12, headOid: "abc123", state: "OPEN", base: "main", mergeable: "MERGEABLE", mergeState: "CLEAN", checks: { state: "passing", total: 2, passed: 2, failed: [], pending: 0 }, requested: [], threads: [], mergeMethods: ["squash", "merge"], ...over }) as PrDetails;
@@ -247,14 +254,26 @@ function world(
   };
 }
 
+/** The reproducer answers for each fix it was given (reproduced, or as `found` says, in order) and ends its turn; the next tick acts on it. */
+async function reproduce(w: ReturnType<typeof world>, found: boolean | boolean[] = true): Promise<void> {
+  const r = w.runs()[0];
+  assert.ok(r.reproducing, "a reproduction is under way");
+  const fixes = r.reproducing.verdict.fixes ?? [];
+  const chat = w.chats.find((c) => c.id === r.reproducing!.chatId)!;
+  const findings = fixes.map((fix, i) => ({ fix, reproduced: Array.isArray(found) ? found[i] : found, note: `checked ${i + 1}` }));
+  assert.match(w.s.verdict("f1", chat.id, { kind: "reproduction", findings }), /Recorded/);
+  w.finish(chat.title);
+  await w.s.tick();
+}
+
 test("a wish goes triage → implement → verify (a round of fixes) → PR → merged, every step on its issue", async () => {
   const w = world();
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "triaging");
   assert.match(w.sent[0].text, /TriageVerdict/);
   const triage = w.chats.find((c) => c.title === "Triage")!;
-  assert.match(w.s.verdict("f1", "nope", { kind: "triage", ready: true, plan: "x" }), /Only the triage chat/, "only its own chat");
-  assert.match(w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add it. 2. npm test" }), /Recorded/);
+  assert.match(w.s.verdict("f1", "nope", { kind: "triage", ready: true, plan: "x", done: DONE }), /Only the triage chat/, "only its own chat");
+  assert.match(w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add it. 2. npm test", done: DONE }), /Recorded/);
   w.finish("Triage");
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "implementing");
@@ -270,9 +289,12 @@ test("a wish goes triage → implement → verify (a round of fixes) → PR → 
   const verify1 = w.chats.find((c) => c.title === "Verify 1")!;
   assert.match(w.sent.at(-1)!.text, /GetWorkspaceDiff[\s\S]*VerificationVerdict/);
 
-  w.s.verdict("f1", verify1.id, { kind: "verification", approved: false, summary: "Tests fail", fixes: ["Fix the null case"] });
+  w.s.verdict("f1", verify1.id, { kind: "verification", approved: false, summary: "Tests fail", fixes: ["[Tests pass] Fix the null case"], ...GOOD });
   w.finish("Verify 1");
   await w.s.tick();
+  assert.equal(w.runs()[0].stage, "verifying", "the fixes are reproduced first");
+  assert.ok(w.chats.find((c) => c.title === "Reproduce 1"));
+  await reproduce(w);
   assert.equal(w.runs()[0].stage, "implementing");
   assert.equal(w.runs()[0].rounds, 1);
   assert.match(w.sent.at(-1)!.text, /Fix the null case/);
@@ -323,7 +345,7 @@ test("the triage and verify chats get the resolved agent and model", async () =>
   const triage = w.chats.find((c) => c.title === "Triage")!;
   assert.equal(triage.agent, "local:titan", "the wish's triage");
   assert.deepEqual(w.configured.find((c) => c.chat === triage.id), { chat: triage.id, model: "qwen" });
-  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "Do it" });
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "Do it", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   w.finish("New chat");
@@ -372,7 +394,7 @@ test("it asks the user when verification fails the last round, the implementer a
 
   const w2 = world({ enabled: true, maxRounds: 1 });
   await w2.s.tick();
-  w2.s.verdict("f1", w2.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w2.s.verdict("f1", w2.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w2.finish("Triage");
   await w2.s.tick();
   w2.chats.find((c) => c.title === "New chat")!.waiting = "Which colour?";
@@ -382,7 +404,7 @@ test("it asks the user when verification fails the last round, the implementer a
 
   const w3 = world({ enabled: true, maxRounds: 1 });
   await w3.s.tick();
-  w3.s.verdict("f1", w3.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w3.s.verdict("f1", w3.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w3.finish("Triage");
   await w3.s.tick();
   w3.finish("New chat");
@@ -390,6 +412,7 @@ test("it asks the user when verification fails the last round, the implementer a
   w3.s.verdict("f1", w3.chats.find((c) => c.title === "Verify 1")!.id, { kind: "verification", approved: false, summary: "Wrong" });
   w3.finish("Verify 1");
   await w3.s.tick();
+  await reproduce(w3); // its done item, ungraded, counts as failed: a fix to reproduce
   assert.equal(w3.runs()[0].stage, "needs-human");
   assert.match(w3.comments.at(-1)!, /Not verified after 1 round/);
 });
@@ -397,7 +420,7 @@ test("it asks the user when verification fails the last round, the implementer a
 test("what a wish waits for is kept in words, for 🔁 and the Wishlist", async () => {
   const w = world();
   await w.s.tick();
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   await w.s.tick();
@@ -430,7 +453,7 @@ test("state survives a restart, wish runs included", async () => {
 test("a PR that conflicts with its base is resolved by the implementer, verified again, pushed to the same PR, then merged", async () => {
   const w = world();
   await w.s.tick();
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   w.finish("New chat");
@@ -468,7 +491,7 @@ test("a PR that conflicts with its base is resolved by the implementer, verified
 test("conflicts that keep coming back go to the user after 3 attempts", async () => {
   const w = world();
   await w.s.tick();
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   w.finish("New chat");
@@ -495,7 +518,7 @@ test("conflicts that keep coming back go to the user after 3 attempts", async ()
 // Drives a world to a PR that is open (implemented, verified, PR opened), ready for a conflict to appear.
 const toOpenPr = async (w: ReturnType<typeof world>) => {
   await w.s.tick();
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   w.finish("New chat");
@@ -604,6 +627,7 @@ test("rounds on a conflict resolution never use up maxRounds; 3 failed ones go t
   w.s.verdict("f1", w.chats.find((c) => c.title === "Verify merge 1")!.id, { kind: "verification", approved: false, summary: "The merge dropped the new flag", fixes: ["Bring back the flag from main"] });
   w.finish("Verify merge 1");
   await w.s.tick();
+  await reproduce(w);
   assert.equal(w.runs()[0].stage, "implementing", "back to the implementer, not escalated");
   assert.equal(w.runs()[0].rounds, 1, "rounds unchanged");
   assert.equal(w.runs()[0].afterConflicts, true, "still a conflict round");
@@ -633,6 +657,7 @@ test("rounds on a conflict resolution never use up maxRounds; 3 failed ones go t
     w2.s.verdict("f1", w2.chats.find((c) => c.title === `Verify merge ${n}`)!.id, { kind: "verification", approved: false, summary: "still wrong" });
     w2.finish(`Verify merge ${n}`);
     await w2.s.tick();
+    await reproduce(w2);
     assert.equal(w2.runs()[0].stage, n < 3 ? "implementing" : "needs-human");
   }
   assert.match(w2.comments.at(-1)!, /merge of `main` into PR #12 still did not pass verification after 3 consecutive attempts/);
@@ -643,7 +668,7 @@ test("a verifier chat that ends twice without a verdict is started afresh once; 
   const toVerify = async () => {
     const w = world();
     await w.s.tick();
-    w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+    w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
     w.finish("Triage");
     await w.s.tick();
     w.finish("New chat");
@@ -877,7 +902,7 @@ test("triage finds the wish needs a mac: the label goes on the issue, and an ins
   await a.s.tick();
   assert.match(a.sent[0].text, /This machine has: windows/, "triage is told what this machine has");
   const triage = a.chats.find((c) => c.title === "Triage")!;
-  a.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add the widget. 2. xcodebuild test", needs: ["Mac"] });
+  a.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add the widget. 2. xcodebuild test", done: DONE, needs: ["Mac"] });
   a.finish("Triage");
   await a.s.tick();
   assert.ok(issue.labels.includes("sc:on:mac"), "the tag, cleaned, on the issue");
@@ -898,7 +923,7 @@ test("triage names a tag this instance has: it carries on", async () => {
   const { a, issue } = two();
   await a.s.tick();
   const triage = a.chats.find((c) => c.title === "Triage")!;
-  a.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "Use the Windows API", needs: ["windows"] });
+  a.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "Use the Windows API", done: DONE, needs: ["windows"] });
   a.finish("Triage");
   await a.s.tick();
   assert.ok(issue.labels.includes("sc:on:windows"));
@@ -1056,7 +1081,7 @@ test("a permission request pauses the wish with the request in full: which chat,
   const notes: string[] = [];
   w.d.notify = (t) => void notes.push(t);
   await w.s.tick();
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   const main = w.chats.find((c) => c.title === "New chat")!;
@@ -1088,7 +1113,7 @@ test("a permission request pauses the wish with the request in full: which chat,
 async function implementerAsks() {
   const w = world();
   await w.s.tick();
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   const main = w.chats.find((c) => c.title === "New chat")!;
@@ -1169,7 +1194,7 @@ async function toVerified(steps: Feature["autoSteps"]) {
   const w = world();
   await w.s.tick();
   w.d.feature("f1")!.autoSteps = steps;
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   w.finish("New chat");
@@ -1275,7 +1300,7 @@ const failing = (c: "requirements" | "builds" | "tests") => ({ ...GOOD.rubric, [
 test("a verdict's failed requirements, builds or tests criterion overrides approved, and a missing risk is high", async () => {
   const w = world();
   await w.s.tick();
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   w.finish("New chat");
@@ -1289,7 +1314,7 @@ test("a verdict's failed requirements, builds or tests criterion overrides appro
   const v = w.runs()[0].verdict as { approved: boolean; fixes?: string[] };
   assert.equal(v.approved, false);
   assert.match(String(v.fixes), /\[Tests pass\] Failed in your own rubric: broken/);
-  const noRisk = w.s.verdict("f1", id, { kind: "verification", approved: true, summary: "ok", rubric: GOOD.rubric });
+  const noRisk = w.s.verdict("f1", id, { kind: "verification", approved: true, summary: "ok", rubric: GOOD.rubric, done: GOOD.done });
   assert.match(noRisk, /no risk was given: counted as high/);
   assert.equal((w.runs()[0].verdict as { risk?: string }).risk, "high");
   w.finish("Verify 1");
@@ -1302,7 +1327,7 @@ test("the verifier is told to apply the repo's qa-code-review skill, by its path
   const w = world();
   w.d.qaSkill = (_f, repo) => `/tmp/f/${repo}/.claude/skills/qa-code-review/SKILL.md`;
   await w.s.tick();
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   w.finish("New chat");
@@ -1422,7 +1447,7 @@ test("only a wish held at medium can be marked OK", async () => {
 /** A world driven to an open PR whose verification was approved with `verdict` (the PR is the verifier's commit, abc123). */
 async function toOpenPrWith(w: ReturnType<typeof world>, verdict: { rubric: unknown; risk: "low" | "medium" | "high"; riskReason: string }) {
   await w.s.tick();
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   w.finish("New chat");
@@ -1474,6 +1499,7 @@ test("a delta that is not approved goes back to the implementer and counts as a 
   w.s.verdict("f1", w.chats.find((c) => c.title === "Re-verify 1")!.id, { kind: "verification", approved: false, summary: "The CI fix broke the null case", fixes: ["Restore it"], ...GOOD });
   w.finish("Re-verify 1");
   await w.s.tick();
+  await reproduce(w);
   assert.equal(w.runs()[0].stage, "implementing");
   assert.equal(w.runs()[0].rounds, 2, "round 1 was the first approval; this one counts");
   assert.equal(w.runs()[0].reverifying, undefined);
@@ -1694,7 +1720,7 @@ test("a Commission is worked through its own carrier: claimed, staged and commen
   assert.deepEqual([w.comments, w.stages, w.issue.claims], [[], [], []], "GitHub is never touched");
 
   const triage = w.chats.find((c) => c.title === "Triage")!;
-  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add a dark theme" });
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add a dark theme", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "implementing");
@@ -1761,7 +1787,7 @@ test("a Commission from Slack end to end: claimed and staged in its thread, tria
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "triaging", "your reply carried it on");
   assert.equal(card()?.stage, "triaging");
-  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add a theme switch to settings" });
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "1. Add a theme switch to settings", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "implementing");
@@ -1903,7 +1929,7 @@ test("a wish whose chat the usage limit stopped waits for the limit: no verifica
   assert.equal(w.runs()[0].waitingFor, "the usage limit to reset (or to be resumed)");
   assert.equal(w.sent.length, asked, "no nudge into a stopped chat");
   delete (triage as { quota?: boolean }).quota;
-  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "x" });
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "x", done: DONE });
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "implementing");
   // The implementer stopped by the limit mid-work: no verification yet.
@@ -2096,7 +2122,7 @@ test("retryPrompt says the attempt and why the one before failed, before the pro
 async function implementing() {
   const w = world();
   await w.s.tick();
-  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "1. Add it." });
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "1. Add it.", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "implementing");
@@ -2229,7 +2255,7 @@ test("a stalled triage or verifier chat is retried too; an interrupt that did no
   assert.deepEqual(stopped, [triage.id]);
   assert.match(w.sent.at(-1)!.text, /^This is attempt 2 of 3[\s\S]*TriageVerdict/);
   // It answers this time.
-  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "p" });
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "p", done: DONE });
   w.finish("Triage");
   await w.s.tick();
   assert.equal(w.runs()[0].stage, "implementing");
@@ -2320,4 +2346,213 @@ test("the machine's cap: nothing starts while this machine has as many wishes in
   w.d.machineParallel = () => 2;
   await s.startNew(w.d.orchestras()[0]);
   assert.equal(w.runs().find((r) => r.key === "web#1")?.stage, "triaging");
+});
+
+// ---- what done means, the repo's scored example verdicts, and reproducing blocking findings (#118)
+
+/** A wish triaged ready (with `done`) and implemented: its first verifier has been asked. */
+async function triagedAndBuilt(w: ReturnType<typeof world>, done: string[] = DONE): Promise<void> {
+  await w.s.tick();
+  assert.match(w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "1. Add it.", done }), /Recorded/);
+  w.finish("Triage");
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+}
+
+/** The first verifier does not approve, with these fixes, and ends its turn; the next tick acts on it. */
+async function notApproved(w: ReturnType<typeof world>, fixes: string[], over: Record<string, unknown> = {}): Promise<void> {
+  const verify = w.chats.find((c) => c.title === "Verify 1")!;
+  w.s.verdict("f1", verify.id, { kind: "verification", approved: false, summary: "Problems found", fixes, ...GOOD, ...over } as never);
+  w.finish("Verify 1");
+  await w.s.tick();
+}
+
+const TWO_FIXES = ["[Tests pass] The null case fails", "[Code quality] Dead code in a.ts"];
+
+test("a ready triage without what done means is refused; triage is told the plan ends with it", async () => {
+  const w = world();
+  await w.s.tick();
+  assert.match(w.sent[0].text, /"Done means" list: give it as done/);
+  const triage = w.chats[0].id;
+  assert.match(w.s.verdict("f1", triage, { kind: "triage", ready: true, plan: "1. Add it." }), /Ready needs a plan ending with what done means: give `done`/);
+  assert.match(w.s.verdict("f1", triage, { kind: "triage", ready: true, plan: "1. Add it.", done: ["  ", "- [ ] "] }), /give `done`/, "blank items are none");
+  assert.equal(w.runs()[0].verdict, undefined, "nothing recorded");
+  assert.match(w.s.verdict("f1", triage, { kind: "triage", ready: false, questions: ["Which page?"] }), /Recorded/, "not ready needs no done list");
+});
+
+test("a ready triage writes plan.md ending with its Done means checklist, and the verifier grades each item", async () => {
+  const w = world();
+  const written: { folder: string; text: string }[] = [];
+  w.d.writePlan = (f, text) => void written.push({ folder: f.folder, text });
+  await triagedAndBuilt(w, ["npm test passes", "- [ ] The README says how (read README.md)"]);
+  const plan = "1. Add it.\n\n## Done means\n- [ ] npm test passes\n- [ ] The README says how (read README.md)";
+  assert.deepEqual(written, [{ folder: "/tmp/f", text: plan }], "the feature's plan.md");
+  assert.equal(w.runs()[0].plan, plan);
+  assert.deepEqual(w.runs()[0].done, ["npm test passes", "The README says how (read README.md)"]);
+  assert.ok(w.comments.some((c) => c.includes(`Superconductor's plan:**\n\n${plan}`)), "on the issue");
+  assert.ok(w.sent.some((x) => x.text.includes(`Implement it by this plan:\n\n${plan}`)), "and to the implementer");
+  const msg = w.sent.at(-1)!.text;
+  assert.match(msg, /grade each item of the plan's "Done means" list pass or fail in done[^\n]*\n- npm test passes\n- The README says how \(read README\.md\)/);
+
+  const id = w.chats.find((c) => c.title === "Verify 1")!.id;
+  const said = w.s.verdict("f1", id, {
+    kind: "verification",
+    approved: true,
+    summary: "ok",
+    ...GOOD,
+    done: [
+      { item: "npm test passes", grade: "pass", note: "ran it" },
+      { item: "The README says how (read README.md)", grade: "fail", note: "README.md is unchanged" },
+    ],
+  });
+  assert.match(said, /approved overridden: done-means item\(s\) failed: The README says how/);
+  const v = w.runs()[0].verdict as { approved: boolean; fixes?: string[] };
+  assert.equal(v.approved, false);
+  assert.deepEqual(v.fixes, ["[Done: The README says how (read README.md)] README.md is unchanged"]);
+  w.finish("Verify 1");
+  await w.s.tick();
+  await reproduce(w);
+  assert.match(w.comments.at(-1)!, /\| Done means \| \| Note \|[\s\S]*\| npm test passes \| ✅ \| ran it \|[\s\S]*❌ \| README\.md is unchanged \|/, "the grades on the issue, under the rubric");
+});
+
+test("the repo's scored example verdicts are in every verifier message when it has them, and absent when it has none", async () => {
+  const w = world();
+  const asked: string[] = [];
+  w.d.verifierExamples = (_f, repo) => (asked.push(repo), "### 1. Approve, low risk\nA one-line fix with a test.");
+  await toOpenPr(w);
+  const first = w.sent.find((x) => /^Verify the work/.test(x.text))!.text;
+  assert.match(first, /Scored example verdicts for this repo \(calibration: grade as strictly as these; they are examples, not this work\):\n\n### 1\. Approve, low risk/);
+  assert.ok(first.indexOf("Scored example") > first.indexOf("merge risk, low, medium or high"), "after the rubric");
+  assert.deepEqual(asked, ["web"]);
+  // The merge check of a conflict resolution gets them too.
+  w.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" }));
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  assert.match(w.sent.at(-1)!.text, /show --cc[\s\S]*Scored example verdicts for this repo[\s\S]*### 1\. Approve/);
+
+  const none = world();
+  none.d.verifierExamples = () => undefined;
+  await triagedAndBuilt(none);
+  assert.doesNotMatch(none.sent.at(-1)!.text, /Scored example/);
+});
+
+test("a verdict that is not approved is reproduced in a second fresh chat before any fix goes to the implementer", async () => {
+  const w = world({ enabled: true, maxRounds: 3, verifier: { agent: "copilot", model: "gpt-5" } });
+  await triagedAndBuilt(w);
+  const verify = w.chats.find((c) => c.title === "Verify 1")!;
+  const main = w.chats.find((c) => c.title === "New chat")!;
+  const before = w.sent.length;
+  await notApproved(w, TWO_FIXES);
+  const run = w.runs()[0];
+  assert.equal(run.stage, "verifying");
+  const repro = w.chats.find((c) => c.title === "Reproduce 1")!;
+  assert.ok(repro && repro.id !== verify.id, "a chat of its own");
+  assert.equal(repro.agent, "copilot", "the verifier's agent");
+  assert.ok(w.configured.some((c) => c.chat === repro.id && c.model === "gpt-5"), "and model");
+  assert.equal(run.reproducing?.chatId, repro.id);
+  assert.deepEqual(w.sent.slice(before).map((x) => x.chat), [repro.id], "only the reproducer is asked: nothing goes to the implementer");
+  const msg = w.sent.at(-1)!.text;
+  assert.match(msg, /1\. \[Tests pass\] The null case fails\n2\. \[Code quality\] Dead code in a\.ts/);
+  assert.match(msg, /## Done means\n- \[ \] It works: npm test passes/, "the plan with its done list");
+  assert.doesNotMatch(msg, /Problems found/, "none of the verifier's own words but its fixes");
+  assert.match(msg, /ReproductionVerdict/);
+  assert.equal(run.rounds, 0, "the reproduction is not a round");
+  assert.ok(!w.comments.some((c) => /Not yet/.test(c)), "nothing said yet");
+  assert.match(w.s.verdict("f1", verify.id, { kind: "verification", approved: true, ...GOOD, summary: "never mind" }), /being reproduced/, "the verifier cannot change its verdict now");
+  await w.s.tick();
+  assert.equal(w.runs()[0].waitingFor, "the reproducer");
+  assert.equal(w.sent.filter((x) => x.chat === main.id).length, 1, "still only the first implement message");
+});
+
+test("partly reproduced: the implementer gets only the reproduced fixes; the issue lists the dropped ones", async () => {
+  const w = world({ enabled: true, maxRounds: 3 });
+  await triagedAndBuilt(w);
+  const main = w.chats.find((c) => c.title === "New chat")!;
+  await notApproved(w, TWO_FIXES);
+  await reproduce(w, [true, false]);
+  const run = w.runs()[0];
+  assert.equal(run.stage, "implementing");
+  assert.equal(run.rounds, 1);
+  assert.equal(run.reproducing, undefined);
+  const told = w.sent.at(-1)!;
+  assert.equal(told.chat, main.id);
+  assert.match(told.text, /- \[Tests pass\] The null case fails \(reproduced: checked 1\)/, "keeps its citation");
+  assert.doesNotMatch(told.text, /^- \[Code quality\]/m, "the dropped fix is not one to make");
+  assert.match(told.text, /could not reproduce these, so leave them: "\[Code quality\] Dead code in a\.ts"/);
+  const said = w.comments.at(-1)!;
+  assert.match(said, /Not yet\*\* \(round 1 of 3\)/);
+  assert.match(said, /Not reproduced\*\* \(dropped[\s\S]*- ~~\[Code quality\] Dead code in a\.ts~~ — checked 2/);
+  // The next round's not-approved verdict gets a reproduction of its own.
+  w.finish("New chat");
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify 2")!.id, { kind: "verification", approved: false, summary: "Still", fixes: ["[Tests pass] Still fails"], ...GOOD });
+  w.finish("Verify 2");
+  await w.s.tick();
+  assert.ok(w.chats.find((c) => c.title === "Reproduce 2"));
+});
+
+test("none reproduced: it counts as approved, at medium risk or higher, with the overridden criteria on the issue", async () => {
+  const w = world();
+  await triagedAndBuilt(w);
+  await notApproved(w, ["[Tests pass] The null case fails"], { rubric: failing("tests") });
+  await reproduce(w, false);
+  const run = w.runs()[0];
+  assert.equal(run.stage, "pr", "on as an approval");
+  assert.equal(run.rounds, 1);
+  assert.equal(run.verified?.risk, "medium", "the verifier said low, but the two contexts disagreed");
+  assert.match(String(run.verified?.riskReason), /could not reproduce/);
+  assert.equal(run.verifiedHead, "abc123", "approved at this head");
+  assert.match(w.sent.at(-1)!.text, /Closes #1/, "the PR is asked for");
+  const said = w.comments.at(-1)!;
+  assert.match(said, /✅ \*\*Verified\*\* \(round 1/);
+  assert.match(said, /Not reproduced:\*\* the verifier did not approve it[\s\S]*~~\[Tests pass\] The null case fails~~ — checked 1/);
+  assert.match(said, /Overridden by the reproduction: Tests pass\./);
+  assert.match(said, /Merge risk: 🟠 Medium/);
+  // Medium is held for a person before merge (the orchestra merges low by itself).
+  w.finish("New chat");
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.deepEqual(w.merged, []);
+  assert.match(String(w.runs()[0].waitingFor), /you to merge PR #12/);
+});
+
+test("a reproducer that ends twice without a verdict fails closed: every one of the verifier's fixes goes to the implementer", async () => {
+  const w = world({ enabled: true, maxRounds: 3 });
+  await triagedAndBuilt(w);
+  const main = w.chats.find((c) => c.title === "New chat")!;
+  await notApproved(w, TWO_FIXES);
+  w.finish("Reproduce 1");
+  await w.s.tick();
+  assert.match(w.sent.at(-1)!.text, /attempt 2 of 3[\s\S]*ReproductionVerdict/, "nudged once");
+  assert.equal(w.runs()[0].stage, "verifying");
+  w.finish("Reproduce 1");
+  await w.s.tick();
+  const run = w.runs()[0];
+  assert.equal(run.stage, "implementing");
+  assert.equal(run.reproducing, undefined);
+  const told = w.sent.at(-1)!;
+  assert.equal(told.chat, main.id);
+  assert.match(told.text, /- \[Tests pass\] The null case fails\n- \[Code quality\] Dead code in a\.ts/);
+  assert.match(w.comments.at(-1)!, /The reproducer gave no verdict, so all of the verifier's fixes count/);
+});
+
+test("a reproduction verdict is taken only from the reproduction chat, while it runs, with a finding for every fix", async () => {
+  const w = world();
+  await triagedAndBuilt(w);
+  const verify = w.chats.find((c) => c.title === "Verify 1")!;
+  const main = w.chats.find((c) => c.title === "New chat")!;
+  const findings = TWO_FIXES.map((fix) => ({ fix, reproduced: false, note: "no" }));
+  assert.match(w.s.verdict("f1", verify.id, { kind: "reproduction", findings }), /Only the reproduction chat/, "none is under way");
+  await notApproved(w, TWO_FIXES);
+  for (const id of [verify.id, main.id, w.chats[0].id, undefined])
+    assert.match(w.s.verdict("f1", id, { kind: "reproduction", findings }), /Only the reproduction chat/);
+  assert.equal(w.runs()[0].verdict, undefined, "nothing recorded");
+  const repro = w.chats.find((c) => c.title === "Reproduce 1")!;
+  assert.match(w.s.verdict("f1", repro.id, { kind: "reproduction", findings: findings.slice(0, 1) }), /These have none: "\[Code quality\] Dead code in a\.ts"/, "a fix without a finding");
+  assert.equal(w.runs()[0].verdict, undefined);
+  assert.match(w.s.verdict("f1", repro.id, { kind: "reproduction", findings }), /Recorded/);
 });

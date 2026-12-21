@@ -1,10 +1,10 @@
 // Coda: a repo's lessons and review feedback, kept on this machine; told to the repo's chats.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { Coda, makeLaw, unmakeLaw } from "../src/main/core/coda.ts";
+import { Coda, makeLaw, unmakeLaw, VERIFIER_EXAMPLES_MAX } from "../src/main/core/coda.ts";
 import { Comments } from "../src/main/core/comments.ts";
 import { superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
 import { Store } from "../src/main/core/store.ts";
@@ -267,4 +267,22 @@ test("an audition is told the lessons in force with their ids (not proposals, re
   assert.match(cut, /\[t1\] On trial\n\(1 more not shown\.\)$/);
   assert.doesNotMatch(cut, /\[a1\]/);
   assert.equal(auditionLessonsText("api", [ls[2], ls[3]]), "");
+});
+
+test("verifierExamples: the repo's verifier-examples.md as it is, none when missing or empty, cut at the cap", () => {
+  const c = new Coda(() => join(root, "examples"));
+  assert.equal(c.verifierExamples("web"), undefined, "missing");
+  mkdirSync(c.folder("web"), { recursive: true });
+  const file = join(c.folder("web"), "verifier-examples.md");
+  writeFileSync(file, "  \n");
+  assert.equal(c.verifierExamples("web"), undefined, "empty");
+  writeFileSync(file, "### 1. Approve, low\nA one-line fix with a test.\n");
+  assert.equal(c.verifierExamples("web"), "### 1. Approve, low\nA one-line fix with a test.");
+  writeFileSync(file, "x".repeat(VERIFIER_EXAMPLES_MAX + 500));
+  const cut = c.verifierExamples("web")!;
+  assert.ok(cut.startsWith("x".repeat(VERIFIER_EXAMPLES_MAX)));
+  assert.ok(!cut.includes("x".repeat(VERIFIER_EXAMPLES_MAX + 1)), "cut");
+  assert.match(cut, /verifier-examples\.md is longer than 8000 characters: the rest is cut/);
+  mkdirSync(join(c.folder("api"), "verifier-examples.md"), { recursive: true });
+  assert.equal(c.verifierExamples("api"), undefined, "unreadable (a folder)");
 });
