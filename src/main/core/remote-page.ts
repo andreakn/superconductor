@@ -712,6 +712,7 @@ function featureItems(f, s, full) {
     b.onclick = () => featureAct(f.id, b, "fight", {}, "Fight: keep the PRs free of conflicts, fix CI and answer Copilot's comments until a human can review them? Drafts are then marked ready, never merged.");
     o.append(b);
   }
+  if (full) o.append(muteButton(f));
   if ((full || s.merged) && !(retireFor && retireFor.id === f.id)) {
     const b = el("button", s.merged ? "primary" : "danger", s.merged ? "Archive…" : "Archive or delete…");
     b.onclick = () => openRetire(f.id);
@@ -834,6 +835,7 @@ function showFeature(fid) {
   $("back").hidden = false; $("stop").hidden = true; $("composer").hidden = true; $("tabs").hidden = true; $("desk").hidden = true; $("hall").hidden = true;
   const m = $("main"); m.replaceChildren();
   m.append(featureBar(f, true));
+  if (f.muted) { m.append(el("p", "muted small", "Muted in Offstage: its chats and wishes are not shown here. Unmute to see them again.")); return; }
   waitingWishes().filter((w) => w.featureId === f.id).forEach((w) => m.append(wishRow(w, true)));
   m.append(el("div", "section", "Chats"));
   const cs = overview.chats.filter((c) => c.featureId === f.id);
@@ -854,7 +856,9 @@ function setTab(t) {
   if (t === "auditions") loadAuditions(false).then(() => { if (onHome()) showHome(); }, () => {});
   showHome();
 }
-const inPane = (p) => overview.features.filter((f) => f.pane === p);
+// Muted in Offstage: in no list, count or badge here, only under Muted (the server already leaves out their chats and wishes).
+const unmuted = () => overview.features.filter((f) => !f.muted);
+const inPane = (p) => unmuted().filter((f) => f.pane === p);
 const chatsOf = (f) => overview.chats.filter((c) => c.featureId === f.id);
 function paneStats(p) {
   if (p === "todo") return { n: todos && todos.nodes ? countOpen(todos.nodes) : 0, working: 0, wants: 0 };
@@ -881,6 +885,33 @@ function drawTabs() {
     bar.append(b);
   }
 }
+// Features (and chats) muted in Offstage, folded away at the bottom of home: each opens its page, and Unmute brings it back.
+// Open or closed as it was left, while this page is open.
+let mutedOpen = false;
+function mutedBox() {
+  const fs = overview.features.filter((f) => f.muted);
+  if (!fs.length) return null;
+  const d = el("details", "wl"); d.open = mutedOpen;
+  d.ontoggle = () => { mutedOpen = d.open; };
+  const sum = el("summary", "", "Muted"); sum.append(el("span", "n", "(" + fs.length + ")"));
+  d.append(sum);
+  for (const f of fs) {
+    const r = el("div", "row");
+    const t = el("div", "t"); t.append(el("b", "", featureLabel(f)), el("span", "muted small", f.kind === "chat" ? "chat" : f.wish ? "wish" : "feature"));
+    const b = el("button", "", "Unmute");
+    b.onclick = (e) => { e.stopPropagation(); featureAct(f.id, b, "mute", { on: false }); };
+    r.append(t, b);
+    r.onclick = () => openFeature(f.id);
+    d.append(r);
+  }
+  return d;
+}
+function muteButton(f) {
+  const b = el("button", "", f.muted ? "Unmute" : "🔇 Mute in Offstage");
+  b.title = f.muted ? "List it in Offstage again" : "Hide it from Offstage's lists, counts and badges (only here: the desktop is unchanged). Undo under Muted on home.";
+  b.onclick = () => featureAct(f.id, b, "mute", { on: !f.muted });
+  return b;
+}
 // A standalone chat: its title and state; opens its chat.
 function standaloneRow(f) {
   const cs = chatsOf(f), c = cs[0];
@@ -895,7 +926,9 @@ function standaloneRow(f) {
   if (!(closingChat && closingChat.id === f.id)) {
     const x = el("button", "del", "✕"); x.setAttribute("aria-label", "Archive or delete " + featureLabel(f));
     x.onclick = (e) => { e.stopPropagation(); openCloseChat(f.id); };
-    r.append(x);
+    const mu = el("button", "del", "🔇"); mu.setAttribute("aria-label", "Mute in Offstage: " + featureLabel(f)); mu.title = "Mute in Offstage";
+    mu.onclick = (e) => { e.stopPropagation(); featureAct(f.id, mu, "mute", { on: true }); };
+    r.append(mu, x);
   }
   return r;
 }
@@ -970,7 +1003,7 @@ function showHome() {
   const ub = updateBox(); if (ub) m.append(ub);
   const waiting = overview.chats.filter((c) => c.waiting);
   const ww = waitingWishes();
-  const toBless = overview.features.filter((f) => f.blessing);
+  const toBless = unmuted().filter((f) => f.blessing);
   const n = waiting.length + ww.length + toBless.length; document.title = (n ? "(" + n + ") " : "") + "Offstage · " + overview.host;
   if (n) { m.append(el("div", "section", "Needs you")); ww.forEach((w) => m.append(wishRow(w, false))); toBless.forEach((f) => m.append(featureHeading(f))); waiting.forEach((c) => m.append(chatRow(c, false))); }
   const shown = shownTab();
@@ -994,6 +1027,7 @@ function showHome() {
     if (inPane("features").length) { m.append(legend()); walk("root", m); }
     else m.append(el("p", "muted", "No live features."));
   }
+  if (shown !== "todo" && shown !== "auditions") { const mb = mutedBox(); if (mb) m.append(mb); }
   // The liner notes (summaries of archived features): a static site under notes/, relative so it works under the ether's path too.
   lookBox(m);
   const notes = el("a", "", "Liner notes"); notes.href = "notes/index.html";
