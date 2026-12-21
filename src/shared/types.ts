@@ -1564,7 +1564,9 @@ export type MenuCommand =
   | "run"
   | "stopClaude"
   | "nextFeature"
-  | "prevFeature";
+  | "prevFeature"
+  | "back"
+  | "forward";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 

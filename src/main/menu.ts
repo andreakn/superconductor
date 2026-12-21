@@ -53,6 +53,10 @@ export function installMenu(win: () => BrowserWindow | null): void {
         item("Focus Message Box", "CmdOrCtrl+L", "focusComposer"),
         item("Find in Chat…", "CmdOrCtrl+F", "findInChat"),
         { type: "separator" },
+        // The window reads these keys itself, and not while typing: the menu shows them without taking them.
+        { ...item("Back", mac ? "Cmd+[" : "Alt+Left", "back"), registerAccelerator: false },
+        { ...item("Forward", mac ? "Cmd+]" : "Alt+Right", "forward"), registerAccelerator: false },
+        { type: "separator" },
         item("Next Chat Tab", "CmdOrCtrl+Shift+]", "nextChat"),
         item("Previous Chat Tab", "CmdOrCtrl+Shift+[", "prevChat"),
         { type: "separator" },
