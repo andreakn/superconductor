@@ -9,6 +9,8 @@ The ticket in the sidebar shows, per repo, the version on each stage (🎧 test,
 
 Versions come from the release stages' tags (Configure → release stages) and, where the repo has them, from its `.devtools/running.sh` and GitHub deployments. The changes are the main line's first-parent commits between them.
 
+A deployment of a tag (`800-1_v1.1.19`) is that tag's component. A deployment of a branch (a test environment that every push to master deploys) shows as the branch at its commit (`master@b3ddcfb`), for the component its workflow deploys: the workflow's own tag filter's, else that of its counterpart in the other environment (`800-2_TEST_sync.yml` → `800-2_PROD_sync.yml` on `800-2-C_**`), else the component its file is named after. Dry-run environments (`prod-dry-run`) do not count.
+
 - An arrow's count (→ 18 →) shows or hides its changes, hidden at first.
 - **Ignore** there stops counting them as waiting (a multi-component repo's changes that touch another component) until a newer change comes.
 - Each orchestra on its own; **Only with changes waiting** hides repos that are all on stage.
