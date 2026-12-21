@@ -83,6 +83,7 @@ import { PlanView, StatusChip, useDocs } from "./Plan.tsx";
 import { notificationsOn, restoreOwnLook, showLook } from "./prefs.ts";
 import { FilesView } from "./Files.tsx";
 import { liveState, shippedAll, TimelineView } from "./Timeline.tsx";
+import { UsageView } from "./Usage.tsx";
 import { PlaybillView } from "./Playbill.tsx";
 import { BrandIcons } from "./BrandIcons.tsx";
 import { ArchivedView } from "./Archived.tsx";
@@ -132,7 +133,7 @@ const api = window.superconductor;
  */
 const inBrowser = Boolean(api.browser);
 
-type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents";
+type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents" | "usage";
 
 export function App() {
   const terminals = useTerminals();
@@ -845,6 +846,18 @@ export function App() {
                 ...(agentRows && agentRows.length > 0 ? { badge: <span className={`bell-count agents-count${heavyAgents ? " heavy" : ""}`}>{agentRows.length}</span>, badgeText: String(agentRows.length) } : {}),
               },
               {
+                key: "usage",
+                label: "Usage",
+                title: "Usage: what the agents used, by model, orchestra, repo and week, from the liner notes and the live features",
+                active: screen === "usage",
+                onClick: () => setScreen((s) => (s === "usage" ? "feature" : "usage")),
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 21h18 M6 17v-5 M11 17V5 M16 17V9 M21 17v-3" />
+                  </svg>
+                ),
+              },
+              {
                 key: "timeline",
                 label: "Timeline",
                 title: "Timeline: every feature at the year of its song, and your favourite year",
@@ -1082,6 +1095,8 @@ export function App() {
           />
         ) : screen === "linernotes" ? (
           <LinerNotesView path={notesPath} onPath={setNotesPath} />
+        ) : screen === "usage" ? (
+          <UsageView />
         ) : screen === "playbill" ? (
           <PlaybillView
             repos={config.config.repos ?? []}
