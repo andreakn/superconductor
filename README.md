@@ -238,7 +238,7 @@ Cmd on macOS, Ctrl on Windows/Linux.
 Settings also checks this machine's prerequisites and updates Superconductor
 (`git pull`, install, build, restart).
 
-See `docs/PLAN.md` and `docs/DECISIONS.md`.
+See `docs/PLAN.md`, `docs/ROADMAP.md` and `docs/DECISIONS.md`.
 
 ## Ether: your own relay
 
