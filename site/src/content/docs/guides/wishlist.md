@@ -13,7 +13,7 @@ An orchestra with **Unsupervised** on (Configure → Orchestras) works its wishe
 
 1. **Triage**: the wish is read and either planned, or questions are asked on the issue.
 2. **Plan and implement**: a feature is made for it, and its chats do the work.
-3. **Verify**: another model checks the work against a rubric (at most N rounds), grades it and gives a **merge risk**.
+3. **Verify**: another model checks the work against a rubric (requirements, build, tests, coverage, test quality, code quality, scope, and that the change is recorded where the repo keeps its decisions or docs; at most N rounds), grades it and gives a **merge risk**.
 4. **PR**: opened, Copilot's comments and failing CI fixed, and what was pushed after the approval verified again.
 5. **Merge** once CI passes. Only **low** risk is merged by itself (Configure → Unsupervised); at medium the PR waits for you (OK at Medium), at high it is yours to merge.
 

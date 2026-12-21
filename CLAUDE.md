@@ -1,7 +1,7 @@
 # Superconductor — working notes for Claude
 
 Desktop app (macOS, Windows, Linux) that runs coding agents (Claude Code,
-GitHub Copilot) in parallel git worktrees. Personal/team-internal, never commercial. Plan and status: `docs/PLAN.md`.
+GitHub Copilot) in parallel git worktrees. Personal/team-internal, never commercial. Stack and status: `docs/PLAN.md`; what comes next: `docs/ROADMAP.md` (the GitHub issues are the backlog; record deferred work there, not in the decisions log).
 
 - **Auth belongs to the agents.** Claude runs through the Claude Agent SDK (the
   official Claude Code binary), Copilot through GitHub's Copilot SDK (the

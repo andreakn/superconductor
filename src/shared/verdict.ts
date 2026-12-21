@@ -14,10 +14,11 @@ export const RUBRIC_TEXT: Record<RubricCriterion, { label: string; ask: string }
   testQuality: { label: "Test quality", ask: "the tests check behaviour and would fail without the change; no empty or tautological asserts" },
   codeQuality: { label: "Code quality", ask: "readable, fits the codebase's conventions, no needless complexity or duplication" },
   scope: { label: "Scope", ask: "only what the wish needs: nothing unrelated changed, no leftovers or debug code" },
+  recorded: { label: "Recorded", ask: "where the repo keeps a record of its changes (a decisions log, a changelog, docs or a site that describe the changed behaviour; its CLAUDE.md or AGENTS.md says which), this change is written into it in the same PR; n/a when the repo keeps none, or nothing it describes changed" },
 };
 
-/** A failed one of these makes the work not approved, whatever the verifier ticked. */
-export const BLOCKING: RubricCriterion[] = ["requirements", "builds", "tests"];
+/** A failed one of these makes the work not approved, whatever the verifier ticked. `recorded` is here so a missing decisions entry is written in a fix round, not after the merge. */
+export const BLOCKING: RubricCriterion[] = ["requirements", "builds", "tests", "recorded"];
 
 const GRADES: RubricGrade[] = ["pass", "fail", "n/a"];
 export const isRisk = (x: unknown): x is Risk => typeof x === "string" && (RISKS as readonly string[]).includes(x);
@@ -68,7 +69,8 @@ export function rubricMarkdown(rubric: Rubric | undefined, risk: Risk | undefine
   const lines: string[] = [];
   if (rubric) {
     lines.push("| Criterion | | Note |", "|---|---|---|");
-    for (const c of RUBRIC_CRITERIA) lines.push(`| ${RUBRIC_TEXT[c].label} | ${GRADE_MARK[rubric[c].grade]} | ${rubric[c].note.replace(/\|/g, "\\|").replace(/\n+/g, " ")} |`);
+    // A rubric saved before a criterion existed has no entry for it: shown as n/a.
+    for (const c of RUBRIC_CRITERIA) lines.push(`| ${RUBRIC_TEXT[c].label} | ${GRADE_MARK[rubric[c]?.grade ?? "n/a"]} | ${(rubric[c]?.note ?? "").replace(/\|/g, "\\|").replace(/\n+/g, " ")} |`);
   }
   if (risk) lines.push(...(lines.length ? [""] : []), `**Merge risk: ${RISK_MARK[risk]}**${riskReason ? `: ${riskReason}` : ""}`);
   return lines.join("\n");
@@ -95,7 +97,7 @@ export function verifierRubricLines(skill?: string): string[] {
     "",
     "Then call VerificationVerdict. Grade each criterion of the rubric pass, fail or n/a with a one-line note:",
     ...RUBRIC_CRITERIA.map((c) => `- ${RUBRIC_TEXT[c].label}: ${RUBRIC_TEXT[c].ask}`),
-    "approved only if it builds, the tests pass and it does what was asked (a failed requirements, builds or tests criterion makes it not approved whatever you tick); else not, with the concrete fixes.",
+    "approved only if it builds, the tests pass, it does what was asked and it is recorded (a failed requirements, builds, tests or recorded criterion makes it not approved whatever you tick); else not, with the concrete fixes. For Recorded, find what the repo's CLAUDE.md or AGENTS.md says it keeps (a decisions log, changelog, docs, site) and read the diff of those files yourself: pass when this change is written there, n/a when the repo keeps no such record or nothing it describes changed.",
     "Also give the merge risk, low, medium or high, with its reason: only low is merged without a person reading it. Low: small, well tested, easy to undo. Medium: shared or important code, or thinly tested. High: data, auth, money, migrations, deletes, wide changes, or tests that prove little. Be honest: a cautious medium costs the user one click, an overconfident low a bad merge.",
   ];
 }

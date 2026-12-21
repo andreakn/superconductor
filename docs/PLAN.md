@@ -25,30 +25,7 @@ setup/run/archive scripts and files to copy. This machine's config
 
 ## Phases
 
-Status: ✅ done · 🟡 started · blank = not started. Decisions: `docs/DECISIONS.md`.
-
-0. ✅ **Proof of concept** — `npm run spike`. Done on macOS 2026-11-05 (Claude Max
-   login, `apiKeySource: none`). Still to check on Windows and Linux.
-1. ✅ **Skeleton** — window, add repository (validate it is git), JSON state, sidebar.
-2. ✅ **Workspaces** — fetch, worktree on a new branch from `origin/main`,
-   placeholder name, copy files, `.context/`, setup script, archive/restore.
-3. ✅ **Chat** — one session per tab; stream text, thinking, tool calls/results;
-   stop, queue, resume by session ID; model/effort/permission pickers; transcripts.
-4. ✅ **Permissions and Superconductor tools** — `canUseTool` → approval prompt; in-process
-   MCP server with AskUserQuestion, GetWorkspaceDiff, DiffComment, GetDiffComments
-   and GetTerminalOutput.
-5. ✅ **Diff and review** — `git diff origin/main...` + untracked, polled
-   while visible; inline comments sent to the agent.
-6. ✅ **Terminal and run script** — a pty per workspace; a unique port per workspace.
-7. ✅ **GitHub** — create PR, status, checks, merge, rename branch.
-8. ✅ **Polish** — notifications, multiple tabs, shortcuts, settings, theme,
-   updates by `git pull`.
-9. 🟡 **Later** — ✅ GitHub Copilot as a second agent (official SDK); other agents
-   via ACP, checkpoints, remote access.
-   Remote access: wishes can be added from the phone (`POST /api/wishes`), and the page groups chats
-   by the sidebar's folders and features, with "Needs you" on top.
-10. ✅ **Features** — multi-repo features with station names (song titles in Superconductor), optional Jira
-   (REST, four strictness levels), first-run Configure screen.
+Phases 0–10 (proof of concept through multi-repo features) are done; their log is in `docs/DECISIONS.md`. What comes next is `docs/ROADMAP.md`, ordered, one GitHub issue per item.
 
 ## Windows from day one
 

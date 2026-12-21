@@ -5,7 +5,7 @@ import { allowedRisk, enforceRubric, riskWithin, rubricLine, rubricMarkdown } fr
 import type { Rubric, WishVerdict } from "../src/shared/types.ts";
 
 const g = (grade: "pass" | "fail" | "n/a", note = "ok") => ({ grade, note });
-const rubric = (over: Partial<Rubric> = {}): Rubric => ({ requirements: g("pass"), builds: g("pass"), tests: g("pass"), coverage: g("pass"), testQuality: g("pass"), codeQuality: g("pass"), scope: g("pass"), ...over });
+const rubric = (over: Partial<Rubric> = {}): Rubric => ({ requirements: g("pass"), builds: g("pass"), tests: g("pass"), coverage: g("pass"), testQuality: g("pass"), codeQuality: g("pass"), scope: g("pass"), recorded: g("pass"), ...over });
 const v = (over: Partial<Extract<WishVerdict, { kind: "verification" }>> = {}): Extract<WishVerdict, { kind: "verification" }> => ({ kind: "verification", approved: true, summary: "s", rubric: rubric(), risk: "low", riskReason: "small", ...over });
 
 test("riskWithin: up to the highest allowed (default low); no risk is never within", () => {
@@ -26,8 +26,8 @@ test("enforceRubric: a clean approval stays as it is", () => {
   assert.equal(r.verdict.risk, "low");
 });
 
-test("enforceRubric: failed requirements, builds or tests override approved; coverage, quality and scope do not", () => {
-  for (const c of ["requirements", "builds", "tests"] as const) {
+test("enforceRubric: failed requirements, builds, tests or recorded override approved; coverage, quality and scope do not", () => {
+  for (const c of ["requirements", "builds", "tests", "recorded"] as const) {
     const r = enforceRubric(v({ rubric: rubric({ [c]: g("fail", "nope") }) }));
     assert.equal(r.verdict.approved, false, c);
     assert.match(String(r.verdict.fixes), /Failed in your own rubric/, c);
@@ -57,7 +57,7 @@ test("rubricMarkdown and rubricLine: a table, the risk under it, one line for th
   assert.match(md, /\*\*Merge risk: 🟠 Medium\*\*: shared code$/);
   assert.equal(rubricMarkdown(undefined, "low"), "**Merge risk: 🟢 Low**");
   assert.equal(rubricMarkdown(undefined, undefined), "");
-  assert.equal(rubricLine(rubric({ coverage: g("n/a"), tests: g("fail") }), "high"), "🔴 High risk · 5 pass, 1 fail, 1 n/a");
+  assert.equal(rubricLine(rubric({ coverage: g("n/a"), tests: g("fail") }), "high"), "🔴 High risk · 6 pass, 1 fail, 1 n/a");
   assert.equal(rubricLine(undefined, "low"), "🟢 Low risk");
 });
 
@@ -66,4 +66,10 @@ test("allowedRisk: the orchestra's highest, or what the user marked the wish OK 
   assert.equal(allowedRisk("low", "medium"), "medium");
   assert.equal(allowedRisk("high", "medium"), "high");
   assert.equal(allowedRisk("medium", undefined), "medium");
+});
+
+test("rubricMarkdown: a rubric saved before a criterion existed shows it as n/a", () => {
+  const { recorded: _dropped, ...old } = rubric();
+  const md = rubricMarkdown(old as Rubric, "low");
+  assert.match(md, /\| Recorded \| ➖ \|  \|/);
 });
