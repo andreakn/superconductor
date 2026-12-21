@@ -1250,3 +1250,82 @@ test("a song only in the archive (state-archive.json) is not picked again", () =
     rmSync(join(dir, "features"), { recursive: true, force: true });
   }
 });
+
+test("fork at a turn: a new feature whose worktree matches that turn's checkpoint and whose chat holds only the turns up to it; the source is untouched", async () => {
+  const { snapshot } = await import("../src/main/core/checkpoints.ts");
+  const { Chats } = await import("../src/main/core/chats.ts");
+  const { ClaudeProvider } = await import("../src/main/core/agents/claude.ts");
+  const store = new Store(join(tmp, "s-fork", "state.json"));
+  const features = new Features(store, config(), join(tmp, "s-fork", "logs"));
+  const chats = new Chats(store, join(tmp, "s-fork"), { claude: new ClaudeProvider((() => ({})) as never) }, () => {});
+  const r = await features.create({ repos: ["web"], title: "Gift receipts" });
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  await until(settled(store));
+  const src = r.value;
+  const wt = src.repos[0].path;
+  writeFileSync(join(src.folder, "brief.md"), "# Gift receipts\n");
+  const chat = chats.create(src.id);
+  assert.ok(chat.ok);
+  const chatId = chat.value.id;
+
+  // Turn 1: a commit (not pushed) and uncommitted work; then turn 2 changes more.
+  writeFileSync(join(wt, "committed.txt"), "c\n");
+  sh(wt, "add", "committed.txt");
+  sh(wt, "-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "-m", "turn 1's commit");
+  writeFileSync(join(wt, "README.md"), "web, turn 1\n");
+  writeFileSync(join(wt, "untracked.txt"), "u\n");
+  const head1 = sh(wt, "rev-parse", "HEAD");
+  const status1 = sh(wt, "status", "--porcelain");
+  await snapshot(wt, chatId, 1);
+  writeFileSync(join(wt, "README.md"), "web, turn 2\n");
+  writeFileSync(join(wt, "turn2.txt"), "2\n");
+  await snapshot(wt, chatId, 2);
+  mkdirSync(dirname(chats.file(chatId)), { recursive: true });
+  const line = (o: object) => `${JSON.stringify({ at: "2026-12-01T10:00:00.000Z", ...o })}\n`;
+  writeFileSync(
+    chats.file(chatId),
+    [
+      line({ t: "checkpoint", id: "cp0", n: 0 }),
+      line({ t: "user", id: "u1", text: "Add a toggle" }),
+      line({ t: "result", id: "r1", ok: true, durationMs: 1, turns: 1 }),
+      line({ t: "checkpoint", id: "cp1", n: 1, at: "2026-12-01T10:01:00.000Z" }),
+      line({ t: "user", id: "u2", text: "And a receipt", at: "2026-12-01T10:02:00.000Z" }),
+      line({ t: "result", id: "r2", ok: true, durationMs: 1, turns: 1, at: "2026-12-01T10:03:00.000Z" }),
+      line({ t: "checkpoint", id: "cp2", n: 2, at: "2026-12-01T10:03:00.000Z" }),
+    ].join(""),
+  );
+  const srcStatus = sh(wt, "status", "--porcelain");
+
+  const forked = await features.forkAt(src.id, chatId, 1, { repos: ["web"] });
+  assert.ok(forked.ok, !forked.ok ? forked.error : "");
+  const f = forked.value;
+  const carried = await chats.importFork(src, chatId, 1, f);
+  assert.ok(carried.ok, !carried.ok ? carried.error : "");
+
+  assert.notEqual(f.id, src.id);
+  assert.equal(f.title, "Gift receipts (fork)");
+  const fw = f.repos[0].path;
+  assert.notEqual(f.repos[0].branch, src.repos[0].branch, "a branch of its own");
+  assert.equal(sh(fw, "rev-parse", "HEAD"), head1, "from where the branch was at that turn");
+  assert.equal(readFileSync(join(fw, "README.md"), "utf8"), "web, turn 1\n");
+  assert.equal(readFileSync(join(fw, "untracked.txt"), "utf8"), "u\n");
+  assert.equal(existsSync(join(fw, "turn2.txt")), false);
+  assert.equal(sh(fw, "status", "--porcelain"), status1, "that turn's uncommitted work, uncommitted again");
+  assert.equal(readFileSync(join(f.folder, "brief.md"), "utf8"), "# Gift receipts\n");
+  assert.match(readFileSync(join(f.folder, "log.md"), "utf8"), /Forked from .* at turn 1/);
+
+  const fc = store.get().chats.filter((c) => c.featureId === f.id);
+  assert.equal(fc.length, 1);
+  assert.equal(fc[0].id, carried.value);
+  const kinds = chats.events(carried.value).map((e) => (e.t === "continued" ? `${e.t}:${e.how}:${e.turn}` : e.t === "checkpoint" ? `cp${e.n}` : e.t));
+  assert.deepEqual(kinds, ["cp0", "user", "result", "cp1", "continued:fork:1"], "only the turns up to 1");
+  assert.ok(fc[0].history && existsSync(join(f.folder, fc[0].history)));
+  assert.deepEqual((await chats.turns(carried.value)).map((t) => [t.n, t.repos]), [[0, []], [1, ["web"]]], "its checkpoints came along (turn 0 was never saved here)");
+
+  // The source is as it was.
+  assert.equal(sh(wt, "status", "--porcelain"), srcStatus);
+  assert.equal(readFileSync(join(wt, "README.md"), "utf8"), "web, turn 2\n");
+  assert.equal(store.get().chats.filter((c) => c.featureId === src.id).length, 1);
+  assert.deepEqual((await chats.turns(chatId)).map((t) => t.n), [0, 1, 2]);
+  await until(settled(store));
+});

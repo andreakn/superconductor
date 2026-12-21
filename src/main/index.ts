@@ -1405,6 +1405,20 @@ handle("archived:continue", (_e, folder: string, opts: { repos: string[]; title?
     return featureById(f.id) ?? f;
   }),
 );
+// Fork… (the feature header): Encore applied to a live feature at a turn of one of its chats (Features.forkAt).
+handle("feature:fork", (_e, featureId: string, chatId: string, n: number, opts: { repos: string[]; title?: string }) =>
+  attempt(async () => {
+    const src = featureOrThrow(featureId);
+    if (store.get().chats.find((c) => c.id === chatId)?.featureId !== src.id) throw new Error("That chat is not this feature's.");
+    if (!chats.eventsUpTo(chatId, n)) throw new Error(`That chat has no checkpoint of turn ${n}.`);
+    await chats.settled(chatId);
+    const r = await features.forkAt(featureId, chatId, n, opts);
+    if (!r.ok) throw new Error(r.error);
+    const carried = await chats.importFork(src, chatId, n, r.value);
+    if (!carried.ok) appendLog(r.value.folder, { from: "superconductor", text: `The chats were not carried over: ${carried.error}` });
+    return featureById(r.value.id) ?? r.value;
+  }),
+);
 handle("feature:link", (_e, featureId: string, other: FeatureLink) => features.setLink(featureId, other, true));
 handle("feature:unlink", (_e, featureId: string, otherId: string) => {
   const other = featureById(featureId)?.links?.find((l) => l.featureId === otherId);
@@ -3155,6 +3169,8 @@ handle("chat:commands", (_e, chatId: string) => chats.commands(chatId));
 handle("chat:remove", (_e, chatId: string) => chats.remove(chatId));
 // Synchronous on purpose: chat events sent after this reply are newer than the file it read.
 handle("chat:events", (_e, chatId: string) => chats.events(chatId));
+handle("chat:turns", (_e, chatId: string) => chats.turns(chatId));
+handle("chat:rewind", (_e, chatId: string, n: number) => chats.rewind(chatId, n));
 handle("chat:usage", (_e, chatId: string) => chats.usageOf(chatId));
 // What the shown hall's chats are doing now, for a window that (re)loads while they work (a hall switch reloads it):
 // it hears only the events after this. Synchronous for the same reason as chat:events.

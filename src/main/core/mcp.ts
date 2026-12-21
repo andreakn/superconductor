@@ -1251,6 +1251,11 @@ export function superconductorInstructions(
           `This feature continues ${f.continuedFrom.name}, which was archived on ${f.continuedFrom.archivedAt.slice(0, 10)} (its branches were deleted; these are new ones). Its chats are in ${f.folder}/history/ (one markdown file per chat, the repo in its name): read the ones you need for what was decided and done before. The user sees that earlier conversation above yours.`,
         ]
       : []),
+    ...(chat?.history
+      ? [
+          `This chat's conversation before your session is in ${join(f.folder, chat.history)} (the chat was rewound to an earlier turn, or this feature was forked from another at one; the worktrees are as they were then): read it to pick up where it left off. The user sees that conversation above yours.`,
+        ]
+      : []),
     `When the user has to do something by hand (run a migration in an environment, set a secret, change a setting in a console), add it to their to-do list with ${n("AddTodo")}, with the exact steps, instead of only mentioning it in your reply. Open to-dos are listed in todo.md and by ${n("GetFeatureStatus")}. When a to-do is done or no longer needed, tick it with ${n("CompleteTodo")} or drop it with ${n("RemoveTodo")} (with the reason) instead of asking the user to.`,
     `The feature's working files are plain markdown in ${f.folder}: brief.md (the goal), plan.md (a checklist the user follows; tick items as they are done), briefs/<repo>.md (each repo's part) and log.md (append-only; write to it with ${n("Log")} and ${n("ReportStatus")}, not by editing). Read them when they exist.`,
     `The user sees the changes in Superconductor's Changes view. Use ${n("GetWorkspaceDiff")} to see the same diff, ${n("GetDiffComments")} to read the user's review comments, and ${n("DiffComment")} to point the user at specific lines.`,
