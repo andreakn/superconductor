@@ -53,4 +53,4 @@ Every chat gets Superconductor's tools beside the agent's own, from one table of
 
 | Tool | What it does |
 | --- | --- |
-| `AuditionComment`, `AuditionDraft`, `AuditionDropComment`, `AuditionVerdict` | Drafts a review's line comments and verdict; the only tools a review gets, and none of them changes code |
+| `AuditionComment`, `AuditionDraft`, `AuditionDropComment`, `AuditionVerdict` | Drafts a review's line comments and verdict; a comment can name the repo's lesson it applies (`lesson`); the only tools a review gets, and none of them changes code |

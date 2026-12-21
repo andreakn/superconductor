@@ -134,12 +134,12 @@ export function rankLessons(ls: Lesson[]): Lesson[] {
 export const lessonLine = (l: Lesson) => `- ${l.rule}${l.why ? ` (${l.why})` : ""}${l.trial ? " (on trial)" : ""}`;
 
 /** The lessons in force as lines, best first, cut to `max` characters; `left` is how many did not fit. */
-function fitLessons(ls: Lesson[], max: number): { lines: string[]; left: number } {
+function fitLessons(ls: Lesson[], max: number, line_: (l: Lesson) => string = lessonLine): { lines: string[]; left: number } {
   const lines: string[] = [];
   let used = 0;
   let left = 0;
   for (const l of rankLessons(activeLessons(ls))) {
-    const line = lessonLine(l);
+    const line = line_(l);
     if (used + line.length > max) {
       left++;
       continue;
@@ -156,6 +156,20 @@ export function lessonsText(repo: string, ls: Lesson[], max = LESSONS_MAX_CHARS)
   if (!lines.length) return "";
   return [
     `Lessons from earlier work in ${repo} (from review comments, CI failures and the user's corrections; follow them unless the user says otherwise):`,
+    ...lines,
+    ...(left ? [`(${left} more not shown.)`] : []),
+  ].join("\n");
+}
+
+/**
+ * The lessons of a PR's repo as an audition is told them: each with its id, to pass to AuditionComment when a comment
+ * applies it (its reactions and replies are then counted for the lesson). Never the laws of the land ("" with none).
+ */
+export function auditionLessonsText(repo: string, ls: Lesson[], max = LESSONS_MAX_CHARS): string {
+  const { lines, left } = fitLessons(ls, max, (l) => `- [${l.id}] ${l.rule}${l.why ? ` (${l.why})` : ""}`);
+  if (!lines.length) return "";
+  return [
+    `Lessons from earlier work in ${repo}: these are lessons from the repo's own earlier work (review comments, CI failures, the user's corrections). When a comment of yours applies one, pass its id as \`lesson\` to AuditionComment; leave it out otherwise. Do not comment only to apply a lesson.`,
     ...lines,
     ...(left ? [`(${left} more not shown.)`] : []),
   ].join("\n");

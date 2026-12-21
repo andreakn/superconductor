@@ -12,7 +12,7 @@ import { z } from "zod";
 import { fixCites, RUBRIC_TEXT } from "../../shared/verdict.ts";
 import { type Agent, type Chat, ATTACHED_MARK } from "../../shared/chat.ts";
 import { FEATURE_SIZES, RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type Feature, type FeatureRepo, type FeatureSize, type JiraAlignment, REPO_STATUSES, type WishVerdict, type RepoEntry, type RepoStatus, type Result, type RunOverview, type RunRepo, type RunScript, type Terminal, isChat, sizeOf } from "../../shared/types.ts";
-import { activeLessons, isProposal, type Lesson, type LessonSource, lawsText, lessonsText, stage, TRIAL_FEATURES } from "../../shared/coda.ts";
+import { activeLessons, auditionLessonsText, isProposal, type Lesson, type LessonSource, lawsText, lessonsText, stage, TRIAL_FEATURES } from "../../shared/coda.ts";
 import type { Coda } from "./coda.ts";
 import type { Comments } from "./comments.ts";
 import type { Coordinator } from "./coordination.ts";
@@ -581,11 +581,17 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
     },
 
     /** An audition's line comment, placed on a line the PR's diff shows (else GitHub would refuse the whole review). */
-    auditionComment(args: { path: string; line: number; side?: "RIGHT" | "LEFT"; startLine?: number; body: string }): string {
+    auditionComment(args: { path: string; line: number; side?: "RIGHT" | "LEFT"; startLine?: number; body: string; lesson?: string }): string {
       const f = feature();
       if (!f.auditionFor) return noAudition;
       const body = args.body?.trim();
       if (!body) return "Write the comment: what is wrong, why it matters, what would fix it.";
+      const lesson = args.lesson?.trim().replace(/^\[|\]$/g, "") || undefined;
+      if (lesson) {
+        const ids = activeLessons(ctx.coda?.lessons(f.auditionFor.repo) ?? []).map((l) => l.id);
+        if (!ids.includes(lesson))
+          return `${f.auditionFor.repo} has no lesson in force with the id ${lesson}${ids.length ? ` (its lessons: ${ids.join(", ")})` : " (it has none)"}. Pass the id of a lesson your instructions list, or leave lesson out. Nothing was recorded.`;
+      }
       const c: AuditionComment = {
         id: "",
         path: args.path.trim().replace(/^\.?\//, "").replace(/^[ab]\//, ""),
@@ -593,6 +599,7 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
         side: args.side ?? "RIGHT",
         ...(args.startLine !== undefined ? { startLine: Math.trunc(args.startLine) } : {}),
         body,
+        ...(lesson ? { lesson } : {}),
       };
       const lines = runDiffLines(f.folder);
       const wrong = placementError(lines, c);
@@ -603,7 +610,7 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       const lineText = lines.get(c.path)?.[c.side].get(c.line);
       writeDraft(f.folder, { ...d, comments: [...d.comments, { ...c, id, ...(lineText !== undefined ? { lineText } : {}) }] });
       ctx.auditionChanged?.(f.id);
-      return `Recorded comment ${id} on ${c.path}:${c.startLine !== undefined ? `${c.startLine}-` : ""}${c.line} (${c.side === "RIGHT" ? "the PR's version" : "the base version"}). ${d.comments.length + 1} comment(s) drafted.`;
+      return `Recorded comment ${id} on ${c.path}:${c.startLine !== undefined ? `${c.startLine}-` : ""}${c.line} (${c.side === "RIGHT" ? "the PR's version" : "the base version"})${lesson ? `, applying lesson ${lesson}` : ""}. ${d.comments.length + 1} comment(s) drafted.`;
     },
 
     /** The audition's draft so far. */
@@ -614,7 +621,7 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       return [
         d.verdict ? `Verdict: ${d.verdict}${d.at ? ` (given ${d.at.slice(0, 16).replace("T", " ")})` : ""}.` : "No verdict yet.",
         d.body.trim() ? `General comment:\n${d.body.trim()}` : "No general comment yet.",
-        d.comments.length ? `Line comments:\n${d.comments.map((c) => `- [${c.id}] ${c.path}:${c.startLine !== undefined ? `${c.startLine}-` : ""}${c.line} (${c.side}): ${c.body.replace(/\n/g, "\n  ")}`).join("\n")}` : "No line comments.",
+        d.comments.length ? `Line comments:\n${d.comments.map((c) => `- [${c.id}] ${c.path}:${c.startLine !== undefined ? `${c.startLine}-` : ""}${c.line} (${c.side})${c.lesson ? ` (lesson ${c.lesson})` : ""}: ${c.body.replace(/\n/g, "\n  ")}`).join("\n")}` : "No line comments.",
       ].join("\n\n");
     },
 
@@ -1074,15 +1081,16 @@ const TOOLS: ToolDef[] = [
     claude: "AuditionComment",
     copilot: "superconductor_audition_comment",
     description:
-      "Drafts one line comment of your review, on a line the PR's diff shows. side RIGHT (default): the line number in the PR's version (an added or unchanged line); LEFT: in the base version (a deleted line). startLine: the first line of a multi-line comment (same side, one stretch of the diff). It is refused, with the reason, if the line is not in the diff.",
+      "Drafts one line comment of your review, on a line the PR's diff shows. side RIGHT (default): the line number in the PR's version (an added or unchanged line); LEFT: in the base version (a deleted line). startLine: the first line of a multi-line comment (same side, one stretch of the diff). lesson: the id of the repo's lesson the comment applies, if any (your instructions list them). It is refused, with the reason, if the line is not in the diff or the lesson is unknown.",
     shape: {
       path: z.string().describe("The file's path relative to the repo root, as in the diff"),
       line: z.number().int().positive().describe("The (last) line the comment is on"),
       side: z.enum(["RIGHT", "LEFT"]).optional().describe("RIGHT: the PR's version (default); LEFT: the base version"),
       startLine: z.number().int().positive().optional().describe("For a comment on several lines: the first one"),
       body: z.string().describe("Markdown: what is wrong, why it matters, what would fix it"),
+      lesson: z.string().optional().describe("The id of the repo's lesson this comment applies, as your instructions list it; leave out otherwise"),
     },
-    run: (h, a: { path: string; line: number; side?: "RIGHT" | "LEFT"; startLine?: number; body: string }) => h.auditionComment(a),
+    run: (h, a: { path: string; line: number; side?: "RIGHT" | "LEFT"; startLine?: number; body: string; lesson?: string }) => h.auditionComment(a),
     alwaysLoad: true,
   },
   {
@@ -1215,7 +1223,7 @@ export function superconductorInstructions(
   /** The laws of the land (core/coda.ts makeLaw): told in every hall, whatever the repo. */
   laws: Lesson[] = [],
 ): string {
-  if (isChat(f)) return f.codaFor ? codaInstructions(f, agent, available) : f.auditionFor ? auditionInstructions(f, agent) : standaloneInstructions(f, available, agent);
+  if (isChat(f)) return f.codaFor ? codaInstructions(f, agent, available) : f.auditionFor ? auditionInstructions(f, agent, lessonsOf) : standaloneInstructions(f, available, agent);
   const n = (claude: string) => name(agent, claude);
   if (chat?.lessons && chat.repo) return lessonsInstructions(f, chat.repo, agent, lessonsOf(chat.repo));
   const jira = readFeatureJira(f.folder);
@@ -1353,7 +1361,7 @@ function lessonsInstructions(f: Feature, repo: string, agent: "claude" | "copilo
 export const auditionInstructionsFile = (folder: string) => join(folder, "input", "instructions.md");
 
 /** An audition: it reviews one PR, read-only, and drafts line comments and a verdict with its own tools. */
-function auditionInstructions(f: Feature, agent: "claude" | "copilot"): string {
+function auditionInstructions(f: Feature, agent: "claude" | "copilot", lessonsOf: (repo: string) => Lesson[] = () => []): string {
   const n = (claude: string) => name(agent, claude);
   const a = f.auditionFor!;
   let guidelines = "";
@@ -1376,6 +1384,7 @@ function auditionInstructions(f: Feature, agent: "claude" | "copilot"): string {
       : "Your review waits for the user in Superconductor's Auditions view: they read it, may drop comments or edit the general comment, and post it. They may also steer you in this chat (drop a comment, look again at something, be stricter): do so with your tools, and give your verdict again only if they ask.",
     "Nobody answers questions or permission requests while you work: decide for yourself.",
     guidelines ? `What to look for (the user's and the repo's review instructions):\n${guidelines}` : "",
+    auditionLessonsText(a.repo, activeLessons(lessonsOf(a.repo))),
   ]
     .filter(Boolean)
     .join("\n");
