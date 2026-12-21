@@ -110,7 +110,8 @@ export async function featureOverview(f: Feature, d: OverviewDeps, fresh = false
           branchDeploys.push({ component: "", env: x.env, version: `${x.ref}@${x.commit.slice(0, 7)}`, commit: x.commit, contains, source: "deployment", at: x.at, preMerge: true });
         }
       }
-      const merged = withDeployments(report, [...deployedVersions(deployments), ...envTags]);
+      // The branch's own deployments are its pre-merge builds above, not what the component runs.
+      const merged = withDeployments(report, [...deployedVersions(head ? deployments.filter((x) => x.ref !== heads[i]) : deployments), ...envTags]);
       let running: Running | undefined;
       if (merged) {
         let versions = await resolveRunning(r.source, merged.versions, merge ?? (head || undefined)).catch(() => merged.versions);

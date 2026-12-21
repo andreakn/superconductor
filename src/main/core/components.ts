@@ -12,7 +12,7 @@
 // and environment (shared/components.ts has the rules that need no git).
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { areaOf, componentOfTag, componentOfTagFilter, isStale, suggestComponents } from "../../shared/components.ts";
+import { areaOf, componentOfTag, componentOfTagFilter, componentOfWorkflow, isStale, suggestComponents } from "../../shared/components.ts";
 import { stageKind } from "../../shared/stages.ts";
 import type { ComponentSource, RepoComponent, RepoComponents, RunningVersion } from "../../shared/types.ts";
 import { REPO_DIR } from "./config.ts";
@@ -23,8 +23,11 @@ import { git } from "./run.ts";
 export const COMPONENTS_FILE = `${REPO_DIR}/components.json`;
 const WORKFLOWS = ".github/workflows";
 
-/** A GitHub deployment: its environment, ref (a tag or branch), commit, when, and its latest status (SUCCESS, WAITING, FAILURE…). */
-export type Deployment = { env: string; ref: string; commit: string; at: string; state: string };
+/**
+ * A GitHub deployment: its environment, ref (a tag or branch), commit, when, and its latest status (SUCCESS, WAITING, FAILURE…).
+ * `component`: for a deployment of a branch, the component the workflow that made it deploys (a tag's names its own).
+ */
+export type Deployment = { env: string; ref: string; commit: string; at: string; state: string; component?: string };
 
 /** What .devtools/components.json says: each component's paths, shared paths ("*"), and per environment the tag prefix that marks a deploy. */
 export type ComponentMapping = { areas: Record<string, string[]>; shared: string[]; envTags: Record<string, Record<string, string>> };
@@ -106,24 +109,36 @@ export function parseWorkflowPush(text: string): { tags: string[]; paths: string
  */
 export function deployedVersions(deployments: Deployment[]): RunningVersion[] {
   const ok = new Set(["SUCCESS", "ACTIVE", "INACTIVE"]);
-  const runs = (env: string) => stageKind(env) !== "release";
+  // A dry run (prod-dry-run) deploys nothing.
+  const runs = (env: string) => stageKind(env) !== "release" && !/dry-?run/i.test(env);
   const onlyRuns = deployments.some((d) => runs(d.env));
   const sorted = deployments.filter((d) => !onlyRuns || runs(d.env)).sort((a, b) => b.at.localeCompare(a.at));
   const done = new Set<string>();
   const next = new Map<string, NonNullable<RunningVersion["next"]>>();
   const out: RunningVersion[] = [];
   for (const d of sorted) {
-    const component = componentOfTag(d.ref);
-    if (!component) continue;
-    const key = `${component}\0${d.env}`;
+    const v = deploymentVersion(d);
+    if (!v) continue;
+    const key = `${v.component}\0${d.env}`;
     if (done.has(key)) continue;
     if (ok.has(d.state)) {
       done.add(key);
       const n = next.get(key);
-      out.push({ component, env: d.env, version: d.ref, source: "deployment", at: d.at, ...(n ? { next: n } : {}) });
-    } else if (!next.has(key)) next.set(key, { version: d.ref, state: d.state, at: d.at });
+      out.push({ component: v.component, env: d.env, version: v.version, ...(v.commit ? { commit: v.commit } : {}), source: "deployment", at: d.at, ...(n ? { next: n } : {}) });
+    } else if (!next.has(key)) next.set(key, { version: v.version, state: d.state, at: d.at });
   }
   return out;
+}
+
+/**
+ * A deployment's component and version: a tag's (cri_v1.138), else, for a branch its workflow deploys for a component
+ * (`component`), the branch at its commit (master@b3ddcfb); undefined when it says neither.
+ */
+export function deploymentVersion(d: Deployment): { component: string; version: string; commit?: string } | undefined {
+  const tagged = componentOfTag(d.ref);
+  if (tagged) return { component: tagged, version: d.ref };
+  if (d.component && d.commit) return { component: d.component, version: `${d.ref}@${d.commit.slice(0, 7)}`, commit: d.commit };
+  return undefined;
 }
 
 /** Versions from tags that mark a deploy (the mapping's per-environment prefixes): the newest such tag per component and environment. */
@@ -155,12 +170,24 @@ const DEPLOYMENTS_QUERY = `query($owner: String!, $name: String!, $after: String
   repository(owner: $owner, name: $name) {
     deployments(first: 100, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
-      nodes { environment createdAt commitOid ref { name } latestStatus { state } }
+      nodes { environment createdAt commitOid ref { name prefix } latestStatus { state logUrl } }
     }
   }
 }`;
 
-type RawDeployment = { environment?: string; createdAt?: string; commitOid?: string; ref?: { name?: string } | null; latestStatus?: { state?: string } | null };
+type RawDeployment = {
+  environment?: string;
+  createdAt?: string;
+  commitOid?: string;
+  ref?: { name?: string; prefix?: string } | null;
+  latestStatus?: { state?: string; logUrl?: string | null } | null;
+};
+
+/** The Actions run a deployment status's log is in (…/actions/runs/123/job/456 → …/actions/runs/123). */
+export const runUrlOf = (logUrl: string | null | undefined): string | undefined => /^(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+)(?:\/|$)/.exec(logUrl ?? "")?.[1];
+
+/** How many runs one GraphQL query looks up. */
+const RUNS_AT_ONCE = 50;
 
 export class Components {
   private gh: Gh;
@@ -168,6 +195,8 @@ export class Components {
   private tagCache = new Map<string, { at: number; value: Promise<{ name: string; at: string }[]> }>();
   private deployCache = new Map<string, { at: number; value: Promise<Deployment[]> }>();
   private changedCache = new Map<string, Promise<string[]>>();
+  /** Per Actions run URL, its workflow file (null: GitHub does not say); a run's workflow never changes. */
+  private runFiles = new Map<string, string | null>();
 
   constructor(gh: Gh, now: () => number = Date.now) {
     this.gh = gh;
@@ -206,7 +235,7 @@ export class Components {
     const slug = await slugOf(source);
     if (!slug) return [];
     const [owner, name] = slug.split("/");
-    const out: Deployment[] = [];
+    const out: (Deployment & { run?: string })[] = [];
     let after: string | undefined;
     for (let page = 0; page < 2; page++) {
       const args = ["api", "graphql", "-f", `query=${DEPLOYMENTS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, ...(after ? ["-f", `after=${after}`] : [])];
@@ -214,16 +243,49 @@ export class Components {
       const d = raw.data?.repository?.deployments;
       for (const n of d?.nodes ?? []) {
         if (!n.environment || !n.ref?.name || !n.createdAt) continue;
-        out.push({ env: n.environment, ref: n.ref.name, commit: n.commitOid ?? "", at: n.createdAt, state: n.latestStatus?.state ?? "UNKNOWN" });
+        // A deployment of a branch (master, deployed to test on every push) has no tag to name its component: its run's workflow does.
+        const run = n.ref.prefix === "refs/heads/" ? runUrlOf(n.latestStatus?.logUrl) : undefined;
+        out.push({ env: n.environment, ref: n.ref.name, commit: n.commitOid ?? "", at: n.createdAt, state: n.latestStatus?.state ?? "UNKNOWN", ...(run ? { run } : {}) });
       }
       if (!d?.pageInfo?.hasNextPage || !d.pageInfo.endCursor) break;
       after = d.pageInfo.endCursor;
     }
-    return out;
+    const runs = [...new Set(out.flatMap((d) => (d.run ? [d.run] : [])))];
+    if (runs.length) {
+      await this.lookUpRuns(source, runs).catch(() => undefined);
+      const [workflows, tags] = await Promise.all([this.workflowFiles(source).catch(() => []), this.tags(source)]);
+      const known = [...new Set([...tags.map((t) => componentOfTag(t.name)), ...workflows.flatMap((w) => w.tags.map(componentOfTagFilter))].filter((x): x is string => Boolean(x)))];
+      const byFile = new Map<string, string | undefined>();
+      for (const d of out) {
+        const file = d.run ? this.runFiles.get(d.run) : undefined;
+        if (!file) continue;
+        if (!byFile.has(file)) byFile.set(file, componentOfWorkflow(file, workflows, known));
+        const component = byFile.get(file);
+        if (component) d.component = component;
+      }
+    }
+    return out.map(({ run: _run, ...d }) => d);
+  }
+
+  /** Each run's workflow file, from GitHub, for the runs not looked up before (a few at a time, in one query each). */
+  private async lookUpRuns(source: string, runs: string[]): Promise<void> {
+    const todo = runs.filter((r) => !this.runFiles.has(r));
+    for (let i = 0; i < todo.length; i += RUNS_AT_ONCE) {
+      const batch = todo.slice(i, i + RUNS_AT_ONCE);
+      // The URLs are checked by runUrlOf (github.com, owner, name, digits): safe inside the query.
+      const query = `query { ${batch.map((u, j) => `r${j}: resource(url: "${u}") { ... on WorkflowRun { file { path } } }`).join(" ")} }`;
+      const raw = JSON.parse(await this.gh(["api", "graphql", "-f", `query=${query}`], source)) as { data?: Record<string, { file?: { path?: string } | null } | null> };
+      batch.forEach((u, j) => this.runFiles.set(u, raw.data?.[`r${j}`]?.file?.path ?? null));
+    }
   }
 
   /** The release workflows' push triggers, on the main line (else the main checkout). */
   async workflows(source: string): Promise<{ tags: string[]; paths: string[] }[]> {
+    return (await this.workflowFiles(source)).filter((w) => w.tags.length).map(({ tags, paths }) => ({ tags, paths }));
+  }
+
+  /** Every workflow's file (.github/workflows/x.yml) and push triggers, on the main line (else the main checkout). */
+  async workflowFiles(source: string): Promise<{ file: string; tags: string[]; paths: string[] }[]> {
     const ref = mainLineRef(source);
     let files: string[] = [];
     if (ref) files = (await git(source, "ls-tree", "--name-only", `${ref}:${WORKFLOWS}`).catch(() => "")).split("\n").filter(Boolean);
@@ -232,9 +294,7 @@ export class Components {
       .filter((f) => /\.ya?ml$/i.test(f))
       .flatMap((f) => {
         const text = repoFile(source, `${WORKFLOWS}/${f}`)?.text;
-        if (!text) return [];
-        const push = parseWorkflowPush(text);
-        return push.tags.length ? [push] : [];
+        return text ? [{ file: `${WORKFLOWS}/${f}`, ...parseWorkflowPush(text) }] : [];
       });
   }
 
@@ -280,7 +340,7 @@ export class Components {
       found.set(name, c);
     };
     for (const t of tags) see(componentOfTag(t.name), "tag", t.at);
-    for (const d of deployments) see(componentOfTag(d.ref), "deployment", d.at);
+    for (const d of deployments) see(deploymentVersion(d)?.component, "deployment", d.at);
     for (const m of running) see(m, "running");
     const areas: Record<string, string[]> = {};
     for (const w of workflows) {
