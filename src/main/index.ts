@@ -15,7 +15,7 @@ import { describeWorking } from "../shared/working.ts";
 import { describeAgents } from "../shared/agentsview.ts";
 import type { MergeMethod, ReviewerEntity, SyncWay } from "../shared/github.ts";
 import { bumpNudge, channelLabel, DEFAULT_NUDGE, loginKey, matchPeople, pruneNudges, pushRecentChannel, type SlackPerson, type SlackReviewInfo, type SlackSend } from "../shared/slack.ts";
-import { hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsInBackground } from "./core/background.ts";
+import { dockActivation, hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsInBackground } from "./core/background.ts";
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
@@ -4476,9 +4476,11 @@ app.whenReady().then(async () => {
   // Messages queued and hand-overs open when Superconductor quit (each hall's chats/pending.json) carry on.
   setTimeout(restorePending, 5000);
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    // By the main window itself: the agents' hidden page browser may be open while it is closed (macOS keeps the app).
+    const step = dockActivation(win);
+    if (step === "create") createWindow();
     // A background start's hidden window (core/background.ts): clicking the Dock icon shows it.
-    else if (win && !win.isVisible()) win.show();
+    else if (step === "show") win?.show();
   });
 });
 
