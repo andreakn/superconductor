@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { Agent, Chat, ChatEvent, Effort, LastingEvent, Mode, Model } from "../shared/chat.ts";
-import { allCanMerge, awaitingBless, baseBranch, checksSummary, createPrsMessage, fixCheckMessage, fixCiMessage, pickMergeMethod, prsToCreate, pushRecentReviewer, threadTrust } from "../shared/github.ts";
+import { allCanMerge, awaitingBless, checksSummary, createPrsMessage, fixCheckMessage, pickMergeMethod, prsToCreate, pushRecentReviewer, threadTrust } from "../shared/github.ts";
 import { commentsMessage } from "../shared/diff.ts";
 import { describeWorking } from "../shared/working.ts";
 import { describeAgents } from "../shared/agentsview.ts";
@@ -22,10 +22,12 @@ import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
-import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
-import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, reviewThreadsMessage, reviseEach, reviseState, revisionSteps } from "./core/revise.ts";
+import { AUTO_STEPS, type AutoSteps, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
+import { freshRevisions, reviewThreadsMessage } from "./core/revise.ts";
 import { sendableThread, threadsToSend } from "../shared/prthreads.ts";
-import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, greenlight, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
+import { greenlight } from "./core/autopilot.ts";
+import { AutopilotRun } from "./core/autopilot-run.ts";
+import { Reviser } from "./core/revise-run.ts";
 import { auditionAutopilotAllowed, autopilotAllowed, autopilotOffer, autopilotStage, featureAutopilotAllowed, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
 import { normalize as normalizeSidebar, statusOf } from "../shared/sidebar.ts";
@@ -402,7 +404,7 @@ const toolContext = (chat: Chat, f: Feature) => ({
   setComponents: (featureId: string, repo: string, components: string[] | null) => features.setComponents(featureId, repo, components, "agent", trackedNow(featureId, repo)),
   linkJira: (featureId: string, repo: string, key: string | null) => features.setSubtask(featureId, repo, key),
   linkedChats: (featureId: string, name: string) => linkedChats(featureId, name),
-  wishVerdict: (featureId: string, chatId: string | undefined, v: WishVerdict) => autopilotVerdict(featureId, chatId, v) ?? supervisor.verdict(featureId, chatId, v),
+  wishVerdict: (featureId: string, chatId: string | undefined, v: WishVerdict) => autopilotRun.verdict(featureId, chatId, v) ?? supervisor.verdict(featureId, chatId, v),
   coda: codaOfFeature(f),
   promoteChat: (featureId: string, size?: FeatureSize) => promoteChat(featureId, size ? { size } : {}, "agent"),
   startFeature: (fromId: string, input: StartFeatureInput) => startFeatureFrom(fromId, input),
@@ -2876,93 +2878,25 @@ handle("jira:planningCurrent", (_e, url: string, on: boolean) => planningWatch.s
 // Taken-over branches named locally otherwise than on origin get origin's name (see Features.matchAdoptedNames).
 if (stateOk) void features.matchAdoptedNames().catch((e) => appLog.debug("main.matchAdoptedNames", "failed (ignored)", e));
 
-// Revisions (see core/revise.ts): Copilot's unanswered comments and failing CI handed to the
-// repo's chat by itself, in the repos that allow it, at most `revisions` rounds each.
-const revisionAllowed = (repo: string) => {
-  const e = localConfig.repos.find((r) => r.name === repo);
-  return { copilot: Boolean(e?.autoCopilot), ci: Boolean(e?.autoCi) };
-};
-let revising = false;
-const revisingState = reviseState();
-async function revise(): Promise<void> {
-  if (revising) return;
-  revising = true;
-  try {
-    // Each feature gets REVISE_STEP_MS: one that hangs (a git or gh call that never answers) is logged and
-    // skipped, and the others' revisions and autopilot go on in the same round.
-    await reviseEach(store.get().features.filter((f) => !f.archived), reviseOne, { log: (f, text) => appendLog(f.folder, { from: "superconductor", text }), state: revisingState });
-  } finally {
-    revising = false;
-  }
-}
-/** One feature's revisions and autopilot for this round. */
-async function reviseOne(f: Feature): Promise<void> {
-  // A wish worked unsupervised, or a feature on autopilot, has its PRs revised whatever its repos say:
-  // nobody else would. Autopilot also hands over others' review comments; fight (🥊) leaves those to the
-  // human reviewer. The feature's ✈️/🧞 menu can leave CI or PR feedback to the user (Feature.autoSteps).
-  const feedback = autoOn(f, "feedback");
-  const fight = f.autopilot?.goal === "review";
-  const allowed = (repo: string) =>
-    f.autopilot ? { copilot: feedback, ci: autoOn(f, "ci"), reviews: !fight && feedback } : f.wish ? { copilot: feedback, ci: autoOn(f, "ci") } : revisionAllowed(repo);
-  const revisions = (f.revisions ?? DEFAULT_REVISIONS) > 0 && f.repos.some((r) => allowed(r.name).copilot || allowed(r.name).ci);
-  if (!revisions && !f.autopilot) return;
-  const ov = await overviewOf(f.id).catch(() => null);
-  if (!ov) return;
-  if (revisions) await reviseFeature(f, ov, allowed);
-  if (f.autopilot) await autopilot(f.id, ov).catch((e: Error) => appendLog(f.folder, { from: "superconductor", text: `${fight ? "Fight" : "Autopilot"}: ${e.message.split("\n")[0]} (trying again)` }));
-}
-async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: string) => { copilot: boolean; ci: boolean; reviews?: boolean }): Promise<void> {
-  const busy = (repo: string) => {
-    const c = chats.latest(f.id, repo);
-    if (!c) return false;
-    const st = chats.state(c.id);
-    return st.running || st.waiting;
-  };
-  const { steps, state } = revisionSteps(f, ov, allowed, busy);
-  if (!steps.length && JSON.stringify(state) === JSON.stringify(f.revision ?? {})) return;
-  features.setRevisionState(f.id, state);
-  for (const s of steps) {
-    const r = f.repos.find((x) => x.name === s.repo);
-    if (!r) continue;
-    const round = (what: "copilot" | "ci" | "reviews") => `${state[s.repo]?.[what] ?? 0} of ${f.revisions ?? DEFAULT_REVISIONS}`;
-    let text: string;
-    if (s.kind === "usedUp") {
-      text = `${s.repo}: no revisions left (${s.rounds} used) for ${s.what === "ci" ? "failing CI" : s.what === "reviews" ? "review comments" : "Copilot's comments"}; over to you.`;
-    } else if (s.kind === "askCopilot") {
-      const out = await github.requestCopilotReview(r.path, s.pr).then(
-        () => null,
-        (e: Error) => e.message,
-      );
-      prDetails.forget();
-      text = out ? `${s.repo}: could not ask Copilot to review PR #${s.pr} again: ${out}` : `${s.repo}: asked Copilot to review PR #${s.pr} again.`;
-    } else {
-      const existing = chats.latest(f.id, s.repo);
-      const made = existing ? { ok: true as const, value: existing } : chats.create(f.id, undefined, s.repo);
-      if (!made.ok) {
-        appendLog(f.folder, { from: "superconductor", text: `${s.repo}: could not start a chat for a revision: ${made.error}` });
-        continue;
-      }
-      let message: string;
-      if (s.kind === "ci") message = fixCiMessage([{ repo: s.repo, pr: s.pr, checks: s.checks }]);
-      else if (s.kind === "reviews") message = blessedCommentsMessage(s.pr, s.comments, s.notes, ov.repos.find((x) => x.name === s.repo)?.pr?.me);
-      else message = copilotCommentsMessage(s.pr, s.comments);
-      const what = s.kind === "ci" ? `fix the failing CI on PR #${s.pr}` : `answer ${s.kind === "reviews" ? "reviewers'" : "Copilot's"} comments on PR #${s.pr}`;
-      const sent = await handOver(f, r, made.value.id, what, message);
-      if (!sent.ok) {
-        appendLog(f.folder, { from: "superconductor", text: `${s.repo}: could not hand over a revision: ${sent.error}` });
-        continue;
-      }
-      if (s.kind === "ci") text = `${s.repo}: CI fails on PR #${s.pr}; asked its chat to fix it (revision ${round("ci")}).`;
-      else {
-        const n = s.comments.length + (s.kind === "reviews" ? s.notes.length : 0);
-        const who = s.kind === "reviews" ? "reviewers" : "Copilot";
-        text = `${s.repo}: ${who} left ${n} unanswered comment${n === 1 ? "" : "s"} on PR #${s.pr}; asked its chat to answer them (revision ${round(s.kind === "reviews" ? "reviews" : "copilot")}).`;
-      }
-    }
-    appendLog(f.folder, { from: "superconductor", text: `Revision: ${text}` });
-    toWindow("feature:revision", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), repo: s.repo, kind: s.kind, text });
-  }
-}
+// Revisions (core/revise.ts decides, core/revise-run.ts carries out): Copilot's unanswered comments and failing CI
+// handed to the repo's chat by itself, in the repos that allow it, at most `revisions` rounds each; and autopilot's pass.
+const reviser = new Reviser({
+  features: () => store.get().features,
+  overviewOf: (id, fresh) => overviewOf(id, fresh),
+  revisionAllowed: (repo) => {
+    const e = localConfig.repos.find((r) => r.name === repo);
+    return { copilot: Boolean(e?.autoCopilot), ci: Boolean(e?.autoCi) };
+  },
+  setRevisionState: (id, state) => features.setRevisionState(id, state),
+  chats: { latest: (id, repo) => chats.latest(id, repo), create: (id, agent, repo) => chats.create(id, agent, repo), state: (id) => chats.state(id) },
+  github: { requestCopilotReview: (path, pr) => github.requestCopilotReview(path, pr) },
+  forgetPrs: () => prDetails.forget(),
+  handOver: (f, r, chatId, what, message) => handOver(f, r, chatId, what, message),
+  log: (folder, text) => appendLog(folder, { from: "superconductor", text }),
+  notify: (channel, payload) => toWindow(channel, payload),
+  autopilot: (id, ov) => autopilotRun.run(id, ov),
+});
+const revise = () => reviser.tick();
 /** Repo chats that were handed work by Superconductor itself (core/handovers.ts): when they finish, the central chat is told. */
 const handovers = new Handovers((open) => chats.saveHandovers(open));
 async function handOver(f: Feature, r: FeatureRepo, chatId: string, what: string, message: string): Promise<Result<void>> {
@@ -3006,178 +2940,50 @@ if (stateOk) {
   setInterval(() => void revise(), 90_000);
 }
 
-// Autopilot (core/autopilot.ts): a feature's PRs opened, kept up to date, revised and merged by themselves.
-const chatNow = (chatId: string): ChatNow => {
-  const st = chats.state(chatId);
-  return { running: st.running, waiting: st.waiting, turns: st.turns, ...(st.waiting ? { question: waitingOn(chatId) } : {}) };
-};
+// Autopilot (core/autopilot.ts decides, core/autopilot-run.ts carries out): a feature's PRs opened, kept up to date, revised and merged by themselves.
 /** The feature's own chat (no repo; a wish's triage and verify chats aside). */
 const centralChat = (featureId: string) => store.get().chats.filter((c) => c.featureId === featureId && !c.repo && !wishChatTitle.test(c.title)).at(-1);
 const orCreate = (made: () => Result<Chat>): Chat | undefined => {
   const m = made();
   return m.ok ? m.value : undefined;
 };
-/** "Fight" for a feature fighting Copilot and CI (🥊, goal "review"), else "Autopilot": its log lines and news say which. */
-const pilotName = (a: AutopilotState | undefined) => (a?.goal === "review" ? "Fight" : "Autopilot");
-const autopilotNews = (f: Feature, text: string, landed: boolean) => {
-  const fight = f.autopilot?.goal === "review";
-  appendLog(f.folder, { from: "superconductor", text: `${pilotName(f.autopilot)}: ${text}` });
-  toWindow("autopilot:news", { featureId: f.id, text, landed, ...(fight ? { fight } : {}) });
-};
-async function autopilot(featureId: string, ov: FeatureOverview, fresh = false): Promise<void> {
-  const f = featureById(featureId);
-  if (!f?.autopilot || f.archived) return;
-  const a = f.autopilot;
-  const repoChat = (repo: string) => chats.latest(f.id, repo);
-  const input: AutopilotInput = {
-    now: Date.now(),
-    repos: f.repos.map((r) => {
-      const o = ov.repos.find((x) => x.name === r.name);
-      const c = repoChat(r.name);
-      const work = Boolean(o?.local && (o.local.uncommitted > 0 || o.local.aheadBase > 0));
-      const unpushed = o?.local?.pushed ? o.local.ahead : 0;
-      return { name: r.name, base: baseBranch(r.baseRef), work, pr: o?.pr, ...(c ? { chat: chatNow(c.id) } : {}), ...(unpushed ? { unpushed } : {}) };
-    }),
-    ...(a.prsChat && store.get().chats.some((c) => c.id === a.prsChat) ? { central: chatNow(a.prsChat) } : {}),
-    chats: store.get().chats.filter((c) => c.featureId === f.id).map((c) => ({ ...chatNow(c.id), title: c.title })),
-    revision: f.revision ?? {},
-    ...(f.autoSteps ? { steps: f.autoSteps } : {}),
-    // Before it merges, a fresh-context verifier checks each PR's head, and only up to the orchestra's highest risk is merged by itself.
-    ...(a.goal === "review"
-      ? {}
-      : {
-          verify: {
-            max: (f.line ? localConfig.lines[f.line]?.unsupervised : undefined)?.maxMergeRisk ?? UNSUPERVISED_DEFAULTS.maxMergeRisk,
-            chats: Object.fromEntries(Object.entries(a.verify ?? {}).filter(([, x]) => x.chatId && store.get().chats.some((c) => c.id === x.chatId)).map(([repo, x]) => [repo, chatNow(x.chatId!)])),
-          },
-        }),
-  };
-  const d = autopilotStep(a, input);
-  // Merging, marking ready, asking Copilot, asking for PRs and handing control back: never on cached PRs (needsFreshLook).
-  if (needsFreshLook(d) && !fresh) return autopilot(featureId, await overviewOf(featureId, true), true);
-  if (d.took?.length) features.markAutoTaken(f.id, d.took);
-  if (d.stop) {
-    features.setAutopilot(f.id, undefined);
-    return autopilotNews(f, `handed control back to you: ${d.stop}`, false);
-  }
-  if (d.landed) {
-    features.setAutopilot(f.id, undefined);
-    return autopilotNews(f, `landed: merged ${d.landed.join(", ")}.`, true);
-  }
-  let state = d.state;
-  const log = (text: string) => appendLog(f.folder, { from: "superconductor", text: `${pilotName(a)}: ${text}` });
-  for (const x of d.actions) {
-    if (x.kind === "askPrs") {
-      const known = state.prsChat ? store.get().chats.find((y) => y.id === state.prsChat) : undefined;
-      const c = known ?? centralChat(f.id) ?? orCreate(() => chats.create(f.id));
-      if (!c) throw new Error("could not start a chat to open the PRs");
-      // Their subtasks first (that is when they are made), so the message names the renamed branches and their keys.
-      await subtasksBeforePrs(f, x.repos);
-      const now = featureById(f.id) ?? f;
-      const jira = features.jiraOf(f.id);
-      const repos = now.repos
-        .filter((y) => x.repos.includes(y.name))
-        .map((y) => ({ repo: y.name, branch: y.branch, baseRef: y.baseRef, ...((jira.subtasks[y.name] ?? jira.task) ? { jiraKey: jira.subtasks[y.name] ?? jira.task } : {}) }));
-      state = { ...state, prsChat: c.id, prsTurns: chats.state(c.id).turns };
-      const sent = chats.send(c.id, createPrsMessage(repos, Boolean(x.draft), forLine(localConfig, f.line).prInstructions));
-      if (!sent.ok) throw new Error(`could not ask for the PRs: ${sent.error}`);
-      log(x.first ? `the chats are done; asked the feature's chat to open PRs for ${x.repos.join(", ")}.` : `asked again for PRs for ${x.repos.join(", ")}.`);
-    } else if (x.kind === "ready") {
-      const r = f.repos.find((y) => y.name === x.repo);
-      if (!r) continue;
-      await github.markReady(r.path, x.pr);
-      prDetails.forget();
-      log(`${x.repo}'s PR #${x.pr} marked ready for review.`);
-    } else if (x.kind === "resolveThreads") {
-      const r = f.repos.find((y) => y.name === x.repo);
-      if (!r) continue;
-      const failed: string[] = [];
-      for (const id of x.threads) await github.resolveThread(r.path, id).catch((e: Error) => failed.push(e.message.split("\n")[0]));
-      prDetails.forget();
-      const done = x.threads.length - failed.length;
-      if (done) log(`resolved ${done} of Copilot's settled thread${done === 1 ? "" : "s"} on ${x.repo}'s PR #${x.pr}.`);
-      if (failed.length) log(`could not resolve ${failed.length} thread(s) on ${x.repo}'s PR #${x.pr}: ${failed[0]}`);
-    } else if (x.kind === "copilot") {
-      const r = f.repos.find((y) => y.name === x.repo);
-      if (!r) continue;
-      try {
-        await github.requestCopilotReview(r.path, x.pr);
-      } catch (e) {
-        features.setAutopilot(f.id, undefined);
-        prDetails.forget();
-        return autopilotNews(f, `handed control back to you: could not ask Copilot to review ${x.repo}'s PR #${x.pr}: ${(e as Error).message.split("\n")[0]}`, false);
-      }
-      prDetails.forget();
-      log(`asked Copilot to review ${x.repo}'s PR #${x.pr}.`);
-    } else if (x.kind === "verify") {
-      const settings = (f.line ? localConfig.lines[f.line]?.unsupervised : undefined);
-      const pick = agentsFor(settings, localConfig.repos.find((y) => y.name === x.repo)?.wishes, undefined).verifier;
-      // Its own fresh chat, in the feature (like a wish's verifier): never the repo's chat that did the work.
-      const c = chats.create(f.id, pick?.agent);
-      if (!c.ok) throw new Error(`could not start a verifier: ${c.error}`);
-      chats.rename(c.value.id, `Verify ${x.round}`);
-      if (pick?.model) await chats.configure(c.value.id, { model: pick.model as Model, ...(pick.effort ? { effort: pick.effort } : {}) });
-      const sent = chats.send(c.value.id, verifyMessage({ repo: x.repo, pr: x.pr, head: x.head, ...(x.from ? { from: x.from } : {}), skill: qaSkillOf(f, x.repo) }));
-      if (!sent.ok) throw new Error(`could not ask the verifier: ${sent.error}`);
-      state = { ...state, verify: { ...state.verify, [x.repo]: { ...state.verify![x.repo], chatId: c.value.id, turns: chats.state(c.value.id).turns } } };
-      log(`asked a fresh verifier to check ${x.repo}'s PR #${x.pr} (commit ${x.head.slice(0, 8)}${x.from ? `, what came after ${x.from.slice(0, 8)}` : ""}) before merging it.`);
-    } else if (x.kind === "nudgeVerify") {
-      chats.send(x.chatId, "Give your verdict with VerificationVerdict (approved or not, the rubric and the merge risk).");
-      log(`the verifier of ${x.repo} ended without a verdict; asked once more.`);
-    } else if (x.kind === "fixVerify") {
-      const c = repoChat(x.repo) ?? orCreate(() => chats.create(f.id, undefined, x.repo));
-      if (!c) throw new Error(`could not start a chat for ${x.repo}`);
-      const r = f.repos.find((y) => y.name === x.repo)!;
-      const sent = await handOver(f, r, c.id, `fix what the verifier found in PR #${x.pr}`, fixVerifyMessage(x));
-      if (!sent.ok) throw new Error(`could not hand ${x.repo} what the verifier found: ${sent.error}`);
-      log(`the verifier found problems in ${x.repo}'s PR #${x.pr}; asked its chat to fix them.`);
-    } else if (x.kind === "resolve" || x.kind === "changes") {
-      const c = repoChat(x.repo) ?? orCreate(() => chats.create(f.id, undefined, x.repo));
-      if (!c) throw new Error(`could not start a chat for ${x.repo}`);
-      const r = f.repos.find((y) => y.name === x.repo)!;
-      const sent = await handOver(f, r, c.id, x.kind === "resolve" ? `bring PR #${x.pr} up to date with ${x.base}` : `make the changes ${x.reviewers.join(", ")} requested on PR #${x.pr}`, x.kind === "resolve" ? resolveMessage(x, overlaps.of(f.id, x.repo)) : changesMessage(x));
-      if (!sent.ok) throw new Error(`could not hand ${x.repo} its task: ${sent.error}`);
-      if (x.kind === "resolve") log(`${x.repo}'s PR #${x.pr} ${x.behind ? "is behind" : "conflicts with"} ${x.base}; asked its chat to bring it up to date (try ${x.n}).`);
-      else log(`${x.reviewers.join(", ")} requested changes on ${x.repo}'s PR #${x.pr}; asked its chat to make them.`);
-    } else if (x.kind === "merge") {
-      for (const p of x.prs) {
-        const repo = f.repos.find((y) => y.name === p.repo)!;
-        const method = pickMergeMethod(null, p.methods);
-        try {
-          await github.merge(repo.path, p.pr, method);
-        } catch (e) {
-          features.setAutopilot(f.id, undefined);
-          prDetails.forget();
-          return autopilotNews(f, `handed control back to you: merging ${p.repo}'s PR #${p.pr} failed: ${(e as Error).message.split("\n")[0]}`, false);
-        }
-        log(`merged ${p.repo}'s PR #${p.pr} (${method}).`);
-      }
-      features.markAutoTaken(f.id, ["merge"]);
-      prDetails.forget();
-      features.setAutopilot(f.id, undefined);
-      return autopilotNews(f, `landed: merged ${x.prs.map((p) => `${p.repo} #${p.pr}`).join(", ")}.`, true);
-    }
-  }
-  // Fight: the drafts are marked ready (above); a human takes it from here.
-  if (d.reviewReady) {
-    features.setAutopilot(f.id, undefined);
-    return autopilotNews(f, `ready for human review: ${d.reviewReady.join(", ")}.`, true);
-  }
-  if (d.held?.length) autopilotNews(f, `${d.held.join("; ")} wait for you to merge: only ${(f.line ? localConfig.lines[f.line]?.unsupervised : undefined)?.maxMergeRisk ?? UNSUPERVISED_DEFAULTS.maxMergeRisk} risk or below is merged by itself (the orchestra's setting).`, false);
-  // Still on? (Manual control may have been taken meanwhile.) A verdict that came in during the pass is kept.
-  if (featureById(f.id)?.autopilot) features.setAutopilot(f.id, keepVerdicts(state, featureById(f.id)?.autopilot));
-}
-/** A verifier chat of an autopilot feature gives its verdict (the Superconductor tool): kept in the feature's autopilot state. */
-function autopilotVerdict(featureId: string, chatId: string | undefined, v: WishVerdict): string | undefined {
-  const f = featureById(featureId);
-  if (!f?.autopilot || !chatId || v.kind !== "verification") return undefined;
-  const r = recordVerification(f.autopilot, chatId, v, Date.now());
-  if (!r) return undefined;
-  features.setAutopilot(f.id, r.state);
-  const [repo, x] = Object.entries(r.state.verify ?? {}).find(([, y]) => y.chatId === chatId)!;
-  appendLog(f.folder, { from: "superconductor", text: `Autopilot: the verifier of ${repo} says ${x.done?.approved ? "approved" : "not yet"}, ${x.done?.risk} merge risk${x.done?.riskReason ? ` (${x.done.riskReason})` : ""}: ${x.done?.summary}` });
-  return r.message;
-}
+const autopilotRun = new AutopilotRun({
+  now: () => Date.now(),
+  featureById,
+  allChats: () => store.get().chats,
+  overviewOf: (id, fresh) => overviewOf(id, fresh),
+  chats: {
+    latest: (id, repo) => chats.latest(id, repo),
+    create: (id, agent, repo) => chats.create(id, agent, repo),
+    send: (id, text) => chats.send(id, text),
+    state: (id) => chats.state(id),
+    rename: (id, title) => chats.rename(id, title),
+    configure: (id, patch) => chats.configure(id, patch),
+    waitingOn: (id) => waitingOn(id),
+  },
+  github: {
+    markReady: (path, pr) => github.markReady(path, pr),
+    resolveThread: (path, id) => github.resolveThread(path, id),
+    requestCopilotReview: (path, pr) => github.requestCopilotReview(path, pr),
+    merge: (path, pr, method) => github.merge(path, pr, method),
+  },
+  forgetPrs: () => prDetails.forget(),
+  features: {
+    setAutopilot: (id, a) => features.setAutopilot(id, a),
+    markAutoTaken: (id, steps) => features.markAutoTaken(id, steps),
+    jiraOf: (id) => features.jiraOf(id),
+  },
+  subtasksBeforePrs: (f, names) => subtasksBeforePrs(f, names),
+  handOver: (f, r, chatId, what, message) => handOver(f, r, chatId, what, message),
+  centralChat,
+  overlapsOf: (id, repo) => overlaps.of(id, repo),
+  maxMergeRisk: (line) => (line ? localConfig.lines[line]?.unsupervised : undefined)?.maxMergeRisk ?? UNSUPERVISED_DEFAULTS.maxMergeRisk,
+  prInstructions: (line) => forLine(localConfig, line).prInstructions,
+  verifierPick: (f, repo) => agentsFor(f.line ? localConfig.lines[f.line]?.unsupervised : undefined, localConfig.repos.find((y) => y.name === repo)?.wishes, undefined).verifier,
+  qaSkill: qaSkillOf,
+  log: (folder, text) => appendLog(folder, { from: "superconductor", text }),
+  notify: (channel, payload) => toWindow(channel, payload),
+});
 /**
  * ✈ Autopilot, from the window or the phone. With `message` (Create PRs' request), the feature's chat is asked to
  * open the PRs now; its id comes back. Without, it takes the feature on from where it is (shared/autopilot.ts
