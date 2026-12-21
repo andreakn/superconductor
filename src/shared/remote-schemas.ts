@@ -212,6 +212,7 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "comments:resolve": t(s, b),
   "comments:send": t(s, s),
   "prthreads:send": t(s, s, s, opt(z.array(s))), // (featureId, repo, chatId, urls?); main reads the threads from GitHub again
+  "checks:fix": t(s, s, s, s), // (featureId, repo, chatId, checkName); main reads the PR's failing checks from GitHub again
   "app:doctor": none,
   "app:checkForUpdate": t(opt(b)),
   "app:updateStart": none,

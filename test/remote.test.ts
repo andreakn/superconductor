@@ -73,6 +73,8 @@ const server = new RemoteServer({
     retire: async (id, mode) => (acted.push(["retire", id, mode]), { ok: true, value: "Archived Autumn Leaves." }),
     fight: async (id) => (acted.push(["fight", id]), { ok: true, value: undefined }),
     copilot: async (id, repo) => (acted.push(["copilot", id, repo]), repo === "app" ? { ok: true, value: "Copilot was asked to review app's PR." } : { ok: false, error: "Not asked: no PR." }),
+    fixCheck: async (id, repo, name) => (acted.push(["fixCheck", id, repo, name]), name === "build" ? { ok: true, value: `Sent "build" to app's chat.` } : { ok: false, error: `"${name}" does not fail on app's PR any more.` }),
+    fixThread: async (id, repo, url) => (acted.push(["fixThread", id, repo, url]), { ok: true, value: "Sent the comment to app's chat." }),
   },
   auditions: {
     overview: async (force) => (audCalls.push(["overview", force]), { list: { requests: [audRequest], elsewhere: 0, checkedAt: "2026-12-01T10:00:00Z" }, runs: [audRun], posted: [], postponed: [] }),
@@ -391,6 +393,36 @@ test("a paired phone starts 🥊 Fight and asks Copilot to review a PR; unpaired
   assert.equal(refused.status, 409);
   assert.deepEqual(await refused.json(), { error: "Not asked: no PR." });
   assert.deepEqual(acted, [["fight", "f"], ["copilot", "f", "app"], ["copilot", "f", "lib"]]);
+});
+
+test("a paired phone sends one failing check or one review thread to a chat (Fix this); bad bodies are refused", async () => {
+  const base = await server.start("lan", 0, "127.0.0.1");
+  const post = (path: string, body: unknown, headers: Record<string, string>) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  acted.length = 0;
+  assert.equal((await post("api/features/f/fix-check", { repo: "app", name: "build" }, { "x-superconductor": "1" })).status, 401, "not paired");
+  const { code } = server.newPairingCode();
+  const auth = { cookie: `sc_remote=${server.pair(code, "phone")!}` };
+  const h = { ...auth, "x-superconductor": "1" };
+  assert.equal((await post("api/features/f/fix-check", { repo: "app", name: "build" }, auth)).status, 403, "changes need the custom header");
+  assert.equal((await post("api/features/nope/fix-check", { repo: "app", name: "build" }, h)).status, 404, "only live features");
+  for (const body of [{}, { repo: "app" }, { name: "build" }, { repo: "app", name: "" }, { repo: 1, name: "build" }])
+    assert.equal((await post("api/features/f/fix-check", body, h)).status, 400, JSON.stringify(body));
+  for (const body of [{}, { repo: "app" }, { url: "https://github.com/o/app/pull/3#r1" }, { repo: "app", url: "javascript:alert(1)" }])
+    assert.equal((await post("api/features/f/fix-thread", body, h)).status, 400, JSON.stringify(body));
+  assert.equal((await fetch(base + "api/features/f/fix-check", { headers: auth })).status, 405, "GET sends nothing");
+  assert.deepEqual(acted, [], "nothing done by the refused requests");
+
+  assert.deepEqual(await (await post("api/features/f/fix-check", { repo: "app", name: "build" }, h)).json(), { ok: true, message: `Sent "build" to app's chat.` });
+  const gone = await post("api/features/f/fix-check", { repo: "app", name: "lint" }, h);
+  assert.equal(gone.status, 409);
+  assert.deepEqual(await (await post("api/features/f/fix-thread", { repo: "app", url: "https://github.com/o/app/pull/3#r1" }, h)).json(), { ok: true, message: "Sent the comment to app's chat." });
+  assert.deepEqual(acted, [["fixCheck", "f", "app", "build"], ["fixCheck", "f", "app", "lint"], ["fixThread", "f", "app", "https://github.com/o/app/pull/3#r1"]]);
+});
+
+test("the page offers Fix this beside each failing check and each open thread of a PR", () => {
+  assert.ok(REMOTE_PAGE.includes('"fix-check", { repo: p.repo, name: c.name }'), "Fix this per failing check");
+  assert.ok(REMOTE_PAGE.includes('"fix-thread", { repo: p.repo, url: t.url }'), "Fix this per thread");
+  assert.match(REMOTE_PAGE, /t\.sendable/, "others' threads wait for a blessing");
 });
 
 test("the page shows status, work and PR icons on home with a legend, a next action per feature loaded lazily, and Fight and Copilot on the feature page", () => {

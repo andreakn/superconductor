@@ -58,3 +58,13 @@ test("only someone else's unanswered thread still at a line can be blessed, as a
   assert.deepEqual(awaitingBless({ threads }).map((b) => b.url), ["open"], "the Changes view offers Bless on exactly what can be blessed");
   assert.equal(sendableThread(threads[1]!) || blessableThread(threads[1]!), false, "an answered thread of someone else's: neither sent nor blessed");
 });
+
+test("Fix this on one thread: someone else's is refused until blessed, then it goes alone", () => {
+  const before = { threads: [t({ url: "x", author: "alice", trust: "other" }), t({ url: "c" })] };
+  const refused = threadsToSend(before, ["x"]);
+  assert.ok(!refused.ok);
+  assert.match(refused.error, /bless it first/);
+  const after = threadsToSend({ threads: [t({ url: "x", author: "alice", trust: "blessed" }), t({ url: "c" })] }, ["x"]);
+  assert.ok(after.ok);
+  assert.deepEqual(after.value.map((x) => x.url), ["x"]);
+});

@@ -873,6 +873,8 @@ textarea.wide:focus { outline: none; border-color: var(--accent); }
 .pr-line .size { white-space: nowrap; font-size: 12px; }
 .pr-details { padding: 6px 0 6px 28px; display: grid; gap: 8px; font-size: 12.5px; }
 .thread { padding: 2px 0; }
+.pr-details button.fix-this { margin-left: 6px; color: var(--accent); }
+.pr-details button.fix-this:disabled { color: var(--muted); opacity: 0.6; cursor: not-allowed; }
 .small { font-size: 12px; }
 .board-rows { display: grid; gap: 6px; margin-top: 12px; }
 .board-row { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }

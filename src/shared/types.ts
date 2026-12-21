@@ -1987,6 +1987,8 @@ export type SuperconductorApi = {
   sendComments(featureId: string, chatId: string): Promise<Result<void>>;
   /** Sends a repo's open PR review threads (those with the URLs, else all) to a chat; only Copilot's, the user's own and blessed ones. */
   sendPrThreads(featureId: string, repo: string, chatId: string, urls?: string[]): Promise<Result<void>>;
+  /** Fix this beside a failing check: sends the check (still failing, as GitHub says now) and the end of its failed log to a chat. */
+  fixCheck(featureId: string, repo: string, chatId: string, checkName: string): Promise<Result<void>>;
 
   githubStatus(featureId: string, repo: string): Promise<Result<GitHubStatus>>;
   push(featureId: string, repo: string): Promise<Result<void>>;

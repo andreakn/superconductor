@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { Agent, Chat, ChatEvent, Effort, LastingEvent, Mode, Model } from "../shared/chat.ts";
-import { allCanMerge, awaitingBless, baseBranch, checksSummary, createPrsMessage, fixCiMessage, pickMergeMethod, prsToCreate, pushRecentReviewer, threadTrust } from "../shared/github.ts";
+import { allCanMerge, awaitingBless, baseBranch, checksSummary, createPrsMessage, fixCheckMessage, fixCiMessage, pickMergeMethod, prsToCreate, pushRecentReviewer, threadTrust } from "../shared/github.ts";
 import { commentsMessage } from "../shared/diff.ts";
 import { describeWorking } from "../shared/working.ts";
 import { describeAgents } from "../shared/agentsview.ts";
@@ -24,7 +24,7 @@ import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
 import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, reviewThreadsMessage, reviseEach, reviseState, revisionSteps } from "./core/revise.ts";
-import { threadsToSend } from "../shared/prthreads.ts";
+import { sendableThread, threadsToSend } from "../shared/prthreads.ts";
 import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, greenlight, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
 import { auditionAutopilotAllowed, autopilotAllowed, autopilotOffer, autopilotStage, featureAutopilotAllowed, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
@@ -3398,27 +3398,52 @@ handle("comments:send", (_e, featureId: string, chatId: string) => {
   if (r.ok) comments.markSent(unsent.map((c) => c.id));
   return r;
 });
+/** A repo's PR as GitHub has it now (never the window's copy), with the repo's slug; for sending what is on it to a chat. */
+async function freshPrOf(featureId: string, repo: string, chatId: string) {
+  const { r } = liveRepo(featureId, repo);
+  const chat = store.get().chats.find((c) => c.id === chatId);
+  if (!chat || chat.featureId !== featureId) throw new Error("That chat is not this feature's.");
+  const slug = await slugOf(r.source);
+  if (!slug) throw new Error(`${r.name} is not on GitHub.`);
+  const b = await github.branchStatus(r.path, r.baseRef, false);
+  const branch = remoteBranch(b.upstream) ?? b.head ?? r.branch;
+  const res = await prDetails.get([{ repo: r.name, slug, branch }], true);
+  if (res.error) throw new Error(`GitHub: ${res.error}`);
+  const pr = res.prs[r.name];
+  if (!pr) throw new Error(`${r.name} has no PR.`);
+  return { r, slug, pr };
+}
+/** Sends a PR's open review threads (those with the URLs, else all) to a chat: only Copilot's, the user's own and blessed ones (shared/prthreads.ts). */
+async function sendPrThreads(featureId: string, repo: string, chatId: string, urls?: string[]): Promise<void> {
+  const { pr } = await freshPrOf(featureId, repo, chatId);
+  const picked = threadsToSend(pr, urls);
+  if (!picked.ok) throw new Error(picked.error);
+  const sent = chats.send(chatId, reviewThreadsMessage(pr.number, picked.value, pr.me), "you");
+  if (!sent.ok) throw new Error(sent.error);
+}
+/** Fix this beside a failing check: the check (still failing, as GitHub says now) and the end of its failed log, to a chat. */
+async function fixCheck(featureId: string, repo: string, chatId: string, checkName: string): Promise<void> {
+  const { r, slug, pr } = await freshPrOf(featureId, repo, chatId);
+  if (pr.state !== "OPEN" && pr.state !== "DRAFT") throw new Error(`${r.name}'s PR is ${pr.state.toLowerCase()}.`);
+  const check = pr.checks.failed.find((c) => c.name === checkName);
+  if (!check) throw new Error(`"${checkName}" does not fail on ${r.name}'s PR any more.`);
+  const log = await github.failedCheckLog(slug, check.url, r.path);
+  const sent = chats.send(chatId, fixCheckMessage({ repo: r.name, pr: pr.number, check, ...(log ? { log } : {}) }), "you");
+  if (!sent.ok) throw new Error(sent.error);
+}
+/** The chat Fix this goes to when the caller does not pick one (the phone): the repo's latest chat, else the feature's own. */
+function fixChatOf(featureId: string, repo: string): Chat {
+  const c = store.get().chats.filter((c) => c.featureId === featureId && c.repo === repo).at(-1) ?? centralChat(featureId) ?? orCreate(() => chats.create(featureId));
+  if (!c) throw new Error("Could not start the feature's chat.");
+  return c;
+}
 // The PR's open review threads, sent to a chat from the Changes view: read again from GitHub (never the window's text),
 // and only Copilot's, the user's own and blessed ones (shared/prthreads.ts).
 handle("prthreads:send", (_e, featureId: string, repo: string, chatId: string, urls?: string[] | null) =>
-  attempt(async () => {
-    const { r } = liveRepo(featureId, repo);
-    const chat = store.get().chats.find((c) => c.id === chatId);
-    if (!chat || chat.featureId !== featureId) throw new Error("That chat is not this feature's.");
-    const slug = await slugOf(r.source);
-    if (!slug) throw new Error(`${r.name} is not on GitHub.`);
-    const b = await github.branchStatus(r.path, r.baseRef, false);
-    const branch = remoteBranch(b.upstream) ?? b.head ?? r.branch;
-    const res = await prDetails.get([{ repo: r.name, slug, branch }], true);
-    if (res.error) throw new Error(`GitHub: ${res.error}`);
-    const pr = res.prs[r.name];
-    if (!pr) throw new Error(`${r.name} has no PR.`);
-    const picked = threadsToSend(pr, urls ?? undefined);
-    if (!picked.ok) throw new Error(picked.error);
-    const sent = chats.send(chatId, reviewThreadsMessage(pr.number, picked.value, pr.me), "you");
-    if (!sent.ok) throw new Error(sent.error);
-  }),
+  attempt(() => sendPrThreads(featureId, repo, chatId, urls ?? undefined)),
 );
+// Fix this beside a failing check (the Musicians tab's PR details).
+handle("checks:fix", (_e, featureId: string, repo: string, chatId: string, checkName: string) => attempt(() => fixCheck(featureId, repo, chatId, checkName)));
 
 // --- github
 handle("github:status", (_e, featureId: string, repo: string) =>
@@ -3898,7 +3923,16 @@ const phoneFeatures: RemoteFeatureActions = {
         if (!pr) return [];
         const open = pr.state === "OPEN" || pr.state === "DRAFT";
         const copilot = !open ? undefined : copilotPending(pr) ? ("pending" as const) : copilotWanted(pr) ? ("wanted" as const) : undefined;
-        return [{ repo: r.name, number: pr.number, state: pr.state, url: pr.url, checks: pr.checks.state, ...(copilot ? { copilot } : {}) }];
+        // Fix this, per failing check and per open thread (not dismissed ones; others' only once blessed).
+        const fix = open
+          ? {
+              failed: pr.checks.failed.map((c) => ({ name: c.name })),
+              threads: pr.threads
+                .filter((t) => threadTrust(t) !== "dismissed")
+                .map((t) => ({ url: t.url, path: t.path, ...(t.line ? { line: t.line } : {}), author: t.author, sendable: sendableThread(t) })),
+            }
+          : { failed: [], threads: [] };
+        return [{ repo: r.name, number: pr.number, state: pr.state, url: pr.url, checks: pr.checks.state, ...(copilot ? { copilot } : {}), ...fix }];
       }),
       ...(ov.repos.some((r) => r.pr && fightOffered(r.pr, f)) ? { fight: true } : {}),
       create: f.autopilot ? null : prsToCreate(repos),
@@ -3988,6 +4022,16 @@ const phoneFeatures: RemoteFeatureActions = {
       if (failed.length) throw new Error(failed.map((x) => `${x.repo}: ${x.error}`).join("\n"));
       if (!requested.length) throw new Error(`Not asked: ${skipped.map((x) => x.why).join(", ") || "no PR"}.`);
       return `Copilot was asked to review ${repo}'s PR.`;
+    }),
+  fixCheck: (id, repo, name) =>
+    attempt(async () => {
+      await fixCheck(id, repo, fixChatOf(id, repo).id, name);
+      return `Sent "${name}" to ${repo}'s chat.`;
+    }),
+  fixThread: (id, repo, url) =>
+    attempt(async () => {
+      await sendPrThreads(id, repo, fixChatOf(id, repo).id, [url]);
+      return `Sent the comment to ${repo}'s chat.`;
     }),
   retire: (id, mode) =>
     attempt(async () => {

@@ -143,6 +143,10 @@ input[type=checkbox] { min-height:0; }
 .pilot { display:flex; align-items:center; gap:10px; padding:8px 12px; border:1px solid var(--accent); border-radius:12px; background:var(--soft); }
 .pilot span { flex:1; }
 .prs { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:13px; }
+.fixes { display:flex; flex-direction:column; gap:4px; font-size:13px; }
+.fix-item { display:flex; align-items:center; gap:8px; }
+.fix-what { flex:1; min-width:0; overflow-wrap:anywhere; }
+.fix-item button { min-height:36px; padding:4px 10px; font-size:13px; }
 .bless { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border:1px solid var(--accent); border-radius:12px; background:var(--card); }
 .bless-item { display:flex; flex-direction:column; gap:6px; padding-top:8px; border-top:1px solid var(--border); }
 .bless-body { margin:0; padding:8px; max-height:220px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:13px; border-radius:8px; background:var(--soft); }
@@ -729,8 +733,45 @@ function featureItems(f, s, full) {
       prs.append(row);
     }
     out.push(prs);
+    const fixes = fixPanel(f, s);
+    if (fixes) out.push(fixes);
   } else if (full) out.push(el("div", "muted small", "No PRs yet."));
   return out;
+}
+// Fix this, as on the desktop's PR details: each failing check (with the end of its log) and each open review thread
+// of an open PR, one at a time, to the repo's chat. Others' threads go only once blessed.
+function fixPanel(f, s) {
+  const prs = s.prs.filter((p) => (p.failed && p.failed.length) || (p.threads && p.threads.length));
+  if (!prs.length) return null;
+  const box = el("div", "fixes");
+  for (const p of prs) {
+    if (prs.length > 1) box.append(el("div", "muted small", p.repo + " #" + p.number));
+    for (const c of p.failed || []) {
+      const row = el("div", "fix-item");
+      const b = el("button", "", "Fix this");
+      b.title = "Send this check and the end of its failed log to " + p.repo + "'s chat";
+      b.onclick = () => featureAct(f.id, b, "fix-check", { repo: p.repo, name: c.name }, "Ask " + p.repo + "'s chat to fix the failing check " + c.name + "?");
+      row.append(el("span", "fix-what", "✗ " + c.name), b);
+      box.append(row);
+    }
+    for (const t of p.threads || []) {
+      const row = el("div", "fix-item");
+      row.append(el("span", "fix-what", "💬 " + t.path + (t.line ? ":" + t.line : "") + " · " + t.author));
+      if (t.sendable) {
+        const b = el("button", "", "Fix this");
+        b.title = "Send this review thread to " + p.repo + "'s chat";
+        b.onclick = () => featureAct(f.id, b, "fix-thread", { repo: p.repo, url: t.url }, "Ask " + p.repo + "'s chat to answer " + t.author + "'s comment on " + t.path + "?");
+        row.append(b);
+      } else {
+        // Someone else's: no agent reads it until it is blessed (the ✋ panel above).
+        const w = el("span", "muted small", "✋ bless first");
+        w.title = t.author + "'s comment is not yours: bless it first to send it to an agent";
+        row.append(w);
+      }
+      box.append(row);
+    }
+  }
+  return box;
 }
 // Comments by others on its PRs: no agent reads them until they are blessed here (or on the desktop); dismissed, never.
 function blessPanel(f, s) {
