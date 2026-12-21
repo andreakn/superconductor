@@ -26,21 +26,43 @@ export type Outcome = {
   lastReply?: string;
 };
 
-/** The hand-overs whose repo chat has not finished its turn yet, by chat. */
+/**
+ * The hand-overs whose repo chat has not finished its turn yet, by chat. `save` is told the open ones whenever they
+ * change, so they outlive a quit (Chats keeps them in each hall's pending.json); `load` puts them back on start.
+ */
 export class Handovers {
   private open = new Map<string, Handover>();
+
+  private save?: (open: Handover[]) => void;
+
+  constructor(save?: (open: Handover[]) => void) {
+    this.save = save;
+  }
 
   /** Remembers where the repo's worktree stands; call before the message goes to the chat. */
   async track(h: Omit<Handover, "head">): Promise<void> {
     const head = await git(h.path, "rev-parse", "HEAD").catch(() => "");
     this.open.set(h.chatId, { ...h, head });
+    this.save?.(this.toJSON());
   }
 
   /** The hand-over of a chat whose turn ended (it is forgotten: one notice per hand-over). */
   finish(chatId: string): Handover | undefined {
     const h = this.open.get(chatId);
-    this.open.delete(chatId);
+    if (!this.open.delete(chatId)) return undefined;
+    this.save?.(this.toJSON());
     return h;
+  }
+
+  /** Puts back hand-overs that were open when Superconductor quit (one already open for the chat wins). */
+  load(list: Handover[]): void {
+    for (const h of list) if (h?.chatId && !this.open.has(h.chatId)) this.open.set(h.chatId, h);
+    this.save?.(this.toJSON());
+  }
+
+  /** The open hand-overs, as saved. */
+  toJSON(): Handover[] {
+    return [...this.open.values()];
   }
 
   has(chatId: string): boolean {
@@ -68,13 +90,16 @@ export async function outcomeOf(h: Handover, lastReply?: string): Promise<Outcom
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** What the central chat is told when a repo chat has finished a hand-over: short, with where to read more. */
-export function handoverNotice(h: Handover, o: Outcome, tools: { getRepoChat: string; messageRepoChat: string }): string {
+/** `cutShort`: the repo chat's turn ended because Superconductor quit, not because it was done (told after the restart). */
+export function handoverNotice(h: Handover, o: Outcome, tools: { getRepoChat: string; messageRepoChat: string }, opts: { cutShort?: boolean } = {}): string {
   const changed = o.commits.length
     ? `${o.commits.length === MAX_COMMITS ? `${MAX_COMMITS}+` : o.commits.length} new commit${o.commits.length === 1 ? "" : "s"} on ${h.branch} (${o.unpushed ? `${o.unpushed} not pushed yet` : "pushed"}): ${o.commits.map((c) => `${c.sha} ${clip(c.subject, 80)}`).join("; ")}`
     : "no new commits";
   const reply = o.lastReply?.trim().split("\n").find((l) => l.trim());
   return [
-    `Superconductor: the ${h.repo} chat has finished a task Superconductor gave it on its own, not you or the user: ${h.what}.`,
+    opts.cutShort
+      ? `Superconductor: the ${h.repo} chat was working on a task Superconductor gave it on its own, not you or the user: ${h.what}; its turn was cut short when Superconductor quit, so it may not have finished it.`
+      : `Superconductor: the ${h.repo} chat has finished a task Superconductor gave it on its own, not you or the user: ${h.what}.`,
     `Result: ${changed}.${reply ? ` Its last reply: "${clip(reply.trim(), 240)}"` : ""}`,
     `It may also have replied on PR threads. Read the whole of it with ${tools.getRepoChat} (repo "${h.repo}"); steer it with ${tools.messageRepoChat}. If this is not what you or the user wanted, say so before building on it.`,
   ].join("\n");

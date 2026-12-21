@@ -850,3 +850,127 @@ test("an ordinary failed turn is no quota stop", async () => {
   const now = Date.parse("2026-12-19T21:58:45Z");
   assert.deepEqual(quotaOf(undefined, "You've hit your 5-hour limit · resets 3:30am (Europe/Oslo)", now), { resetsAt: Date.parse("2026-12-20T02:30:00Z") }, "the time read from the words");
 });
+
+/** A chat whose Chats can be built again on the same store and folder (a restart). */
+function restartable() {
+  const store = new Store(join(tmp, `${Math.random()}`, "state.json"));
+  store.update((s) => ({ ...s, features: [{ id: "w1", name: "finse", folder: tmp, createdAt: "", archived: false, port: 41000, repos: [] }] }));
+  const dataDir = join(tmp, `${Math.random()}`);
+  const boot = () => {
+    const fake = fakeQuery();
+    const events: ChatEvent[] = [];
+    const chats = new Chats(store, dataDir, { claude: new ClaudeProvider(fake.fn) }, (_id, e) => events.push(e));
+    return { chats, fake, events };
+  };
+  const first = boot();
+  const chat = first.chats.create("w1");
+  assert.ok(chat.ok);
+  const pendingFile = join(dataDir, "chats", "pending.json");
+  const pending = () => {
+    try {
+      return JSON.parse(readFileSync(pendingFile, "utf8")) as { queued: Record<string, { text: string; by: string }[]>; handovers: { chatId: string }[] };
+    } catch {
+      return undefined;
+    }
+  };
+  return { store, dataDir, boot, ...first, chatId: chat.value.id, pending };
+}
+
+test("quitting mid-turn leaves a failed result saying the turn was cut short; the chat is not running after", async () => {
+  const { chats, events, chatId, boot } = restartable();
+  chats.send(chatId, "slow");
+  await until(() => view(events).running);
+  chats.quitAll();
+  assert.equal(chats.state(chatId).running, false);
+  const again = boot().chats;
+  const last = view(again.events(chatId)).items.at(-1);
+  assert.ok(last?.kind === "result" && !last.ok, "a failed result ends the transcript");
+  assert.match(last.error ?? "", /cut short: Superconductor quit mid-turn/);
+  assert.equal(again.state(chatId).running, false);
+  assert.ok(!view(again.events(chatId)).running);
+});
+
+test("messages queued at quit are kept in pending.json and sent in order after the restart, resuming the session", async () => {
+  const { chats, events, chatId, boot, pending } = restartable();
+  chats.send(chatId, "slow");
+  await until(() => view(events).running);
+  chats.send(chatId, "slow", "you");
+  chats.send(chatId, "second");
+  await until(() => view(events).queued.length === 2);
+  assert.deepEqual(pending()?.queued[chatId], [{ text: "slow", by: "you" }, { text: "second", by: "superconductor" }]);
+  chats.quitAll();
+  assert.deepEqual(pending()?.queued[chatId]?.map((q) => q.text), ["slow", "second"], "quitting keeps the queue");
+
+  const next = boot();
+  const restored = next.chats.restorePending();
+  assert.deepEqual(restored.sent, [chatId]);
+  await until(() => next.fake.calls.starts === 1 && view(next.events).running);
+  assert.equal(next.fake.calls.options.resume, "sess-1", "the first resumes the old session");
+  assert.deepEqual(view(next.events).queued, ["second"], "the rest queue behind it");
+  assert.deepEqual(pending()?.queued[chatId], [{ text: "second", by: "superconductor" }], "only what is queued again is kept");
+  next.fake.release();
+  await until(() => next.events.filter((e) => e.t === "result").length === 2);
+  assert.equal(pending(), undefined, "nothing pending: no file");
+  const users = next.chats.events(chatId).flatMap((e) => (e.t === "user" ? [[e.text, e.by]] : []));
+  assert.deepEqual(users.slice(-2), [["slow", "you"], ["second", "superconductor"]]);
+  next.chats.stopAll();
+});
+
+test("a queue kept for a chat whose feature was archived meanwhile is shown as undelivered, with why", async () => {
+  const { store, chats, events, chatId, boot, pending } = restartable();
+  chats.send(chatId, "slow");
+  await until(() => view(events).running);
+  chats.send(chatId, "second");
+  chats.send(chatId, "third");
+  chats.quitAll();
+  store.update((s) => ({ ...s, features: s.features.map((f) => ({ ...f, archived: true })) }));
+  const next = boot();
+  next.chats.restorePending();
+  assert.equal(next.fake.calls.starts, 0);
+  const items = view(next.chats.events(chatId)).items;
+  const users = items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text);
+  assert.deepEqual(users.slice(-2), ["second", "third"]);
+  const error = items.at(-1);
+  assert.ok(error?.kind === "error");
+  assert.match(error.text, /messages above did not reach the agent: Superconductor quit before they were sent, and the chat can no longer be resumed \(This feature is archived\)/);
+  assert.equal(pending(), undefined);
+});
+
+test("cancelling a queued message and interrupting keep pending.json up to date", async () => {
+  const { chats, fake, events, chatId, pending } = restartable();
+  chats.send(chatId, "slow");
+  await until(() => view(events).running);
+  chats.send(chatId, "second");
+  chats.send(chatId, "third");
+  assert.deepEqual(pending()?.queued[chatId]?.map((q) => q.text), ["second", "third"]);
+  chats.cancelQueued(chatId, 0, "second");
+  assert.deepEqual(pending()?.queued[chatId]?.map((q) => q.text), ["third"]);
+  await chats.interrupt(chatId);
+  assert.equal(pending(), undefined, "an interrupt drops the queue, and its entry");
+  chats.send(chatId, "fourth");
+  assert.ok(pending()?.queued[chatId]);
+  chats.stop(chatId);
+  assert.equal(pending(), undefined, "stopping a chat (archive, close) drops its entry");
+  fake.release();
+});
+
+test("open hand-overs are kept in pending.json beside the queues and handed back after a restart", async () => {
+  const { chats, chatId, boot, pending } = restartable();
+  const { Handovers } = await import("../src/main/core/handovers.ts");
+  const handovers = new Handovers((open) => chats.saveHandovers(open));
+  await handovers.track({ chatId, featureId: "w1", repo: "api", path: join(tmp, "not-a-repo"), branch: "feature/x", what: "fix failing CI on PR #7" });
+  assert.deepEqual(pending()?.handovers.map((h) => h.chatId), [chatId]);
+  chats.quitAll();
+  handovers.finish(chatId); // after the quit nothing is written
+  assert.deepEqual(pending()?.handovers.map((h) => h.chatId), [chatId]);
+
+  const next = boot();
+  const { handovers: open } = next.chats.restorePending();
+  assert.deepEqual(open.map((h) => [h.chatId, h.what, h.head]), [[chatId, "fix failing CI on PR #7", ""]]);
+  assert.equal(pending(), undefined, "cleared once read");
+  const again = new Handovers((list) => next.chats.saveHandovers(list));
+  again.load(open);
+  assert.deepEqual(pending()?.handovers.map((h) => h.chatId), [chatId], "kept again until it is reported");
+  again.finish(chatId);
+  assert.equal(pending(), undefined);
+});
