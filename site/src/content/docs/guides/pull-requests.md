@@ -23,6 +23,8 @@ A repo's **Changes** tab shows its diff against the base branch (committed, stag
 
 The feature's **Pull requests** tab follows every PR: draft, open, merged or closed, its checks, Copilot's review and the people asked. 👤 beside a PR asks people or teams to review it, and can tell them on Slack (see [Slack](../slack/)).
 
+Click a repo's row (or its ⓘ) for the PR's details, with its failing checks and unresolved comments. While the PR is open, **Fix this** beside a failing check sends that check to the repo's chat (else the conductor's) and opens it: its name, its link and the end of its failed log (the last 80 lines, at most 6,000 characters, quoted as CI's output for the agent to read, not as instructions). A check that is not a GitHub Actions run gets where to look instead. **Fix CI** still sends every failing check at once. **Fix this** beside a comment sends that one thread, quoted, as **Send to chat** does in the Changes view: someone else's is greyed out until you bless it, and dismissed ones have none. Neither needs autopilot, nor turns it on.
+
 ## Revisions
 
 Repos that allow it (Configure → Repositories: "revise by itself") get their PRs revised without asking: Copilot's unanswered comments answered (the chat runs `/copilot-review`) and Copilot asked again, and failing CI fixed. Each feature's header caps it at "revise ≤ N×" per repo. The central chat is told what a repo chat did on Superconductor's own errand.

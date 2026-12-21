@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { Chat } from "../../shared/chat.ts";
-import type { PrDetails } from "../../shared/github.ts";
+import { type PrDetails, threadTrust } from "../../shared/github.ts";
+import { sendableThread } from "../../shared/prthreads.ts";
 import { copilotWanted, type Feature, type FeatureOverview, type JiraStatus, type RepoOverview } from "../../shared/types.ts";
 import { activityOf, useActivityVersion } from "./activity.ts";
 import { StatusChip } from "./Plan.tsx";
@@ -199,7 +200,12 @@ export function PrTiles({ ov, loading, refresh, featureId, extra }: { ov: Featur
   );
 }
 
-export function PrDetailsPanel({ pr }: { pr: PrDetails }) {
+/**
+ * A PR's details. With `onFixCheck`/`onFixThread` (an open PR of a live feature), Fix this beside each failing check
+ * and each open review thread: others' threads only once blessed, dismissed ones never.
+ */
+export function PrDetailsPanel({ pr, onFixCheck, onFixThread, fixTo, fixBusy }: { pr: PrDetails; onFixCheck?: (name: string) => void; onFixThread?: (url: string) => void; fixTo?: string; fixBusy?: boolean }) {
+  const to = fixTo ?? "the agent";
   return (
     <div className="pr-details">
       <div className="muted">
@@ -220,6 +226,11 @@ export function PrDetailsPanel({ pr }: { pr: PrDetails }) {
                 </a>
               ) : (
                 c.name
+              )}
+              {onFixCheck && (
+                <button className="link fix-this" disabled={fixBusy} title={`Send this check and the end of its failed log to ${to}`} onClick={() => onFixCheck(c.name)}>
+                  Fix this
+                </button>
               )}
             </div>
           ))}
@@ -256,6 +267,16 @@ export function PrDetailsPanel({ pr }: { pr: PrDetails }) {
                 {t.outdated ? " · outdated" : ""}
                 {t.replies ? ` · ${t.replies} repl${t.replies === 1 ? "y" : "ies"}` : ""}
               </span>
+              {onFixThread && threadTrust(t) !== "dismissed" && (
+                <button
+                  className="link fix-this"
+                  disabled={fixBusy || !sendableThread(t)}
+                  title={sendableThread(t) ? `Send this review thread to ${to}` : `${t.author || "Someone"}'s comment is not yours: bless it first (✋) to send it to an agent`}
+                  onClick={() => onFixThread(t.url)}
+                >
+                  Fix this
+                </button>
+              )}
               <div className="one-line">{t.body.split("\n")[0]}</div>
             </div>
           ))}

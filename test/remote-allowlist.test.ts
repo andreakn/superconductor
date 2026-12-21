@@ -30,6 +30,14 @@ test("an allowed channel keeps working; the update trio stays allowed", () => {
   for (const c of ["app:updateStart", "app:updateStatus", "app:checkForUpdate"]) assert.equal(remoteAllowed(c), true);
 });
 
+test("Fix this on a failing check works from Offstage's desktop layout, with its arguments checked", () => {
+  assert.equal(remoteAllowed("checks:fix"), true);
+  assert.ok(REMOTE_SCHEMAS["checks:fix"]);
+  assert.equal(checkRemoteCall("checks:fix", ["f", "app", "c1", "build"], "test"), null);
+  assert.match(String(checkRemoteCall("checks:fix", ["f", "app", "c1"], "test")), /bad arguments/);
+  assert.match(String(checkRemoteCall("checks:fix", ["f", "app", "c1", 3], "test")), /bad arguments/);
+});
+
 test("a wrong argument shape is refused before the handler", () => {
   assert.match(String(checkRemoteCall("chat:send", [42, "hi"], "test")), /bad arguments/);
   assert.match(String(checkRemoteCall("chat:send", [], "test")), /bad arguments/);

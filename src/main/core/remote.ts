@@ -92,7 +92,17 @@ export type RemoteFeature = {
   /** ✈ Autopilot may be turned on: every repo in it allows it. */
   canAutopilot: boolean;
   /** `copilot`: "wanted", Ask Copilot to review is offered (as the desktop's 🤖↻); "pending", it is reviewing. */
-  prs: { repo: string; number: number; state: string; url: string; checks: string; copilot?: "wanted" | "pending" }[];
+  prs: {
+    repo: string;
+    number: number;
+    state: string;
+    url: string;
+    checks: string;
+    copilot?: "wanted" | "pending";
+    /** An open PR's failing checks and open review threads, each with Fix this (a thread only when `sendable`: Copilot's, the user's own or blessed). */
+    failed?: { name: string }[];
+    threads?: { url: string; path: string; line?: number; author: string; sendable: boolean }[];
+  }[];
   /** 🥊 Fight is offered (as on the desktop: an open PR with Copilot's comments unanswered or its verdict not an approval). */
   fight?: boolean;
   /** The repos Create PRs (and ✈ Autopilot) covers, or null when it is not offered. */
@@ -124,6 +134,10 @@ export type RemoteFeatureActions = {
   fight(id: string): Promise<Result<void>>;
   /** Asks Copilot to review a repo's open PR, as the desktop's Copilot icon does: what was done. */
   copilot(id: string, repo: string): Promise<Result<string>>;
+  /** Fix this beside a failing check: the check and the end of its failed log to the repo's chat (else the feature's): what was done. */
+  fixCheck(id: string, repo: string, name: string): Promise<Result<string>>;
+  /** Fix this beside a review thread: that one thread to the repo's chat (else the feature's), if it may be sent. */
+  fixThread(id: string, repo: string, url: string): Promise<Result<string>>;
 };
 /** The desktop's look (Settings → Look): Offstage wears its colour scheme and its Light / Dark choice. */
 export type RemoteLook = { scheme: ColorScheme; theme: Theme };
@@ -1119,7 +1133,7 @@ export class RemoteServer {
       return r.ok ? this.json(res, 200, { featureId: r.value.featureId }) : this.json(res, 400, { error: r.error });
     }
     if (path === "/api/auditions" || path.startsWith("/api/auditions/")) return this.auditionRoute(req, res, path, url);
-    const fm = /^\/api\/features\/([\w-]+)(?:\/(autopilot|prs|merge|retire|bless|fight|copilot))?$/.exec(path);
+    const fm = /^\/api\/features\/([\w-]+)(?:\/(autopilot|prs|merge|retire|bless|fight|copilot|fix-check|fix-thread))?$/.exec(path);
     if (fm) return this.featureRoute(req, res, fm[1], fm[2]);
     if (path === "/api/chats/new") {
       if (req.method !== "POST") return this.json(res, 405, { error: "Method not allowed." });
@@ -1290,7 +1304,8 @@ export class RemoteServer {
 
   /**
    * A live feature's header actions: GET its state (and GET retire: what archiving it would close and lose);
-   * POST autopilot {on}, prs {draft}, merge, bless {url, hash, decision}, retire {mode}, fight, copilot {repo}.
+   * POST autopilot {on}, prs {draft}, merge, bless {url, hash, decision}, retire {mode}, fight, copilot {repo},
+   * fix-check {repo, name}, fix-thread {repo, url}.
    */
   private async featureRoute(req: IncomingMessage, res: ServerResponse, id: string, action: string | undefined): Promise<void> {
     const fa = this.d.features;
@@ -1320,6 +1335,12 @@ export class RemoteServer {
       case "copilot":
         if (typeof b.repo !== "string" || !b.repo) return this.json(res, 400, { error: "Bad request." });
         return reply(await fa.copilot(id, b.repo));
+      case "fix-check":
+        if (typeof b.repo !== "string" || !b.repo || typeof b.name !== "string" || !b.name) return this.json(res, 400, { error: "Bad request." });
+        return reply(await fa.fixCheck(id, b.repo, b.name));
+      case "fix-thread":
+        if (typeof b.repo !== "string" || !b.repo || typeof b.url !== "string" || !/^https:\/\//.test(b.url)) return this.json(res, 400, { error: "Bad request." });
+        return reply(await fa.fixThread(id, b.repo, b.url));
       default:
         if (b.mode !== "archive" && b.mode !== "delete") return this.json(res, 400, { error: "Bad request." });
         return reply(await fa.retire(id, b.mode));

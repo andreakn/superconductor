@@ -122,11 +122,24 @@ export function RepoRow(props: {
     return !r || r.ok;
   }
 
+  // The repo's own chat if it has one, else the feature's open chat.
+  const agentChat = () => props.chats.filter((c) => c.repo === repo.name).at(-1) ?? activeChat(feature, props.chats);
+
   async function askAgent(message: string) {
-    // The repo's own chat if it has one, else the feature's open chat.
-    const chat = props.chats.filter((c) => c.repo === repo.name).at(-1) ?? activeChat(feature, props.chats);
+    const chat = agentChat();
     if (!chat) return;
     const r = await api.send(chat.id, message);
+    if (!r.ok) return void tell(r.error);
+    props.onAskedAgent();
+  }
+
+  /** Fix this beside a failing check or a review thread: main reads the PR again and sends it to that chat. */
+  async function fixThis(label: string, send: (chatId: string) => Promise<{ ok: boolean; error?: string }>) {
+    const chat = agentChat();
+    if (!chat) return;
+    setBusy(label);
+    const r = await send(chat.id);
+    setBusy(null);
     if (!r.ok) return void tell(r.error);
     props.onAskedAgent();
   }
@@ -428,7 +441,17 @@ export function RepoRow(props: {
           <a href="#" onClick={(e) => (e.preventDefault(), api.openUrl(ov.pr!.url))}>
             PR #{ov.pr.number}: {ov.pr.title}
           </a>
-          <PrDetailsPanel pr={ov.pr} />
+          <PrDetailsPanel
+            pr={ov.pr}
+            {...(live && !feature.archived
+              ? {
+                  fixBusy: !!busy,
+                  fixTo: props.chats.some((c) => c.repo === repo.name) ? `${repo.name}'s chat` : "the conductor",
+                  onFixCheck: (name: string) => void fixThis("Sending…", (chatId) => api.fixCheck(feature.id, repo.name, chatId, name)),
+                  onFixThread: (url: string) => void fixThis("Sending…", (chatId) => api.sendPrThreads(feature.id, repo.name, chatId, [url])),
+                }
+              : {})}
+          />
         </div>
       )}
     </div>
