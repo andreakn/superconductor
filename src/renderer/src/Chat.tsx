@@ -26,6 +26,7 @@ import { type Feature, isChat, type WishRun } from "../../shared/types.ts";
 import { wishHome, wishName } from "../../shared/wishes.ts";
 import { heldElsewhere, isSlashCommand, lastReply, WISH_CHAT_TITLE, type WishMode, wishModeOf } from "../../shared/wishchat.ts";
 import { activityOf, setVisibleChat, useActivityVersion } from "./activity.ts";
+import { useReportPlace, useRestorePlace } from "./viewHistory.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { dispatch, useCommand } from "./commands.ts";
 import { setChatShow, useChatShow } from "./prefs.ts";
@@ -129,6 +130,11 @@ export function ChatArea({ ws, chats, hidden, repo, asking }: { ws: Feature; cha
     return () => setVisibleChat(null);
   }, [hidden, active?.id]);
   useActivityVersion();
+  // The chat on screen is part of the place, for back and forward (viewHistory.ts).
+  useReportPlace("chat", !hidden && active ? { feature: ws.id, chat: active.id } : null);
+  useRestorePlace((p) => {
+    if (p.chat && p.feature === ws.id && p.chat !== active?.id && chats.some((c) => c.id === p.chat)) select(p.chat);
+  });
 
   useCommand((c) => {
     if (c === "newChat" && !ws.archived) void newChat();

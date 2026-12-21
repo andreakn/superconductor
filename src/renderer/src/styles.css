@@ -3024,6 +3024,10 @@ html.browser body { overscroll-behavior: none; }
 /* The sidebar's view icons: as many as fit, the rest behind "…" (BrandIcons.tsx). */
 .brand-icons { flex: 1; min-width: 0; display: flex; justify-content: flex-end; align-items: center; gap: 1px; }
 .brand-icons .brand-icon { flex: 0 0 auto; }
+/* Back and forward (BackForward.tsx): the start of the row, before the views. */
+.back-forward { display: flex; flex: 0 0 auto; gap: 1px; margin-right: 4px; }
+.back-forward .brand-icon { width: 22px; }
+.back-forward .brand-icon:disabled { opacity: 0.35; cursor: default; background: none; color: var(--muted); }
 .bell-count.brand-more-dot { top: 1px; right: 0; min-width: 7px; width: 7px; height: 7px; padding: 0; border-radius: 50%; background: var(--accent); }
 .brand-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; }
 .brand-menu-item svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; color: var(--muted); }

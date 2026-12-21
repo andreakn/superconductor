@@ -85,13 +85,14 @@ import { FilesView } from "./Files.tsx";
 import { liveState, shippedAll, TimelineView } from "./Timeline.tsx";
 import { UsageView } from "./Usage.tsx";
 import { PlaybillView } from "./Playbill.tsx";
+import { BackForward } from "./BackForward.tsx";
 import { BrandIcons } from "./BrandIcons.tsx";
 import { ArchivedView } from "./Archived.tsx";
 import { jiraBeforePrs, taskKeyFor } from "./jiraCheck.ts";
 import { alignmentLines, JiraTab } from "./JiraTab.tsx";
 import { allCanCreatePr, allCanMerge, createPrsMessage, type FeatureRepoPr, fixCiMessage, HUMAN_GLYPH, humanAtGlance, humanDecided, humanSummary, type MergeMethod, pickMergeMethod, prsToCreate } from "../../shared/github.ts";
 import { TodoView } from "./Todos.tsx";
-import { useViewHistory } from "./viewHistory.ts";
+import { places, useCanGo, useHistoryInput, useReportPlace, useRestorePlace } from "./viewHistory.ts";
 import { repoLabel, setRepoLabels } from "./labels.ts";
 import { notifySound } from "./sounds.ts";
 import { RetireDialog } from "./Retire.tsx";
@@ -526,6 +527,25 @@ export function App() {
     lastShown.current = { id: feature?.id, kind: shownKind };
     if (feature && was.id === feature.id && was.kind === "chat" && shownKind === "feature") setPane(paneOf(feature, wishesTabRef.current));
   }, [feature?.id, shownKind]);
+  // Back and forward (viewHistory.ts): the screen and the feature on it are App's part of the place; FeatureView and
+  // ChatArea tell the rest.
+  const shownDetail = screen === "archived" ? (openEnded ?? undefined) : screen === "linernotes" ? (notesPath ?? undefined) : undefined;
+  useReportPlace("app", { screen, ...(shownDetail ? { detail: shownDetail } : {}), ...(screen === "feature" && feature ? { feature: feature.id } : {}) });
+  useRestorePlace((p) => {
+    if (p.screen === "feature" && p.feature) select(p.feature);
+    else if (p.screen === "archived" && p.detail) showEnded(p.detail);
+    else if (p.screen === "linernotes" && p.detail) showNotes(p.detail);
+    else setScreen(p.screen as Screen);
+  });
+  // A feature or chat since ended or deleted, or in another hall or instance, is stepped over.
+  const featureIds = state.features.filter((f) => !hiding.has(f.id)).map((f) => f.id).join(",");
+  const endedFolders = ended.map((a) => a.folder).join(",");
+  useEffect(() => {
+    const ids = new Set(featureIds.split(","));
+    const folders = new Set(endedFolders.split(","));
+    places.setCheck((p) => (p.screen === "feature" ? !p.feature || ids.has(p.feature) : p.screen === "archived" ? !p.detail || folders.has(p.detail) : true));
+  }, [featureIds, endedFolders]);
+  useHistoryInput();
   // Looking time (core/watching.ts): the feature on screen while the window is visible and focused.
   const watchedId = screen === "feature" && feature && !isChat(feature) && !feature.archived && !peerId ? feature.id : null;
   useEffect(() => {
@@ -671,6 +691,7 @@ export function App() {
     if (c === "addWish" && (config?.config.repos ?? []).length) setWishing(true);
     if (c.startsWith("openFeature:")) select(c.slice("openFeature:".length));
     if (c === "openCoda") setScreen("coda");
+    if (c === "back" || c === "forward") places.go(c === "back" ? -1 : 1);
     if (c.startsWith("openEnded:")) showEnded(c.slice("openEnded:".length));
     // The chat on screen moved to another hall (its row is in the Chats tab): the newest other chat takes its place, as
     // when one is closed. A feature that moved falls back to the newest live one by itself.
@@ -754,6 +775,7 @@ export function App() {
         <RadioSwitcher selected={peerId} switchingTo={switchingTo} onSelect={showInstance} />
         {!peerId && !inBrowser && <HallSwitcher />}
         <div className="brand">
+          <BackForward />
           <BrandIcons
             items={[
               {
@@ -1782,22 +1804,19 @@ function FeatureView(props: {
     setChangeFile(path);
     openRepo(repo, "changes");
   };
-  // Back and forward through the views (mouse buttons, Alt+←/→, Cmd+[ / Cmd+]).
-  // FeatureView is keyed per feature, so each feature starts with its own history.
-  useViewHistory(
-    { scope: scopeRaw, featureTab, repoTab, changeFile },
-    (a, b) =>
-      a.scope === b.scope &&
-      (a.scope === "feature" || !f.repos.some((r) => r.name === a.scope)
-        ? a.featureTab === b.featureTab
-        : a.repoTab === b.repoTab && (a.repoTab !== "changes" || a.changeFile === b.changeFile)),
-    (v) => {
-      setScope(v.scope);
-      setFeatureTab(v.featureTab);
-      setRepoTab(v.repoTab);
-      setChangeFile(v.changeFile);
-    },
+  // Its part of the place on screen, for the window's back and forward (viewHistory.ts).
+  useReportPlace(
+    "view",
+    scopeRepo ? { feature: f.id, scope: scopeRepo.name, tab: repoTab, ...(changeFile ? { file: changeFile } : {}) } : { feature: f.id, scope: "feature", tab: featureTab },
   );
+  useRestorePlace((p) => {
+    if (p.screen !== "feature" || p.feature !== f.id || !p.scope || !p.tab) return;
+    if (p.scope !== "feature" && f.repos.some((r) => r.name === p.scope)) {
+      setScope(p.scope);
+      setRepoTab(p.tab as RepoTab);
+      setChangeFile(p.file ?? null);
+    } else setTab(p.tab as FeatureTab);
+  });
   const overview = useOverview(f);
   // Which repo tabs show: all, or only those not yet merged / in test / in prod. Kept per feature.
   const [repoFilter, setRepoFilterRaw] = useState<RepoFilter>(() => {
