@@ -2,9 +2,9 @@
 // each stands (sc:* labels) is shown, and unsupervised orchestras pick them by themselves. With several
 // instances on one wishlist: who holds each (its claim), what it needs (sc:on:*), Take over and Let go.
 import { useEffect, useState } from "react";
-import { canTakeOver, type InstanceIdentity, isStale, MAX_TAKEOVERS, missingTags, needsOf, notByOf } from "../../shared/claims.ts";
+import { canTakeOver, type InstanceIdentity, DEFAULT_MAX_TAKEOVERS, isStale, missingTags, needsOf, notByOf } from "../../shared/claims.ts";
 import { PersonIcon } from "./OsLogos.tsx";
-import type { RepoEntry, Wish, WishRun, WishStage } from "../../shared/types.ts";
+import type { RepoEntry, Wish, WishList, WishRun, WishStage } from "../../shared/types.ts";
 import { AcceptRisk, WishFacts } from "./WishFacts.tsx";
 import { linesOf } from "../../shared/lines.ts";
 import { agentNameNow } from "./agents.ts";
@@ -69,7 +69,7 @@ export function WishlistView({
   const lines = linesOf(repos);
   const [line, setLineRaw] = useState<string | undefined>(keptLine);
   const setLine = (l: string | undefined) => setLineRaw((keptLine = l));
-  const [data, setData] = useState<{ wishes: Wish[]; errors: { repo: string; error: string }[]; repos: string[] } | null>(null);
+  const [data, setData] = useState<WishList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [me, setMe] = useState<(InstanceIdentity & { repoNeeds: Record<string, string[]> }) | null>(null);
@@ -153,6 +153,9 @@ export function WishlistView({
             const quiet = Boolean(me && w.claim && !mine && isStale(w.claim, now, me.staleAfterMs));
             const run = runOf?.(w);
             const blockers = w.stage === "new" ? blockersOf(w.body) : [];
+            // Its orchestra's takeover cap (Configure → Orchestras → Unsupervised).
+            const cap = data?.maxTakeovers?.[w.repo] ?? DEFAULT_MAX_TAKEOVERS;
+            const takeable = canTakeOver(w.claim, cap);
             return (
               <div key={key} className={`wish-row${w.trusted ? "" : " wish-foreign"}`}>
                 <span className={`wish-stage stage-${w.stage}`}>{STAGE_TEXT[w.stage]}</span>
@@ -188,7 +191,7 @@ export function WishlistView({
                 {w.claim && (
                   <span
                     className={`small wish-holder${quiet ? " del" : " muted"}`}
-                    title={`Claimed ${w.claim.at.slice(0, 16).replace("T", " ")}${w.claim.over ? `, taken over from ${w.claim.over}` : ""}${w.claim.n ? `; taken over ${w.claim.n} of ${MAX_TAKEOVERS} times` : ""}; last alive ${ago(w.claim.beat, now)} ago`}
+                    title={`Claimed ${w.claim.at.slice(0, 16).replace("T", " ")}${w.claim.over ? `, taken over from ${w.claim.over}` : ""}${w.claim.n ? `; taken over ${w.claim.n} of ${cap} times` : ""}; last alive ${ago(w.claim.beat, now)} ago`}
                   >
                     🎵 {mine ? "here" : w.claim.by}
                     {quiet ? ` · quiet ${ago(w.claim.beat, now)}` : ""}
@@ -198,8 +201,8 @@ export function WishlistView({
                 {w.trusted && me && !mine && !lacks.length && (
                   <button
                     className="link small"
-                    disabled={busy === key || !canTakeOver(w.claim)}
-                    title={!canTakeOver(w.claim) ? `Taken over ${w.claim?.n} times already (the limit is ${MAX_TAKEOVERS}): repeated takeovers point to a larger problem, so it needs a person to look` : w.claim ? `Work on it here instead of ${w.claim.by} (it stops there), from triage` : "Work on it here now, from triage, whatever the orchestra's limits"}
+                    disabled={busy === key || !takeable}
+                    title={!takeable ? `Taken over ${w.claim?.n} times already (the limit is ${cap}): repeated takeovers point to a larger problem, so it needs a person to look` : w.claim ? `Work on it here instead of ${w.claim.by} (it stops there), from triage` : "Work on it here now, from triage, whatever the orchestra's limits"}
                     onClick={async () => {
                       if (w.claim && !(await askConfirm(`Take ${wishRef(w)} ${w.title} over from ${w.claim.by}? It stops there (its feature is kept) and starts here again from triage.`))) return;
                       void act(key, () => api.takeOverWish(w.repo, w.number, w.carrier));

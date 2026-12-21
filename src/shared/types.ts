@@ -616,6 +616,8 @@ export type WishRun = {
   plan?: string;
   /** The plan's done-means items: the verifier grades each one. */
   done?: string[];
+  /** The repo's own rubric items (`## Rubric` of .devtools/wish.md on the base, read when the verification started): graded and enforced like done items. */
+  wishRubric?: string[];
   /**
    * The verifier did not approve: a second fresh chat (`chatId`) is reproducing its fixes before any of them counts.
    * `verdict`: the verifier's verdict, as it was recorded.
@@ -807,6 +809,8 @@ export type SlackView = Omit<SlackConfig, "token"> & { hasToken: boolean };
 /** Slack as the window saves it: `token` is a new token to store, null to remove it, absent to keep it. */
 export type SlackInput = Omit<SlackConfig, "token"> & { token?: string | null; hasToken?: boolean };
 
+/** The Wishlist's load: the open wishes, the repos that failed, the repos looked at, and each repo's takeover cap (its orchestra's maxTakeovers; absent: the default). */
+export type WishList = { wishes: Wish[]; errors: { repo: string; error: string }[]; repos: string[]; maxTakeovers?: Record<string, number> };
 /** How an orchestra works its wishlist unsupervised. Absent numbers: the defaults below. */
 export type UnsupervisedSettings = {
   /** Picks wishes and works them by itself. */
@@ -832,6 +836,8 @@ export type UnsupervisedSettings = {
    * before it merges by itself (default 3; 0: at once). A "Would not merge" starts the count again.
    */
   shadowMerges?: number;
+  /** How many times a wish may be taken over (by hand, or from a holder gone quiet) before it needs a person (default 3). */
+  maxTakeovers?: number;
 } & WishAgents;
 /** Who does an unsupervised step: an agent and (optionally) its model and effort. */
 export type AgentPick = { agent: Agent; model?: string; effort?: Effort };
@@ -846,7 +852,7 @@ export type WishAgents = {
   verifier?: AgentPick;
 };
 export const WISH_AGENT_ROLES = ["triage", "verifier"] as const;
-export const UNSUPERVISED_DEFAULTS = { label: "wish", parallel: 1, maxRounds: 3, maxHours: 2, maxMergeRisk: "low", shadowMerges: 3 } as const;
+export const UNSUPERVISED_DEFAULTS = { label: "wish", parallel: 1, maxRounds: 3, maxHours: 2, maxMergeRisk: "low", shadowMerges: 3, maxTakeovers: 3 } as const;
 /**
  * An orchestra's shadow trial: "Merges up to" was raised from `from` to `to`; until `agreed` reaches its
  * shadowMerges, a verdict above `from` waits for you as if the setting were still `from`.
@@ -1630,7 +1636,7 @@ export type SuperconductorApi = {
   /** The look (Settings → Look) of the peer the window shows; null when this instance is shown, or the peer does not tell (an older one). */
   radioPeerLook(): Promise<{ scheme: ColorScheme; theme: Theme } | null>;
   /** The open wishes of the repos (in an orchestra, "" for none, or all): their own GitHub issues with the wish label. */
-  wishes(line?: string): Promise<Result<{ wishes: Wish[]; errors: { repo: string; error: string }[]; repos: string[] }>>;
+  wishes(line?: string): Promise<Result<WishList>>;
   /** A new wish: an issue with the wish label in the repo's GitHub. */
   createWish(repo: string, title: string, body: string, agents?: WishAgents, needs?: string[], by?: "me" | "others"): Promise<Result<{ number: number; url: string }>>;
   /** The repos a wish can be added to (on GitHub, wishes not turned off), each with whether its orchestra works its wishlist unsupervised. */

@@ -724,10 +724,10 @@ test("an implementer that gave up on merging the base goes to the user at once, 
 });
 
 // Several instances on one wishlist: claims on the issue (shared/claims.ts), the same fake issue and clock for both.
-const two = (opts: { a?: Partial<InstanceIdentity>; b?: Partial<InstanceIdentity>; repoNeeds?: string[]; evidenceB?: Partial<TakeoverEvidence> } = {}) => {
+const two = (opts: { a?: Partial<InstanceIdentity>; b?: Partial<InstanceIdentity>; repoNeeds?: string[]; evidenceB?: Partial<TakeoverEvidence>; settings?: UnsupervisedSettings } = {}) => {
   const issue = fakeIssue();
-  const a = world(undefined, undefined, { issue, me: { name: "pc", tags: ["windows"], ...opts.a }, repoNeeds: opts.repoNeeds });
-  const b = world(undefined, undefined, { issue, me: { name: "mac", tags: ["mac"], ...opts.b }, repoNeeds: opts.repoNeeds, shared: true, evidence: opts.evidenceB });
+  const a = world(opts.settings, undefined, { issue, me: { name: "pc", tags: ["windows"], ...opts.a }, repoNeeds: opts.repoNeeds });
+  const b = world(opts.settings && { ...opts.settings }, undefined, { issue, me: { name: "mac", tags: ["mac"], ...opts.b }, repoNeeds: opts.repoNeeds, shared: true, evidence: opts.evidenceB });
   return { a, b, issue };
 };
 
@@ -1648,6 +1648,34 @@ test("a quiet holder at the takeover cap is not taken over: needs-human and one 
   assert.equal(b.comments.filter((c) => /taken over 3 times/.test(c)).length, 1, "commented once");
 });
 
+test("the orchestra's maxTakeovers caps takeovers by hand: with 1, the 2nd is refused", async () => {
+  const { a, b, issue } = two({ settings: { enabled: true, maxRounds: 2, maxTakeovers: 1 } });
+  await a.s.tick();
+  assert.equal((await b.s.takeOver("web", 1)).ok, true);
+  assert.equal(holderOf(issue.claims)?.n, 1);
+  const before = issue.claims.length;
+  const r = await a.s.takeOver("web", 1);
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.error : "", /taken over 1 times already \(the limit is 1\)/);
+  assert.equal(issue.claims.length, before, "no new claim");
+  assert.equal(holderOf(issue.claims)?.by, "mac", "the claim is untouched");
+});
+
+test("a quiet holder at the orchestra's maxTakeovers is not taken over: needs-human and one comment naming the cap", async () => {
+  const { a, b, issue } = two({ settings: { enabled: true, maxRounds: 2, maxTakeovers: 2 } });
+  await a.s.tick();
+  issue.claims[0] = { ...issue.claims[0], n: 2 };
+  a.tick(3 * 3_600_000);
+  await b.s.tick();
+  await b.s.tick();
+  assert.equal(issue.claims.length, 1, "no new claim");
+  assert.deepEqual(b.runs(), []);
+  assert.ok(issue.labels.includes("sc:needs-human"));
+  const capped = b.comments.filter((c) => /taken over 2 times/.test(c));
+  assert.equal(capped.length, 1, "commented once");
+  assert.match(capped[0], /at most 2\)/);
+});
+
 test("a takeover rolls an issue that is ahead of what exists back, and resumes from the plan on the issue", async () => {
   const { a, b, issue } = two({ evidenceB: { hasPlanComment: true, plan: "1. do it", hasBranch: false, prState: "none" } });
   await a.s.tick();
@@ -2555,4 +2583,115 @@ test("a reproduction verdict is taken only from the reproduction chat, while it 
   assert.match(w.s.verdict("f1", repro.id, { kind: "reproduction", findings: findings.slice(0, 1) }), /These have none: "\[Code quality\] Dead code in a\.ts"/, "a fix without a finding");
   assert.equal(w.runs()[0].verdict, undefined);
   assert.match(w.s.verdict("f1", repro.id, { kind: "reproduction", findings }), /Recorded/);
+});
+
+// The repo's own .devtools/wish.md (#127): read from the base branch at the start of each step, added to that step's prompt.
+const WISH_MD = [
+  "Preamble that is ignored.",
+  "## Triage",
+  "TRIAGE-NOTE: check the docs folder too.",
+  "## plan",
+  "PLAN-NOTE: list the migrations.",
+  "## IMPLEMENT",
+  "IMPLEMENT-NOTE: run npm run lint before committing.",
+  "## Verify",
+  "VERIFY-NOTE: open the app and look.",
+  "## Rubric",
+  "- CHANGELOG.md has an entry for it",
+  "## Done means",
+  "- [ ] npm run lint passes",
+].join("\n");
+
+/** One wish all the way through: triage, implement, verify, PR, a conflict and its merge check, then a revision re-verified. Every message sent, in order. */
+async function wholeWay(w: ReturnType<typeof world>, good: typeof GOOD = GOOD): Promise<string[]> {
+  await toOpenPrWith(w, good);
+  w.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY", headOid: "old111" }));
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  w.s.verdict("f1", w.chats.find((c) => c.title === "Verify merge 1")!.id, { kind: "verification", approved: true, ...good, summary: "ok" });
+  w.finish("Verify merge 1");
+  await w.s.tick();
+  w.finish("New chat");
+  w.setPr(pr({ headOid: "def456" }));
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.ok(w.chats.find((c) => c.title === "Re-verify 1"), "it got as far as a re-verification");
+  return w.sent.map((x) => x.text);
+}
+
+test("without .devtools/wish.md (none, or unreadable) every message of the pipeline is the built-in one, byte for byte", async () => {
+  const built = await wholeWay(world());
+  const none = world();
+  none.d.wishFile = async () => undefined;
+  assert.deepEqual(await wholeWay(none), built);
+  const broken = world();
+  broken.d.wishFile = async () => {
+    throw new Error("fatal: invalid object name 'origin/main'");
+  };
+  assert.deepEqual(await wholeWay(broken), built, "an error reading it is no file");
+  const empty = world();
+  empty.d.wishFile = async () => "# Our wishes\n\nNothing here yet.\n## Triage\n\n## Rubric\n";
+  assert.deepEqual(await wholeWay(empty), built, "empty sections change nothing");
+});
+
+test(".devtools/wish.md from the base branch reaches each step: triage, plan and done template; implement; verify, merge check and re-verify", async () => {
+  const w = world();
+  const asked: { repo: string; base?: string }[] = [];
+  w.d.wishFile = async (_f, repo, base) => (asked.push({ repo, ...(base ? { base } : {}) }), WISH_MD);
+  const sent = await wholeWay(w, { ...GOOD, done: [...GOOD.done, { item: "CHANGELOG.md has an entry for it", grade: "pass", note: "read it" }] });
+  const [triage] = sent;
+  assert.match(triage, /TRIAGE-NOTE/);
+  assert.match(triage, /PLAN-NOTE/);
+  assert.match(triage, /start your done list from these items, adapted to this wish[^\n]*\n- npm run lint passes/);
+  assert.ok(triage.indexOf("PLAN-NOTE") < triage.indexOf("Do it"), "before the issue text");
+  assert.doesNotMatch(triage, /Preamble|IMPLEMENT-NOTE|VERIFY-NOTE/, "only triage's sections");
+  const verifiers = w.chats.filter((c) => /^(Verify|Re-verify)/.test(c.title)).map((c) => ({ title: c.title, text: w.sent.find((x) => x.chat === c.id)!.text }));
+  assert.deepEqual(verifiers.map((v) => v.title), ["Verify 1", "Verify merge 1", "Re-verify 1"]);
+  for (const v of verifiers) {
+    assert.match(v.text, /This repo's \.devtools\/wish\.md adds to verifying:\n\nVERIFY-NOTE/, v.title);
+    assert.match(v.text, /adds criteria of its own[^\n]*\n- CHANGELOG\.md has an entry for it/, `${v.title}: the rubric item is graded`);
+    assert.doesNotMatch(v.text, /IMPLEMENT-NOTE|TRIAGE-NOTE/, v.title);
+  }
+  const main = w.chats.find((c) => c.title === "New chat")!;
+  const implementer = w.sent.filter((x) => x.chat === main.id).map((x) => x.text);
+  assert.ok(implementer.length >= 2);
+  for (const t of implementer.filter((x) => /^You are working on wish/.test(x))) assert.match(t, /This repo's \.devtools\/wish\.md adds to implementing:\n\nIMPLEMENT-NOTE/);
+  assert.ok(implementer.filter((x) => /^You are working on wish/.test(x)).length >= 2, "the plan and the conflict both carry it");
+  assert.ok(asked.every((a) => a.repo === "web"));
+  assert.ok(asked.some((a) => a.base === "main"), "the merge check reads it from the PR's base");
+});
+
+test("a rubric item from .devtools/wish.md left ungraded or failed makes the verdict not approved; graded pass, it is approved", async () => {
+  const toVerify = async () => {
+    const w = world();
+    w.d.wishFile = async () => WISH_MD;
+    await w.s.tick();
+    w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
+    w.finish("Triage");
+    await w.s.tick();
+    w.finish("New chat");
+    await w.s.tick();
+    assert.deepEqual(w.runs()[0].wishRubric, ["CHANGELOG.md has an entry for it"]);
+    return { w, id: w.chats.find((c) => c.title === "Verify 1")!.id };
+  };
+  const ungraded = await toVerify();
+  assert.match(ungraded.w.s.verdict("f1", ungraded.id, { kind: "verification", approved: true, ...GOOD, summary: "ok" }), /not graded.*CHANGELOG\.md has an entry for it/);
+  let v = ungraded.w.runs()[0].verdict as Extract<WishRun["verdict"], { kind: "verification" }>;
+  assert.equal(v.approved, false);
+  assert.ok(v.fixes?.some((x) => x.startsWith("[Done: CHANGELOG.md has an entry for it]")));
+
+  const failed = await toVerify();
+  const done = [...GOOD.done, { item: "CHANGELOG.md has an entry for it", grade: "fail" as const, note: "no entry" }];
+  failed.w.s.verdict("f1", failed.id, { kind: "verification", approved: true, ...GOOD, done, summary: "ok" });
+  v = failed.w.runs()[0].verdict as typeof v;
+  assert.equal(v.approved, false);
+  assert.ok(v.fixes?.includes("[Done: CHANGELOG.md has an entry for it] no entry"));
+
+  const passed = await toVerify();
+  passed.w.s.verdict("f1", passed.id, { kind: "verification", approved: true, ...GOOD, done: [...GOOD.done, { item: "CHANGELOG.md has an entry for it", grade: "pass", note: "read it" }], summary: "ok" });
+  v = passed.w.runs()[0].verdict as typeof v;
+  assert.equal(v.approved, true);
+  assert.equal(v.done?.length, 2);
 });

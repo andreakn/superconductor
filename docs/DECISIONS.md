@@ -3729,8 +3729,10 @@ unless one below says otherwise.
 347. **Takeovers are counted on the issue, and audited (wish #59).** The claim
      marker carries `n`, the takeovers so far (first claim 0; a takeover is its
      holder's n + 1; old claims read as 0), so the count is shared by every
-     instance. `MAX_TAKEOVERS = 3` (`shared/claims.ts`, a constant for now): a
-     fourth is refused by hand ("Take over" returns an error, the Wishlist button
+     instance. The cap is the orchestra's Unsupervised setting `maxTakeovers`
+     (Configure → Orchestras → Unsupervised → Takeovers; default 3,
+     `DEFAULT_MAX_TAKEOVERS` in `shared/claims.ts`, #137; the Wishlist gets each
+     repo's cap with its wishes). One past it is refused by hand ("Take over" returns an error, the Wishlist button
      is disabled with a tooltip) and automatically (a quiet holder: no claim, the
      wish goes to `sc:needs-human` with one comment). After a takeover wins its
      claim, `auditTakeover` (`shared/takeover-audit.ts`, pure; evidence gathered
@@ -4160,6 +4162,17 @@ A running program that declares a URL gets a **Preview** tab in its repo's tab r
 - **Only pages the Run tab knows** (`knownPageUrl`): http(s) on this machine, at a port declared by a run script (`# url:`) of this feature whose program is running. Any path is allowed. Without a URL, the running program's own is used, the repo chat's repo first. Everything else is refused with the reason and never reaches the browser.
 - **External sites are left out for now.** A per-site OK from the user is a follow-up issue, as is the wish verifier using these tools.
 - Nothing native: the webview and `BrowserWindow.capturePage` are Electron's own, so this works the same on macOS, Windows and Linux (Linux untested, as usual).
+
+## A repo tunes the wish pipeline with `.devtools/wish.md`, read from the base branch (#127)
+
+A repo can commit `.devtools/wish.md` to add to the unsupervised pipeline's prompts; the built-in prompts stay the default, and without the file (or a section) every message is byte for byte what it was.
+
+- **Format.** Markdown with optional level-2 sections, matched in any case: `## Triage`, `## Plan`, `## Implement`, `## Verify` (prose, added to that step's message under a line naming the file), `## Rubric` and `## Done means` (list items, normalised with `doneItem`). Text before the first heading, other sections and headings inside code fences are ignored. Parser and prompt helpers are pure, in `shared/wishfile.ts` (`parseWishFile`, `wishTriageLines`, `wishImplementLines`, `wishVerifyLines`).
+- **From the base branch, never the wish's.** `SupervisorDeps.wishFile(f, repo, base?)` runs `git show <ref>:.devtools/wish.md` with `execFile` in the repo's worktree (or its main checkout), as auditions read `review.md`. `ref` is `origin/<base>` when the supervisor knows the PR's base (the merge check: `conflictBase`), else the feature repo's `baseRef` (`origin/<target>`, which is the PR's base, since the PR is opened against it). Any error is no file. A wish's branch therefore cannot change the rules it is judged by; a change to the file counts once merged.
+- **Read once per step**, at its start (triage, each implement message, each verification). A retry of a step resends its saved `stepPrompt`, so a step keeps the rules it started with.
+- **Rubric items are graded as done items.** `verifierRubricLines(skill, done, extra)` lists them after the plan's Done means items (a repeat of one is listed once), to be graded pass or fail in `done` with a `[Done: …]` fix when failed. The items are kept on the run (`WishRun.wishRubric`, set when a verification starts) and `enforceDone` is held to `gradedItems(done, wishRubric)`: a failed or ungraded one makes the verdict not approved. Reusing `done` keeps one grading channel (the issue's Done means table, `fixCites`, reproduction) instead of a second rubric with its own table and tool fields.
+- **Done means is a template**, not a contract: triage is told to start its list from the items and adapt them to the wish. Only the plan's own list (and the rubric items) is enforced.
+- Autopilot's PR verifier (`core/autopilot.ts`) is not a wish step and does not read the file.
 
 ## External sites for Screenshot and ReadPage, after a per-site OK (#180)
 

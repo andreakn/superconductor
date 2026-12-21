@@ -12,6 +12,8 @@
 //   Other instances ignore it; the instance it names takes the wish only once nobody has claimed it within
 //   its staleAfter of the issue being made.
 
+import { UNSUPERVISED_DEFAULTS } from "./types.ts";
+
 export type Claim = {
   /** The comment's id (GitHub's number for it): the order claims were made in. */
   id: number;
@@ -26,14 +28,14 @@ export type Claim = {
   n?: number;
 };
 
-/** How many times a wish may be taken over (by hand or because its holder went quiet); then it needs a person. */
-export const MAX_TAKEOVERS = 3;
+/** How many times a wish may be taken over (by hand or because its holder went quiet) when its orchestra sets no maxTakeovers; then it needs a person. */
+export const DEFAULT_MAX_TAKEOVERS: number = UNSUPERVISED_DEFAULTS.maxTakeovers;
 
 /** The takeovers a wish has had: its holder's n. */
 export const takeoversOf = (claims: readonly Claim[]): number => holderOf(claims)?.n ?? 0;
 
-/** Whether the wish held by `holder` may be taken over once more (no holder: it is a first claim, not a takeover). */
-export const canTakeOver = (holder: Claim | undefined): boolean => !holder || (holder.n ?? 0) < MAX_TAKEOVERS;
+/** Whether the wish held by `holder` may be taken over once more, with at most `max` takeovers (no holder: it is a first claim, not a takeover). */
+export const canTakeOver = (holder: Claim | undefined, max: number = DEFAULT_MAX_TAKEOVERS): boolean => !holder || (holder.n ?? 0) < max;
 
 /** This instance as wishes see it: its name (in labels and claims) and what it can do. */
 export type InstanceIdentity = { name: string; tags: string[]; staleAfterMs: number };

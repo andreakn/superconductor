@@ -35,14 +35,15 @@
 import { type Logger, log as moduleLog } from "./log.ts";
 import type { Ask } from "../../shared/asks.ts";
 import type { Agent, Chat } from "../../shared/chat.ts";
-import { avoids, BEAT_MS, canTakeOver, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, MAX_TAKEOVERS, missingTags, needsOf } from "../../shared/claims.ts";
+import { avoids, BEAT_MS, canTakeOver, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, missingTags, needsOf } from "../../shared/claims.ts";
 import { auditTakeover } from "../../shared/takeover-audit.ts";
 import type { TakeoverEvidence } from "./wishes.ts";
 import { type PrDetails, unansweredCopilotThreads } from "../../shared/github.ts";
 import { isHeld } from "../../shared/wishchat.ts";
 import { blockersOf, runIsOf, wishFeatureTitle, wishHome, wishKey } from "../../shared/wishes.ts";
 import { money, type TurnUsage } from "../../shared/linernotes.ts";
-import { allowedRisk, applyReproduction, doneItem, doneMarkdown, enforceDone, enforceRubric, matchFindings, maxRisk, planWithDone, RISK_MARK, riskWithin, rubricMarkdown, verifierExampleLines, verifierRubricLines } from "../../shared/verdict.ts";
+import { parseWishFile, type WishFile, wishImplementLines, wishTriageLines, wishVerifyLines } from "../../shared/wishfile.ts";
+import { allowedRisk, applyReproduction, doneItem, doneMarkdown, enforceDone, enforceRubric, gradedItems, matchFindings, maxRisk, planWithDone, RISK_MARK, riskWithin, rubricMarkdown, verifierExampleLines, verifierRubricLines } from "../../shared/verdict.ts";
 import {
   type AgentPick,
   autoOn,
@@ -172,6 +173,11 @@ export type SupervisorDeps = {
   machineParallel?(): number | undefined;
   /** Where the repo's QA review skill (qa-code-review) is, for the verifier to apply: in the wish's worktree, else the user's. */
   qaSkill?(f: Feature, repo: string): string | undefined;
+  /**
+   * The repo's `.devtools/wish.md` as it is on its base branch (`base`: the PR's base branch, when known; else the
+   * branch the feature's repo started from), never the wish's own branch. None, or it cannot be read: undefined.
+   */
+  wishFile?(f: Feature, repo: string, base?: string): Promise<string | undefined>;
   /** The repo's scored example verdicts (`<coda>/<repo>/verifier-examples.md`), told to its verifiers to calibrate them; none: nothing is added. */
   verifierExamples?(f: Feature, repo: string): string | undefined;
   /** Writes the feature's plan.md (triage's plan, ending with its "## Done means" checklist). */
@@ -238,7 +244,7 @@ export function retryPrompt(prompt: string, attempt: number, max: number, lastFa
 const withTimeout = <T>(p: Promise<T>, what: string): Promise<T> => withStepTimeout(p, STEP_MS, what);
 
 const settingsWith = (s: UnsupervisedSettings) => ({ ...UNSUPERVISED_DEFAULTS, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) }) as Required<
-  Pick<UnsupervisedSettings, "label" | "parallel" | "maxRounds" | "maxHours" | "maxMergeRisk" | "shadowMerges">
+  Pick<UnsupervisedSettings, "label" | "parallel" | "maxRounds" | "maxHours" | "maxMergeRisk" | "shadowMerges" | "maxTakeovers">
 > &
   UnsupervisedSettings;
 
@@ -469,7 +475,7 @@ export class Supervisor {
     if (v.kind === "triage" && !v.ready && !v.questions?.length) return "Not ready needs the questions that block you.";
     if (v.kind === "verification") {
       const rubric = enforceRubric(v);
-      const done = enforceDone(rubric.verdict, run.done);
+      const done = enforceDone(rubric.verdict, gradedItems(run.done, run.wishRubric));
       const changed = [rubric.changed, done.changed].filter(Boolean).join("; ");
       this.update(run.key, { verdict: done.verdict });
       return changed ? `Recorded, with this change: ${changed}. Superconductor takes it from here: end your turn.` : "Recorded. Superconductor takes it from here: end your turn.";
@@ -589,15 +595,16 @@ export class Supervisor {
     const over = w.claim && w.claim.by !== me.name ? w.claim.by : undefined;
     let claimId = w.claim?.by === me.name ? w.claim.id : undefined;
     let beatAt = w.claim?.by === me.name ? w.claim.beat : undefined;
-    // Every takeover counts on the issue (the claim's n); past MAX_TAKEOVERS it is a person's to look at.
+    // Every takeover counts on the issue (the claim's n); past the orchestra's maxTakeovers it is a person's to look at.
     // Answered (the label removed, or a reply in a Commission's thread), the cap is lifted: the takeovers count afresh.
+    const cap = settingsWith(o.settings).maxTakeovers;
     let lifted = false;
-    if (!claimId && over && !canTakeOver(w.claim)) {
+    if (!claimId && over && !canTakeOver(w.claim, cap)) {
       if (w.labels.includes(WISH_STAGE_LABELS["needs-human"].label)) return "capped";
       lifted = await this.capAnswered(w, path);
       if (!lifted) {
         const how = w.carrier === "slack" ? "reply in this thread" : "remove `sc:needs-human`";
-        await this.io(w).comment(path, w.number, `${CAPPED} ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${MAX_TAKEOVERS}); ${how} to let it go on (its takeovers then count afresh).`).catch(this.swallow("comment"));
+        await this.io(w).comment(path, w.number, `${CAPPED} ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${cap}); ${how} to let it go on (its takeovers then count afresh).`).catch(this.swallow("comment"));
         await this.io(w).setStage(path, w.number, "needs-human").catch(this.swallow("setStage"));
         return "capped";
       }
@@ -727,7 +734,7 @@ ${note}`);
     if (mine && w.claim && w.claim.id === mine.claimId) return { ok: false, error: "This instance is working on it already." };
     const from = w.claim && w.claim.by !== me.name ? w.claim.by : undefined;
     const started = await this.start(o, w);
-    if (started === "capped") return { ok: false, error: `It has been taken over ${w.claim?.n ?? 0} times already (the limit is ${MAX_TAKEOVERS}): repeated takeovers point to a larger problem. It needs a person to look.` };
+    if (started === "capped") return { ok: false, error: `It has been taken over ${w.claim?.n ?? 0} times already (the limit is ${settingsWith(o.settings).maxTakeovers}): repeated takeovers point to a larger problem. It needs a person to look.` };
     if (!started) return { ok: false, error: "Another instance claimed it at the same moment." };
     return { ok: true, value: from ? `Taken over from ${from}.` : "Taken." };
   }
@@ -773,6 +780,7 @@ ${note}`);
     const path = this.d.repoPath(w.repo)!;
     const issue: IssueView = await this.io(this.run(key)!).view(path, w.number).catch(() => ({ title: this.run(key)!.title, body: "", comments: [], trusted: true }));
     if (!issue.trusted) return this.escalate(this.run(key)!, untrustedIssue(issue.untrustedWhy));
+    const wf = await this.wishFile(f, w.repo);
     let chatId = this.run(key)?.triageChatId;
     if (!chatId) {
       const pick = agentsFor(s, this.d.repoAgents(w.repo), issue.agents).triage;
@@ -789,6 +797,7 @@ ${note}`);
       "Then call TriageVerdict: ready=true with a plan (concrete steps, the files, the build and test commands that prove it works, acceptance criteria) and what done means, or ready=false with the questions that block you. Do not implement anything.",
       "The plan ends with a \"Done means\" list: give it as done, not in the plan's text, each item a checkable outcome and how it is verified (a command, a test, a file to read). Superconductor adds it to the plan as a checklist, and the verifier grades each item pass or fail.",
       `If it truly can only be built and tested on a particular kind of machine (an iOS or macOS app needs a Mac, a Windows-only API needs Windows…), also give needs with those tags (mac, windows, linux, or a tag of your own). This machine has: ${this.d.me().tags.join(", ")}; if it lacks one, the wish goes to a machine that has it.`,
+      ...wishTriageLines(wf),
       "",
       issueText(issue, issue.comments),
     ].join("\n");
@@ -1084,6 +1093,16 @@ ${note}`);
     this.d.notify(`${r.key} merged (#${pr}): ${r.title}`);
   }
 
+  /** The repo's `.devtools/wish.md` from its base branch, parsed; read once at the start of each step. None, or unreadable: undefined. */
+  private async wishFile(f: Feature, repo: string, base?: string): Promise<WishFile | undefined> {
+    if (!this.d.wishFile) return undefined;
+    const text = await this.d.wishFile(f, repo, base).catch((e) => {
+      this.logger.debug("supervisor.wishFile", "failed", e);
+      return undefined;
+    });
+    return text?.trim() ? parseWishFile(text) : undefined;
+  }
+
   /** The feature's main chat implements (or fixes); its turn's end moves the wish on to verification. */
   private async implement(r: WishRun, f: Feature, what: string): Promise<void> {
     const main = this.d.chat.main(f.id) ?? (() => {
@@ -1092,10 +1111,12 @@ ${note}`);
     })();
     if (!main) return this.escalate(r, "Could not start the implementer's chat.");
     const repo = f.repos.find((x) => x.name === r.repo);
+    const wf = await this.wishFile(f, r.repo);
     const message = [
       `You are working on wish #${r.number} in ${r.repo} (${r.url}), unsupervised: nobody watches, so decide what is yours to decide. ${wishChatNote(r.repo, r.number)}`,
       "",
       what,
+      ...wishImplementLines(wf),
       "",
       `Work in ${r.repo}/${repo ? ` (branch ${repo.branch})` : ""}. Add or update tests where it makes sense. Run the build and the tests and make them pass. Commit your work; do not push or open a PR (that comes after verification).`,
       "If something comes up you cannot decide or do yourself, ask with your question tool: that pauses the wish for the user. When you are done, end your turn with a short summary.",
@@ -1127,7 +1148,8 @@ ${note}`);
     if (pick?.model) await this.d.chat.configure(c.value.id, { model: pick.model, ...(pick.effort ? { effort: pick.effort } : {}) });
     const skill = this.d.qaSkill?.(f, r.repo);
     const examples = this.d.verifierExamples?.(f, r.repo);
-    const message = conflicts ? await this.mergeCheckMessage(now, f, issue, skill, examples) : [
+    const wf = await this.wishFile(f, r.repo, conflicts ? now.conflictBase : undefined);
+    const message = conflicts ? await this.mergeCheckMessage(now, f, issue, skill, examples, wf) : [
       `Verify the work on wish #${r.number} in ${r.repo} (${r.url}), independently: you have not seen how it was done, and should not take anyone's word for it.`,
       "",
       "The wish (the issue, with its comments):",
@@ -1139,19 +1161,20 @@ ${note}`);
             `The work was verified${delta.from ? ` at commit ${delta.from}` : ""} and then changed: commits were pushed to its PR since (answers to review comments, CI fixes)${delta.to ? `; it is now at ${delta.to}` : ""}. The PR is in ${r.repo}/. ${delta.from ? `Look at exactly what changed: git -C ${r.repo} log --oneline ${delta.from}..${delta.to ?? "HEAD"} and git -C ${r.repo} diff ${delta.from}..${delta.to ?? "HEAD"} (git -C ${r.repo} fetch origin first if a commit is missing; and GetWorkspaceDiff for the whole)` : "Read all of it with GetWorkspaceDiff"}. Check that each change does what its reason asked and broke nothing, then that the whole still does what the wish asks: run the build and the tests yourself${delta.to ? `, and if the worktree is not at ${delta.to} (git -C ${r.repo} rev-parse HEAD), say so in your verdict; never check out another commit there` : ""}. Do not change code.`,
           ]
         : [`The changes are in ${r.repo}/ (committed on its branch, not pushed). Read them with GetWorkspaceDiff, run the build and the tests yourself, and check them against the wish and the plan: errors, misunderstandings, things left out, things changed that should not be. Do not change code.`]),
-      ...verifierRubricLines(skill, now.done),
+      ...wishVerifyLines(wf),
+      ...verifierRubricLines(skill, now.done, wf?.rubric),
       ...verifierExampleLines(examples),
     ].join("\n");
     const sent = this.d.chat.send(c.value.id, message);
     if (!sent.ok) return this.escalate(r, `Could not ask the verifier: ${sent.error}`);
-    this.update(r.key, { stage: "verifying", verifyChatId: c.value.id, reproducing: undefined, verdict: undefined, nudged: false, waitTurns: 0, reverifying: delta, verifyRestarts: restart ? (now.verifyRestarts ?? 0) + 1 : 0, stepPrompt: message, ...FRESH_ATTEMPT });
+    this.update(r.key, { stage: "verifying", verifyChatId: c.value.id, reproducing: undefined, verdict: undefined, nudged: false, waitTurns: 0, reverifying: delta, verifyRestarts: restart ? (now.verifyRestarts ?? 0) + 1 : 0, wishRubric: wf?.rubric.length ? wf.rubric : undefined, stepPrompt: message, ...FRESH_ATTEMPT });
   }
 
   /**
    * The short verification of a conflict resolution: the PR is open and its base was merged into the branch;
    * only the merge is checked (both sides still do what they were meant to), not the whole wish again.
    */
-  private async mergeCheckMessage(r: WishRun, f: Feature, issue: IssueView, skill: string | undefined, examples?: string): Promise<string> {
+  private async mergeCheckMessage(r: WishRun, f: Feature, issue: IssueView, skill: string | undefined, examples?: string, wf?: WishFile): Promise<string> {
     const repo = r.repo;
     const base = r.conflictBase ?? "the base branch";
     const head = await this.d.head(f.id).catch(() => undefined);
@@ -1171,7 +1194,8 @@ ${note}`);
       "",
       `For what the work was for, the wish (the issue, with its comments):`,
       issueText(issue, issue.comments),
-      ...verifierRubricLines(skill, r.done),
+      ...wishVerifyLines(wf),
+      ...verifierRubricLines(skill, r.done, wf?.rubric),
       ...verifierExampleLines(examples),
     ].join("\n");
   }

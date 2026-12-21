@@ -20,9 +20,10 @@ import { dockActivation, hidesBackgroundWindow, raisesForSecondStart, type Secon
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
-import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureRepo, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, Hall, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
+import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishList, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureRepo, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, Hall, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
+import { WISH_FILE } from "../shared/wishfile.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, type AutoSteps, isChat, type MergeShadow, type Risk, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
@@ -1486,9 +1487,11 @@ async function wishRepos(line?: string): Promise<RepoEntry[]> {
 /** Whether each configured repo can take wishes at all (on GitHub, not left out), in config order. */
 const wishOnGitHub = () => Promise.all(localConfig.repos.map((r) => (r.wishes?.off ? false : repoOnGitHub(r.path))));
 /** The open wishes of the repos (in an orchestra, or all), a few repos at a time (each is a gh call). */
-async function listWishes(line?: string): Promise<{ wishes: Wish[]; errors: { repo: string; error: string }[]; repos: string[] }> {
+async function listWishes(line?: string): Promise<WishList> {
   const repos = await wishRepos(line);
-  const out: { wishes: Wish[]; errors: { repo: string; error: string }[]; repos: string[] } = { wishes: [], errors: [], repos: repos.map((r) => r.name) };
+  // Each repo's takeover cap, its orchestra's (the Wishlist's Take over button and its tooltip).
+  const maxTakeovers = Object.fromEntries(repos.map((r) => [r.name, (r.line ? localConfig.lines[r.line]?.unsupervised?.maxTakeovers : undefined) || UNSUPERVISED_DEFAULTS.maxTakeovers]));
+  const out: WishList = { wishes: [], errors: [], repos: repos.map((r) => r.name), maxTakeovers };
   // A few at a time: each is a gh call.
   for (let i = 0; i < repos.length; i += 6) {
     await Promise.all(
@@ -2143,6 +2146,13 @@ const supervisor = new Supervisor({
   usage: featureUsage,
   turns: featureTurns,
   qaSkill: qaSkillOf,
+  // From the base branch (as auditions read .devtools/review.md), never the wish's own branch: it cannot change the rules it is judged by.
+  wishFile: async (f, repo, base) => {
+    const r = f.repos.find((x) => x.name === repo);
+    if (!r) return undefined;
+    const ref = base ? `origin/${base}` : r.baseRef;
+    return run("git", ["show", `${ref}:${WISH_FILE}`], existsSync(r.path) ? r.path : r.source).catch(() => undefined);
+  },
   verifierExamples: (f, repo) => codaOfFeature(f).verifierExamples(repo),
   writePlan: (f, text) => writeDoc(f.folder, "plan", text),
   merge: (path, pr, method) => github.merge(path, pr, method),

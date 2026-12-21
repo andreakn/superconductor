@@ -17,6 +17,8 @@ An orchestra with **Unsupervised** on (Configure → Orchestras) works its wishe
 4. **PR**: opened, Copilot's comments and failing CI fixed, and what was pushed after the approval verified again.
 5. **Merge** once CI passes. Only **low** risk is merged by itself (Configure → Unsupervised); at medium the PR waits for you (OK at Medium), at high it is yours to merge.
 
+A repo can tune these steps with a [`.devtools/wish.md`](../../reference/devtools/#wishmd) of its own: extra guidance for triage, the plan, the implementer and the verifier, rubric criteria of its own, and a Done means template. It is read from the base branch, so a wish cannot change the rules it is judged by; without it, the built-in prompts are used unchanged.
+
 ## Reproducing what blocks
 
 A verifier that does not approve the work asks for fixes. Before any of them goes back to the implementer, a second chat with the verifier's agent and model, but none of its context, gets the wish, the plan with its Done means list and the fixes, and checks each one itself (it runs the command, reads the code) without changing anything:
@@ -82,7 +84,7 @@ A wish that needs you gets the label `sc:needs-human` and a comment on the issue
 
 ## Several machines, one wishlist
 
-Superconductors on other machines can work the same wishlists. Each claims a wish on its issue (a comment and the label `sc:by:<name>`) before it starts, and says it is alive every 5 minutes; the others leave it alone. A machine quiet for 2 hours (Configure → System → This instance) has its wishes taken over by another, which starts again from triage. The Wishlist's **Take over** and **Let go** do it by hand.
+Superconductors on other machines can work the same wishlists. Each claims a wish on its issue (a comment and the label `sc:by:<name>`) before it starts, and says it is alive every 5 minutes; the others leave it alone. A machine quiet for 2 hours (Configure → System → This instance) has its wishes taken over by another, which starts again from triage. The Wishlist's **Take over** and **Let go** do it by hand. Every takeover is counted on the issue; past the orchestra's **Takeovers** (Configure → Orchestras → Unsupervised, default 3) a wish is not taken over again, by hand or from a quiet holder: it waits for you with `sc:needs-human` and one comment. Remove the label and its takeovers count afresh.
 
 Wishes labelled `sc:on:<tag>` are taken only by an instance with that tag (its OS, plus the tags you give it). Add a wish with **Needs** to label it; a repo can require a tag for all its wishes (`mac` for an iOS app). Triage can find that a wish needs a tag: it labels the issue, and an instance without the tag lets the wish go to one that has it. See [Several machines](../several-machines/).
 
