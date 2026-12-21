@@ -3,7 +3,7 @@
 // proposes nothing never shows. Below, each repo's lessons in force, to read and forget.
 import { useEffect, useState } from "react";
 import { useInstanceEpoch } from "./instance.ts";
-import { type CodaOverview, type CodaRun, type Lesson, LESSON_SOURCES, lessonVerdict } from "../../shared/coda.ts";
+import { type CodaOverview, type CodaRun, type Lesson, LESSON_SOURCES, lessonVerdict, stageLabel, TRIAL_FEATURES } from "../../shared/coda.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { LawsOfTheLand } from "./Laws.tsx";
 
@@ -72,7 +72,7 @@ export function CodaScreen({ view }: { view: CodaOverview | null }) {
       </header>
       <p className="muted small">
         Once a feature's PRs are merged, Coda looks back over its reviews, CI and your corrections for lessons its repos should keep. Learn one and every new chat in
-        that repo is told it; forget it and it is gone. Features with nothing worth keeping do not show. Kept on this machine only, never in the repos.
+        that repo is told it, on trial until {TRIAL_FEATURES} features have ended without its feedback coming back; forget it and it is gone. Features with nothing worth keeping do not show. Kept on this machine only, never in the repos.
       </p>
       {error && (
         <p className="del small">
@@ -127,7 +127,7 @@ export function CodaScreen({ view }: { view: CodaOverview | null }) {
                     )}
                   </div>
                   <div className="coda-actions">
-                    <button className="primary" disabled={busy.has(key)} onClick={() => void act(key, () => api.learnLesson(repo, l.id))} title={`Keep it: every new chat in ${repo} is told it`}>
+                    <button className="primary" disabled={busy.has(key)} onClick={() => void act(key, () => api.learnLesson(repo, l.id))} title={`Keep it, on trial: every new chat in ${repo} is told it, and it is in force once ${TRIAL_FEATURES} features it was told in have ended without its feedback coming back`}>
                       Learn
                     </button>
                     <button disabled={busy.has(key)} onClick={() => void act(key, () => api.forgetLesson(repo, l.id))} title="Drop it: nobody is told it, and Coda does not propose it again">
@@ -145,8 +145,8 @@ export function CodaScreen({ view }: { view: CodaOverview | null }) {
                         {evidenceLabel(e, i)}
                       </button>
                     ) : (
-                      <span key={e} title={e}>
-                        {e.length > 40 ? `${e.slice(0, 39)}…` : e}
+                      <span key={e} className="coda-cite" title={e}>
+                        {evidenceLabel(e, i)}
                       </span>
                     ),
                   )}
@@ -162,7 +162,7 @@ export function CodaScreen({ view }: { view: CodaOverview | null }) {
       {view && view.learnt.length > 0 && (
         <section className="coda-learnt">
           <h2>Learnt</h2>
-          <p className="muted small">The lessons in force, per repo: every new chat in the repo is told them.</p>
+          <p className="muted small">The lessons learnt, per repo, on trial or in force: every new chat in the repo is told them.</p>
           {view.learnt.map(({ repo, lessons }) => {
             const shown = open.has(repo);
             return (
@@ -193,15 +193,18 @@ export function CodaScreen({ view }: { view: CodaOverview | null }) {
                             {l.why && <div className="muted small">{l.why}</div>}
                           </div>
                           <div className="coda-actions">
-                            <button className="small" disabled={busy.has(key)} onClick={() => void act(key, () => api.makeLaw(repo, l.id))} title="Make this a law of the land: every chat in every hall is told it, whatever the repo (the repo's own copy is retired)">
-                              Make law
-                            </button>
+                            {!l.trial && (
+                              <button className="small" disabled={busy.has(key)} onClick={() => void act(key, () => api.makeLaw(repo, l.id))} title="Make this a law of the land: every chat in every hall is told it, whatever the repo (the repo's own copy is retired)">
+                                Make law
+                              </button>
+                            )}
                             <button className="small" disabled={busy.has(key)} onClick={() => void act(key, () => api.forgetLesson(repo, l.id))} title="Stop telling the agents this lesson (kept for the record in the repo's Lessons tab)">
                               Forget
                             </button>
                           </div>
                         </div>
                         <div className="lesson-meta muted small">
+                          <span className={`lesson-stage stage-${l.trial ? "trial" : "force"}`}>{stageLabel(l)}</span>
                           <span className={`lesson-source src-${l.source}`}>{sourceLabel(l.source)}</span>
                           <span className={`verdict-${v.kind}`}>{v.label}</span>
                           {l.feature && <span>from {nameLabel(l.feature)}</span>}
@@ -218,9 +221,10 @@ export function CodaScreen({ view }: { view: CodaOverview | null }) {
   );
 }
 
-/** A review thread or PR link, short: "#12 comment", "PR #12", else "source n". */
-function evidenceLabel(url: string, i: number): string {
-  const pr = /\/pull\/(\d+)(#discussion_r|#pullrequestreview-|#issuecomment-)?/.exec(url);
+/** A citation, short: a review thread or PR link as "#12 comment" or "PR #12", another link as "source n", a feature and file ("finse: you.md") as its text. */
+function evidenceLabel(e: string, i: number): string {
+  if (!isUrl(e)) return e.length > 60 ? `${e.slice(0, 59)}…` : e;
+  const pr = /\/pull\/(\d+)(#discussion_r|#pullrequestreview-|#issuecomment-)?/.exec(e);
   if (pr) return pr[2] ? `#${pr[1]} comment` : `PR #${pr[1]}`;
   return `source ${i + 1}`;
 }

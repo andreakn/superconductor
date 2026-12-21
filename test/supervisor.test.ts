@@ -1277,7 +1277,7 @@ test("a verdict's failed requirements, builds or tests criterion overrides appro
   assert.match(said, /approved overridden: Tests pass: broken/);
   const v = w.runs()[0].verdict as { approved: boolean; fixes?: string[] };
   assert.equal(v.approved, false);
-  assert.match(String(v.fixes), /Failed in your own rubric: Tests pass: broken/);
+  assert.match(String(v.fixes), /\[Tests pass\] Failed in your own rubric: broken/);
   const noRisk = w.s.verdict("f1", id, { kind: "verification", approved: true, summary: "ok", rubric: GOOD.rubric });
   assert.match(noRisk, /no risk was given: counted as high/);
   assert.equal((w.runs()[0].verdict as { risk?: string }).risk, "high");

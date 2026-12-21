@@ -35,6 +35,18 @@ export const allowedRisk = (max: Risk | undefined, accepted: Risk | undefined): 
   return isRisk(accepted) && RISKS.indexOf(accepted) > RISKS.indexOf(base) ? accepted : base;
 };
 
+/**
+ * Whether a verifier's fix cites what it rests on: it starts with a rubric criterion's label in brackets
+ * ("[Tests pass] …", any case) or a done-means item of the wish or plan ("[Done: <the item>] …"), and says what to fix after it.
+ */
+export function fixCites(fix: string): boolean {
+  const m = /^\s*\[([^\]]+)\]\s*\S/.exec(fix);
+  if (!m) return false;
+  const cited = m[1].trim().toLowerCase();
+  if (/^done\s*:\s*\S/.test(cited)) return true;
+  return RUBRIC_CRITERIA.some((c) => RUBRIC_TEXT[c].label.toLowerCase() === cited);
+}
+
 /** The criteria that failed, as "Builds: note" lines. */
 export function failedCriteria(rubric: Rubric | undefined): string[] {
   if (!rubric) return [];
@@ -48,14 +60,15 @@ export function failedCriteria(rubric: Rubric | undefined): string[] {
  */
 export function enforceRubric(v: Verification): { verdict: Verification; changed?: string } {
   const rubric = v.rubric && RUBRIC_CRITERIA.every((c) => v.rubric![c] && GRADES.includes(v.rubric![c].grade)) ? v.rubric : undefined;
-  const blocked = rubric ? BLOCKING.filter((c) => rubric[c].grade === "fail").map((c) => `${RUBRIC_TEXT[c].label}: ${rubric[c].note || "failed"}`) : [];
+  const failed = rubric ? BLOCKING.filter((c) => rubric[c].grade === "fail") : [];
+  const blocked = failed.map((c) => `${RUBRIC_TEXT[c].label}: ${rubric![c].note || "failed"}`);
   const risk: Risk = isRisk(v.risk) ? v.risk : "high";
   const notes: string[] = [];
   if (!isRisk(v.risk)) notes.push("no risk was given: counted as high");
   if (!rubric) notes.push("no complete rubric was given");
   let verdict: Verification = { ...v, risk, ...(rubric ? { rubric } : { rubric: undefined }) };
   if (v.approved && blocked.length) {
-    verdict = { ...verdict, approved: false, fixes: [...(v.fixes ?? []), ...blocked.map((b) => `Failed in your own rubric: ${b}`)] };
+    verdict = { ...verdict, approved: false, fixes: [...(v.fixes ?? []), ...failed.map((c) => `[${RUBRIC_TEXT[c].label}] Failed in your own rubric: ${rubric![c].note || "failed"}`)] };
     notes.push(`approved overridden: ${blocked.join("; ")}`);
   }
   return { verdict, ...(notes.length ? { changed: notes.join("; ") } : {}) };
@@ -102,7 +115,7 @@ export function verifierRubricLines(skill?: string): string[] {
     "",
     "Then call VerificationVerdict. Grade each criterion of the rubric pass, fail or n/a with a one-line note:",
     ...RUBRIC_CRITERIA.map((c) => `- ${RUBRIC_TEXT[c].label}: ${RUBRIC_TEXT[c].ask}`),
-    "approved only if it builds, the tests pass, it does what was asked and it is recorded (a failed requirements, builds, tests or recorded criterion makes it not approved whatever you tick); else not, with the concrete fixes. For Recorded, find what the repo's CLAUDE.md or AGENTS.md says it keeps (a decisions log, changelog, docs, site) and read the diff of those files yourself: pass when this change is written there, n/a when the repo keeps no such record or nothing it describes changed.",
+    "approved only if it builds, the tests pass, it does what was asked and it is recorded (a failed requirements, builds, tests or recorded criterion makes it not approved whatever you tick); else not, with the concrete fixes. Each fix starts with what it cites in brackets: the rubric criterion it fails ([Builds], [Tests pass], [Meets requirements], …) or the done-means item of the wish or plan it leaves undone ([Done: <the item, short>]); a verdict with a fix that cites nothing is refused. For Recorded, find what the repo's CLAUDE.md or AGENTS.md says it keeps (a decisions log, changelog, docs, site) and read the diff of those files yourself: pass when this change is written there, n/a when the repo keeps no such record or nothing it describes changed.",
     "Also give the merge risk, low, medium or high, with its reason: only low is merged without a person reading it. Low: small, well tested, easy to undo. Medium: shared or important code, or thinly tested. High: data, auth, money, migrations, deletes, wide changes, or tests that prove little. Be honest: a cautious medium costs the user one click, an overconfident low a bad merge.",
   ];
 }

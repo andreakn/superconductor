@@ -2506,6 +2506,15 @@ function finishCoda(hostId: string): void {
   const proposals = hostCoda.proposalsOf(host.id, c.repos);
   if ("error" in outcome && outcome.error) {
     hostCoda.noteFailed({ id: host.id, name: c.name, ...(c.title ? { title: c.title } : {}), repos: c.repos, startedAt: c.startedAt ?? host.createdAt, error: outcome.error, endedAt: new Date().toISOString() });
+  } else if (c.startedAt) {
+    // A run that ended well is when a recurrence would have been seen: the lessons on trial told in its feature pass it.
+    for (const repo of c.repos) {
+      try {
+        hostCoda.trialRunEnded(repo, c.name);
+      } catch (e) {
+        appLog.debug("main.codaFinished.trial", "failed (ignored)", e);
+      }
+    }
   }
   const hall = store.hallOf(host.id);
   chats.forgetFeature(host.id);

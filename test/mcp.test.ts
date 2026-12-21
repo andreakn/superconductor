@@ -257,3 +257,16 @@ test("hand-overs may be pushed once nothing is unsure, over PR instructions that
   const withRepo: Feature = { ...standalone, repos: [{ name: "app", source: "/src/app", path: join(repo, "app"), branch: "b", baseRef: "origin/main", setup: "none", copied: [] }] };
   assert.ok(superconductorInstructions(withRepo, "claude").includes(HAND_OVER_TEXT));
 });
+
+test("VerificationVerdict refuses fixes that cite nothing, and says how to resend; cited fixes go through", () => {
+  const got: unknown[] = [];
+  const vh = superconductorHandlers(() => feature, comments, undefined, { wishVerdict: (_f, _c, v) => (got.push(v), "Recorded.") });
+  const base = { approved: false, summary: "Tests fail" };
+  const refused = vh.verificationVerdict({ ...base, fixes: ["[Tests pass] the null case is red", "Rename the helper"] });
+  assert.match(refused, /^Not recorded: each fix must start with what it cites in brackets[^]*\[Done: <the item, short>\][^]*"Rename the helper"[^]*Send the whole verdict again/);
+  assert.doesNotMatch(refused, /null case/, "only the fixes that do not cite are named");
+  assert.equal(got.length, 0);
+  assert.equal(vh.verificationVerdict({ ...base, fixes: ["[Tests pass] the null case is red", "[Done: helper renamed] still called foo"] }), "Recorded.");
+  assert.equal(vh.verificationVerdict({ approved: true, summary: "ok" }), "Recorded.", "no fixes, nothing to cite");
+  assert.equal(got.length, 2);
+});

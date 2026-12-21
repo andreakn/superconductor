@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CodaRun, type Feedback, isBot, inForce, LAWS_KEY, type Lesson, type LessonSource } from "../../shared/coda.ts";
+import { type CodaRun, type Feedback, isBot, inForce, LAWS_KEY, type Lesson, type LessonSource, onTrial, TRIAL_FEATURES } from "../../shared/coda.ts";
 import type { PrThread } from "../../shared/github.ts";
 
 export type LessonInput = {
@@ -98,7 +98,10 @@ export class Coda {
     return lesson;
   }
 
-  /** The user learns a proposal: it is in force from now on (and the lesson it replaces is retired). */
+  /**
+   * The user learns a proposal: it goes on trial (told to the agents from now on, in force once it has held in
+   * TRIAL_FEATURES features, see trialRunEnded), and the lesson it replaces is retired.
+   */
   learn(repo: string, id: string): Lesson {
     const all = this.lessons(repo);
     const i = all.findIndex((l) => l.id === id);
@@ -106,7 +109,7 @@ export class Coda {
     const { proposed, forgotten: _f, ...rest } = all[i];
     if (!proposed) return all[i];
     const at = this.now().toISOString();
-    all[i] = { ...rest, createdAt: at };
+    all[i] = { ...rest, createdAt: at, trial: { since: at, passed: [] } };
     const old = proposed.replaces ? all.findIndex((l) => l.id === proposed.replaces && inForce(l)) : -1;
     if (old >= 0) all[old] = { ...all[old], retired: { at, reason: `replaced by ${id}` } };
     this.save(repo, all);
@@ -181,6 +184,8 @@ export class Coda {
       updatedAt: this.now().toISOString(),
     };
     if (!next.why) delete next.why;
+    // Its feedback came back while it was on trial: it did not prevent it, so it is retired at once.
+    if (onTrial(all[i]) && patch.recurred?.some((u) => !all[i].since?.includes(u))) next.retired = { at: next.updatedAt!, reason: "came back during its trial" };
     all[i] = next;
     this.save(repo, all);
     return next;
@@ -195,12 +200,12 @@ export class Coda {
     return all[i];
   }
 
-  /** Brings a retired lesson back. */
+  /** Brings a retired lesson back, in force (the user's call: a lesson that failed its trial is not put on trial again). */
   revive(repo: string, id: string): Lesson {
     const all = this.lessons(repo);
     const i = all.findIndex((l) => l.id === id);
     if (i < 0) throw new Error(`${repo} has no lesson ${id}.`);
-    const { retired: _r, ...rest } = all[i];
+    const { retired: _r, trial: _t, ...rest } = all[i];
     all[i] = { ...rest, updatedAt: this.now().toISOString() };
     this.save(repo, all);
     return all[i];
@@ -220,6 +225,30 @@ export class Coda {
       // Telling the lessons matters more than counting it.
     }
     return next;
+  }
+
+  /**
+   * A Coda run of `feature` ended without error: each lesson on trial that was told in it, and whose feedback did
+   * not come back (a recurrence retires it in the run, see update), has passed it. At TRIAL_FEATURES passed it is
+   * in force. The lessons promoted.
+   */
+  trialRunEnded(repo: string, feature: string): Lesson[] {
+    const all = this.lessons(repo);
+    const at = this.now().toISOString();
+    const promoted: Lesson[] = [];
+    let changed = false;
+    const next = all.map((l): Lesson => {
+      if (!onTrial(l) || !l.toldIn?.includes(feature) || l.trial!.passed.includes(feature)) return l;
+      changed = true;
+      const passed = [...l.trial!.passed, feature];
+      if (passed.length < TRIAL_FEATURES || l.since?.length) return { ...l, trial: { ...l.trial!, passed } };
+      const { trial: _t, ...rest } = l;
+      const p: Lesson = { ...rest, updatedAt: at, promotedAt: at };
+      promoted.push(p);
+      return p;
+    });
+    if (changed) this.save(repo, next);
+    return promoted;
   }
 
   feedback(repo: string): Feedback[] {
@@ -270,6 +299,7 @@ export function makeLaw(hall: Coda, laws: Coda, repo: string, id: string): Lesso
   const l = hall.lessons(repo).find((x) => x.id === id);
   if (!l) throw new Error(`${repo} has no lesson ${id}.`);
   if (!inForce(l)) throw new Error(`Lesson ${id} is not in force: only a lesson in force can be made a law.`);
+  if (onTrial(l)) throw new Error(`Lesson ${id} is still on trial (passed ${l.trial!.passed.length} of ${TRIAL_FEATURES}): only a lesson in force can be made a law.`);
   const law = laws.add(LAWS_KEY, { rule: l.rule, why: l.why, source: l.source, evidence: l.evidence, seen: l.seen, feature: l.feature });
   hall.retire(repo, id, "made a law");
   return law;

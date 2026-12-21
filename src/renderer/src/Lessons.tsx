@@ -2,7 +2,7 @@
 // told to every new chat in the repo, beside the repo's lessons chat, where the user tweaks them.
 import { useEffect, useState } from "react";
 import type { Chat } from "../../shared/chat.ts";
-import { activeLessons, isProposal, LAWS_KEY, type Lesson, LESSON_SOURCES, lessonsReport, lessonVerdict, rankLessons } from "../../shared/coda.ts";
+import { activeLessons, isProposal, LAWS_KEY, type Lesson, LESSON_SOURCES, lessonsReport, lessonVerdict, onTrial, rankLessons, stageLabel, TRIAL_FEATURES } from "../../shared/coda.ts";
 import { dispatch } from "./commands.ts";
 import type { Feature } from "../../shared/types.ts";
 import { SingleChat } from "./Chat.tsx";
@@ -54,6 +54,7 @@ export function LessonsView({ f, repo, chat }: { f: Feature; repo: string; chat?
   const proposed = lessons.filter(isProposal).length;
   const holding = active.filter((l) => lessonVerdict(l).kind === "holding").length;
   const leaking = active.filter((l) => lessonVerdict(l).kind === "leaking").length;
+  const trial = active.filter(onTrial).length;
   const copyReport = async () => {
     if (!list) return;
     await navigator.clipboard.writeText(lessonsReport(repo, lessons, { total: list.feedback, people: list.people }));
@@ -77,7 +78,7 @@ export function LessonsView({ f, repo, chat }: { f: Feature; repo: string; chat?
         <div className="lessons-head">
           <strong>Lessons</strong>
           <span className="muted small">
-            {active.length} in force{list ? ` · ${list.feedback} review comment${list.feedback === 1 ? "" : "s"} kept` : ""}
+            {active.length - trial} in force{trial ? ` · ${trial} on trial` : ""}{list ? ` · ${list.feedback} review comment${list.feedback === 1 ? "" : "s"} kept` : ""}
           </span>
           <span className="spacer" />
           {active.length > 0 && (
@@ -130,7 +131,21 @@ function LessonCard({ l, onToggle, onLaw }: { l: Lesson; onToggle: () => void; o
   const v = lessonVerdict(l);
   return (
     <div className={`lesson${l.retired ? " retired" : ""}`}>
-      <div className="lesson-rule">{l.rule}</div>
+      <div className="lesson-rule">
+        {!l.retired && (
+          <span
+            className={`lesson-stage stage-${l.trial ? "trial" : "force"}`}
+            title={
+              l.trial
+                ? `Learnt from a Coda proposal: told to the agents, and in force once Coda has looked back over ${TRIAL_FEATURES} features it was told in without its feedback coming back. Retired if it comes back first.${l.trial.passed.length ? `\nPassed: ${l.trial.passed.join(", ")}` : ""}`
+                : `In force: told to every new chat in the repo${l.promotedAt ? ` (passed its trial ${day(l.promotedAt)})` : ""}.`
+            }
+          >
+            {stageLabel(l)}
+          </span>
+        )}
+        {l.rule}
+      </div>
       {l.why && <div className="muted small">{l.why}</div>}
       {!l.retired && (
         <div
@@ -152,7 +167,7 @@ function LessonCard({ l, onToggle, onLaw }: { l: Lesson; onToggle: () => void; o
         )}
         <span className="spacer" />
         <span className="muted">{l.id}</span>
-        {onLaw && !l.retired && (
+        {onLaw && !l.retired && !l.trial && (
           <button className="link small" onClick={onLaw} title="Make this a law of the land: every chat in every hall is told it, whatever the repo (the repo's own copy is retired)">
             Make law
           </button>

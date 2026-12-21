@@ -124,7 +124,11 @@ test("a Coda run gets the lesson tools for the feature it learns from, and only 
   assert.match(text, /web: \/src\/web/);
   const coda = new Coda(() => join(root, "coda"));
   const h = superconductorHandlers(() => host, new Comments(new Store(join(root, ".data", "state.json"))), undefined, { coda });
-  assert.match(h.recordLesson({ repo: "api", rule: "Version every endpoint", source: "people" }), /Proposed lesson \w+ for api[^]*Coda view/);
+  // Every proposal cites where it came from: a review comment URL, or the feature and the file.
+  assert.match(h.recordLesson({ repo: "api", rule: "Version every endpoint", source: "people" }), /Not proposed: each proposal must cite where it came from[^]*"<song>: you\.md"/);
+  assert.match(h.recordLesson({ repo: "api", rule: "Version every endpoint", source: "people", evidence: [" "] }), /Not proposed/);
+  assert.equal(coda.lessons("api").length, 0, "nothing is kept of a refused proposal");
+  assert.match(h.recordLesson({ repo: "api", rule: "Version every endpoint", source: "people", evidence: ["https://github.com/x/api/pull/3#discussion_r1"] }), /Proposed lesson \w+ for api[^]*Coda view[^]*on trial for 3 features/);
   const [p] = coda.lessons("api");
   assert.equal(p.feature, "finse");
   assert.deepEqual({ run: p.proposed?.run, title: p.proposed?.title }, { run: "c", title: "Demo" });
@@ -135,8 +139,8 @@ test("a Coda run gets the lesson tools for the feature it learns from, and only 
   const old = coda.add("web", { rule: "Old rule", source: "people" });
   assert.match(h.updateLesson({ repo: "web", id: old.id, rule: "Sharper" }), /propose a new lesson with replaces/);
   assert.match(h.updateLesson({ repo: "web", id: old.id, recurred: ["u7"] }), /Updated lesson/);
-  assert.match(h.recordLesson({ repo: "web", rule: "Sharper rule", source: "people", replaces: old.id }), /to replace/);
-  assert.match(h.recordLesson({ repo: "web", rule: "y", source: "people", replaces: "nope" }), /no lesson nope in force/);
+  assert.match(h.recordLesson({ repo: "web", rule: "Sharper rule", source: "you", evidence: ["finse: you.md"], replaces: old.id }), /to replace/);
+  assert.match(h.recordLesson({ repo: "web", rule: "y", source: "people", evidence: ["finse: chats/02-web.md"], replaces: "nope" }), /no lesson nope in force/);
   const sharper = coda.lessons("web").find((l) => l.rule === "Sharper rule")!;
   assert.match(h.updateLesson({ repo: "web", id: sharper.id, why: "its own proposal" }), /Updated lesson/);
 
@@ -148,10 +152,16 @@ test("a Coda run gets the lesson tools for the feature it learns from, and only 
   const after = coda.lessons("web");
   assert.equal(after.find((l) => l.id === old.id)?.retired?.reason, `replaced by ${sharper.id}`);
   assert.equal(after.find((l) => l.id === sharper.id)?.proposed, undefined);
-  assert.match(lessonsText("web", after), /- Sharper rule \(its own proposal\)/);
+  assert.match(lessonsText("web", after), /- Sharper rule \(its own proposal\) \(on trial\)/);
   assert.doesNotMatch(lessonsText("web", after), /Old rule/);
+  // A lesson on trial is kept like one in force: the run adds evidence and recurred, but does not reword it; recurred retires it.
+  assert.match(h.listLessons({ repo: "web" }), /Sharper rule[^\n]*\(on trial, passed 0\/3; from you/);
+  assert.match(h.updateLesson({ repo: "web", id: sharper.id, rule: "Sharper still" }), /is on trial: only add evidence, seen and recurred/);
+  assert.match(h.updateLesson({ repo: "web", id: sharper.id, recurred: ["u8"] }), /Updated lesson/);
+  assert.equal(coda.lessons("web").find((l) => l.id === sharper.id)?.retired?.reason, "came back during its trial");
   // A lesson in force that is forgotten is retired.
-  assert.ok(coda.forget("web", sharper.id).retired);
+  const kept = coda.add("web", { rule: "Kept rule", source: "you" });
+  assert.ok(coda.forget("web", kept.id).retired);
 });
 
 test("a run has ended once its last message has a result (an error if that turn failed)", () => {
