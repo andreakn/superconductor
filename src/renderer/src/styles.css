@@ -1055,6 +1055,15 @@ div.working-row { cursor: default; }
 .chip.overlap-chip { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--text); white-space: nowrap; }
 .chip.overlap-chip.clickable { cursor: pointer; }
 .chip.overlap-chip.clickable:hover { background: color-mix(in srgb, var(--warn) 30%, transparent); }
+/* The chip's dialog (Overlaps.tsx): each other feature by title, then per repo the files both change. */
+.overlaps-dialog { width: min(640px, 92vw); }
+.overlaps-list { display: grid; gap: 10px; max-height: 50vh; overflow-y: auto; }
+.overlaps-feature { display: grid; gap: 4px; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; background: var(--bg); }
+.overlaps-feature-head { display: flex; align-items: baseline; gap: 8px; }
+.overlaps-feature-head button.link.overlaps-open { padding: 0; font-size: 13px; font-weight: 600; color: var(--accent); text-align: left; cursor: pointer; }
+.overlaps-feature-head button.link.overlaps-open:hover { text-decoration: underline; }
+.overlaps-repo ul { margin: 2px 0 0; padding-left: 18px; }
+.overlaps-repo code { font-size: 12px; word-break: break-all; }
 
 /* Tabs that look like tabs. Two levels, each a panel of its own shade:
    the bar (Feature | repos) opens onto the level's panel, its tabs (Chat,
