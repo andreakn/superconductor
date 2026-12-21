@@ -24,6 +24,11 @@
 // bringing it up to date with its base, CI and PR feedback (the revisions), merging. A step that is off is
 // left to the user and the wish waits on it (waitingFor says so) instead of asking; done by hand or turned on
 // again, it carries on.
+//
+// Unattended: a step's chat quiet for STALL_MS while it runs is interrupted and its step sent again after a backoff,
+// saying which attempt it is and why the last failed (at most MAX_ATTEMPTS, then the user). Max turns caps a wish
+// beside Budget $; this machine's cap (machineParallel) limits wishes in flight across orchestras; a wish whose body
+// says "Blocked by #N" is not started while #N is open.
 import { type Logger, log as moduleLog } from "./log.ts";
 import type { Ask } from "../../shared/asks.ts";
 import type { Agent, Chat } from "../../shared/chat.ts";
@@ -32,7 +37,7 @@ import { auditTakeover } from "../../shared/takeover-audit.ts";
 import type { TakeoverEvidence } from "./wishes.ts";
 import { type PrDetails, unansweredCopilotThreads } from "../../shared/github.ts";
 import { isHeld } from "../../shared/wishchat.ts";
-import { runIsOf, wishFeatureTitle, wishHome, wishKey } from "../../shared/wishes.ts";
+import { blockersOf, runIsOf, wishFeatureTitle, wishHome, wishKey } from "../../shared/wishes.ts";
 import { money, type TurnUsage } from "../../shared/linernotes.ts";
 import { allowedRisk, enforceRubric, maxRisk, RISK_MARK, riskWithin, rubricMarkdown, verifierRubricLines } from "../../shared/verdict.ts";
 import {
@@ -137,12 +142,15 @@ export type SupervisorDeps = {
     rename(chatId: string, title: string): void;
     /** `lastText`: the chat's latest message, if it is text. */
     /** `quota`: its last turn ended on the agent's usage limit, and it waits for the limit to reset (or to be resumed). */
-    state(chatId: string): { running: boolean; waiting: boolean; turns: number; lastText?: string; quota?: boolean };
+    /** `lastEventAt`: when its live session last showed any sign of life (epoch ms); a running chat quiet for STALL_MS is stalled. */
+    state(chatId: string): { running: boolean; waiting: boolean; turns: number; lastText?: string; quota?: boolean; lastEventAt?: number };
     /** The question or permission request it waits on, in words (in one line and in full), and the chat's title. */
     waitingOn(chatId: string): (Ask & { title?: string }) | undefined;
     /** The feature's main chat (the implementer). */
     main(featureId: string): Chat | undefined;
     interrupt(chatId: string): Promise<void>;
+    /** Ends the chat's session outright (its transcript stays; the next message resumes it): for one an interrupt did not stop. */
+    stop?(chatId: string): void;
   };
   /** The PR of the wish's repo in its feature (null: none). Throws when GitHub cannot be asked. */
   pr(featureId: string): Promise<PrDetails | null>;
@@ -152,6 +160,10 @@ export type SupervisorDeps = {
   isAncestor(featureId: string, ref: string): Promise<boolean>;
   /** What all of a feature's chats used so far (cost, tokens, models). */
   usage?(featureId: string): TurnUsage;
+  /** The agent turns all of a feature's chats took so far (Max turns). */
+  turns?(featureId: string): number;
+  /** At most this many wishes in flight on this machine, across every orchestra (Configure → Unsupervised; none: no cap). */
+  machineParallel?(): number | undefined;
   /** Where the repo's QA review skill (qa-code-review) is, for the verifier to apply: in the wish's worktree, else the user's. */
   qaSkill?(f: Feature, repo: string): string | undefined;
   merge(path: string, pr: number, method: "squash" | "merge" | "rebase"): Promise<void>;
@@ -174,6 +186,9 @@ export type SupervisorDeps = {
   logVerdict?(rec: VerdictRecord): void;
 };
 
+/** A step starts (or the user let the wish carry on): its attempts count afresh. */
+const FRESH_ATTEMPT = { attempt: undefined, lastFailure: undefined, retryAt: undefined } satisfies Partial<WishRun>;
+
 /** The conflict round is over (its merge approved): nothing of it stays on the run. */
 const CONFLICT_DONE = { afterConflicts: false, conflictFrom: undefined, conflictBase: undefined } satisfies Partial<WishRun>;
 
@@ -195,6 +210,21 @@ const MERGE_WAIT_MS = 15_000;
 const NO_CI_MS = 2 * 60_000;
 /** A step that takes longer than this (a hung call) is given up on until the next tick. */
 export const STEP_MS = 2 * 60_000;
+/** A wish's chat that is running but has shown no sign of life for this long is stalled: interrupted, and its step tried again. */
+export const STALL_MS = 5 * 60_000;
+/** A step is tried at most this many times (a stall, or a chat that ended without its verdict, uses one) before the user is asked. */
+export const MAX_ATTEMPTS = 3;
+/** How long after its failed attempt `attempt` (1, 2…) a stalled step is tried again: 30 s, doubling, at most 5 minutes. */
+export const backoffMs = (attempt: number): number => Math.min(30_000 * 2 ** Math.max(0, attempt - 1), 300_000);
+
+/** A step's prompt sent again: which attempt this is, and why the one before failed. */
+export function retryPrompt(prompt: string, attempt: number, max: number, lastFailure: string | undefined): string {
+  return [
+    `This is attempt ${attempt} of ${max}. The previous attempt failed: ${lastFailure ?? "it did not finish"}. Check what is already done in the worktree before redoing it.`,
+    "",
+    prompt,
+  ].join("\n");
+}
 const withTimeout = <T>(p: Promise<T>, what: string): Promise<T> => withStepTimeout(p, STEP_MS, what);
 
 const settingsWith = (s: UnsupervisedSettings) => ({ ...UNSUPERVISED_DEFAULTS, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) }) as Required<
@@ -216,19 +246,33 @@ export function mayTake(w: Wish, me: InstanceIdentity, now: number, repoNeeds: s
   return isStale(c, now, me.staleAfterMs) && w.stage !== "needs-human";
 }
 
+/** Wishes it already works, waits on or let go (a run of the wish not handed to another instance). */
+const knownRuns = (runs: WishRun[]) => runs.filter((r) => !r.handedOff || r.handedOff.released);
+
 /**
  * Which wishes to start now: the oldest this instance may take (mayTake), within the orchestra's and each
- * repo's limits. Wishes it already works, waits on or let go are not started again; one taken from it may be.
+ * repo's limits, and this machine's (`machineRoom`: how many more may start here, across every orchestra).
+ * Wishes it already works, waits on or let go are not started again; one taken from it may be. A wish in
+ * `blocked` (by key: one whose "Blocked by #N" is still open) waits, and the next oldest is taken.
  */
-export function pickWishes(o: Orchestra, wishes: Wish[], runs: WishRun[], me: InstanceIdentity = anyone, now = Date.now(), repoNeeds: (repo: string) => string[] = () => []): Wish[] {
+export function pickWishes(
+  o: Orchestra,
+  wishes: Wish[],
+  runs: WishRun[],
+  me: InstanceIdentity = anyone,
+  now = Date.now(),
+  repoNeeds: (repo: string) => string[] = () => [],
+  limits: { machineRoom?: number; blocked?: ReadonlySet<string> } = {},
+): Wish[] {
   const s = settingsWith(o.settings);
   const active = runs.filter((r) => r.line === o.line && isActive(r));
-  let room = s.parallel - active.length;
+  let room = Math.min(s.parallel - active.length, limits.machineRoom ?? Infinity);
   const out: Wish[] = [];
-  const known = runs.filter((r) => !r.handedOff || r.handedOff.released);
+  const known = knownRuns(runs);
   for (const w of [...wishes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     if (room <= 0) break;
     if (known.some((r) => runIsOf(r, w)) || !mayTake(w, me, now, repoNeeds(w.repo))) continue;
+    if (limits.blocked?.has(wishKey(w))) continue;
     const cap = o.repos.find((r) => r.name === w.repo)?.parallel;
     const inRepo = active.filter((r) => r.repo === w.repo).length + out.filter((x) => x.repo === w.repo).length;
     if (cap !== undefined && inRepo >= cap) continue;
@@ -434,17 +478,62 @@ export class Supervisor {
           }
         }
       }
-      for (const o of this.d.orchestras()) await withTimeout(this.startNew(o), "Looking for new wishes").catch(this.swallow("startNew"));
+      // Each blocker is looked up once per tick, however many wishes name it.
+      const blockers = new Map<string, Promise<boolean>>();
+      for (const o of this.d.orchestras()) await withTimeout(this.startNew(o, blockers), "Looking for new wishes").catch(this.swallow("startNew"));
     } finally {
       this.busy = false;
     }
   }
 
-  private async startNew(o: Orchestra): Promise<void> {
+  private async startNew(o: Orchestra, blockers: Map<string, Promise<boolean>> = new Map()): Promise<void> {
     const s = settingsWith(o.settings);
+    // This machine's cap counts the wishes in flight in every orchestra (the runs are saved as each one starts).
+    const cap = this.d.machineParallel?.();
+    const machineRoom = cap && cap > 0 ? cap - this.d.runs().filter(isActive).length : undefined;
+    if (machineRoom !== undefined && machineRoom <= 0) return;
     const all: Wish[] = [];
     for (const r of o.repos) all.push(...(await this.d.listWishes(r, s.label).catch(() => [])).filter((w) => this.reaches(w)));
-    for (const w of pickWishes(o, all, this.d.runs(), this.d.me(), this.d.now(), (repo) => this.d.repoNeeds(repo))) await this.start(o, w);
+    const me = this.d.me();
+    const now = this.d.now();
+    const repoNeeds = (repo: string) => this.d.repoNeeds(repo);
+    const blocked = await this.blockedWishes(all, me, now, repoNeeds, blockers);
+    for (const w of pickWishes(o, all, this.d.runs(), me, now, repoNeeds, { ...(machineRoom !== undefined ? { machineRoom } : {}), blocked })) await this.start(o, w);
+  }
+
+  /** What each blocked wish waited for when last said (so the app log says it once per change). */
+  private blockedSaid = new Map<string, string>();
+
+  /**
+   * The wishes (by key) that may not start yet: one that could be started says "Blocked by #N" in its body and #N
+   * (in the same repo, where the wish lives) is still open. One whose blocker cannot be looked up waits too (fail closed).
+   * Only starting is held back: a wish already in flight is not.
+   */
+  private async blockedWishes(all: Wish[], me: InstanceIdentity, now: number, repoNeeds: (repo: string) => string[], cache: Map<string, Promise<boolean>>): Promise<Set<string>> {
+    const out = new Set<string>();
+    const known = knownRuns(this.d.runs());
+    for (const w of all) {
+      const ns = blockersOf(w.body);
+      const key = wishKey(w);
+      if (!ns.length || known.some((r) => runIsOf(r, w)) || !mayTake(w, me, now, repoNeeds(w.repo))) {
+        this.blockedSaid.delete(key);
+        continue;
+      }
+      const path = this.d.repoPath(w.repo);
+      const open: number[] = [];
+      for (const n of ns) {
+        const at = `${w.carrier ?? "github"}:${w.repo}#${n}`;
+        if (!cache.has(at)) cache.set(at, path ? this.io(w).open(path, n).catch(() => true) : Promise.resolve(true));
+        if (await cache.get(at)) open.push(n);
+      }
+      const why = open.map((n) => `#${n}`).join(", ");
+      if (open.length) {
+        out.add(key);
+        if (this.blockedSaid.get(key) !== why) this.logger.info("supervisor", `${key} waits: blocked by ${why} (still open, or it could not be looked up)`);
+        this.blockedSaid.set(key, why);
+      } else this.blockedSaid.delete(key);
+    }
+    return out;
   }
 
   /** Claims a wish on its issue: the claim, or who was first (this instance's own claim taken back). */
@@ -677,7 +766,7 @@ ${note}`);
       "",
       issueText(issue, issue.comments),
     ].join("\n");
-    this.update(key, { stage: "triaging", triageChatId: chatId, verdict: undefined, nudged: false, waitTurns: this.d.chat.state(chatId).turns });
+    this.update(key, { stage: "triaging", triageChatId: chatId, verdict: undefined, nudged: false, waitTurns: this.d.chat.state(chatId).turns, stepPrompt: message, ...FRESH_ATTEMPT });
     const sent = this.d.chat.send(chatId, message);
     if (!sent.ok) return this.escalate(this.run(key)!, `Could not ask the triage chat: ${sent.error}`);
   }
@@ -702,6 +791,9 @@ ${note}`);
     r = this.refreshUsage(r, f.id);
     const spent = (r.usage?.costUsd ?? 0) - (r.budgetBase ?? 0);
     if (s.maxUsd && spent > s.maxUsd && !r.riskNoted) return this.escalate(r, `It has cost ${money(spent)}, over the ${money(s.maxUsd)} budget for a wish. See the usage in its feature; raise the budget in Configure → Unsupervised, then carry on.`);
+    // Agent turns count against Max turns, from where the user last let it carry on.
+    const turns = (this.d.turns?.(f.id) ?? 0) - (r.turnsBase ?? 0);
+    if (s.maxTurns && turns > s.maxTurns && !r.riskNoted) return this.escalate(r, `It has taken ${turns} agent turns, over the ${s.maxTurns}-turn cap for a wish; raise it in Configure → Unsupervised, then carry on.`);
 
     switch (r.stage) {
       case "triaging": {
@@ -729,6 +821,7 @@ ${note}`);
         if (!main) return this.escalate(r, "Its main chat is gone.");
         const st = this.d.chat.state(main.id);
         if (st.waiting) return this.chatAsks(r, main.id, "The implementer");
+        if (await this.stalled(r, main.id, "implementation", "Carry on with the work you were asked to do: implement it, run the build and the tests, and commit.")) return;
         if (st.quota) return this.waiting(r, QUOTA_WAIT);
         if (st.running || st.turns <= (r.waitTurns ?? 0)) return this.waiting(r, "the implementer");
         // It was to merge the base in: if the base is not in its history, it gave up on the merge (git merge
@@ -769,7 +862,7 @@ ${note}`);
             await this.io(r).setStage(path, r.number, "pr");
             // What was pushed after an approval is already on the PR: back to waiting for it to merge, nothing to push.
             if (delta) {
-              this.update(r.key, { stage: "pr", verdict: undefined, reverifying: undefined, waitingFor: undefined });
+              this.update(r.key, { stage: "pr", verdict: undefined, reverifying: undefined, waitingFor: undefined, ...FRESH_ATTEMPT });
               return;
             }
             const main = this.d.chat.main(f.id);
@@ -777,7 +870,7 @@ ${note}`);
             const at = this.d.chat.state(main.id).turns;
             // Opening the PR left to the user (the 🧞 menu): it waits for one to appear.
             if (!r.pr && !autoOn(f, "createPr")) {
-              this.update(r.key, { stage: "pr", rounds, verdict: undefined, waitTurns: at, ...CONFLICT_DONE, prLeft: true });
+              this.update(r.key, { stage: "pr", rounds, verdict: undefined, waitTurns: at, ...CONFLICT_DONE, ...FRESH_ATTEMPT, prLeft: true });
               return this.waiting(r, PR_LEFT);
             }
             // A PR already open (conflicts were resolved, or fixes made after it): push to it, no second PR.
@@ -787,7 +880,7 @@ ${note}`);
             const sent = this.d.chat.send(main.id, message);
             if (!sent.ok) return this.escalate(r, `Could not ask for the PR: ${sent.error}`);
             // The CI start window (and the merge wait) count from this push.
-            this.update(r.key, { stage: "pr", rounds, verdict: undefined, waitTurns: at, ...CONFLICT_DONE, ...(r.pr ? { prSeenAt: new Date(this.d.now()).toISOString() } : {}) });
+            this.update(r.key, { stage: "pr", rounds, verdict: undefined, waitTurns: at, ...CONFLICT_DONE, ...FRESH_ATTEMPT, ...(r.pr ? { prSeenAt: new Date(this.d.now()).toISOString() } : {}) });
             return;
           }
           const fixes = (v.fixes ?? []).map((x) => `- ${x}`).join("\n");
@@ -935,7 +1028,7 @@ ${note}`);
     const at = this.d.chat.state(main.id).turns;
     const sent = this.d.chat.send(main.id, message);
     if (!sent.ok) return this.escalate(r, `Could not ask the implementer: ${sent.error}`);
-    this.update(r.key, { stage: "implementing", waitTurns: at, verdict: undefined, nudged: false });
+    this.update(r.key, { stage: "implementing", waitTurns: at, verdict: undefined, nudged: false, stepPrompt: message, ...FRESH_ATTEMPT });
   }
 
   /**
@@ -974,7 +1067,7 @@ ${note}`);
     ].join("\n");
     const sent = this.d.chat.send(c.value.id, message);
     if (!sent.ok) return this.escalate(r, `Could not ask the verifier: ${sent.error}`);
-    this.update(r.key, { stage: "verifying", verifyChatId: c.value.id, verdict: undefined, nudged: false, waitTurns: 0, reverifying: delta, verifyRestarts: restart ? (now.verifyRestarts ?? 0) + 1 : 0 });
+    this.update(r.key, { stage: "verifying", verifyChatId: c.value.id, verdict: undefined, nudged: false, waitTurns: 0, reverifying: delta, verifyRestarts: restart ? (now.verifyRestarts ?? 0) + 1 : 0, stepPrompt: message, ...FRESH_ATTEMPT });
   }
 
   /**
@@ -1188,6 +1281,7 @@ ${note}`);
     if (!chatId) return this.escalate(r, "Its chat is gone.");
     const st = this.d.chat.state(chatId);
     if (st.waiting) return this.chatAsks(r, chatId, r.stage === "triaging" ? "Triage" : "The verifier");
+    if (await this.stalled(r, chatId, r.stage === "triaging" ? "triage" : "verification", ask)) return;
     // Stopped by the usage limit: no verdict could come; it waits for the limit (the feature's automatic resumes, or the user).
     if (st.quota) return this.waiting(r, QUOTA_WAIT);
     if (st.running || st.turns <= (r.waitTurns ?? 0)) return this.waiting(r, r.stage === "triaging" ? "triage" : "the verifier");
@@ -1200,8 +1294,58 @@ ${note}`);
       return this.verify(r, f, r.reverifying, true);
     }
     if (r.nudged) return this.escalate(r, "Its chat ended twice without a verdict.");
-    this.update(r.key, { nudged: true, waitTurns: st.turns });
-    this.d.chat.send(chatId, ask);
+    // Asked once more, as the step's next attempt (it says which, and why).
+    const attempt = (r.attempt ?? 1) + 1;
+    const failure = "your turn ended without a verdict";
+    if (attempt > MAX_ATTEMPTS) return this.escalate(r, `${MAX_ATTEMPTS} attempts at ${r.stage === "triaging" ? "triage" : "verification"} did not finish; the last ended without a verdict.`);
+    this.update(r.key, { nudged: true, waitTurns: st.turns, attempt, lastFailure: failure });
+    this.d.chat.send(chatId, retryPrompt(ask, attempt, MAX_ATTEMPTS, failure));
+  }
+
+  /**
+   * A step's chat that stalls (running, not waiting on the user or the usage limit, and no sign of life for STALL_MS) is
+   * interrupted, and its step sent again after a backoff (backoffMs), with the attempt and why the one before failed
+   * (retryPrompt); past MAX_ATTEMPTS, the user is asked. Whether it dealt with this tick (stopped it, waits for the retry, or retried).
+   * `fallback`: what is sent again when the step's prompt was not kept (a run from before).
+   */
+  private async stalled(r: WishRun, chatId: string, step: string, fallback: string): Promise<boolean> {
+    const now = this.d.now();
+    const st = this.d.chat.state(chatId);
+    const attempt = r.attempt ?? 1;
+    if (r.retryAt) {
+      if (st.waiting) return false;
+      const at = Date.parse(r.retryAt);
+      if (Number.isFinite(at) && now < at) {
+        this.waiting(r, `a retry of the ${step} (attempt ${attempt} of ${MAX_ATTEMPTS}): it stalled`);
+        return true;
+      }
+      // The interrupt did not stop it: its session is ended (the next message resumes it).
+      if (st.running) this.d.chat.stop?.(chatId);
+      const turns = this.d.chat.state(chatId).turns;
+      const sent = this.d.chat.send(chatId, retryPrompt(r.stepPrompt ?? fallback, attempt, MAX_ATTEMPTS, r.lastFailure));
+      if (!sent.ok) {
+        await this.escalate(r, `Could not retry the ${step}: ${sent.error}`);
+        return true;
+      }
+      this.update(r.key, { retryAt: undefined, waitTurns: turns, waitingFor: undefined });
+      if (r.featureId) this.d.log(r.featureId, `Unsupervised: ${r.key}: retrying the ${step} (attempt ${attempt} of ${MAX_ATTEMPTS}).`);
+      return true;
+    }
+    if (!st.running || st.waiting || st.quota || st.lastEventAt === undefined || now - st.lastEventAt <= STALL_MS) return false;
+    const failure = `no agent event for ${Math.round(STALL_MS / 60_000)} minutes in ${step} (last activity ${new Date(st.lastEventAt).toISOString()})`;
+    await this.d.chat.interrupt(chatId).catch(this.swallow("chat.interrupt"));
+    const next = attempt + 1;
+    if (next > MAX_ATTEMPTS) {
+      await this.escalate(r, `It stalled: ${MAX_ATTEMPTS} attempts at the ${step} did not finish; the last: ${failure}. Look at its chat, then carry on.`, { short: `stalled ${MAX_ATTEMPTS} times in ${step}` });
+      return true;
+    }
+    const wait = backoffMs(attempt);
+    this.update(r.key, { attempt: next, lastFailure: failure, retryAt: new Date(now + wait).toISOString(), waitingFor: `a retry of the ${step} (attempt ${next} of ${MAX_ATTEMPTS}): it stalled` });
+    const text = `${failure}: interrupted; trying again in ${Math.round(wait / 1000)} s (attempt ${next} of ${MAX_ATTEMPTS}).`;
+    if (r.featureId) this.d.log(r.featureId, `Unsupervised: ${r.key}: ${text}`);
+    const path = this.d.repoPath(r.repo);
+    if (path) await this.io(r).comment(path, r.number, `⏱ **Stalled:** ${text}`).catch(this.swallow("comment"));
+    return true;
   }
 
   /**
@@ -1231,6 +1375,7 @@ ${note}`);
       answeredInChat: undefined,
       verdict: undefined,
       waitingFor: undefined,
+      retryAt: undefined,
     });
     if (r.featureId) {
       this.d.pause(r.featureId);
@@ -1352,7 +1497,7 @@ ${note}`);
     const stage = this.pausedStage(r);
     if (r.answeredInChat && stage && this.inChatAnswered(r)) {
       await this.io(r).setStage(path, r.number, stage);
-      this.update(r.key, { stage, note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0 });
+      this.update(r.key, { stage, note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0, turnsBase: this.d.turns?.(f.id) ?? 0, ...FRESH_ATTEMPT });
       this.d.resume(f.id);
       this.d.log(f.id, `Unsupervised: answered in its chat; carrying on (${stage}).`);
       return;
@@ -1360,7 +1505,7 @@ ${note}`);
     const labels = await this.io(r).labels(path, r.number);
     if (labels.includes("sc:needs-human")) return;
     await this.io(r).setStage(path, r.number, "triaging");
-    this.update(r.key, { stage: "triaging", note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0, reverifies: 0, reverifying: undefined, verifyRestarts: 0, ...CONFLICT_DONE });
+    this.update(r.key, { stage: "triaging", note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0, turnsBase: this.d.turns?.(f.id) ?? 0, ...FRESH_ATTEMPT, reverifies: 0, reverifying: undefined, verifyRestarts: 0, ...CONFLICT_DONE });
     this.d.resume(f.id);
     await this.triage(r.key, f, { number: r.number, repo: r.repo }, "The user has answered (see the issue's comments). Work done so far is in the repo; plan the rest.");
   }

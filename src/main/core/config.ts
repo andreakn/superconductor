@@ -91,6 +91,7 @@ export type ResolvedLocalConfig = {
   instance?: LocalConfig["instance"];
   spotify?: LocalConfig["spotify"];
   commissions?: LocalConfig["commissions"];
+  unsupervisedParallel?: number;
 };
 
 /** The settings a feature on `line` works with: the line's own where it has them, else the general ones. */
@@ -170,6 +171,7 @@ export function loadLocalConfig(superconductorDir: string): ResolvedLocalConfig 
     instance: c.instance,
     spotify: c.spotify,
     commissions: c.commissions,
+    ...(c.unsupervisedParallel && c.unsupervisedParallel > 0 ? { unsupervisedParallel: Math.floor(c.unsupervisedParallel) } : {}),
     lines: Object.fromEntries(
       Object.entries(c.lines ?? {}).map(([name, l]) => [
         name,
@@ -430,6 +432,11 @@ export function applyConfigInput(stored: LocalConfig, input: ConfigInput, codec:
   if (out.defaultProfile && !(out.agentProfiles ?? DEFAULT_PROFILES).some((p) => p.name === out.defaultProfile)) delete out.defaultProfile;
   // Caboose's home area (a point on its station map) has no meaning here.
   delete (out as { home?: unknown }).home;
+  if ("unsupervisedParallel" in out) {
+    const n = Math.floor(Number(out.unsupervisedParallel));
+    if (n > 0) out.unsupervisedParallel = n;
+    else delete out.unsupervisedParallel;
+  }
   if ("favouriteYear" in out) {
     const year = favouriteYear(out.favouriteYear);
     if (year) out.favouriteYear = year;

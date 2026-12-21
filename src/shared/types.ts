@@ -641,6 +641,16 @@ export type WishRun = {
   acceptedRisk?: { risk: Risk; by: string; at: string };
   /** The cost already spent when the user last let it carry on: the budget counts from there. */
   budgetBase?: number;
+  /** The agent turns its chats had taken when the user last let it carry on: Max turns counts from there. */
+  turnsBase?: number;
+  /** The current step's attempt (absent: the first); a stalled chat, or one that ended without a verdict, is tried again, at most 3 times. */
+  attempt?: number;
+  /** Why the step's last attempt failed (told to the next attempt). */
+  lastFailure?: string;
+  /** A stalled step is sent again at this time (ISO), once its chat is idle. */
+  retryAt?: string;
+  /** What the current step's chat was last asked (triage, implement or verify): sent again, with the attempt, on a retry. */
+  stepPrompt?: string;
   /** What its chats used so far (kept fresh every tick; stays after its chats are gone). */
   usage?: TurnUsage;
   /** What it is waiting for now, in words (shown in 🔁 and the Wishlist). */
@@ -798,6 +808,8 @@ export type UnsupervisedSettings = {
   maxHours?: number;
   /** At most this many US dollars of Claude's usage on one wish before it asks you (absent or 0: no cap). Copilot reports tokens only, so its chats are not counted. */
   maxUsd?: number;
+  /** At most this many agent turns (Claude's own count; one per reply for an agent without one) on one wish before it asks you (absent or 0: no cap). */
+  maxTurns?: number;
   /** The highest risk the verifier may call a wish's work for it to be merged by itself (default low); above it, the PR waits for you. */
   maxMergeRisk?: Risk;
   /** Merges the PR once GitHub would, its CI has run and passed (true unless false). */
@@ -1002,6 +1014,8 @@ export type LocalConfig = {
   spotify?: SpotifyConfig;
   /** Commissions: wishes carried by Slack (core/commissions.ts); each repo's channel is its `wishes.channel`. */
   commissions?: CommissionsConfig;
+  /** At most this many wishes worked unsupervised at once on this machine, across every orchestra (absent: no cap of its own). */
+  unsupervisedParallel?: number;
 };
 export type SpotifyConfig = { clientId?: string; refreshToken?: Secret; playlistId?: string };
 /** Spotify as the window sees it: never the token, only whether there is one. */

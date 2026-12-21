@@ -57,6 +57,9 @@ export function UnsupervisedSection(props: {
   onChange: (v: UnsupervisedSettings) => void;
   members: RepoEntry[];
   onRepo: (path: string, wishes: RepoEntry["wishes"]) => void;
+  /** This machine's cap on wishes at once, across every orchestra (a machine-wide setting, saved with the form). */
+  machineParallel: number | undefined;
+  onMachineParallel: (n: number | undefined) => void;
 }) {
   const v = props.value ?? {};
   const set = (patch: Partial<UnsupervisedSettings>) => props.onChange({ ...v, ...patch });
@@ -95,6 +98,18 @@ export function UnsupervisedSection(props: {
           <input value={v.label ?? ""} placeholder={UNSUPERVISED_DEFAULTS.label} onChange={(e) => set({ label: e.target.value.trim() || undefined })} />
         </label>
         {num("parallel", "At once", "How many wishes at once in this orchestra")}
+        <label>
+          <span className="muted small">At once on this machine</span>
+          <input
+            type="number"
+            min={1}
+            max={50}
+            value={props.machineParallel ?? ""}
+            placeholder="no cap"
+            title="How many wishes at once on this machine, across every orchestra (empty: no cap of its own). A machine-wide setting: the same in every orchestra."
+            onChange={(e) => props.onMachineParallel(Number(e.target.value) > 0 ? Math.floor(Number(e.target.value)) : undefined)}
+          />
+        </label>
         {num("maxRounds", "Rounds", "Implement ⇄ verify rounds before it asks you")}
         {num("maxHours", "Hours", "Hours on one wish before it asks you")}
         <label>
@@ -107,6 +122,18 @@ export function UnsupervisedSection(props: {
             placeholder="no cap"
             title="The most Claude usage one wish may cost, in US dollars, before it asks you (empty: no cap). Copilot reports tokens only, so its chats are not counted."
             onChange={(e) => set({ maxUsd: Number(e.target.value) > 0 ? Number(e.target.value) : undefined })}
+          />
+        </label>
+        <label>
+          <span className="muted small">Max turns</span>
+          <input
+            type="number"
+            min={0}
+            step={10}
+            value={v.maxTurns ?? ""}
+            placeholder="no cap"
+            title="The most agent turns one wish may take, all its chats together, before it asks you (empty: no cap). Claude counts its own turns; an agent that does not counts one per reply."
+            onChange={(e) => set({ maxTurns: Number(e.target.value) > 0 ? Math.floor(Number(e.target.value)) : undefined })}
           />
         </label>
         <label>

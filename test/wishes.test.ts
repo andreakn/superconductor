@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { claimBody } from "../src/shared/claims.ts";
 import { encodeWishAgents, parseWishAgents, stageOf, listedWishRepos, Wishes, wishRepoChoices } from "../src/main/core/wishes.ts";
 import type { LineSettings, RepoEntry } from "../src/shared/types.ts";
-import { wishFeatureTitle, wishKey, wishPrLine } from "../src/shared/wishes.ts";
+import { blockersOf, wishFeatureTitle, wishKey, wishPrLine } from "../src/shared/wishes.ts";
 
 /** Answers by the first two words of the command ("api graphql"); `me`: the trusted login (null: gh cannot say). */
 const fake = (answers: Record<string, string> = {}, me: string | null = "me") => {
@@ -199,4 +199,16 @@ test("an issue and a Commission never share a key, a feature title or a PR line"
   assert.equal(wishPrLine(issue), 'This is wish #12: put "Closes #12" in the PR description.');
   assert.match(wishPrLine(slack), /Commission from Slack \(https:\/\/acme\.slack\.com\/archives\/C1\/p1734000000123456\)/);
   assert.doesNotMatch(wishPrLine(slack), /Closes/);
+});
+
+test("blockersOf: every Blocked by #N in a wish's body, lists too; not a bare #N, code, quotes or another repo's issue", () => {
+  assert.deepEqual(blockersOf("Blocked by #12"), [12]);
+  assert.deepEqual(blockersOf("blocked by #3 and #4"), [3, 4]);
+  assert.deepEqual(blockersOf("BLOCKED BY #12, #14 & #15."), [12, 14, 15]);
+  assert.deepEqual(blockersOf("Do it.\n\nblocked by: #8\n\nAlso blocked by #8"), [8]);
+  assert.deepEqual(blockersOf("See #12 for context"), []);
+  assert.deepEqual(blockersOf("Blocked by owner/repo#12"), []);
+  assert.deepEqual(blockersOf("```\nBlocked by #12\n```\nand `blocked by #13`"), []);
+  assert.deepEqual(blockersOf("> Blocked by #12\nnot this one"), []);
+  assert.deepEqual(blockersOf(""), []);
 });

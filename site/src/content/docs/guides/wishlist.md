@@ -28,9 +28,23 @@ Lowering the setting back ends the trial. Low risk merges as before throughout.
 
 Every wish's end (merged by itself or by you, marked OK, Would not merge, closed, let go) appends one line to `verdicts.jsonl` in the app's data folder: the verifier's verdict and risk, what was decided, and the PR's fate. Under the risk settings, the view shows the trial's progress and the **agreement** rate: of the verdicts the setting would have merged and you decided, how many you agreed with.
 
-The cost per wish is shown (🔁 in the sidebar, the feature header, the phone) and can be capped with **Budget $**. How many wishes a repo works at once is its **parallel** setting; a repo can be left out of its orchestra's wishlist.
+## Limits
+
+The cost per wish is shown (🔁 in the sidebar, the feature header, the phone) and can be capped with **Budget $**; **Max turns** beside it caps the agent turns one wish may take, all its chats together (Claude counts its own turns; an agent that does not counts one per reply). Over either, the wish waits for you; raise the cap and carry on, and it counts afresh from there.
+
+How many wishes run at once is capped three ways, all beside each other in Configure → Orchestras → Unsupervised:
+
+- **At once**: in this orchestra.
+- **At once on this machine**: across every orchestra on this machine (empty: no cap). It is a machine-wide setting, the same whichever orchestra shows it.
+- A repo's own **at once** (its row below), and a repo can be left out of its orchestra's wishlist.
+
+## Wishes that wait for other wishes
+
+Write `Blocked by #12` in a wish's description (or a list: `Blocked by #12, #14`, `blocked by #3 and #4`) and it is not started while issue #12 in the same repo is open. Once #12 is closed it starts at a later look (every 30 s), oldest first as usual. A blocker that cannot be looked up holds the wish too. Text in code or quoted lines does not count, nor does another repo's issue (`owner/repo#12`). The Wishlist shows **blocked by #12** on such a wish. Only starting waits: a wish already being worked carries on.
 
 ## When it is stuck
+
+A chat of a wish (triage, the implementer, the verifier) that is running but has shown no sign of life for **5 minutes** (no text, tool call, tool result or anything else from the agent) is stalled. It is interrupted, the issue says so (⏱ **Stalled**), and the step is sent again after a pause of 30 s, then 60 s (doubling, at most 5 minutes). The message starts with which attempt it is and why the one before failed ("This is attempt 2 of 3. The previous attempt failed: …"), so the agent checks what is already done before redoing it. A chat that ended its turn without its verdict is asked again the same way. After 3 attempts at one step, the wish waits for you. A chat waiting for your answer, or stopped by the agent's usage limit, is never taken for stalled.
 
 A wish that needs you gets the label `sc:needs-human` and a comment on the issue. Answer there, on the phone, or in the wish's own chat: **Answer wish** posts your reply on the issue and it carries on. On the phone, **Fully answered** removes the label.
 
