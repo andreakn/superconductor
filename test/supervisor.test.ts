@@ -10,6 +10,7 @@ import { agentsFor, answerComment, answersSince, backoffMs, chatAnswerComment, F
 import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
 import { WISH_CHAT_TITLE } from "../src/shared/wishchat.ts";
+import { verifierPageLines } from "../src/shared/verdict.ts";
 import { parseCard, parseClaimMetadata, tsToNumber } from "../src/shared/commissions.ts";
 import { Commissions } from "../src/main/core/commissions.ts";
 import { fakeSlack } from "./fakeslack.ts";
@@ -2464,6 +2465,57 @@ test("the repo's scored example verdicts are in every verifier message when it h
   none.d.verifierExamples = () => undefined;
   await triagedAndBuilt(none);
   assert.doesNotMatch(none.sent.at(-1)!.text, /Scored example/);
+});
+
+test("a repo whose run script declares a URL has its verifier start the program and look at its pages", async () => {
+  const w = world();
+  const asked: string[] = [];
+  w.d.programUrls = (_f, repo) => (asked.push(repo), [{ program: "run", url: "http://localhost:45000/" }]);
+  await toOpenPr(w);
+  const first = w.sent.find((x) => /^Verify the work/.test(x.text))!.text;
+  assert.match(first, /StartProgram \(repo web, program run\)/);
+  assert.match(first, /Screenshot and ReadPage/);
+  assert.match(first, /http:\/\/localhost:45000\//);
+  assert.match(first, /cite what you saw/);
+  assert.match(first, /StopProgram/);
+  assert.match(first, /never an external site/);
+  assert.ok(first.indexOf("StartProgram") > first.indexOf("The changes are in web/"), "after the changes paragraph");
+  assert.ok(first.indexOf("StartProgram") < first.indexOf("Then call VerificationVerdict"), "before the rubric");
+  assert.ok(asked.includes("web"));
+  // The merge check of a conflict resolution gets them too.
+  w.setPr(pr({ mergeable: "CONFLICTING", mergeState: "DIRTY" }));
+  await w.s.tick();
+  w.finish("New chat");
+  await w.s.tick();
+  assert.match(w.sent.at(-1)!.text, /show --cc[\s\S]*StartProgram \(repo web, program run\)[\s\S]*Screenshot and ReadPage/);
+});
+
+test("a repo without a declared URL is verified as before, without page checks", async () => {
+  for (const urls of [undefined, () => []]) {
+    const w = world();
+    if (urls) w.d.programUrls = urls;
+    await triagedAndBuilt(w);
+    const text = w.sent.find((x) => /^Verify the work/.test(x.text))!.text;
+    assert.doesNotMatch(text, /StartProgram|Screenshot|ReadPage/);
+  }
+  const failing = world();
+  failing.d.programUrls = () => {
+    throw new Error("unreadable");
+  };
+  await triagedAndBuilt(failing);
+  assert.doesNotMatch(failing.sent.find((x) => /^Verify the work/.test(x.text))!.text, /StartProgram/, "a failing dep is none");
+});
+
+test("verifierPageLines: nothing without URLs; every program and URL with them", () => {
+  assert.deepEqual(verifierPageLines("web", []), []);
+  assert.deepEqual(verifierPageLines("web", undefined), []);
+  const text = verifierPageLines("web", [
+    { program: "run", url: "http://localhost:45000/" },
+    { program: "admin", url: "http://localhost:45001/admin" },
+  ]).join("\n");
+  assert.match(text, /program run: http:\/\/localhost:45000\//);
+  assert.match(text, /program admin: http:\/\/localhost:45001\/admin/);
+  assert.match(text, /program run or admin, whichever serves/);
 });
 
 test("a verdict that is not approved is reproduced in a second fresh chat before any fix goes to the implementer", async () => {

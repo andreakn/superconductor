@@ -3373,7 +3373,11 @@ unless one below says otherwise.
      it is saved (`prepare`, or `sealing()`, which runs a pure config change
      once to learn what it seals). A secret not read yet is `SecretPending`,
      never "unreadable": the window shows no ⚠ for it, and the ether key is
-     never replaced because of it. `shouldReEncrypt` is not acted on yet.
+     never replaced because of it. A secret whose read says `shouldReEncrypt`
+     (the keychain's key changed) is sealed again once the keychain is read
+     (`reseal()`, after the window's wait, not part of it), and the config and
+     the ether key are rewritten with the new ciphertexts (`resealIn`), only
+     when something changed; when the keychain cannot encrypt, nothing is.
 
 334. **Agents act only on text the user wrote, or blessed.** The repo is public
      (AGPL-3.0): anyone can open an issue or comment on a PR, and agents read
@@ -4184,6 +4188,14 @@ An agent's `Screenshot` or `ReadPage` of an external page asks the user first, t
 - **The tool and the hidden window use the calling feature's list; the `preview` session and the Preview webview use the union of every allowed site** (all features and repos, all halls: `Sites.allAllowed`). The partition is one session shared by every feature's Preview tab and by the hidden window, and `webRequest.onBeforeRequest` cannot tell which feature a request is for. The per-feature check is therefore in the tool (`knownPageUrl`) and in the hidden window's navigation guards (`PageBrowser.screenshot(url, allowed)`); the session guard is the outer wall. The webview still attaches only to a local page (`guardWebview`); once attached it may go to an allowed site, and links to other sites open in the browser.
 - **Answering and revoking are the window's only** (`chat:answerSiteAsk`, `sites:revoke`): they decide what agents may open, so they are not on the remote allow-list; Offstage shows the ask as "🌐 Asks to open … (answer in Superconductor)". `sites:list` is (read-only).
 - A Coda run or any chat-less call cannot ask, so it is refused with the reason. An unsupervised wish's agent gets the "asked the user" answer like any chat; the supervisor does not count it as a pause yet (follow-up).
+
+## The wish verifier looks at declared localhost pages (#181)
+
+When the wish's repo has a run script that declares a URL, the verifier's message (and a merge check's) gets a block (`verifierPageLines`, `shared/verdict.ts`) naming each program and URL and asking it to `StartProgram`, look at the change with `Screenshot` and `ReadPage`, cite what it saw in the verdict's summary, and `StopProgram` afterwards. The reproduction chat is unchanged.
+
+- **Prompt only.** A verify chat is a feature chat without a repo, so it already had these tools (`toolsFor`); only the instruction was missing.
+- **The URLs come from the Run tab's own list** (`SupervisorDeps.programUrls`, wired in `index.ts` from `runnables()` and the repo's configured run scripts): only `run*.sh` with `declaredUrls` count, exactly what shows a 🌐 button. Without one (or without the dep) the message is byte for byte what it was.
+- **Only those localhost pages.** An external site asks the user (#180), which would hold an unsupervised wish, so the verifier is told never to open one.
 
 ## 355. Clean up the empty subtasks 305 left behind (#133)
 

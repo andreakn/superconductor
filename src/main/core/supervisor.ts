@@ -43,7 +43,7 @@ import { isHeld } from "../../shared/wishchat.ts";
 import { blockersOf, runIsOf, wishFeatureTitle, wishHome, wishKey } from "../../shared/wishes.ts";
 import { money, type TurnUsage } from "../../shared/linernotes.ts";
 import { parseWishFile, type WishFile, wishImplementLines, wishTriageLines, wishVerifyLines } from "../../shared/wishfile.ts";
-import { allowedRisk, applyReproduction, doneItem, doneMarkdown, enforceDone, enforceRubric, gradedItems, matchFindings, maxRisk, planWithDone, RISK_MARK, riskWithin, rubricMarkdown, verifierExampleLines, verifierRubricLines } from "../../shared/verdict.ts";
+import { allowedRisk, applyReproduction, doneItem, doneMarkdown, enforceDone, enforceRubric, gradedItems, matchFindings, maxRisk, planWithDone, RISK_MARK, riskWithin, rubricMarkdown, verifierExampleLines, verifierPageLines, verifierRubricLines } from "../../shared/verdict.ts";
 import {
   type AgentPick,
   autoOn,
@@ -180,6 +180,11 @@ export type SupervisorDeps = {
   wishFile?(f: Feature, repo: string, base?: string): Promise<string | undefined>;
   /** The repo's scored example verdicts (`<coda>/<repo>/verifier-examples.md`), told to its verifiers to calibrate them; none: nothing is added. */
   verifierExamples?(f: Feature, repo: string): string | undefined;
+  /**
+   * The wish's repo's run scripts that declare URLs (`# url: …`), as the Run tab knows them: one entry per URL, for
+   * the verifier to start and look at with Screenshot / ReadPage. None (or no dep): verified as before, without.
+   */
+  programUrls?(f: Feature, repo: string): { program: string; url: string }[];
   /** Writes the feature's plan.md (triage's plan, ending with its "## Done means" checklist). */
   writePlan?(f: Feature, text: string): void;
   merge(path: string, pr: number, method: "squash" | "merge" | "rebase"): Promise<void>;
@@ -1161,6 +1166,7 @@ ${note}`);
             `The work was verified${delta.from ? ` at commit ${delta.from}` : ""} and then changed: commits were pushed to its PR since (answers to review comments, CI fixes)${delta.to ? `; it is now at ${delta.to}` : ""}. The PR is in ${r.repo}/. ${delta.from ? `Look at exactly what changed: git -C ${r.repo} log --oneline ${delta.from}..${delta.to ?? "HEAD"} and git -C ${r.repo} diff ${delta.from}..${delta.to ?? "HEAD"} (git -C ${r.repo} fetch origin first if a commit is missing; and GetWorkspaceDiff for the whole)` : "Read all of it with GetWorkspaceDiff"}. Check that each change does what its reason asked and broke nothing, then that the whole still does what the wish asks: run the build and the tests yourself${delta.to ? `, and if the worktree is not at ${delta.to} (git -C ${r.repo} rev-parse HEAD), say so in your verdict; never check out another commit there` : ""}. Do not change code.`,
           ]
         : [`The changes are in ${r.repo}/ (committed on its branch, not pushed). Read them with GetWorkspaceDiff, run the build and the tests yourself, and check them against the wish and the plan: errors, misunderstandings, things left out, things changed that should not be. Do not change code.`]),
+      ...verifierPageLines(r.repo, this.programUrls(f, r.repo)),
       ...wishVerifyLines(wf),
       ...verifierRubricLines(skill, now.done, wf?.rubric),
       ...verifierExampleLines(examples),
@@ -1168,6 +1174,16 @@ ${note}`);
     const sent = this.d.chat.send(c.value.id, message);
     if (!sent.ok) return this.escalate(r, `Could not ask the verifier: ${sent.error}`);
     this.update(r.key, { stage: "verifying", verifyChatId: c.value.id, reproducing: undefined, verdict: undefined, nudged: false, waitTurns: 0, reverifying: delta, verifyRestarts: restart ? (now.verifyRestarts ?? 0) + 1 : 0, wishRubric: wf?.rubric.length ? wf.rubric : undefined, stepPrompt: message, ...FRESH_ATTEMPT });
+  }
+
+  /** The wish's repo's declared program URLs (programUrls); none when the dep is missing or fails. */
+  private programUrls(f: Feature, repo: string): { program: string; url: string }[] {
+    try {
+      return this.d.programUrls?.(f, repo) ?? [];
+    } catch (e) {
+      this.logger.debug("supervisor.programUrls", "failed", e);
+      return [];
+    }
   }
 
   /**
@@ -1194,6 +1210,7 @@ ${note}`);
       "",
       `For what the work was for, the wish (the issue, with its comments):`,
       issueText(issue, issue.comments),
+      ...verifierPageLines(repo, this.programUrls(f, repo)),
       ...wishVerifyLines(wf),
       ...verifierRubricLines(skill, r.done, wf?.rubric),
       ...verifierExampleLines(examples),
