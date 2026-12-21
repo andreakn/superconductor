@@ -13,6 +13,7 @@ import type { WorkingChat } from "./working.ts";
 import type { AgentRow } from "./agentsview.ts";
 import type { WorkedMusic } from "./worklog.ts";
 import type { TurnUsage } from "./linernotes.ts";
+import type { UsageRow } from "./usage.ts";
 
 export type SetupState = "none" | "running" | "ok" | "failed";
 
@@ -1558,6 +1559,8 @@ export type SuperconductorApi = {
   wishRuns(): Promise<WishRun[]>;
   /** What all of a feature's chats used so far (cost, tokens, models). */
   featureUsage(featureId: string): Promise<TurnUsage>;
+  /** The Usage view's rows: the shown hall's liner notes (archived features) and its live features' turns (shared/usage.ts). */
+  usageSummary(): Promise<UsageRow[]>;
   /** This instance as the other instances see it (its name, tags, how long a holder may be quiet), and the tags each repo's wishes need. */
   wishMe(): Promise<InstanceIdentity & { repoNeeds: Record<string, string[]> }>;
   /** Takes a wish over by hand (whoever holds it) and starts it here, from triage. */
@@ -1840,6 +1843,8 @@ export type SuperconductorApi = {
   commands(chatId: string): Promise<ChatCommand[]>;
   removeChat(chatId: string): Promise<void>;
   chatEvents(chatId: string): Promise<ChatEvent[]>;
+  /** What a chat's turns used since its conversation last started over (cost, tokens, models). */
+  chatUsage(chatId: string): Promise<TurnUsage>;
   /** The shown hall's chats at work: whether a turn runs (not only queued) and the questions/approvals they wait on. */
   chatActivity(): Promise<{ chatId: string; running: boolean; waiting: string[] }[]>;
   send(chatId: string, text: string): Promise<Result<void>>;

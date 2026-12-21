@@ -45,6 +45,7 @@ export default defineConfig({
             { label: "Playbill and Tuning", link: "/guides/playbill/" },
             { label: "Halls, Board, Timeline, Todo", link: "/guides/halls/" },
             { label: "Liner notes", link: "/guides/liner-notes/" },
+            { label: "Usage and cost", link: "/guides/usage/" },
             { label: "Jira", link: "/guides/jira/" },
           ],
         },

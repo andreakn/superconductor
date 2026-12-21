@@ -35,6 +35,7 @@ import { repoLabel } from "./labels.ts";
 import { QuotaBanner } from "./Quota.tsx";
 import { ModelOptions } from "./Profiles.tsx";
 import { findKey, findMatches, locate, searchedKeys, step } from "./chatSearch.ts";
+import { count, money, tokenSum, type TurnUsage, usageText } from "../../shared/linernotes.ts";
 
 const api = window.superconductor;
 
@@ -1061,6 +1062,39 @@ function readComposerDraft(chatId: string): ComposerDraft {
   return { text: "", attached: [] };
 }
 
+/** The token breakdown and each model's cost, for the composer's usage title. */
+function usageTitle(u: TurnUsage): string {
+  const t = u.tokens;
+  const lines = ["What this chat used so far" + (u.costUsd !== undefined && u.costUsd > 0 ? "" : " (Copilot reports tokens, not money)")];
+  if (t && tokenSum(t)) lines.push(`Tokens: ${count(t.input)} in, ${count(t.output)} out, ${count(t.cacheRead)} cache read, ${count(t.cacheWrite)} cache write`);
+  for (const [m, x] of Object.entries(u.models ?? {}).sort((a, b) => (b[1].costUsd ?? 0) - (a[1].costUsd ?? 0) || tokenSum(b[1].tokens) - tokenSum(a[1].tokens)))
+    lines.push(`${m}: ${x.costUsd !== undefined && x.costUsd > 0 ? money(x.costUsd) : `${count(tokenSum(x.tokens))} tokens`}`);
+  return lines.join("\n");
+}
+
+/** The chat's running usage in the composer bar (Claude's cost, else its tokens), read again after each turn; nothing until a turn reports some. */
+function ChatUsage({ chatId, running }: { chatId: string; running: boolean }) {
+  const [usage, setUsage] = useState<TurnUsage>();
+  useEffect(() => {
+    let gone = false;
+    const load = () => void api.chatUsage(chatId).then((u) => !gone && setUsage(u));
+    load();
+    const off = api.onChatEvent((id, e) => {
+      if (id === chatId && e.t === "result") load();
+    });
+    return () => {
+      gone = true;
+      off();
+    };
+  }, [chatId, running]);
+  const text = usageText(usage);
+  return text && usage ? (
+    <span className="composer-usage" title={usageTitle(usage)}>
+      {text}
+    </span>
+  ) : null;
+}
+
 function Composer(props: { chat: Chat; running: boolean; asking: boolean; disabled: boolean; wish: WishMode }) {
   const { chat, running, disabled } = props;
   const [fullyAnswered, setFullyAnswered] = useState(true);
@@ -1246,6 +1280,7 @@ function Composer(props: { chat: Chat; running: boolean; asking: boolean; disabl
           ))}
         </select>
         <ShowPicker />
+        <ChatUsage chatId={chat.id} running={running} />
         <span className="spacer" />
         {running && (
           <button className="danger" onClick={() => api.interrupt(chat.id)} title="Stop (Esc)">

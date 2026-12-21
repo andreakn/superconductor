@@ -29,7 +29,7 @@ A **profile** says how much model a feature gets: the model and effort its condu
 | hard | opus, high | sonnet, high |
 | critical | opus, max | opus, xhigh |
 
-Edit them, add your own and pick the default in Configure → Agents. The profile is picked in Make music (**custom** picks the models for this one feature) and can be changed in the feature's header; each chat also has its own model and effort pickers.
+Edit them, add your own and pick the default in Configure → Agents. The profile is picked in Make music (**custom** picks the models for this one feature) and can be changed in the feature's header; each chat also has its own model and effort pickers, and beside them what it has used so far (its cost, or tokens for Copilot; see [Usage and cost](../usage/)).
 
 ## Permission modes
 
