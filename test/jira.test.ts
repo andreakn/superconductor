@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { concertsOf } from "../src/main/core/config.ts";
-import { addToConcertSprint, isEpicType, Jira, pickStoryType, pickSubtaskType, pickTaskType, parseKey, readFeatureJira, writeFeatureJira } from "../src/main/core/jira.ts";
+import { addToConcertSprint, isEpicType, Jira, pickCloseTransition, pickStoryType, pickSubtaskType, pickTaskType, parseKey, readFeatureJira, writeFeatureJira } from "../src/main/core/jira.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-jira-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -341,4 +341,35 @@ test("a new task is assigned to the user, unless the concert names an assignee o
 
   const refused = fakeFetch({ ...routes, "PUT /rest/api/3/issue/ABC-10/assignee": () => [403, { errorMessages: ["no"] }] });
   assert.equal(await new Jira(auth, refused.fn).createTask("ABC", "Do it"), "ABC-10");
+});
+
+test("closing picks a Won't Do kind of done transition before Done, and never one out of done", () => {
+  const t = (id: string, name: string, to: string, cat: string) => ({ id, name, to: { name: to, statusCategory: { key: cat } } });
+  const start = t("1", "Start", "In Progress", "indeterminate");
+  const done = t("2", "Finish", "Done", "done");
+  const wont = t("3", "Drop it", "Won't Do", "done");
+  const resolved = t("4", "Resolve", "Resolved", "done");
+  assert.equal(pickCloseTransition([start, done, wont])?.id, "3");
+  assert.equal(pickCloseTransition([start, done, resolved])?.id, "2");
+  assert.equal(pickCloseTransition([start, resolved])?.id, "4");
+  assert.equal(pickCloseTransition([t("5", "Cancel", "Cancelled", "indeterminate")]), undefined);
+  assert.equal(pickCloseTransition([start, t("6", "Close", "Closed", "done"), done])?.id, "6");
+});
+
+test("close moves the issue through the chosen transition and answers with the new status", async () => {
+  const f = fakeFetch({
+    "GET /rest/api/3/issue/ABC-5/transitions": () => [200, { transitions: [{ id: "11", name: "Done", to: { name: "Done", statusCategory: { key: "done" } } }, { id: "31", name: "Won't do", to: { name: "Won't Do", statusCategory: { key: "done" } } }] }],
+    "POST /rest/api/3/issue/ABC-5/transitions": () => [200, {}],
+  });
+  assert.equal(await new Jira(auth, f.fn).close("ABC-5"), "Won't Do");
+  assert.deepEqual(f.calls.find((c) => c.method === "POST")!.body, { transition: { id: "31" } });
+});
+
+test("close without a transition to a done status says so and moves nothing", async () => {
+  const f = fakeFetch({
+    "GET /rest/api/3/issue/ABC-6/transitions": () => [200, { transitions: [{ id: "21", name: "Start", to: { name: "In Progress", statusCategory: { key: "indeterminate" } } }] }],
+    "GET /rest/api/3/issue/ABC-6?fields=status": () => [200, { fields: { status: { name: "To Do" } } }],
+  });
+  await assert.rejects(new Jira(auth, f.fn).close("ABC-6"), /ABC-6 \(To Do\) has no transition to a done status/);
+  assert.equal(f.calls.filter((c) => c.method === "POST").length, 0);
 });

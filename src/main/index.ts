@@ -141,6 +141,7 @@ import { checkRepo, Features, movePath, type RekeyOptions, scanRepos } from "./c
 import { blurbPrompt, cleanBlurb, promptsOf } from "./core/blurb.ts";
 import { GitHub } from "./core/github.ts";
 import { Jira } from "./core/jira.ts";
+import { archivedFeature, closeSubtasks, findEmptySubtasks, liveFeature as cleanupFeature, mentionsKey, prSearchArgs } from "./core/subtaskcleanup.ts";
 import { RunningCache } from "./core/running.ts";
 import { Playbill } from "./core/playbill.ts";
 import { mainLineRef } from "./core/mainline.ts";
@@ -1034,6 +1035,29 @@ handle("config:terminalFont", () => localConfig.terminalFont);
 // --- jira
 // `line`: that line's Jira (its own, or the general one); none: the general one.
 handle("jira:test", (_e, line?: string) => attempt(() => needJira(line).myself()));
+/**
+ * Clean up empty subtasks (Configure → Jira, core/subtaskcleanup.ts): the subtasks in every hall's live and archived
+ * features' jira.txt that never got a PR. Local to the window (not on the radio's allow-list): it closes Jira issues.
+ */
+const cleanupFeatures = () => [
+  ...store.get().features.filter((f) => !f.archived && f.kind !== "chat").map(cleanupFeature),
+  ...listArchived(allArchiveRoots()).flatMap((a) => archivedFeature(a.folder) ?? []),
+];
+handle("jira:emptySubtasks", () =>
+  attempt(() =>
+    findEmptySubtasks({
+      features: cleanupFeatures,
+      checkout: (repo) => localConfig.repos.find((r) => r.name === repo)?.path,
+      jira,
+      hasPr: async (cwd, branch, key) => {
+        if (!(await slugOf(cwd))) throw new Error("its origin is not on GitHub");
+        if (branch && (await github.pr(cwd, branch))) return true;
+        return mentionsKey(JSON.parse(await run("gh", prSearchArgs(key), cwd)), key);
+      },
+    }),
+  ),
+);
+handle("jira:closeSubtasks", (_e, keys: string[]) => attempt(() => closeSubtasks(Array.isArray(keys) ? keys.map(String) : [], { features: cleanupFeatures, jira })));
 handle("jira:issue", (_e, key: string, line?: string) => attempt(() => needJira(line).issue(key)));
 handle("jira:mine", (_e, line?: string) => attempt(() => needJira(line).myIssues()));
 handle("jira:feature", (_e, featureId: string) => features.jiraOf(featureId));

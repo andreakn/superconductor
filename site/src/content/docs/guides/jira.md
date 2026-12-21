@@ -24,3 +24,7 @@ Configure → Music & Jira (or an orchestra's own Jira in Configure → Orchestr
 - **Create PR** makes the repo's subtask, and Jira keys the feature already has go into PR titles where the orchestra's PR style wants them.
 - A new movement either makes new subtasks or moves the same ones back to In Progress.
 - **Planning** in the sidebar lists the open issues that name you, to start a feature from.
+
+## Cleaning up empty subtasks
+
+Superconductor used to make a repo's subtask as soon as the repo joined a feature, so repos that never shipped left empty subtasks behind. **Clean up empty subtasks…** in Configure → Music & Jira lists the subtasks Superconductor made (the `repo: KEY` lines of `jira.txt` in live and archived features) that are not done in Jira and have no PR on GitHub, open, merged or closed. Subtasks made by people are never listed. Tick the ones to close and press **Close N subtasks**: each moves to a done status (Won't Do, Cancelled or Closed where the project has one, else Done) and its row shows how it went. Rows whose PRs could not be checked (no checkout on this machine, an origin off GitHub) say why and start unticked.

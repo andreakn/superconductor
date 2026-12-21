@@ -48,6 +48,7 @@ import {
 } from "./sounds.ts";
 import { EXAMPLE_STAGES, formatStages, parseStages } from "../../shared/stages.ts";
 import { tell } from "./Dialog.tsx";
+import { EmptySubtasks } from "./EmptySubtasks.tsx";
 
 const api = window.superconductor;
 
@@ -118,6 +119,7 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
   const [notify, setNotify] = useState(notificationsOn);
   const [scan, setScan] = useState<{ folder: string; found: RepoEntry[]; picked: Set<string> } | null>(null);
   const [jiraTest, setJiraTest] = useState<string | null>(null);
+  const [cleanup, setCleanup] = useState(false);
   const [importing, setImporting] = useState(false);
   const [logins, setLogins] = useState<AgentLogins | null>(null);
   const [repoFilter, setRepoFilter] = useState("");
@@ -799,6 +801,15 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                   </button>
                   {jiraTest && <span className={jiraTest.startsWith("✓") ? "add" : jiraTest.startsWith("✗") ? "del" : "muted"}>{jiraTest}</span>}
                 </div>
+                <div className="row">
+                  <button
+                    title="Subtasks Superconductor made for features' repos that never got a PR: list them and close the ones you tick (with the saved Jira settings)"
+                    onClick={() => setCleanup(true)}
+                  >
+                    Clean up empty subtasks…
+                  </button>
+                </div>
+                {cleanup && <EmptySubtasks onClose={() => setCleanup(false)} />}
               </div>
             )}
           </section>

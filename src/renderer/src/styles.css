@@ -3167,3 +3167,9 @@ html.browser body { overscroll-behavior: none; }
 .page-preview-error { padding: 6px 10px; font-size: 12px; color: var(--danger); }
 .page-preview-view { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; border-radius: 0 0 8px 8px; }
 .run-url { display: inline-flex; gap: 4px; }
+
+/* Configure → Jira → Clean up empty subtasks… (EmptySubtasks.tsx) */
+.dialog.empty-subtasks { width: min(980px, 94vw); }
+.empty-subtasks .link { padding: 0; font-family: var(--mono); }
+.empty-subtasks td { vertical-align: top; }
+.empty-subtasks td:nth-child(2) { white-space: nowrap; }
