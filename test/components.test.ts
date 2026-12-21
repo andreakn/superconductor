@@ -257,3 +257,18 @@ test("discover: tags with a stray stage marker (cma_PROD,_v1.132) fold into the 
   assert.deepEqual(found?.all.map((x) => x.name), ["cma"]);
   assert.deepEqual(found?.all[0].sources, ["deployment", "tag"]);
 });
+
+test("deployments: an environment whose newest successful deployment is older than 180 days is dropped when another of its kind is live", () => {
+  const now = Date.parse("2026-12-15T12:00:00Z");
+  const dep = (env: string, ref: string, at: string, state = "SUCCESS"): Deployment => ({ env, ref, commit: "c", at, state });
+  const live = [dep("test", "cma_v1.150", "2026-12-10T10:00:00Z"), dep("prod", "cma_v1.149", "2026-12-11T10:00:00Z")];
+  const dead = [dep("staging", "cma_v1.121", "2025-10-09T10:00:00Z"), dep("cma_Prod", "cma_v1.0.2", "2023-04-12T10:00:00Z")];
+  assert.deepEqual(deployedVersions([...live, ...dead], now).map((v) => [v.env, v.version]), [["prod", "cma_v1.149"], ["test", "cma_v1.150"]]);
+  // Only the newest *successful* deployment says an environment is alive: a recent failure does not.
+  assert.deepEqual(deployedVersions([...live, ...dead, dep("staging", "cma_v1.160", "2026-12-14T10:00:00Z", "FAILURE")], now).map((v) => v.env).sort(), ["prod", "test"]);
+  // A recent successful deployment keeps it; two live environments of a kind both stay.
+  assert.deepEqual(deployedVersions([...live, dep("staging", "cma_v1.149", "2026-11-01T10:00:00Z")], now).map((v) => v.env).sort(), ["prod", "staging", "test"]);
+  // No live environment of the kind: the old one is all there is and stays (old prod beside a live test).
+  assert.deepEqual(deployedVersions([live[0], dead[1]], now).map((v) => v.env).sort(), ["cma_Prod", "test"]);
+  assert.deepEqual(deployedVersions(dead, now).map((v) => v.env).sort(), ["cma_Prod", "staging"]);
+});

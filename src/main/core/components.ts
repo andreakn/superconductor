@@ -103,12 +103,22 @@ export function parseWorkflowPush(text: string): { tags: string[]; paths: string
  * The newest successful deployment per component and environment, with a newer one that has not succeeded (yet) as `next`.
  * Only test and prod environments say what runs: others (an `apps-registry` that records image pushes, say) are
  * left out, unless the repo has no test or prod environment at all (then its own names are all there is).
+ * A dead environment is left out too: one whose newest successful deployment is older than STALE_DAYS, while the
+ * repo has another live environment of the same kind (an old `staging` beside a live `test`, a `cma_Prod` beside `prod`).
  */
-export function deployedVersions(deployments: Deployment[]): RunningVersion[] {
+export function deployedVersions(deployments: Deployment[], now = Date.now()): RunningVersion[] {
   const ok = new Set(["SUCCESS", "ACTIVE", "INACTIVE"]);
   const runs = (env: string) => stageKind(env) !== "release";
   const onlyRuns = deployments.some((d) => runs(d.env));
-  const sorted = deployments.filter((d) => !onlyRuns || runs(d.env)).sort((a, b) => b.at.localeCompare(a.at));
+  const lastOk = new Map<string, string>();
+  for (const d of deployments) if (ok.has(d.state) && d.at > (lastOk.get(d.env) ?? "")) lastOk.set(d.env, d.at);
+  const live = new Set<string>();
+  for (const [env, at] of lastOk) if (!isStale(at, now)) live.add(stageKind(env));
+  const dead = (env: string) => {
+    const at = lastOk.get(env);
+    return at !== undefined && isStale(at, now) && live.has(stageKind(env));
+  };
+  const sorted = deployments.filter((d) => (!onlyRuns || runs(d.env)) && !dead(d.env)).sort((a, b) => b.at.localeCompare(a.at));
   const done = new Set<string>();
   const next = new Map<string, NonNullable<RunningVersion["next"]>>();
   const out: RunningVersion[] = [];
