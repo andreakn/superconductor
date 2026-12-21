@@ -14,6 +14,7 @@ import type { AgentRow } from "./agentsview.ts";
 import type { WorkedMusic } from "./worklog.ts";
 import type { TurnUsage } from "./linernotes.ts";
 import type { UsageRow } from "./usage.ts";
+import type { AllowedSite, SiteScope } from "./pageurls.ts";
 
 export type SetupState = "none" | "running" | "ok" | "failed";
 
@@ -1894,6 +1895,12 @@ export type SuperconductorApi = {
   createChat(featureId: string, agent?: Agent, repo?: string): Promise<Result<Chat>>;
   /** Answers a repo proposal card: the repos to add (empty = none). */
   answerProposal(featureId: string, chatId: string, id: string, repos: string[]): Promise<Result<string[]>>;
+  /** Answers a site ask card (#180): allow the site for the feature, for a repo (in every feature), or not (null). */
+  answerSiteAsk(featureId: string, chatId: string, id: string, scope: SiteScope | null): Promise<Result<void>>;
+  /** The external sites the feature's agents may open, each with where it was allowed. */
+  allowedSites(featureId: string): Promise<AllowedSite[]>;
+  /** Takes back an allowed site (from the feature, or from the repo in every feature). */
+  revokeSite(featureId: string, site: string, scope: SiteScope): Promise<Result<void>>;
   /** Breaks out a chat for a repo with a task (or sends the task to the repo's chat if it has one). */
   startRepoChat(featureId: string, repo: string, message: string, agent?: Agent): Promise<Result<Chat>>;
 

@@ -8,7 +8,8 @@ import { Comments } from "../src/main/core/comments.ts";
 import { noAlignment } from "../src/main/core/features.ts";
 import { copilotResult, HAND_OVER_TEXT, mcpContent, type PageBrowser, type ProgramRunner, superconductorCopilotTools, superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
 import { guardWebview, knownPageUrl, previewUrlOf } from "../src/shared/pageurls.ts";
-import type { Coordinator } from "../src/main/core/coordination.ts";
+import { Coordinator } from "../src/main/core/coordination.ts";
+import { Chats } from "../src/main/core/chats.ts";
 import { Store } from "../src/main/core/store.ts";
 import { commentsMessage } from "../src/shared/diff.ts";
 import type { Feature, RunOverview, RunScript } from "../src/shared/types.ts";
@@ -284,11 +285,12 @@ const runs: RunOverview = {
 const fakeRunner = (ov: RunOverview): ProgramRunner => ({ overview: async () => ov, start: async () => { throw new Error("no"); }, stop: async () => {} });
 const fakeBrowser = () => {
   const opened: string[] = [];
+  const allowedSeen: string[][] = [];
   const browser: PageBrowser = {
-    screenshot: async (url) => (opened.push(url), "iVBORw0KGgo="),
-    read: async (url) => (opened.push(url), `Hello — ${url}\n\n## Text\nHello`),
+    screenshot: async (url, allowed) => (opened.push(url), allowedSeen.push(allowed), "iVBORw0KGgo="),
+    read: async (url, allowed) => (opened.push(url), allowedSeen.push(allowed), `Hello — ${url}\n\n## Text\nHello`),
   };
-  return { opened, browser };
+  return { opened, allowedSeen, browser };
 };
 
 test("without a url, a running program's declared URL is chosen, the repo chat's own repo first", () => {
@@ -303,8 +305,7 @@ test("a URL must be http(s) on localhost at a port a running program declares", 
   assert.deepEqual(knownPageUrl(runs, "http://[::1]:41010/"), { url: "http://[::1]:41010/" });
   const refused = (url: string, why: RegExp) => assert.match((knownPageUrl(runs, url) as { error: string }).error ?? "", why, url);
   refused("http://localhost:5173/", /Port 5173 is not declared.*41010, 41000, 41002/);
-  refused("https://example.com", /example\.com is not one.*External sites/);
-  refused("http://localhost.example.com:41000/", /is not one/);
+  assert.deepEqual(knownPageUrl(runs, "https://example.com"), { ask: "https://example.com", url: "https://example.com/" }, "an external site is asked for");
   refused("file:///etc/passwd", /not file: URLs/);
   refused("javascript:alert(1)", /not javascript: URLs/);
   refused("http://localhost:41002/", /run_docs\.sh \(port 41002\) is not running/);
@@ -350,7 +351,7 @@ test("a screenshot is an image for Claude (MCP content) and for Copilot (binaryR
   assert.match(result.textResultForLlm, /localhost:41000/);
   assert.deepEqual(result.binaryResultsForLlm.map((b) => [b.type, b.mimeType, b.data]), [["image", "image/png", "iVBORw0KGgo="]]);
   const read = tools.find((x) => x.name === "superconductor_read_page")!;
-  assert.match(String(await read.handler!({ url: "https://example.com" }, {} as never)), /External sites/);
+  assert.match(String(await read.handler!({ url: "https://example.com" }, {} as never)), /not a site agents may open/);
 });
 
 test("Screenshot and ReadPage go to the chats that get FetchLocal, and the instructions name them", () => {
@@ -373,4 +374,34 @@ test("the Preview tab shows a running program's first local URL; a webview attac
   assert.deepEqual(prefs, { nodeIntegration: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, partition: "preview" });
   assert.deepEqual(params, { src: "http://localhost:41000/", partition: "preview" });
   for (const src of ["https://example.com/", "file:///etc/passwd", "about:blank", "", undefined]) assert.equal(guardWebview({}, { src }, "preview"), false, String(src));
+});
+
+test("an external site not allowed yet asks the user once in the calling chat and opens nothing; once allowed, it opens", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "superconductor-siteask-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const st = new Store(join(dir, "state.json"));
+  st.update((s) => ({ ...s, features: [twoRepos], chats: [{ id: "y", featureId: "w1", agent: "claude", repo: "app", title: "app", createdAt: "" } as never] }));
+  const chats = new Chats(st, dir, {}, () => {});
+  const coord = new Coordinator({ store: st, chats, jiraOf: () => ({ subtasks: {} }) });
+  const allowed: string[] = [];
+  const { opened, allowedSeen, browser } = fakeBrowser();
+  const t = superconductorHandlers(() => twoRepos, comments, undefined, { runner: fakeRunner(runs), browser, chat: () => repoChat, coord, sites: { allowedFor: () => [...allowed] } });
+  const asked = await t.screenshot({ url: "https://example.com/docs" });
+  assert.equal(typeof asked, "string");
+  assert.match(String(asked), /https:\/\/example\.com is an external site.*the user was asked.*answer comes back as a message.*do not retry/);
+  await t.readPage({ url: "https://example.com/other" });
+  const cards = chats.events("y").filter((e) => e.t === "site_ask");
+  assert.equal(cards.length, 1, "one card while it is open");
+  assert.deepEqual({ ...cards[0], id: "", at: undefined }, { t: "site_ask", id: "", site: "https://example.com", url: "https://example.com/docs", at: undefined });
+  assert.deepEqual(opened, [], "nothing reached the browser");
+
+  allowed.push("https://example.com");
+  const shot = await t.screenshot({ url: "https://example.com/docs" });
+  assert.ok(typeof shot !== "string");
+  assert.deepEqual(opened, ["https://example.com/docs"]);
+  assert.deepEqual(allowedSeen, [["https://example.com"]], "the browser gets the feature's sites for its navigation guards");
+  assert.equal(chats.events("y").filter((e) => e.t === "site_ask").length, 1, "no new card once allowed");
+
+  const noChat = superconductorHandlers(() => twoRepos, comments, undefined, { runner: fakeRunner(runs), browser, coord, sites: { allowedFor: () => [] } });
+  assert.match(String(await noChat.screenshot({ url: "https://other.org/" })), /not a site agents may open in this feature, and nobody can be asked/);
 });

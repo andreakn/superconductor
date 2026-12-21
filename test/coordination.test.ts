@@ -11,6 +11,7 @@ import { Comments } from "../src/main/core/comments.ts";
 import { Coordinator, kickoff } from "../src/main/core/coordination.ts";
 import { readLog } from "../src/main/core/docs.ts";
 import { superconductorHandlers, superconductorInstructions } from "../src/main/core/mcp.ts";
+import { Sites } from "../src/main/core/sites.ts";
 import { Store } from "../src/main/core/store.ts";
 import type { Feature } from "../src/shared/types.ts";
 
@@ -259,6 +260,46 @@ test("repo proposals: shown as a card, only real repos, answered with confirm / 
   assert.deepEqual(added, ["cms"]);
   await until(() => agent.sessions[0].prompts.length === 2);
   assert.match(agent.sessions[0].prompts[1], /^I added cms to the feature\./);
+});
+
+test("answering a site ask stores the site where the user chose, tells the chat, and is answered once", async () => {
+  const { store, chats, agent } = setup();
+  const hallDir = join(tmp, `hall-${Math.random()}`);
+  const sites = new Sites({ features: () => store.get().features, hallOf: () => "home", halls: () => ["home"], stateDir: () => hallDir });
+  const coord = new Coordinator({ store, chats, jiraOf: () => ({ subtasks: {} }), sites });
+  const central = chats.create("f1");
+  assert.ok(central.ok);
+  const id = central.value.id;
+  const ask = (url: string) => {
+    const r = coord.askSite("f1", id, new URL(url).origin, url);
+    assert.ok(r.ok);
+    return r.value;
+  };
+  const first = ask("https://example.com/a");
+  assert.equal(ask("https://example.com/b"), first, "the open ask is reused");
+
+  assert.ok(coord.answerSiteAsk("f1", id, first, "feature").ok);
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, "sites.json"), "utf8")), { sites: ["https://example.com"] });
+  assert.deepEqual(sites.list("f1"), [{ site: "https://example.com", scope: "feature" }]);
+  assert.equal(coord.answerSiteAsk("f1", id, first, null).ok, false, "answered once only");
+  await until(() => agent.sessions[0]?.prompts.length === 1);
+  assert.match(agent.sessions[0].prompts[0], /^I allowed https:\/\/example\.com for this feature.*Retry https:\/\/example\.com\/a\./);
+  assert.match(readLog(folder).at(-1)!.text, /Allowed agents to open https:\/\/example\.com for this feature/);
+
+  const second = ask("https://docs.api.dev/x");
+  assert.notEqual(second, first);
+  assert.ok(coord.answerSiteAsk("f1", id, second, { repo: "api" }).ok);
+  assert.deepEqual(JSON.parse(readFileSync(join(hallDir, "sites.json"), "utf8")), { repos: { api: ["https://docs.api.dev"] } });
+  await until(() => agent.sessions[0].prompts.length === 2);
+  assert.match(agent.sessions[0].prompts[1], /for the api repo \(in every feature that has it\)/);
+
+  const third = ask("https://nope.org/");
+  assert.ok(coord.answerSiteAsk("f1", id, third, null).ok);
+  assert.ok(!sites.allowedFor("f1").includes("https://nope.org"), "Don't allow stores nothing");
+  await until(() => agent.sessions[0].prompts.length === 3);
+  assert.match(agent.sessions[0].prompts[2], /^Not allowed: agents may not open https:\/\/nope\.org/);
+  assert.equal(chats.events(id).filter((e) => e.t === "site_answer").length, 3);
+  rmSync(join(folder, "sites.json"), { force: true });
 });
 
 test("AddRepo: adds a listed repo straight away, logs why, and points at its worktree", async () => {

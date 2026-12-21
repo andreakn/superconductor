@@ -1,7 +1,8 @@
 // Electron glue: window, IPC and state wiring. The real work is in ./core.
 import { initLog, log as appLog, logPath } from "./core/log.ts";
 import { guardPreviewSession, PageWindow, PREVIEW_PARTITION } from "./pagebrowser.ts";
-import { guardWebview, isLocalPage } from "../shared/pageurls.ts";
+import { type SiteScope, guardWebview, isAllowedPage } from "../shared/pageurls.ts";
+import { Sites } from "./core/sites.ts";
 import { type HookCallback, query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { homedir, hostname } from "node:os";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, protocol, safeStorage, screen, shell, systemPreferences } from "electron";
@@ -403,6 +404,13 @@ const addable = (featureId: string) => reposFor(localConfig.repos, featureById(f
 const lessonsFor = (f: Feature, chat: Chat) => (repo: string) => (chat.lessons || f.kind === "chat" ? codaOfFeature(f).lessons(repo) : codaOfFeature(f).toldTo(repo, f.name));
 /** The agents' hidden page browser (Screenshot, ReadPage), made on first use. */
 const pageBrowser = new PageWindow();
+/** The external sites agents may open (#180): per feature in its folder, per repo in its hall's state folder; read live. */
+const sites = new Sites({
+  features: () => store.get().features,
+  hallOf: (id) => store.hallOf(id),
+  halls: () => store.ids(),
+  stateDir: (hall) => dirname(store.paths(hall).stateFile),
+});
 const toolContext = (chat: Chat, f: Feature) => ({
   feature: current(f),
   chat: () => store.get().chats.find((c) => c.id === chat.id) ?? chat,
@@ -411,6 +419,7 @@ const toolContext = (chat: Chat, f: Feature) => ({
   coord: coordinator,
   runner,
   browser: pageBrowser,
+  sites,
   setComponents: (featureId: string, repo: string, components: string[] | null) => features.setComponents(featureId, repo, components, "agent", trackedNow(featureId, repo)),
   linkJira: (featureId: string, repo: string, key: string | null) => features.setSubtask(featureId, repo, key),
   linkedChats: (featureId: string, name: string) => linkedChats(featureId, name),
@@ -549,6 +558,7 @@ const coordinator = new Coordinator({
   addRepo: (featureId, repo) => features.addRepo(featureId, repo),
   setTitle: (featureId, title) => features.setDetails(featureId, { title }, "agent"),
   components: (featureId, repo) => lastComponents.get(`${featureId}\0${repo}`),
+  sites,
   facts: async (r) => {
     const b = await github.branchStatus(r.path, r.baseRef);
     const pr = await github.pr(r.path, r.branch).catch(() => null);
@@ -2521,6 +2531,14 @@ handle("chat:create", (_e, featureId: string, agent?: Agent, repo?: string) => c
 handle("chat:answerProposal", (_e, featureId: string, chatId: string, id: string, repos: string[]) =>
   coordinator.answerProposal(featureId, chatId, id, repos),
 );
+handle("chat:answerSiteAsk", (_e, featureId: string, chatId: string, id: string, scope: SiteScope | null) => coordinator.answerSiteAsk(featureId, chatId, id, scope));
+handle("sites:list", (_e, featureId: string) => sites.list(featureId));
+handle("sites:revoke", (_e, featureId: string, site: string, scope: SiteScope) => {
+  const r = sites.revoke(featureId, site, scope);
+  const f = featureById(featureId);
+  if (r.ok && f) appendLog(f.folder, { from: "you", text: `Took back agents' permission to open ${site} (${scope === "feature" ? "this feature" : `repo ${scope.repo}, every feature`}).` });
+  return r;
+});
 handle("chat:startRepo", (_e, featureId: string, repo: string, message: string, agent?: Agent) =>
   coordinator.startRepoChat(featureId, repo, message, { agent, from: "you" }),
 );
@@ -4494,7 +4512,7 @@ app.whenReady().then(async () => {
     return;
   }
   installMenu(() => win);
-  guardPreviewSession();
+  guardPreviewSession(() => sites.allAllowed());
   createWindow();
   // Coda runs under way when Superconductor quit carry on in the background.
   setTimeout(resumeCodaRuns, 5000);
@@ -4511,27 +4529,28 @@ app.whenReady().then(async () => {
 });
 
 // The Preview tab's <webview> (docs/DECISIONS.md): it attaches only to a page on this machine, without preload or
-// Node, in the preview partition; once attached it cannot be navigated off this machine, and its links to other
-// sites and popups open in the user's browser instead. Its session loads no page or frame off this machine at all
-// (guardPreviewSession), however the navigation starts.
+// Node, in the preview partition; once attached it goes only to pages on this machine or on a site allowed for
+// agents (#180, any feature's: the partition is shared), and its links to other sites and popups open in the user's
+// browser instead. Its session loads no page or frame anywhere else (guardPreviewSession), however the navigation starts.
 app.on("web-contents-created", (_e, contents) => {
   contents.on("will-attach-webview", (e, prefs, params) => {
     if (!guardWebview(prefs as Record<string, unknown>, params as Record<string, unknown>, PREVIEW_PARTITION)) e.preventDefault();
   });
   if (contents.getType() !== "webview") return;
+  // Read on every navigation: a site allowed or revoked counts at once.
+  const allowed = (url: string) => isAllowedPage(url, sites.allAllowed());
   contents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url) && !isLocalPage(url)) void shell.openExternal(url);
-    else if (isLocalPage(url)) contents.loadURL(url).catch(() => undefined);
+    if (allowed(url)) contents.loadURL(url).catch(() => undefined);
+    else if (/^https?:/.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
-  const offMachine = (e: Electron.Event, url: string) => {
-    if (isLocalPage(url)) return;
+  contents.on("will-navigate", (e, url) => {
+    if (allowed(url)) return;
     e.preventDefault();
     if (/^https?:/.test(url)) void shell.openExternal(url);
-  };
-  contents.on("will-navigate", offMachine);
+  });
   contents.on("will-redirect", (e, url) => {
-    if (!isLocalPage(url)) e.preventDefault();
+    if (!allowed(url)) e.preventDefault();
   });
 });
 

@@ -1,24 +1,26 @@
 // The agents' page browser (Screenshot, ReadPage): one hidden window that opens
-// pages of the programs in the Run tab, out of the user's sight, so it works with
-// the Preview tab closed or the app's window hidden. The URLs it gets were already
-// allowed by shared/pageurls.ts (knownPageUrl); it also refuses to be navigated or
-// redirected off this machine, and opens no popups. Calls run one at a time.
+// pages of the programs in the Run tab (and external sites the user allowed), out of
+// the user's sight, so it works with the Preview tab closed or the app's window
+// hidden. The URLs it gets were already allowed by shared/pageurls.ts (knownPageUrl);
+// it also refuses to be navigated or redirected anywhere but this machine and the
+// calling feature's allowed sites, and opens no popups. Calls run one at a time.
 // Kept out of core/ because it needs Electron.
 import { BrowserWindow, session } from "electron";
 import { MAX_CHARS, type PageBrowser } from "./core/mcp.ts";
-import { isLocalPage } from "../shared/pageurls.ts";
+import { isAllowedPage } from "../shared/pageurls.ts";
 
 /** The partition the preview webview uses too: a session of its own, apart from the app's. */
 export const PREVIEW_PARTITION = "preview";
 /**
- * The preview session (the Preview tab's webview and the hidden window) loads no page or frame off this machine,
- * however it is asked to: a src attribute, a link, a redirect. A local page's own resources (fonts, scripts, API
- * calls) may still come from elsewhere. Called once the app is ready.
+ * The preview session (the Preview tab's webview and the hidden window) loads no page or frame off this machine
+ * but on a site allowed somewhere (`allowed`: every feature's and repo's allowed sites, read on each request, since
+ * the session is shared by all features), however it is asked to: a src attribute, a link, a redirect. A page's
+ * own resources (fonts, scripts, API calls) may still come from elsewhere. Called once the app is ready.
  */
-export function guardPreviewSession(): void {
+export function guardPreviewSession(allowed: () => string[]): void {
   session.fromPartition(PREVIEW_PARTITION).webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, answer) => {
     const frame = details.resourceType === "mainFrame" || details.resourceType === "subFrame";
-    answer({ cancel: frame && !isLocalPage(details.url) });
+    answer({ cancel: frame && !isAllowedPage(details.url, allowed()) });
   });
 }
 
@@ -52,6 +54,8 @@ export class PageWindow implements PageBrowser {
   private win: BrowserWindow | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private status: number | undefined;
+  /** The calling feature's allowed external sites, for the call under way (calls run one at a time). */
+  private allowed: string[] = [];
 
   /** One call at a time: they share the window. */
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -71,11 +75,11 @@ export class PageWindow implements PageBrowser {
     });
     const wc = win.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
-    const offMachine = (e: Electron.Event, url: string) => {
-      if (!isLocalPage(url)) e.preventDefault();
+    const notAllowed = (e: Electron.Event, url: string) => {
+      if (!isAllowedPage(url, this.allowed)) e.preventDefault();
     };
-    wc.on("will-navigate", offMachine);
-    wc.on("will-redirect", offMachine);
+    wc.on("will-navigate", notAllowed);
+    wc.on("will-redirect", notAllowed);
     wc.on("did-navigate", (_e, _url, code) => (this.status = code));
     wc.on("will-prevent-unload", (e) => e.preventDefault());
     this.win = win;
@@ -83,8 +87,9 @@ export class PageWindow implements PageBrowser {
   }
 
   /** Loads the page and lets it settle; rejects on a load error or after the timeout. */
-  private async open(url: string): Promise<BrowserWindow> {
-    if (!isLocalPage(url)) throw new Error("only pages on this machine (localhost) can be opened");
+  private async open(url: string, allowed: string[]): Promise<BrowserWindow> {
+    if (!isAllowedPage(url, allowed)) throw new Error("only pages on this machine (localhost) or on a site the user allowed can be opened");
+    this.allowed = allowed;
     const win = this.window();
     this.status = undefined;
     let timer: NodeJS.Timeout | undefined;
@@ -107,9 +112,9 @@ export class PageWindow implements PageBrowser {
     return this.status && this.status >= 400 ? ` (HTTP ${this.status})` : "";
   }
 
-  screenshot(url: string): Promise<string> {
+  screenshot(url: string, allowed: string[]): Promise<string> {
     return this.serial(async () => {
-      const win = await this.open(url);
+      const win = await this.open(url, allowed);
       const image = await win.webContents.capturePage();
       if (image.isEmpty()) throw new Error("the captured image is empty");
       // A high-density screen captures at 2×: the agent gets the window's own size (fewer tokens, same page).
@@ -118,9 +123,9 @@ export class PageWindow implements PageBrowser {
     });
   }
 
-  read(url: string): Promise<string> {
+  read(url: string, allowed: string[]): Promise<string> {
     return this.serial(async () => {
-      const win = await this.open(url);
+      const win = await this.open(url, allowed);
       const page = (await win.webContents.executeJavaScript(READ_SCRIPT, true)) as { title: string; url: string; text: string; outline: string[] };
       const out = [
         `${page.title || "(no title)"} — ${page.url}${this.statusNote()}`,

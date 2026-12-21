@@ -228,6 +228,7 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "app:agentsWorkingList": none,
   "app:agentsOverview": none,
   "app:stopSubagent": t(s, s),
+  "sites:list": one,
   "run:overview": one,
   "run:summary": none,
   "run:start": t(s, s, opt(s)),

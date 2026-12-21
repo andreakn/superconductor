@@ -23,6 +23,7 @@ import { localIdOf,
   MODES,
   type Question, splitAttachments } from "../../shared/chat.ts";
 import { type Feature, isChat, type WishRun } from "../../shared/types.ts";
+import type { SiteScope } from "../../shared/pageurls.ts";
 import { wishHome, wishName } from "../../shared/wishes.ts";
 import { heldElsewhere, isSlashCommand, lastReply, WISH_CHAT_TITLE, type WishMode, wishModeOf } from "../../shared/wishchat.ts";
 import { activityOf, setVisibleChat, useActivityVersion } from "./activity.ts";
@@ -671,6 +672,8 @@ export function Item(props: { item: ChatItem; chatId: string; agent: string; rel
       return <QuestionCard item={item} chatId={chatId} agent={agent} />;
     case "proposal":
       return <ProposalCard item={item} chatId={chatId} agent={agent} />;
+    case "site_ask":
+      return <SiteAskCard item={item} chatId={chatId} agent={agent} />;
     case "result":
       return (
         <div className={`turn-end${item.ok ? "" : " failed"}`}>
@@ -767,6 +770,64 @@ function ProposalCard({ item, chatId, agent }: { item: Extract<ChatItem, { kind:
         </button>
         <button disabled={busy} onClick={() => answer([])}>
           None of these
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Where an allowed site counts, in words. */
+const scopeText = (scope: SiteScope) => (scope === "feature" ? "this feature" : `${repoLabel(scope.repo)}, in every feature`);
+
+/**
+ * The agent's Screenshot or ReadPage wants an external site (#180): allow it for this feature, for a repo (the repo
+ * chat's own, or each of the feature's in the central chat), or not.
+ */
+function SiteAskCard({ item, chatId, agent }: { item: Extract<ChatItem, { kind: "site_ask" }>; chatId: string; agent: string }) {
+  const chat = useChat(chatId);
+  const [repos, setRepos] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!chat) return;
+    const pick = (st: { features: Feature[] }) => setRepos(chat.repo ? [chat.repo] : (st.features.find((f) => f.id === chat.featureId)?.repos.map((r) => r.name) ?? []));
+    void api.getState().then(pick);
+    return api.onStateChanged(pick);
+  }, [chat?.featureId, chat?.repo]);
+
+  if (item.answered) {
+    return (
+      <div className="question done">
+        <div className="muted">
+          {agent} asked to open <b>{item.site}</b>. {item.answer ? `Allowed for ${scopeText(item.answer)}.` : "Not allowed."}
+        </div>
+      </div>
+    );
+  }
+  const answer = async (scope: SiteScope | null) => {
+    if (!chat) return;
+    setBusy(true);
+    const r = await api.answerSiteAsk(chat.featureId, chatId, item.id, scope);
+    setBusy(false);
+    if (!r.ok) void tell(r.error);
+  };
+  return (
+    <div className="question open site-ask">
+      <div className="q-title">
+        🌐 {agent} asks to open <b>{item.site}</b> with Screenshot or ReadPage
+      </div>
+      <div className="muted site-ask-url">{item.url}</div>
+      <div className="muted">Agents may then open any page on this site, until you revoke it in the Run tab.</div>
+      <div className="permission-actions">
+        <button className="primary" disabled={busy} onClick={() => answer("feature")}>
+          Allow for this feature
+        </button>
+        {repos.map((r) => (
+          <button key={r} disabled={busy} onClick={() => answer({ repo: r })} title={`Every feature with ${r} may open ${item.site}`}>
+            Allow for {repoLabel(r)} (every feature)
+          </button>
+        ))}
+        <button className="danger" disabled={busy} onClick={() => answer(null)}>
+          Don't allow
         </button>
       </div>
     </div>

@@ -1,8 +1,14 @@
 // Which pages the agents' Screenshot and ReadPage tools (and the window's Preview
-// tab) may open: only programs on this machine that the feature's Run tab knows,
-// by the port a run script declares (`# url: http://localhost:$DEVTOOLS_PORT/`).
-// Pure, so the rules are tested without Electron.
+// tab) may open: programs on this machine that the feature's Run tab knows, by the
+// port a run script declares (`# url: http://localhost:$DEVTOOLS_PORT/`), and
+// external sites the user allowed (by origin, core/sites.ts). Pure, so the rules
+// are tested without Electron.
 import type { RunOverview, RunScript } from "./types.ts";
+
+/** Where an allowed site counts: this feature, or a repo (in every feature that has it). */
+export type SiteScope = "feature" | { repo: string };
+/** A site (origin) agents may open, and why. */
+export type AllowedSite = { site: string; scope: SiteScope };
 
 /** Host names that are this machine (URL.hostname keeps the brackets of an IPv6 address). */
 export const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
@@ -21,6 +27,19 @@ const portOf = (u: URL) => Number(u.port || (u.protocol === "https:" ? 443 : 80)
 export function isLocalPage(url: string): boolean {
   const u = parse(url);
   return Boolean(u && /^https?:$/.test(u.protocol) && LOCAL_HOSTS.includes(u.hostname));
+}
+
+/** A page's site: its origin (scheme://host[:port]) for http(s), else undefined (file:, data:, nonsense). */
+export function siteOf(url: string): string | undefined {
+  const u = parse(url);
+  return u && /^https?:$/.test(u.protocol) ? u.origin : undefined;
+}
+
+/** A page this machine's preview may load: local, or on a site in `allowed` (origins). */
+export function isAllowedPage(url: string, allowed: readonly string[]): boolean {
+  if (isLocalPage(url)) return true;
+  const site = siteOf(url);
+  return Boolean(site && allowed.includes(site));
 }
 
 /** A declared URL's port, with 0.0.0.0 (listen everywhere) read as this machine; undefined when it is elsewhere. */
@@ -42,9 +61,11 @@ type Program = { repo: string; script: RunScript };
 /**
  * The page a Screenshot or ReadPage call opens, or why it may not.
  * Without a url: the first running program with a declared URL, in `repo` first (the repo chat's), then in any repo.
- * With one: http(s) on localhost, at the port a running program of this feature declares (any path).
+ * With one: http(s) on localhost, at the port a running program of this feature declares (any path); or an
+ * external http(s) page whose site (origin) is in `allowed`. An external page on any other site is `ask`: the
+ * user is asked whether agents may open that site.
  */
-export function knownPageUrl(ov: RunOverview, url?: string, repo?: string): { url: string } | { error: string } {
+export function knownPageUrl(ov: RunOverview, url?: string, repo?: string, allowed: readonly string[] = []): { url: string } | { ask: string; url: string } | { error: string } {
   const programs: Program[] = ov.repos.flatMap((r) => r.scripts.map((script) => ({ repo: r.repo, script })));
   const declared = programs.filter((p) => p.script.urls.some((u) => declaredPort(u.url) !== undefined));
   const running = declared.filter((p) => p.script.state === "running");
@@ -57,9 +78,8 @@ export function knownPageUrl(ov: RunOverview, url?: string, repo?: string): { ur
   }
   const u = parse(url.trim());
   if (!u) return { error: `Not a URL: ${url}` };
-  if (!/^https?:$/.test(u.protocol)) return { error: `Only http(s) pages of programs in the Run tab can be opened, not ${u.protocol} URLs.` };
-  if (!LOCAL_HOSTS.includes(u.hostname))
-    return { error: `Only pages on this machine (localhost) that the Run tab knows can be opened; ${u.hostname} is not one. External sites are not supported yet.` };
+  if (!/^https?:$/.test(u.protocol)) return { error: `Only http(s) pages can be opened, not ${u.protocol} URLs.` };
+  if (!LOCAL_HOSTS.includes(u.hostname)) return allowed.includes(u.origin) ? { url: u.href } : { ask: u.origin, url: u.href };
   const port = portOf(u);
   const owner = declared.find((p) => p.script.urls.some((d) => declaredPort(d.url) === port));
   if (!owner) {

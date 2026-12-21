@@ -3,6 +3,7 @@
 // items with `applyEvent`. One format for live streaming and for replay.
 import type { QuotaStop } from "./quota.ts";
 import type { TurnUsage } from "./linernotes.ts";
+import type { SiteScope } from "./pageurls.ts";
 
 /** Which coding agent runs a chat. */
 /**
@@ -170,6 +171,10 @@ export type LastingEvent =
   /** The agent suggests repos to add to the feature; the user confirms, corrects or declines. */
   | { t: "proposal"; id: string; repos: { name: string; reason: string }[] }
   | { t: "proposal_answer"; id: string; added: string[]; declined: string[]; failed?: string[] }
+  /** Screenshot or ReadPage was asked for an external page (`url`) on a site (origin) agents may not open yet: the user decides. */
+  | { t: "site_ask"; id: string; site: string; url: string }
+  /** The user's answer: allowed for the feature or a repo, or null (not allowed; not remembered). */
+  | { t: "site_answer"; id: string; scope: SiteScope | null }
   /** A turn's end, with what it used when the agent says (this turn's share, not the session's running total). */
   /** `quota`: it ended on the agent's usage limit, which resets then (ISO) when the agent said (see shared/quota.ts). */
   | ({ t: "result"; id: string; ok: boolean; durationMs: number; turns: number; error?: string; quota?: { resetsAt?: string }; at?: string } & TurnUsage)
@@ -224,6 +229,7 @@ export type ChatItem =
       repos: { name: string; reason: string }[];
       answer?: { added: string[]; declined: string[]; failed?: string[] };
     }
+  | { kind: "site_ask"; id: string; site: string; url: string; answered?: boolean; answer?: SiteScope | null }
   | { kind: "result"; id: string; ok: boolean; durationMs: number; turns: number; error?: string }
   | { kind: "error"; id: string; text: string };
 
@@ -284,6 +290,10 @@ export function applyEvent(v: ChatView, e: ChatEvent): ChatView {
           i.kind === "proposal" && i.id === e.id ? { ...i, answer: { added: e.added, declined: e.declined, failed: e.failed } } : i,
         ),
       };
+    case "site_ask":
+      return { ...v, items: upsert(v.items, { kind: "site_ask", id: e.id, site: e.site, url: e.url }) };
+    case "site_answer":
+      return { ...v, items: v.items.map((i) => (i.kind === "site_ask" && i.id === e.id ? { ...i, answered: true, answer: e.scope } : i)) };
     case "question_answer":
       return {
         ...v,
@@ -340,11 +350,13 @@ export function shellEffects(command: string): string[] {
 }
 
 /**
- * A finished conversation: permissions, questions and repo proposals still
- * open when it ended are closed, so nothing in it looks answerable.
+ * A finished conversation: permissions, questions, repo proposals and site asks
+ * still open when it ended are closed, so nothing in it looks answerable.
  */
 export function closeOpen(events: LastingEvent[]): LastingEvent[] {
-  const answered = new Set(events.flatMap((e) => (e.t === "permission_answer" || e.t === "question_answer" || e.t === "proposal_answer" ? [e.id] : [])));
+  const answered = new Set(
+    events.flatMap((e) => (e.t === "permission_answer" || e.t === "question_answer" || e.t === "proposal_answer" || e.t === "site_answer" ? [e.id] : [])),
+  );
   const closing = events.flatMap((e): LastingEvent[] =>
     answered.has(e.id)
       ? []
@@ -354,7 +366,9 @@ export function closeOpen(events: LastingEvent[]): LastingEvent[] {
           ? [{ t: "question_answer", id: e.id, answers: null }]
           : e.t === "proposal"
             ? [{ t: "proposal_answer", id: e.id, added: [], declined: [] }]
-            : [],
+            : e.t === "site_ask"
+              ? [{ t: "site_answer", id: e.id, scope: null }]
+              : [],
   );
   return [...events, ...closing];
 }
@@ -451,6 +465,8 @@ export function noticeBody(e: LastingEvent, lastText?: string): string {
       const ask = `Wants to use ${shortTool(e.tool)}${what ? `: ${firstLine(what, 120)}` : ""}`;
       return e.reason ? `${ask}. ${firstLine(e.reason, 120)}` : ask;
     }
+    case "site_ask":
+      return `Asks to open ${e.site}`;
     case "result":
       if (!e.ok) return `Stopped: ${firstLine(e.error ?? "it failed")}`;
       return lastText ? firstLine(lastText) : "Done.";
