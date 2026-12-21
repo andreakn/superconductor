@@ -6,7 +6,7 @@ import { type Ask, describeAsk } from "../src/shared/asks.ts";
 import type { Chat } from "../src/shared/chat.ts";
 import type { PrDetails } from "../src/shared/github.ts";
 import type { Feature, MergeShadow, UnsupervisedSettings, VerdictRecord, Wish, WishAgents, WishRun, WishStage } from "../src/shared/types.ts";
-import { agentsFor, answerComment, answersSince, chatAnswerComment, FROM_CHAT, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, Supervisor, type SupervisorDeps, type WishIssue } from "../src/main/core/supervisor.ts";
+import { agentsFor, answerComment, answersSince, backoffMs, chatAnswerComment, FROM_CHAT, MAX_ATTEMPTS, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, retryPrompt, STALL_MS, Supervisor, type SupervisorDeps, type WishIssue } from "../src/main/core/supervisor.ts";
 import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
 import { WISH_CHAT_TITLE } from "../src/shared/wishchat.ts";
@@ -112,7 +112,7 @@ function world(
   const comments: string[] = [];
   const stages: WishStage[] = [];
   const sent: { chat: string; text: string }[] = [];
-  const chats: (Chat & { turns: number; running: boolean; waiting?: string | Ask; lastText?: string; quota?: boolean })[] = [];
+  const chats: (Chat & { turns: number; running: boolean; waiting?: string | Ask; lastText?: string; quota?: boolean; lastEventAt?: number })[] = [];
   let baseMerged = true;
   let feature: Feature | undefined;
   let thePr: PrDetails | null = null;
@@ -187,7 +187,7 @@ function world(
       rename: (id, title) => void (chats.find((x) => x.id === id)!.title = title),
       state: (id) => {
         const c = chats.find((x) => x.id === id)!;
-        return { running: c.running, waiting: Boolean(c.waiting), turns: c.turns, ...(c.lastText ? { lastText: c.lastText } : {}), ...(c.quota ? { quota: true } : {}) };
+        return { running: c.running, waiting: Boolean(c.waiting), turns: c.turns, ...(c.lastText ? { lastText: c.lastText } : {}), ...(c.quota ? { quota: true } : {}), ...(c.lastEventAt !== undefined ? { lastEventAt: c.lastEventAt } : {}) };
       },
       waitingOn: (id) => {
         const c = chats.find((x) => x.id === id);
@@ -2080,4 +2080,244 @@ test("letting a wish go is logged as abandoned, once", async () => {
   assert.equal(w.verdicts.length, 1);
   assert.deepEqual({ decision: w.verdicts[0].decision, fate: w.verdicts[0].fate, agreed: w.verdicts[0].agreed }, { decision: "abandoned", fate: "open", agreed: undefined });
   assert.equal(w.shadows.chn?.agreed, 0, "letting go is no decision on the verdict");
+});
+
+// Unattended runs (#120): stalls retried with a backoff, the attempt told to the agent, caps per machine and on turns, wish dependencies.
+
+test("retryPrompt says the attempt and why the one before failed, before the prompt; backoffMs doubles from 30 s up to 5 minutes", () => {
+  const t = retryPrompt("Implement it.", 2, 3, "no agent event for 5 minutes in implementation");
+  assert.match(t, /^This is attempt 2 of 3\. The previous attempt failed: no agent event for 5 minutes in implementation\. Check what is already done in the worktree before redoing it\./);
+  assert.ok(t.endsWith("\n\nImplement it."));
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 10].map(backoffMs), [30_000, 60_000, 120_000, 240_000, 300_000, 300_000, 300_000]);
+  assert.equal(MAX_ATTEMPTS, 3);
+});
+
+/** A world driven to implementing, with the implementer running and interrupts recorded (an interrupt ends its turn). */
+async function implementing() {
+  const w = world();
+  await w.s.tick();
+  w.s.verdict("f1", w.chats[0].id, { kind: "triage", ready: true, plan: "1. Add it." });
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  const main = w.chats.find((c) => c.title === "New chat")!;
+  main.lastEventAt = clock.now;
+  const interrupted: string[] = [];
+  w.d.chat.interrupt = async (id) => {
+    interrupted.push(id);
+    const c = w.chats.find((x) => x.id === id)!;
+    c.running = false;
+    c.turns++;
+  };
+  return { w, main, interrupted };
+}
+
+test("a stalled implementer is interrupted and its step sent again after the backoff, saying the attempt; the third stall asks the user", async () => {
+  const { w, main, interrupted } = await implementing();
+  const prompt = w.sent.at(-1)!.text;
+  w.tick(STALL_MS); // exactly 5 minutes: not yet
+  await w.s.tick();
+  assert.deepEqual(interrupted, [], "quiet for 5 minutes and a second is needed");
+  w.tick(60_000);
+  await w.s.tick();
+  assert.deepEqual(interrupted, [main.id]);
+  let r = w.runs()[0];
+  assert.equal(r.attempt, 2);
+  assert.match(String(r.lastFailure), /^no agent event for 5 minutes in implementation \(last activity 2026-11-14T10:0\d:\d\d\.\d{3}Z\)$/);
+  assert.equal(Date.parse(r.retryAt!) - clock.now, 30_000, "first retry after 30 s");
+  assert.match(w.comments.at(-1)!, /Stalled.*interrupted; trying again in 30 s \(attempt 2 of 3\)/);
+  assert.ok(w.logs.some((l) => /no agent event for 5 minutes/.test(l)));
+  assert.equal(r.stage, "implementing");
+  const sentBefore = w.sent.length;
+  // Its turn ended (interrupted): it is not taken for done and verified; it waits for the retry.
+  w.tick(10_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.equal(w.sent.length, sentBefore, "not before retryAt");
+  assert.match(String(w.runs()[0].waitingFor), /retry of the implementation \(attempt 2 of 3\)/);
+  w.tick(20_000);
+  await w.s.tick();
+  assert.equal(w.sent.length, sentBefore + 1);
+  const retry = w.sent.at(-1)!;
+  assert.equal(retry.chat, main.id);
+  assert.match(retry.text, /^This is attempt 2 of 3\. The previous attempt failed: no agent event for 5 minutes in implementation/);
+  assert.ok(retry.text.endsWith(prompt), "the step's own prompt follows");
+  assert.equal(w.runs()[0].retryAt, undefined);
+
+  // Stalls again: 60 s backoff, attempt 3.
+  main.lastEventAt = clock.now;
+  w.tick(STALL_MS + 1);
+  await w.s.tick();
+  r = w.runs()[0];
+  assert.equal(r.attempt, 3);
+  assert.equal(Date.parse(r.retryAt!) - clock.now, 60_000, "then 60 s");
+  w.tick(60_000);
+  await w.s.tick();
+  assert.match(w.sent.at(-1)!.text, /^This is attempt 3 of 3\./);
+
+  // A third stall: the user.
+  main.lastEventAt = clock.now;
+  w.tick(STALL_MS + 1);
+  await w.s.tick();
+  r = w.runs()[0];
+  assert.equal(r.stage, "needs-human");
+  assert.match(String(r.note), /It stalled: 3 attempts at the implementation did not finish; the last: no agent event for 5 minutes/);
+  assert.equal(interrupted.length, 3);
+});
+
+test("the implementer's turn ending normally after a retry moves it on to verification, and the next step's attempts count afresh", async () => {
+  const { w } = await implementing();
+  w.tick(STALL_MS + 1);
+  await w.s.tick();
+  w.tick(30_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].attempt, 2);
+  w.finish("New chat");
+  await w.s.tick();
+  const r = w.runs()[0];
+  assert.equal(r.stage, "verifying");
+  assert.equal(r.attempt, undefined);
+  assert.equal(r.lastFailure, undefined);
+  assert.match(String(r.stepPrompt), /VerificationVerdict/, "the verifier's prompt is kept for its own retries");
+});
+
+test("a chat with recent events, or waiting on an ask or on the usage limit, is not stalled; nor is one whose session gives no times", async () => {
+  const { w, main, interrupted } = await implementing();
+  // Busy: an event 4 minutes ago, however long the turn.
+  for (let i = 0; i < 5; i++) {
+    w.tick(4 * 60_000);
+    main.lastEventAt = clock.now;
+    await w.s.tick();
+  }
+  assert.deepEqual(interrupted, []);
+  // The usage limit stopped it (and it still reads as running): it waits for the limit.
+  main.quota = true;
+  w.tick(STALL_MS + 1);
+  await w.s.tick();
+  assert.deepEqual(interrupted, []);
+  delete main.quota;
+  // No time from the session (none live): nothing to go by.
+  delete main.lastEventAt;
+  await w.s.tick();
+  assert.deepEqual(interrupted, []);
+  assert.equal(w.runs()[0].stage, "implementing");
+  // Waiting on the user's answer: that is the user's, not a stall.
+  main.lastEventAt = clock.now - STALL_MS - 1;
+  main.waiting = "May I run rm?";
+  await w.s.tick();
+  assert.deepEqual(interrupted, []);
+  assert.equal(w.runs()[0].stage, "needs-human");
+});
+
+test("a stalled triage or verifier chat is retried too; an interrupt that did not stop it ends its session first", async () => {
+  const w = world();
+  await w.s.tick();
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  triage.lastEventAt = clock.now;
+  const stopped: string[] = [];
+  w.d.chat.stop = (id) => {
+    stopped.push(id);
+    w.chats.find((x) => x.id === id)!.running = false;
+  };
+  w.tick(STALL_MS + 1);
+  await w.s.tick();
+  assert.equal(w.runs()[0].attempt, 2);
+  assert.match(String(w.runs()[0].lastFailure), /in triage/);
+  assert.equal(triage.running, true, "the fake interrupt does nothing: still running");
+  w.tick(30_000);
+  await w.s.tick();
+  assert.deepEqual(stopped, [triage.id]);
+  assert.match(w.sent.at(-1)!.text, /^This is attempt 2 of 3[\s\S]*TriageVerdict/);
+  // It answers this time.
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "p" });
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+});
+
+test("a chat that ended without its verdict is asked again as the next attempt, saying so", async () => {
+  const w = world();
+  await w.s.tick();
+  w.finish("Triage");
+  await w.s.tick();
+  assert.equal(w.runs()[0].nudged, true);
+  assert.equal(w.runs()[0].attempt, 2);
+  assert.match(w.sent.at(-1)!.text, /^This is attempt 2 of 3\. The previous attempt failed: your turn ended without a verdict\.[\s\S]*Give your verdict with TriageVerdict/);
+});
+
+test("Max turns: over the cap asks the user with the count; under it, or none set, it carries on; carrying on counts afresh", async () => {
+  const w = world({ enabled: true, maxTurns: 40 });
+  let turns = 10;
+  w.d.turns = () => turns;
+  await w.s.tick();
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging");
+  turns = 40;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging", "at the cap is not over it");
+  turns = 41;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "needs-human");
+  assert.equal(w.runs()[0].note, "It has taken 41 agent turns, over the 40-turn cap for a wish; raise it in Configure → Unsupervised, then carry on.");
+  w.setLabels(["wish"]);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging");
+  assert.equal(w.runs()[0].turnsBase, 41);
+  turns = 70;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging", "29 of its new 40");
+
+  const none = world();
+  none.d.turns = () => 10_000;
+  await none.s.tick();
+  await none.s.tick();
+  assert.equal(none.runs()[0].stage, "triaging", "no cap set");
+});
+
+test("pickWishes: the machine's room counts runs of every orchestra; blocked wishes wait and the next oldest is taken", () => {
+  const o = { line: "chn", settings: { enabled: true, parallel: 3 }, repos: [{ name: "web", path: "/w", parallel: 2 }, { name: "api", path: "/a" }] };
+  const all = [wish(1), wish(2), wish(3), wish(4, "api")];
+  assert.deepEqual(pickWishes(o, all, []).map((w) => w.number), [1, 2, 4], "the repo's cap still holds");
+  // Two wishes in flight in another orchestra, and room for three on this machine: one more here.
+  const elsewhere = [{ key: "lib#1", repo: "lib", line: "other", stage: "implementing" } as WishRun, { key: "lib#2", repo: "lib", line: "other", stage: "pr" } as WishRun];
+  const room = 3 - elsewhere.length;
+  assert.deepEqual(pickWishes(o, all, elsewhere, undefined, undefined, undefined, { machineRoom: room }).map((w) => w.number), [1]);
+  assert.deepEqual(pickWishes(o, all, elsewhere, undefined, undefined, undefined, { machineRoom: 0 }), []);
+  assert.deepEqual(pickWishes(o, all, [], undefined, undefined, undefined, { blocked: new Set(["web#1"]) }).map((w) => w.number), [2, 3, 4], "#1 waits; the next oldest is taken");
+});
+
+test("a wish blocked by an open issue is not started; once that issue is closed it is, on a later tick; an unreadable blocker blocks", async () => {
+  let open = true;
+  const looked: number[] = [];
+  const w = world({ enabled: true }, {}, { list: () => [{ ...wish(1), body: "Needs the API first.\n\nBlocked by #7" }] });
+  w.d.issue.open = async (_p, n) => {
+    looked.push(n);
+    if (n !== 7) return true;
+    return open;
+  };
+  await w.s.tick();
+  assert.equal(w.runs().length, 0, "#7 is open");
+  assert.deepEqual(looked, [7]);
+  w.d.issue.open = async () => {
+    throw new Error("gh: HTTP 502");
+  };
+  await w.s.tick();
+  assert.equal(w.runs().length, 0, "cannot tell: fail closed");
+  open = false;
+  w.d.issue.open = async (_p, n) => (n === 7 ? open : true);
+  await w.s.tick();
+  assert.equal(w.runs()[0]?.stage, "triaging", "#7 closed: it starts");
+});
+
+test("the machine's cap: nothing starts while this machine has as many wishes in flight", async () => {
+  const w = world({ enabled: true, parallel: 5 });
+  w.d.machineParallel = () => 1;
+  w.d.saveRuns(() => [{ key: "lib#9", repo: "lib", number: 9, title: "x", url: "u", line: "other", stage: "implementing", rounds: 0, startedAt: "2026-11-14T09:00:00Z", updatedAt: "2026-11-14T09:00:00Z", claimId: 1, featureId: "gone" } as WishRun]);
+  // Only startNew is under test: the other orchestra's run is left alone (its feature is elsewhere).
+  const s = w.s as unknown as { startNew(o: ReturnType<SupervisorDeps["orchestras"]>[number]): Promise<void> };
+  await s.startNew(w.d.orchestras()[0]);
+  assert.equal(w.runs().filter((r) => r.key === "web#1").length, 0, "1 in flight elsewhere, cap 1");
+  w.d.machineParallel = () => 2;
+  await s.startNew(w.d.orchestras()[0]);
+  assert.equal(w.runs().find((r) => r.key === "web#1")?.stage, "triaging");
 });

@@ -77,3 +77,21 @@ export const wishName = (w: WishPlace): string => (w.carrier === "slack" ? `${w.
 
 /** Where an answer to a waiting wish is posted, in words. */
 export const wishHome = (w: { carrier?: WishCarrier }): string => (w.carrier === "slack" ? "in its Slack thread" : "on the issue");
+
+/**
+ * The wishes this one waits for: every "Blocked by #N" in its body (any case; a list such as "Blocked by #12, #14"
+ * or "blocked by #3 and #4"), issues of the same repo. Code (fenced or inline) and quoted lines are left out, and
+ * so is another repo's issue (owner/repo#N). The Supervisor does not start it while any of them is open.
+ */
+export function blockersOf(body: string): number[] {
+  const text = (body ?? "")
+    .replace(/```[\s\S]*?(```|$)/g, "")
+    .replace(/~~~[\s\S]*?(~~~|$)/g, "")
+    .replace(/`[^`\n]*`/g, "")
+    .split("\n")
+    .filter((l) => !/^\s*>/.test(l))
+    .join("\n");
+  const out = new Set<number>();
+  for (const m of text.matchAll(/\bblocked\s+by\s*:?\s*((?:(?:,|\band\b|&|\s)*#\d+\b)+)/gi)) for (const n of m[1].matchAll(/#(\d+)/g)) out.add(Number(n[1]));
+  return [...out];
+}

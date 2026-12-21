@@ -1902,6 +1902,8 @@ function resumeAuditions(): void {
 
 /** What all of a feature's chats used (each chat's usage is kept by Chats, so this is cheap to ask often). */
 const featureUsage = (featureId: string, list: Chat[] = store.get().chats): TurnUsage => list.filter((c) => c.featureId === featureId).reduce((u, c) => addUsage(u, chats.usageOf(c.id)), {} as TurnUsage);
+/** The agent turns all of a feature's chats took (a wish's Max turns). */
+const featureTurns = (featureId: string): number => store.get().chats.filter((c) => c.featureId === featureId).reduce((n, c) => n + chats.agentTurnsOf(c.id), 0);
 /** `{ cost }` for a feature that has used something, for the phone's overview. */
 const costOf = (featureId: string, list: Chat[]): { cost?: string } => {
   const text = usageText(featureUsage(featureId, list));
@@ -2017,6 +2019,7 @@ const supervisor = new Supervisor({
         repos: localConfig.repos.filter((r) => r.line === line && !r.wishes?.off).map((r) => ({ name: r.name, path: r.path, ...(r.wishes?.parallel ? { parallel: r.wishes.parallel } : {}) })),
       })),
   settingsOf: (line) => localConfig.lines[line]?.unsupervised ?? {},
+  machineParallel: () => localConfig.unsupervisedParallel,
   repoPath: (repo) => localConfig.repos.find((r) => r.name === repo)?.path,
   repoAgents: (repo) => {
     const w = localConfig.repos.find((r) => r.name === repo)?.wishes;
@@ -2065,6 +2068,7 @@ const supervisor = new Supervisor({
     },
     main: (featureId) => store.get().chats.filter((c) => c.featureId === featureId && !c.repo && !wishChatTitle.test(c.title)).at(-1),
     interrupt: (chatId) => chats.interrupt(chatId),
+    stop: (chatId) => chats.stop(chatId),
   },
   // Just the PR (not the whole feature status: that also fetches, reads tags and runs scripts).
   pr: async (featureId) => {
@@ -2086,6 +2090,7 @@ const supervisor = new Supervisor({
     return isAncestor(root, ref, "HEAD");
   },
   usage: featureUsage,
+  turns: featureTurns,
   qaSkill: qaSkillOf,
   merge: (path, pr, method) => github.merge(path, pr, method),
   prMessage: (f) => {

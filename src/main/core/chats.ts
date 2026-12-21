@@ -32,6 +32,8 @@ type Live = {
   running: boolean;
   /** When the running turn began (epoch ms), for a turn a quit cuts short. */
   startedAt?: number;
+  /** When the agent last showed any sign of life (epoch ms): a turn began, or it streamed, used a tool, got a result, asked, ended. */
+  lastEventAt?: number;
   /** Messages waiting for the turn to end, and who sent them. */
   queue: Queued[];
   draft?: { kind: "text" | "thinking"; text: string };
@@ -217,11 +219,26 @@ export class Chats {
     return [...this.live.entries()].filter(([, l]) => l.running || l.queue.length > 0).map(([chatId, l]) => ({ chatId, queued: !l.running }));
   }
 
-  /** What a chat is doing, from its transcript's summary and live state. `quota`: its last turn ended on the usage limit, and it waits for the limit to reset (Chat.quotaStop). */
-  state(chatId: string): { running: boolean; waiting: boolean; lastText?: string; lastAt?: string; turns: number; quota?: boolean } {
+  /**
+   * What a chat is doing, from its transcript's summary and live state. `quota`: its last turn ended on the usage limit, and it waits for the limit to
+   * reset (Chat.quotaStop). `lastEventAt`: when its live session last showed any sign of life (epoch ms; none: no live session).
+   */
+  state(chatId: string): { running: boolean; waiting: boolean; lastText?: string; lastEventAt?: number; turns: number; quota?: boolean } {
     const s = this.summary(chatId).s;
     const live = this.live.get(chatId);
-    return { running: live ? live.running : s.running, waiting: s.openAsks.size > 0, lastText: s.lastText, turns: s.turns, ...(this.chat(chatId)?.quotaStop ? { quota: true } : {}) };
+    return {
+      running: live ? live.running : s.running,
+      waiting: s.openAsks.size > 0,
+      lastText: s.lastText,
+      turns: s.turns,
+      ...(live?.lastEventAt !== undefined ? { lastEventAt: live.lastEventAt } : {}),
+      ...(this.chat(chatId)?.quotaStop ? { quota: true } : {}),
+    };
+  }
+
+  /** The agent turns a chat's replies took, all told (Claude's own count; 1 for a reply whose agent reports none). */
+  agentTurnsOf(chatId: string): number {
+    return this.summary(chatId).s.agentTurns;
   }
 
   models(agent: Agent): Promise<ModelOption[]> {
@@ -584,14 +601,20 @@ export class Chats {
   /** The callbacks one live session reports through. Ignored once the session is replaced. */
   private host(chatId: string, live: Live): AgentHost {
     const current = () => this.live.get(chatId) === live;
+    /** Any callback from the agent is a sign of life (what a stalled wish chat is told apart by). */
+    const alive = () => {
+      if (current()) live.lastEventAt = Date.now();
+    };
     return {
       usageSoFar: () => this.usageSoFar(chatId),
       budgetUsd: () => this.budgetFor?.(this.chat(chatId)?.featureId ?? ""),
       sessionId: (id) => {
+        alive();
         if (current() && this.chat(chatId)?.sessionId !== id) this.patch(chatId, { sessionId: id });
       },
       draft: (kind, text) => {
         if (!current()) return;
+        alive();
         live.draft = { kind, text };
         this.emit(chatId, { t: "draft", kind, text });
       },
@@ -599,10 +622,12 @@ export class Chats {
       thinking: (id, text) => this.block(chatId, live, { t: "thinking", id, text }),
       tool: (id, name, input) => this.block(chatId, live, { t: "tool", id, name, input }),
       toolResult: (id, content, isError) => {
+        alive();
         if (current()) this.record(chatId, { t: "tool_result", id, content, isError });
       },
       turnEnd: ({ ok, durationMs, turns, error, quota, costUsd, tokens, models }) => {
         if (!current()) return;
+        alive();
         live.draft = undefined;
         const usage = { ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(models && Object.keys(models).length ? { models } : {}) };
         const resetsAt = quota?.resetsAt && Number.isFinite(quota.resetsAt) ? new Date(quota.resetsAt).toISOString() : undefined;
@@ -646,6 +671,7 @@ export class Chats {
       },
       askPermission: (tool, input, signal, reason) => {
         if (!current()) return Promise.resolve("deny");
+        alive();
         const c = this.chat(chatId);
         if (c?.coda) return Promise.resolve(codaAnswer(tool));
         if (c?.audition) {
@@ -665,6 +691,7 @@ export class Chats {
         });
       },
       subagent: (s) => {
+        alive();
         if (current()) live.subagents.set(s.id, s);
       },
       resumeFailed: (reason) => {
@@ -678,6 +705,7 @@ export class Chats {
       },
       askQuestions: (questions, signal) => {
         if (!current() || this.chat(chatId)?.coda || this.chat(chatId)?.audition) return Promise.resolve(null);
+        alive();
         const id = randomUUID();
         return new Promise((resolve) => {
           live.questions.set(id, resolve);
@@ -696,6 +724,7 @@ export class Chats {
   /** A finished block of output replaces the streaming draft. */
   private block(chatId: string, live: Live, e: LastingEvent): void {
     if (this.live.get(chatId) !== live) return;
+    live.lastEventAt = Date.now();
     // A steering message that came too late for its turn starts one of its own.
     if (!live.running) {
       live.running = true;
@@ -716,6 +745,7 @@ export class Chats {
     this.record(chat.id, { t: "user", id: randomUUID(), text, at: new Date().toISOString(), by });
     live.running = true;
     live.startedAt = Date.now();
+    live.lastEventAt = live.startedAt;
     this.status(chat.id, live);
     live.session.send(text);
   }
@@ -844,11 +874,13 @@ export type ChatSummary = {
   textIds: Set<string>;
   /** User messages. */
   turns: number;
+  /** The agent turns its replies took (each result's `turns`; 1 for one that reports none). Never reset: a wish's Max turns counts from a base. */
+  agentTurns: number;
   /** What the turns used since the conversation last started over. */
   usage: TurnUsage;
 };
 
-export const emptySummary = (): ChatSummary => ({ running: false, openAsks: new Set(), textIds: new Set(), turns: 0, usage: {} });
+export const emptySummary = (): ChatSummary => ({ running: false, openAsks: new Set(), textIds: new Set(), turns: 0, agentTurns: 0, usage: {} });
 
 /** Folds one event into a summary (in place: a transcript can be long). */
 export function summarize(s: ChatSummary, e: ChatEvent): void {
@@ -876,6 +908,7 @@ export function summarize(s: ChatSummary, e: ChatEvent): void {
       s.openAsks.delete(`q:${e.id}`);
       return;
     case "result":
+      s.agentTurns += e.turns > 0 ? e.turns : 1;
       s.usage = addUsage(s.usage, { ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.tokens ? { tokens: e.tokens } : {}), ...(e.models ? { models: e.models } : {}) });
       return;
     case "continued":

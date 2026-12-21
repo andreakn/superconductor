@@ -10,7 +10,7 @@ import { linesOf } from "../../shared/lines.ts";
 import { agentNameNow } from "./agents.ts";
 import { repoLabel } from "./labels.ts";
 import { askConfirm, tell } from "./Dialog.tsx";
-import { wishKey } from "../../shared/wishes.ts";
+import { blockersOf, wishKey } from "../../shared/wishes.ts";
 
 /** How a wish is named in the list: an issue by its number, a Commission (a Slack thread) by 💬. */
 const wishRef = (w: Wish) => (w.carrier === "slack" ? "💬" : `#${w.number}`);
@@ -152,6 +152,7 @@ export function WishlistView({
             const mine = Boolean(me && w.claim?.by === me.name);
             const quiet = Boolean(me && w.claim && !mine && isStale(w.claim, now, me.staleAfterMs));
             const run = runOf?.(w);
+            const blockers = w.stage === "new" ? blockersOf(w.body) : [];
             return (
               <div key={key} className={`wish-row${w.trusted ? "" : " wish-foreign"}`}>
                 <span className={`wish-stage stage-${w.stage}`}>{STAGE_TEXT[w.stage]}</span>
@@ -167,6 +168,11 @@ export function WishlistView({
                   </span>
                 )}
                 {w.agents && <span className="muted small" title="The agents this wish names of its own">{pickText(w)}</span>}
+                {blockers.length > 0 && (
+                  <span className="muted small" title={`Its description says "Blocked by ${blockers.map((n) => `#${n}`).join(", ")}": it is not started while any of them is open (or cannot be looked up), and is once they are closed`}>
+                    blocked by {blockers.map((n) => `#${n}`).join(", ")}
+                  </span>
+                )}
                 {run && <WishFacts run={run} />}
                 {run && <AcceptRisk run={run} />}
                 {needs.length > 0 && (

@@ -96,6 +96,7 @@ export function LinesTab({ lines, form, setForm, info, save, setTab }: Props) {
           onAddRepo={(path) => setRepoLine(path, name)}
           onRemoveRepo={(path) => setRepoLine(path, undefined)}
           onRepoWishes={(path, wishes) => setForm({ ...form, repos: (form.repos ?? []).map((r) => (r.path === path ? { ...r, wishes } : r)) })}
+          onMachineParallel={(unsupervisedParallel) => setForm({ ...form, unsupervisedParallel })}
           line={form.lines?.[name] ?? {}}
           form={form}
           info={info}
@@ -120,6 +121,7 @@ function LineSection(props: {
   onAddRepo: (path: string) => void;
   onRemoveRepo: (path: string) => void;
   onRepoWishes: (path: string, wishes: RepoEntry["wishes"]) => void;
+  onMachineParallel: (n: number | undefined) => void;
   line: LineInput;
   form: ConfigInput;
   info: ConfigInfo;
@@ -362,7 +364,15 @@ function LineSection(props: {
       </div>
       <div className="unsupervised-block">
         <h3>Unsupervised</h3>
-        <UnsupervisedSection line={name} value={line.unsupervised} onChange={(unsupervised) => props.onChange({ unsupervised })} members={props.members} onRepo={props.onRepoWishes} />
+        <UnsupervisedSection
+          line={name}
+          value={line.unsupervised}
+          onChange={(unsupervised) => props.onChange({ unsupervised })}
+          members={props.members}
+          onRepo={props.onRepoWishes}
+          machineParallel={form.unsupervisedParallel}
+          onMachineParallel={props.onMachineParallel}
+        />
       </div>
     </section>
   );

@@ -762,7 +762,9 @@ test("the kept summary answers state() and usage as a replay of the transcript d
   const dataDir = dirname(dirname(chats.file(chatId)));
   const check = (step: string) => {
     const want = replayed(chats.events(chatId));
-    assert.deepEqual(chats.state(chatId), want.state, `state after ${step}`);
+    // When the live session last showed a sign of life is not in the transcript: only the live engine knows it.
+    const { lastEventAt: _live, ...state } = chats.state(chatId);
+    assert.deepEqual(state, want.state, `state after ${step}`);
     assert.deepEqual(chats.usageOf(chatId), want.usage, `usage after ${step}`);
     // A fresh engine reads the transcript from scratch (no live session: nothing running).
     const fresh = new Chats(store, dataDir, {}, () => {});
@@ -801,7 +803,7 @@ test("the kept summary answers state() and usage as a replay of the transcript d
 
   // Written from outside (a hand-written transcript, another writer): picked up by its size.
   appendFileSync(chats.file(chatId), `${JSON.stringify({ t: "permission", id: "p-ext", tool: "Bash", input: {} })}\n${JSON.stringify({ t: "text", id: "t-ext", text: "from outside" })}\n${JSON.stringify({ t: "result", id: "r-ext", ok: true, durationMs: 1, turns: 1, costUsd: 2 })}\n`);
-  assert.deepEqual(chats.state(chatId), { running: false, waiting: true, lastText: "from outside", turns: 4 });
+  assert.deepEqual({ ...chats.state(chatId), lastEventAt: undefined }, { running: false, waiting: true, lastText: "from outside", turns: 4, lastEventAt: undefined });
   assert.equal(chats.usageOf(chatId).costUsd, 2);
   check("an append from outside");
 });
@@ -973,4 +975,19 @@ test("open hand-overs are kept in pending.json beside the queues and handed back
   assert.deepEqual(pending()?.handovers.map((h) => h.chatId), [chatId], "kept again until it is reported");
   again.finish(chatId);
   assert.equal(pending(), undefined);
+});
+
+test("state() says when the live session last showed a sign of life, and the agent turns its replies took are summed", async () => {
+  const { chats, events, chatId } = setup();
+  assert.equal(chats.state(chatId).lastEventAt, undefined, "no live session: no time");
+  const before = Date.now();
+  chats.send(chatId, "hi");
+  assert.ok((chats.state(chatId).lastEventAt ?? 0) >= before, "a turn starting is one");
+  await until(() => !view(events).running && events.some((e) => e.t === "result"));
+  const after = chats.state(chatId).lastEventAt ?? 0;
+  assert.ok(after >= before && after <= Date.now());
+  assert.equal(chats.agentTurnsOf(chatId), 1, "Claude's num_turns");
+  chats.send(chatId, "again");
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  assert.equal(chats.agentTurnsOf(chatId), 2);
 });
