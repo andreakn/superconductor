@@ -63,7 +63,7 @@ export type RemoteOverview = {
    * `kind` and `wish` are the feature's own; `pane` is the left pane's tab it is listed in (shared/panes.ts
    * `paneOf`, decided here so the page does not repeat the rule).
    */
-  features: { id: string; name: string; title?: string; task?: string; autopilot?: boolean; /** Comments of others autopilot waits for the user to bless (the feature wants you). */ blessing?: number; /** What its chats used so far (Claude's cost, else tokens). */ cost?: string; kind?: "chat"; wish?: boolean; pane: Pane;
+  features: { id: string; name: string; title?: string; task?: string; autopilot?: boolean; /** Muted in Offstage (Feature.offstageMuted): only its Muted section lists it. */ muted?: boolean; /** Comments of others autopilot waits for the user to bless (the feature wants you). */ blessing?: number; /** What its chats used so far (Claude's cost, else tokens). */ cost?: string; kind?: "chat"; wish?: boolean; pane: Pane;
     /** Its status, as the sidebar sorts it (shared/sidebar.ts `statusOf`). */
     status?: FeatureStatus;
     /** Its PRs as its last overview saw them (no GitHub look-up for this): absent until one was made. */
@@ -82,6 +82,21 @@ export type RemoteOverview = {
   halls?: { id: string; name: string }[];
   hall?: string;
 };
+/**
+ * Features muted in Offstage (marked `muted`) stay in `features`, for the page's Muted section and their own page,
+ * but leave the tree, and their chats and waiting wishes leave the overview: no list, count or badge shows them.
+ */
+export function withoutMuted(o: RemoteOverview): RemoteOverview {
+  const muted = new Set(o.features.filter((f) => f.muted).map((f) => f.id));
+  if (!muted.size) return o;
+  const children = Object.fromEntries(Object.entries(o.tree.children).map(([k, v]) => [k, v.filter((x) => !(x.startsWith("f:") && muted.has(x.slice(2))))]));
+  return {
+    ...o,
+    tree: { ...o.tree, children },
+    chats: o.chats.filter((c) => !muted.has(c.featureId)),
+    ...(o.wishes ? { wishes: o.wishes.filter((w) => !(w.featureId && muted.has(w.featureId))) } : {}),
+  };
+}
 /** The kind, wish flag and tab the phone's overview carries for a feature: the tab is the window's rule (`paneOf`). */
 export function remotePane(f: Pick<Feature, "kind" | "wish">, wishesTab: boolean): Pick<RemoteOverview["features"][number], "kind" | "wish" | "pane"> {
   return { ...(isChat(f) ? { kind: "chat" as const } : {}), ...(f.wish ? { wish: true } : {}), pane: paneOf(f, wishesTab) };
@@ -142,6 +157,8 @@ export type RemoteFeatureActions = {
   fixCheck(id: string, repo: string, name: string): Promise<Result<string>>;
   /** Fix this beside a review thread: that one thread to the repo's chat (else the feature's), if it may be sent. */
   fixThread(id: string, repo: string, url: string): Promise<Result<string>>;
+  /** Mutes it in Offstage, or unmutes it (Feature.offstageMuted): saved with the feature, so every paired device sees it. */
+  mute(id: string, on: boolean): Promise<Result<void>>;
 };
 /** The desktop's look (Settings → Look): Offstage wears its colour scheme and its Light / Dark choice. */
 export type RemoteLook = { scheme: ColorScheme; theme: Theme };
@@ -1137,7 +1154,7 @@ export class RemoteServer {
       return r.ok ? this.json(res, 200, { featureId: r.value.featureId }) : this.json(res, 400, { error: r.error });
     }
     if (path === "/api/auditions" || path.startsWith("/api/auditions/")) return this.auditionRoute(req, res, path, url);
-    const fm = /^\/api\/features\/([\w-]+)(?:\/(autopilot|prs|merge|retire|bless|fight|copilot|fix-check|fix-thread))?$/.exec(path);
+    const fm = /^\/api\/features\/([\w-]+)(?:\/(autopilot|prs|merge|retire|bless|fight|copilot|fix-check|fix-thread|mute))?$/.exec(path);
     if (fm) return this.featureRoute(req, res, fm[1], fm[2]);
     if (path === "/api/chats/new") {
       if (req.method !== "POST") return this.json(res, 405, { error: "Method not allowed." });
@@ -1309,7 +1326,7 @@ export class RemoteServer {
   /**
    * A live feature's header actions: GET its state (and GET retire: what archiving it would close and lose);
    * POST autopilot {on}, prs {draft}, merge, bless {url, hash, decision}, retire {mode}, fight, copilot {repo},
-   * fix-check {repo, name}, fix-thread {repo, url}.
+   * fix-check {repo, name}, fix-thread {repo, url}, mute {on} (in Offstage only).
    */
   private async featureRoute(req: IncomingMessage, res: ServerResponse, id: string, action: string | undefined): Promise<void> {
     const fa = this.d.features;
@@ -1327,6 +1344,9 @@ export class RemoteServer {
       case "autopilot":
         if (typeof b.on !== "boolean") return this.json(res, 400, { error: "Bad request." });
         return reply(await fa.autopilot(id, b.on));
+      case "mute":
+        if (typeof b.on !== "boolean") return this.json(res, 400, { error: "Bad request." });
+        return reply(await fa.mute(id, b.on));
       case "prs":
         return reply(await fa.createPrs(id, b.draft === true));
       case "merge":
