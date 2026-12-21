@@ -23,6 +23,7 @@ Then scan the QR code with the phone and enter the one-time pairing code (6 digi
 - Send messages, stop a chat, close a chat.
 - Add a wish (**+ Wish**, with **Needs** for the tags it requires), start a feature (**+ New feature**: pick its repos, optionally say what you want, choose a size), take over or let go of wishes.
 - Tap a feature for its PRs and its header's buttons, offered as on the desktop: ✈ Autopilot and Manual control, Create PR(s) (with the Jira keys it already has), Merge PRs, Archive or delete. The ones that apply also show above its chats.
+- Under a feature's PRs, **Fix this** beside each failing check and each open review thread sends it to the repo's chat, as on the desktop (someone else's thread only once blessed).
 - Read, edit and post [auditions](../auditions/).
 - The **Todo** tab is your Todo list: add, rename, check off and delete items.
 - Browse the [liner notes](../liner-notes/).

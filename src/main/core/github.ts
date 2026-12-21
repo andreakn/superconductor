@@ -1,6 +1,6 @@
 // A workspace's branch and PR status, and the GitHub actions Superconductor runs
 // itself, through the git and gh command lines (gh owns the GitHub login).
-import { type BranchStatus, type Check, type CheckState, type GitHubStatus, isMachine, latestRuns, type MergeMethod, type MergeOutcome, type PullRequest, type ReviewerEntity, type SyncWay } from "../../shared/github.ts";
+import { actionsRunOf, type BranchStatus, type Check, type CheckState, type GitHubStatus, isMachine, latestRuns, logTail, type MergeMethod, type MergeOutcome, type PullRequest, type ReviewerEntity, type SyncWay } from "../../shared/github.ts";
 import { git, gitLong, LONG_RUN_TIMEOUT_MS, run } from "./run.ts";
 
 export type Runner = (file: string, args: string[], cwd: string) => Promise<string>;
@@ -270,6 +270,21 @@ export class GitHub {
     const out = await this.run("gh", ["pr", "view", String(pr), "--repo", slug, "--json", "title,state,body"], cwd);
     const p = JSON.parse(out) as { title?: string; state?: string; body?: string };
     return { title: p.title ?? "", state: p.state ?? "", body: p.body ?? "" };
+  }
+
+  /**
+   * The end of a failing check's failed log (logTail), for Fix this: only a GitHub Actions check has one gh can read;
+   * undefined for any other check, or when gh cannot read it (the run is gone, no access).
+   */
+  async failedCheckLog(slug: string, url: string | undefined, cwd: string): Promise<string | undefined> {
+    const at = actionsRunOf(url);
+    if (!at) return undefined;
+    const args = at.job ? ["run", "view", "--job", at.job, "--log-failed", "-R", slug] : ["run", "view", at.run, "--log-failed", "-R", slug];
+    try {
+      return logTail(await this.run("gh", args, cwd)) || undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** An issue's description (a wish's), for the liner notes. */
