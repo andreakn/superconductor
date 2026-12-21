@@ -46,7 +46,7 @@ Permission prompts show in the chat and on the phone ([Offstage](../remote-acces
 
 ## What a chat shows
 
-Text, thinking, tool calls and their results stream in as they happen. Stop a chat with Cmd/Ctrl+. (or Esc in the message box); what you type while it works is queued. Chats resume by session id after a restart, and every chat's transcript is kept on disk in Superconductor's own format. Attach files with 📎, a drop or a paste.
+Text, thinking, tool calls and their results stream in as they happen. Stop a chat with Cmd/Ctrl+. (or Esc in the message box); what you type while it works is queued. Chats resume by session id after a restart; quit while a chat works and its turn is marked as cut short, and messages still queued are sent when Superconductor starts again, and every chat's transcript is kept on disk in Superconductor's own format. Attach files with 📎, a drop or a paste.
 
 ## When the usage limit stops a chat
 

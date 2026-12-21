@@ -128,7 +128,11 @@ export class CopilotProvider implements AgentProvider {
         },
       };
       const s = chat.sessionId
-        ? await client.resumeSession(chat.sessionId, config).catch(() => client.createSession(config))
+        ? await client.resumeSession(chat.sessionId, config).catch((e) => {
+            // Said in the chat: the agent no longer knows what was said before.
+            host.resumeFailed?.(e instanceof Error ? e.message : String(e));
+            return client.createSession(config);
+          })
         : await client.createSession(config);
       if (closed) {
         void s.disconnect();

@@ -247,3 +247,34 @@ test("an audition decides Copilot's requests itself: reads inside its run folder
   assert.equal(await ask({ kind: "shell", fullCommandText: "cat ~/.aws/credentials", intention: "run", canOfferSessionApproval: true }), "decided reject");
   assert.equal(view(events).items.filter((i) => i.kind === "permission").length, 0, "nobody is asked");
 });
+
+test("a Copilot session that cannot be resumed starts a new one, and the chat says the earlier conversation is gone", async () => {
+  const { store, chats, rt, events, chatId } = setup();
+  store.update((s) => ({ ...s, chats: s.chats.map((c) => ({ ...c, sessionId: "cp-old" })) }));
+  rt.client.resumeSession = async () => {
+    throw new Error("Session not found: cp-old");
+  };
+  chats.send(chatId, "hi");
+  await until(() => events.some((e) => e.t === "result"));
+  assert.equal(rt.calls.configs.length, 1, "a new session was created");
+  assert.equal(store.get().chats[0].sessionId, "cp-1");
+  const error = view(chats.events(chatId)).items.find((i) => i.kind === "error");
+  assert.ok(error?.kind === "error");
+  assert.equal(error.text, "Could not resume the earlier Copilot session (Session not found: cp-old); this is a new session without the conversation so far.");
+  chats.stopAll();
+});
+
+test("the adapter tells its host why a resume failed", async () => {
+  const rt = fakeRuntime();
+  rt.client.resumeSession = async () => {
+    throw new Error("gone");
+  };
+  const reasons: string[] = [];
+  const provider = new CopilotProvider(() => rt.client as never, () => ({ tools: [], instructions: "" }));
+  const host = { sessionId: () => {}, resumeFailed: (r: string) => reasons.push(r) } as never;
+  const session = provider.start({ id: "c", featureId: "w1", agent: "copilot", title: "t", model: "default", effort: "high", mode: "default", createdAt: "", sessionId: "cp-old" }, { id: "w1", name: "finse", folder: tmp, createdAt: "", archived: false, port: 41000, repos: [] }, host);
+  await until(() => reasons.length === 1);
+  assert.deepEqual(reasons, ["gone"]);
+  assert.equal(rt.calls.configs.length, 1, "created instead");
+  session.close();
+});

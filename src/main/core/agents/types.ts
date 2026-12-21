@@ -40,6 +40,8 @@ export interface AgentHost {
   mcpNeedsAuth?(servers: string[]): void;
   /** A subagent started, made progress or ended (the whole subagent each time). Their own messages stay out of the transcript. */
   subagent?(s: Subagent): void;
+  /** The agent could not resume the chat's earlier session and started a new one, without the conversation so far. */
+  resumeFailed?(reason: string): void;
 }
 
 export interface AgentSession {

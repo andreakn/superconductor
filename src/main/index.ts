@@ -2964,14 +2964,15 @@ async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: st
   }
 }
 /** Repo chats that were handed work by Superconductor itself (core/handovers.ts): when they finish, the central chat is told. */
-const handovers = new Handovers();
+const handovers = new Handovers((open) => chats.saveHandovers(open));
 async function handOver(f: Feature, r: FeatureRepo, chatId: string, what: string, message: string): Promise<Result<void>> {
   await handovers.track({ chatId, featureId: f.id, repo: r.name, path: r.path, branch: r.branch, what });
   const sent = chats.send(chatId, message);
   if (!sent.ok) handovers.finish(chatId);
   return sent;
 }
-async function handoverFinished(chatId: string): Promise<void> {
+/** `cutShort`: its turn ended because Superconductor quit (told after the restart, restorePending). */
+async function handoverFinished(chatId: string, opts: { cutShort?: boolean } = {}): Promise<void> {
   const h = handovers.finish(chatId);
   const f = h && featureById(h.featureId);
   const central = f && centralChat(f.id);
@@ -2979,11 +2980,25 @@ async function handoverFinished(chatId: string): Promise<void> {
   try {
     const o = await outcomeOf(h, chats.state(chatId).lastText);
     const agent = toolFlavor(central.agent ?? "claude");
-    const notice = handoverNotice(h, o, { getRepoChat: toolName(agent, "GetRepoChat"), messageRepoChat: toolName(agent, "MessageRepoChat") });
+    const notice = handoverNotice(h, o, { getRepoChat: toolName(agent, "GetRepoChat"), messageRepoChat: toolName(agent, "MessageRepoChat") }, opts);
     chats.send(central.id, notice);
-    appendLog(f.folder, { from: "superconductor", text: `${h.repo}: its chat finished ${h.what}; the central chat was told (${o.commits.length ? `${o.commits.length} new commit(s)${o.unpushed ? `, ${o.unpushed} not pushed` : ", pushed"}` : "no new commits"}).` });
+    appendLog(f.folder, { from: "superconductor", text: `${h.repo}: its chat ${opts.cutShort ? "had its turn on" : "finished"} ${h.what}${opts.cutShort ? " cut short when Superconductor quit" : ""}; the central chat was told (${o.commits.length ? `${o.commits.length} new commit(s)${o.unpushed ? `, ${o.unpushed} not pushed` : ", pushed"}` : "no new commits"}).` });
   } catch (e) {
     appendLog(f.folder, { from: "superconductor", text: `${h.repo}: could not tell the central chat what its chat did: ${(e as Error).message.split("\n")[0]}` });
+  }
+}
+/**
+ * On start: messages queued when Superconductor quit are sent (Chats.restorePending), and hand-overs whose repo
+ * chat's turn the quit cut short are reported to the central chat now. One whose chat got a queued message again is
+ * reported when that turn ends, as usual.
+ */
+function restorePending(): void {
+  try {
+    const { handovers: open } = chats.restorePending(store.ids().map((id) => dirname(store.paths(id).stateFile)));
+    handovers.load(open);
+    for (const h of open) if (!chats.state(h.chatId).running) void handoverFinished(h.chatId, { cutShort: true });
+  } catch (e) {
+    appLog.warn("main.restorePending", `failed: ${(e as Error).message}`);
   }
 }
 if (stateOk) {
@@ -4480,6 +4495,8 @@ app.whenReady().then(async () => {
   // Coda runs under way when Superconductor quit carry on in the background.
   setTimeout(resumeCodaRuns, 5000);
   setTimeout(resumeAuditions, 5000);
+  // Messages queued and hand-overs open when Superconductor quit (each hall's chats/pending.json) carry on.
+  setTimeout(restorePending, 5000);
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
     // A background start's hidden window (core/background.ts): clicking the Dock icon shows it.
@@ -4491,7 +4508,8 @@ let terminalsClosed = false;
 app.on("before-quit", (e) => {
   watching.stop();
   void copilot.stop();
-  chats.stopAll();
+  // Turns under way are marked cut short; queued messages and open hand-overs are kept for the next start.
+  chats.quitAll();
   quotaResumer.stop();
   if (terminalsClosed || !terminals.anyRunning()) return;
   // Let the terminals' processes end first (a ConPTY closing during exit can hang it on Windows).

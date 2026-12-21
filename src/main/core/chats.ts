@@ -3,13 +3,14 @@
 // agent adapters in ./agents translate their SDKs. Electron-free.
 import { auditionReadRefusal } from "./auditions.ts";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Agent, applyEvent, type Chat, closeOpen, type ChatCommand, type ChatEvent, type Effort, emptyView, type LastingEvent, type McpSignIn, type Mode, type Model, type ModelChoice, type ModelOption } from "../../shared/chat.ts";
 import { addUsage, type TurnUsage } from "../../shared/linernotes.ts";
 import { type Subagent, visibleSubagents } from "../../shared/subagents.ts";
 import type { Feature, Result } from "../../shared/types.ts";
 import { type AgentHost, type AgentProvider, type AgentSession, chatCwd, type PermissionAnswer, type QuestionAnswer } from "./agents/types.ts";
+import type { Handover } from "./handovers.ts";
 import type { StateStore } from "./hallstores.ts";
 import { log } from "./log.ts";
 
@@ -17,9 +18,20 @@ import { log } from "./log.ts";
 export type SentBy = "you" | "superconductor";
 type Queued = { text: string; by: SentBy };
 
+/**
+ * What a hall's chats folder keeps in pending.json, so a quit loses none of it: each chat's queued messages, and the
+ * hand-overs (core/handovers.ts) whose repo chat had not finished. Read back by restorePending on the next start.
+ */
+export type Pending = { queued: Record<string, Queued[]>; handovers: Handover[] };
+
+/** The failed result a turn gets when Superconductor quits during it (quitAll). */
+export const CUT_SHORT = "Turn cut short: Superconductor quit mid-turn.";
+
 type Live = {
   session: AgentSession;
   running: boolean;
+  /** When the running turn began (epoch ms), for a turn a quit cuts short. */
+  startedAt?: number;
   /** Messages waiting for the turn to end, and who sent them. */
   queue: Queued[];
   draft?: { kind: "text" | "thinking"; text: string };
@@ -68,6 +80,14 @@ export class Chats {
   budgetFor?: (featureId: string) => number | undefined;
   /** A chat's turn ended on the agent's usage limit (Chat.quotaStop is set): core/quotaresume.ts plans its resume. */
   onQuotaStop?: (chatId: string) => void;
+  /** The folders holding chats/ when there is only one (a fixed dataDir): what restorePending reads by default. */
+  private dataDirs: string[];
+  /** Each chat's queue as pending.json last got it (JSON; none: no entry), so an unchanged queue is not written again. */
+  private savedQueues = new Map<string, string>();
+  /** The chats folders whose pending.json holds hand-overs (to clear them there when they finish). */
+  private handoverDirs = new Set<string>();
+  /** quitAll ran: pending.json is left as it is, for the next start. */
+  private quitting = false;
 
   constructor(
     store: StateStore,
@@ -80,6 +100,7 @@ export class Chats {
     this.defaults = defaults;
     this.store = store;
     this.dirOf = typeof dataDir === "function" ? (id) => join(dataDir(id), "chats") : () => join(dataDir, "chats");
+    this.dataDirs = typeof dataDir === "function" ? [] : [dataDir];
     this.providerOf = typeof providers === "function" ? providers : (a) => providers[a];
     this.emit = emit;
   }
@@ -434,6 +455,83 @@ export class Chats {
   }
 
   /**
+   * Superconductor is quitting: every session ends. A turn under way gets a failed result saying it was cut short
+   * (else the transcript would end mid-turn, with nothing to say why); queued messages and open hand-overs stay in
+   * pending.json for restorePending. Nothing is written to pending.json after this.
+   */
+  quitAll(): void {
+    const now = Date.now();
+    const running = [...this.live].filter(([, l]) => l.running).map(([id, l]) => ({ id, durationMs: l.startedAt ? now - l.startedAt : 0 }));
+    for (const id of this.live.keys()) this.saveQueue(id);
+    this.quitting = true;
+    for (const id of [...this.live.keys()]) this.stop(id);
+    for (const r of running) this.record(r.id, { t: "result", id: randomUUID(), ok: false, durationMs: r.durationMs, turns: 0, error: CUT_SHORT, at: new Date().toISOString() });
+  }
+
+  /**
+   * On start: what pending.json kept from the last quit. Each chat's queued messages are sent again in order (the
+   * first resumes its session, the rest queue behind it, as after the turn); a chat that can no longer take them
+   * keeps them as undelivered, with why. Returns the chats sent to and the hand-overs that were open, for
+   * core/handovers.ts. `dataDirs`: the folders holding chats/ (every hall's); defaults to the one fixed dataDir.
+   */
+  restorePending(dataDirs: string[] = this.dataDirs): { sent: string[]; handovers: Handover[] } {
+    const sent: string[] = [];
+    const handovers: Handover[] = [];
+    for (const dir of new Set(dataDirs.map((d) => join(d, "chats")))) {
+      const p = readPending(dir);
+      if (!Object.keys(p.queued).length && !p.handovers.length) continue;
+      // Cleared first: what is queued again below is written again as it is queued.
+      writePending(dir, { queued: {}, handovers: [] });
+      handovers.push(...p.handovers);
+      for (const [chatId, queued] of Object.entries(p.queued)) {
+        this.savedQueues.delete(chatId);
+        if (!this.chat(chatId)) {
+          log.warn("chats", `chat ${chatId} is gone: ${queued.length} message(s) queued when Superconductor quit were not sent: ${queued.map((q) => JSON.stringify(q.text.slice(0, 80))).join("; ")}`);
+          continue;
+        }
+        for (const [i, q] of queued.entries()) {
+          const r = this.send(chatId, q.text, q.by);
+          if (r.ok) continue;
+          this.keepUndelivered(chatId, queued.slice(i), `Superconductor quit before ${queued.length - i > 1 ? "they were" : "it was"} sent, and the chat can no longer be resumed (${r.error.replace(/\.$/, "")}).`);
+          break;
+        }
+        sent.push(chatId);
+      }
+    }
+    return { sent, handovers };
+  }
+
+  /** The open hand-overs (core/handovers.ts calls this whenever they change), kept in their chats' halls' pending.json. */
+  saveHandovers(open: Handover[]): void {
+    if (this.quitting) return;
+    const byDir = new Map<string, Handover[]>();
+    for (const h of open) {
+      const dir = this.dirOf(h.chatId);
+      byDir.set(dir, [...(byDir.get(dir) ?? []), h]);
+    }
+    for (const dir of new Set([...this.handoverDirs, ...byDir.keys()])) {
+      updatePending(dir, (p) => {
+        p.handovers = byDir.get(dir) ?? [];
+      });
+    }
+    this.handoverDirs = new Set(byDir.keys());
+  }
+
+  /** Writes a chat's queue to its hall's pending.json when it changed (an empty queue: its entry goes). */
+  private saveQueue(chatId: string): void {
+    if (this.quitting) return;
+    const queue = this.live.get(chatId)?.queue ?? [];
+    const key = queue.length ? JSON.stringify(queue) : "";
+    if ((this.savedQueues.get(chatId) ?? "") === key) return;
+    updatePending(this.dirOf(chatId), (p) => {
+      if (queue.length) p.queued[chatId] = queue.map((q) => ({ text: q.text, by: q.by }));
+      else delete p.queued[chatId];
+    });
+    if (key) this.savedQueues.set(chatId, key);
+    else this.savedQueues.delete(chatId);
+  }
+
+  /**
    * Ends a chat's session now if it is idle, else once its turn is over, so its next message resumes it with fresh
    * instructions and tools (a chat promoted to a feature, even by its own agent mid-turn). Messages queued for that
    * turn go to the new session.
@@ -445,11 +543,12 @@ export class Chats {
     else this.stop(chatId);
   }
 
-  /** Ends a chat's session (its transcript stays; the next message resumes it). */
+  /** Ends a chat's session (its transcript stays; the next message resumes it). Its queued messages are dropped. */
   stop(chatId: string): void {
     const live = this.live.get(chatId);
     if (!live) return;
     this.live.delete(chatId);
+    this.saveQueue(chatId);
     this.denyAll(chatId, live);
     try {
       live.session.close();
@@ -539,6 +638,7 @@ export class Chats {
         if (error) this.record(chatId, { t: "error", id: randomUUID(), text: error });
         if (live.queue.length) this.keepUndelivered(chatId, live.queue.splice(0), "the session ended first.");
         this.live.delete(chatId);
+        this.saveQueue(chatId);
         this.denyAll(chatId, live);
         if (live.draft) this.emit(chatId, { t: "draft_clear" });
         if (live.mcpAuth.length) this.emit(chatId, { t: "mcp_auth", servers: [] });
@@ -566,6 +666,9 @@ export class Chats {
       },
       subagent: (s) => {
         if (current()) live.subagents.set(s.id, s);
+      },
+      resumeFailed: (reason) => {
+        if (current()) this.record(chatId, { t: "error", id: randomUUID(), text: `Could not resume the earlier ${agentName(this.chat(chatId))} session (${reason}); this is a new session without the conversation so far.` });
       },
       mcpNeedsAuth: (names) => {
         if (!current()) return;
@@ -596,6 +699,7 @@ export class Chats {
     // A steering message that came too late for its turn starts one of its own.
     if (!live.running) {
       live.running = true;
+      live.startedAt = Date.now();
       this.status(chatId, live);
     }
     if (live.draft) {
@@ -611,6 +715,7 @@ export class Chats {
     if (this.chat(chat.id)?.quotaStop) this.clearQuotaStop(chat.id);
     this.record(chat.id, { t: "user", id: randomUUID(), text, at: new Date().toISOString(), by });
     live.running = true;
+    live.startedAt = Date.now();
     this.status(chat.id, live);
     live.session.send(text);
   }
@@ -639,7 +744,9 @@ export class Chats {
     }
   }
 
+  /** Tells the window what the chat is doing; every change to the queue passes here, so pending.json follows it. */
   private status(chatId: string, live: Live): void {
+    if (this.live.get(chatId) === live) this.saveQueue(chatId);
     this.emit(chatId, { t: "status", running: live.running, queued: live.queue.map((q) => q.text) });
   }
 
@@ -790,6 +897,55 @@ function sizeOf(file: string): number {
 }
 
 const withoutSession = ({ sessionId: _s, ...c }: Chat): Chat => c;
+
+const agentName = (chat: Chat | undefined): string => (chat && agentOf(chat) === "copilot" ? "Copilot" : chat && agentOf(chat) === "claude" ? "Claude" : "agent");
+
+const pendingFile = (dir: string) => join(dir, "pending.json");
+
+/** A chats folder's pending.json (empty when it is not there; a file that does not parse is logged and read as empty). */
+function readPending(dir: string): Pending {
+  let raw: string;
+  try {
+    raw = readFileSync(pendingFile(dir), "utf8");
+  } catch {
+    return { queued: {}, handovers: [] };
+  }
+  try {
+    const p = JSON.parse(raw) as Partial<Pending>;
+    const queued: Record<string, Queued[]> = {};
+    for (const [id, q] of Object.entries(p.queued ?? {})) {
+      const list = Array.isArray(q) ? q.filter((m) => typeof m?.text === "string").map((m) => ({ text: m.text, by: m.by === "you" ? ("you" as const) : ("superconductor" as const) })) : [];
+      if (list.length) queued[id] = list;
+    }
+    return { queued, handovers: Array.isArray(p.handovers) ? p.handovers.filter((h) => typeof h?.chatId === "string") : [] };
+  } catch {
+    log.warn("chats", `${pendingFile(dir)} does not parse; its queued messages and hand-overs are lost: ${JSON.stringify(raw.slice(0, 200))}`);
+    return { queued: {}, handovers: [] };
+  }
+}
+
+/** Writes pending.json whole (a temporary file renamed over it, so a crash never leaves half of it); nothing pending: no file. */
+function writePending(dir: string, p: Pending): void {
+  const file = pendingFile(dir);
+  try {
+    if (!Object.keys(p.queued).length && !p.handovers.length) {
+      rmSync(file, { force: true });
+      return;
+    }
+    mkdirSync(dir, { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(p, null, 2)}\n`);
+    renameSync(tmp, file);
+  } catch (e) {
+    log.warn("chats", `could not write ${file}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+function updatePending(dir: string, change: (p: Pending) => void): void {
+  const p = readPending(dir);
+  change(p);
+  writePending(dir, p);
+}
 const withoutQuotaStop = ({ quotaStop: _q, ...c }: Chat): Chat => c;
 
 function titleFrom(text: string): string {

@@ -95,3 +95,27 @@ test("hand-overs are kept per chat, and a worktree whose head cannot be read giv
   assert.equal(h.head, "");
   assert.deepEqual(await outcomeOf(h), { commits: [], unpushed: 0 });
 });
+
+test("open hand-overs are saved as they change and load back; a notice for a turn a quit cut short says so", async () => {
+  const work = clone();
+  const saved: Handover[][] = [];
+  const a = new Handovers((open) => saved.push(open));
+  await a.track(handover(work));
+  await a.track(handover(work, { chatId: "c2", repo: "web" }));
+  a.finish("c1");
+  assert.deepEqual(saved.map((s) => s.map((h) => h.chatId)), [["c1"], ["c1", "c2"], ["c2"]]);
+  assert.equal(a.finish("c1"), undefined);
+  assert.equal(saved.length, 3, "finishing nothing saves nothing");
+
+  const b = new Handovers();
+  b.load(JSON.parse(JSON.stringify(a.toJSON())));
+  assert.ok(b.has("c2") && !b.has("c1"));
+  const h = b.finish("c2")!;
+  assert.equal(h.head, sh(work, "rev-parse", "HEAD"));
+
+  commit(work, "b.txt", "Fix the thing");
+  const notice = handoverNotice(h, await outcomeOf(h), tools, { cutShort: true });
+  assert.match(notice, /its turn was cut short when Superconductor quit/);
+  assert.match(notice, /1 new commit on feature\/eh-eh \(1 not pushed yet\): [0-9a-f]+ Fix the thing/);
+  assert.doesNotMatch(handoverNotice(h, await outcomeOf(h), tools), /cut short/);
+});
