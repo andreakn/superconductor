@@ -37,7 +37,7 @@ import { type AttentionLine, chatAttention, featureAttention } from "../shared/a
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
-import { addresses as remoteAddresses, cleanLook, type RemoteFeatureActions, remotePane, type RemotePrSummary, RemoteServer, type RemoteWaitingWish } from "./core/remote.ts";
+import { addresses as remoteAddresses, cleanLook, type RemoteFeatureActions, remotePane, type RemotePrSummary, RemoteServer, type RemoteWaitingWish, withoutMuted } from "./core/remote.ts";
 import { parsePeerAddress, RadioPeers } from "./core/radio-peers.ts";
 import { type EtherIdentity, etherKeyFile, etherUrl, loadIdentity, parseEtherAddress, parseRelayUrl } from "./core/ether.ts";
 import { stationScalars } from "./core/radio.ts";
@@ -3866,6 +3866,12 @@ const phoneFeatures: RemoteFeatureActions = {
     };
   },
   bless: (id, url, hash, decision) => attempt(() => blessComment(id, url, hash, decision)),
+  // Saved in its hall's store: open pages hear of it from the store's change (notifyRemote).
+  mute: (id, on) =>
+    attempt(() => {
+      const r = features.setOffstageMuted(liveFeature(id).id, on);
+      if (!r.ok) throw new Error(r.error);
+    }),
   autopilot: (id, on) =>
     attempt(async () => {
       const f = liveFeature(id);
@@ -4001,10 +4007,12 @@ const remote = new RemoteServer({
         return [c.id, chatAttention({ running: st.running, unread: false, ...(st.waiting ? { ask: waitingAsk(c.id)?.short ?? "a question or permission request" } : {}) })] as const;
       }),
     );
-    return {
+    // Features muted in Offstage: only its Muted section lists them (remote.ts withoutMuted).
+    return withoutMuted({
       features: live.map((f) => ({
         id: f.id,
         name: nameLabel(f.name),
+        ...(f.offstageMuted ? { muted: true } : {}),
         ...(f.title ? { title: f.title } : {}),
         ...(f.jiraTask ? { task: f.jiraTask.key } : {}),
         ...(f.autopilot ? { autopilot: true } : {}),
@@ -4030,7 +4038,7 @@ const remote = new RemoteServer({
       wishes: (store.get().wishRuns ?? []).filter((r) => isHeld(r) && (r.stage === "needs-human" || (r.stage === "pr" && r.riskNoted))).map(waitingWishOf),
       halls: allHalls(readHalls(hallsPath), settings).filter((h) => store.has(h.id)).map((h) => ({ id: h.id, name: h.name })),
       hall,
-    };
+    });
   },
   // The Auditions view on the phone: the desktop's own functions (and their checks), nothing of its own.
   auditions: {

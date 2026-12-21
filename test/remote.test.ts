@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { type ChatItem, emptyView } from "../src/shared/chat.ts";
-import { cleanLook, hostOf, lookColorScheme, remotePane, type RemoteLook, type RemoteOverview, RemoteServer } from "../src/main/core/remote.ts";
+import { cleanLook, hostOf, lookColorScheme, remotePane, type RemoteLook, type RemoteOverview, RemoteServer, withoutMuted } from "../src/main/core/remote.ts";
 import { findNode, type TodoList } from "../src/shared/todolist.ts";
 import { REMOTE_PAGE } from "../src/main/core/remote-page.ts";
 import { COLOR_SCHEMES, type UpdateInfo, type UpdateRun } from "../src/shared/types.ts";
@@ -75,6 +75,7 @@ const server = new RemoteServer({
     copilot: async (id, repo) => (acted.push(["copilot", id, repo]), repo === "app" ? { ok: true, value: "Copilot was asked to review app's PR." } : { ok: false, error: "Not asked: no PR." }),
     fixCheck: async (id, repo, name) => (acted.push(["fixCheck", id, repo, name]), name === "build" ? { ok: true, value: `Sent "build" to app's chat.` } : { ok: false, error: `"${name}" does not fail on app's PR any more.` }),
     fixThread: async (id, repo, url) => (acted.push(["fixThread", id, repo, url]), { ok: true, value: "Sent the comment to app's chat." }),
+    mute: async (id, on) => (acted.push(["mute", id, on]), { ok: true, value: undefined }),
   },
   auditions: {
     overview: async (force) => (audCalls.push(["overview", force]), { list: { requests: [audRequest], elsewhere: 0, checkedAt: "2026-12-01T10:00:00Z" }, runs: [audRun], posted: [], postponed: [] }),
@@ -421,6 +422,68 @@ test("a paired phone sends one failing check or one review thread to a chat (Fix
   assert.equal(gone.status, 409);
   assert.deepEqual(await (await post("api/features/f/fix-thread", { repo: "app", url: "https://github.com/o/app/pull/3#r1" }, h)).json(), { ok: true, message: "Sent the comment to app's chat." });
   assert.deepEqual(acted, [["fixCheck", "f", "app", "build"], ["fixCheck", "f", "app", "lint"], ["fixThread", "f", "app", "https://github.com/o/app/pull/3#r1"]]);
+});
+
+test("a paired phone mutes a feature in Offstage and unmutes it; unpaired, headerless, bad and unknown requests do nothing", async () => {
+  const base = await server.start("lan", 0, "127.0.0.1");
+  const post = (path: string, body: unknown, headers: Record<string, string>) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  acted.length = 0;
+  assert.equal((await post("api/features/f/mute", { on: true }, { "x-superconductor": "1" })).status, 401, "not paired");
+  const { code } = server.newPairingCode();
+  const auth = { cookie: `sc_remote=${server.pair(code, "phone")!}` };
+  const h = { ...auth, "x-superconductor": "1" };
+  assert.equal((await post("api/features/f/mute", { on: true }, auth)).status, 403, "changes need the custom header");
+  assert.equal((await post("api/features/f/mute", { on: "yes" }, h)).status, 400, "on is a boolean");
+  assert.equal((await post("api/features/f/mute", {}, h)).status, 400, "on is required");
+  assert.equal((await post("api/features/nope/mute", { on: true }, h)).status, 404, "only live features");
+  assert.equal((await fetch(base + "api/features/f/mute", { headers: auth })).status, 405, "GET mutes nothing");
+  assert.deepEqual(acted, [], "nothing done by the refused requests");
+
+  assert.deepEqual(await (await post("api/features/f/mute", { on: true }, h)).json(), { ok: true });
+  assert.equal((await post("api/features/f/mute", { on: false }, h)).status, 200);
+  assert.deepEqual(acted, [["mute", "f", true], ["mute", "f", false]]);
+});
+
+test("a feature muted in Offstage stays in features (marked) but leaves the tree, the chats and the waiting wishes", () => {
+  const o: RemoteOverview = {
+    features: [
+      { id: "a", name: "Autumn Leaves", pane: "features", muted: true },
+      { id: "b", name: "Blue in Green", pane: "features" },
+      { id: "k", name: "Kind Chat", kind: "chat", pane: "chats", muted: true },
+    ],
+    wishesTab: false,
+    tree: { folders: [{ id: "d", name: "Work" }], children: { root: ["f:a", "d:d"], d: ["f:b", "f:a"] }, collapsed: [] },
+    chats: [
+      { id: "c1", featureId: "a", title: "Hidden", agent: "Claude", running: true, waiting: true },
+      { id: "c2", featureId: "b", title: "Shown", agent: "Claude", running: false, waiting: false },
+      { id: "c3", featureId: "k", title: "Hidden too", agent: "Claude", running: false, waiting: true },
+    ],
+    wishes: [
+      { key: "app#1", repo: "app", number: 1, title: "One", url: "u1", featureId: "a" },
+      { key: "app#2", repo: "app", number: 2, title: "Two", url: "u2", featureId: "b" },
+      { key: "app#3", repo: "app", number: 3, title: "Three", url: "u3" },
+    ],
+  };
+  const out = withoutMuted(o);
+  assert.deepEqual(out.features.map((f) => [f.id, Boolean(f.muted)]), [["a", true], ["b", false], ["k", true]], "kept for the Muted section");
+  assert.deepEqual(out.tree.children, { root: ["d:d"], d: ["f:b"] });
+  assert.deepEqual(out.chats.map((c) => c.id), ["c2"]);
+  assert.deepEqual(out.wishes!.map((w) => w.key), ["app#2", "app#3"]);
+  assert.equal(withoutMuted({ ...o, features: o.features.map((f) => ({ ...f, muted: undefined })) }).chats.length, 3, "nothing muted: all listed");
+});
+
+test("the page lists muted features under Muted with Unmute, leaves them out of its lists and counts, and offers Mute in Offstage", () => {
+  assert.match(REMOTE_PAGE, /const inPane = \(p\) => unmuted\(\)/, "tabs and their counts skip muted features");
+  assert.match(REMOTE_PAGE, /const toBless = unmuted\(\)/, "Needs you skips muted features");
+  const box = /function mutedBox\(\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
+  assert.match(box, /el\("details"/, "a collapsed section");
+  assert.match(box, /"Muted"/);
+  assert.ok(box.includes('"Unmute"') && box.includes('"mute", { on: false }'), "Unmute per feature");
+  assert.match(box, /if \(!fs\.length\) return null/, "hidden when nothing is muted");
+  assert.ok(REMOTE_PAGE.includes('"🔇 Mute in Offstage"') && REMOTE_PAGE.includes('"mute", { on: !f.muted }'), "the feature page mutes and unmutes");
+  assert.ok(REMOTE_PAGE.includes('featureAct(f.id, mu, "mute", { on: true })'), "a standalone chat mutes from its row");
+  const mute = /function muteButton\(f\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
+  assert.ok(!/confirm\(/.test(mute), "muting is undone in a tap: no confirm");
 });
 
 test("the page offers Fix this beside each failing check and each open thread of a PR", () => {
