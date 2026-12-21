@@ -32,6 +32,8 @@ Agents can record lessons themselves when you correct them in a way that will ma
 
 Each repo's **Lessons** tab lists its lessons, each with its stage (**on trial · passed 1 of 3** or **in force**), how many features it was told in and whether its feedback came back since (**holding** or **came back**), with **Copy report** to share the numbers, and a chat to reword, merge or retire them.
 
+A lesson that [auditions](../auditions/#lessons-in-a-review) applied in their review comments also shows how those comments were received on GitHub, for example **auditions: 5 comments · 3 👍 · 1 👎 · 2 resolved · 1 replied** (resolved and replied count comments; your own reactions and replies are not counted). It is a tally apart: it never moves a lesson's trial, **holding** or **came back**.
+
 ## Laws of the land
 
 A lesson in force (not one on trial) can be made a **law of the land** (Lessons tab or Coda view: **Make law**; **Unmake** undoes it): every chat in every [hall](../halls/) is told it, whatever the repo.

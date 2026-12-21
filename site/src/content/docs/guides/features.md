@@ -37,7 +37,7 @@ A feature's status follows its work: **planning** → **active** once it has cha
 
 ## Overlapping features
 
-When another live feature changes some of the same files in a repo, the feature's header shows **shares N files with …**, one chip per such feature: hover it for the files, click it to open that feature. It is checked every 90 seconds over every live feature, open or not; archived features and different repos never count. Whoever merges second will have to resolve the overlap, so it is worth a look at the other's changes early.
+When another live feature changes some of the same files in a repo, the feature's header shows one chip, **X files shared with Y features** (a file shared with two features counts once). Click it for a dialog that lists each of those features by title, with the files it shares per repo; click a title to open that feature. It is checked every 90 seconds over every live feature, open or not; archived features and different repos never count. Whoever merges second will have to resolve the overlap, so it is worth a look at the other's changes early.
 
 ## Artifacts
 

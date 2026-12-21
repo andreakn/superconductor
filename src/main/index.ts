@@ -56,6 +56,7 @@ import {
   auditionAutopilotTitle,
   type AuditionDraft,
   auditionKey,
+  auditionTallies,
   type AuditionList,
   auditionMessage,
   type AuditionRun,
@@ -65,6 +66,7 @@ import {
   postingOf,
   prOver,
   reviewInstructions,
+  signalsTracked,
   withPrStates,
 } from "../shared/auditions.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
@@ -1650,8 +1652,16 @@ async function auditionsOverview(force: boolean): Promise<AuditionsOverview> {
   // The state of the PRs of waiting reviews and of the posted ones shown (requested ones are open): read first so ✈ Autopilot's question below is answered from the same cache.
   const requestedKeys = new Set(list.requests.map((r) => auditionKey(r)));
   const asked = new Map<string, { slug: string; number: number }>();
-  for (const r of [...runs.filter((r) => r.stage === "ready" || r.stage === "failed"), ...stored.slice(0, 10)]) if (!requestedKeys.has(auditionKey(r))) asked.set(auditionKey(r), { slug: r.slug, number: r.number });
+  // The posted reviews whose lesson comments are still read are asked too: a PR closed is read 7 days more, then no longer.
+  const tracked = stored.filter((p) => signalsTracked(p, Date.now()));
+  for (const r of [...runs.filter((r) => r.stage === "ready" || r.stage === "failed"), ...stored.slice(0, 10), ...tracked]) if (!requestedKeys.has(auditionKey(r))) asked.set(auditionKey(r), { slug: r.slug, number: r.number });
   const states = await auditions.prStates([...asked.values()], cwd, force).catch(() => ({}) as Record<string, string>);
+  // How the comments that applied a lesson were received (in the background: the view does not wait), counted in the Lessons tabs.
+  if (tracked.length)
+    void auditions
+      .readSignals(cwd, { ...states, ...Object.fromEntries([...requestedKeys].map((k) => [k, "OPEN"])) }, force)
+      .then((repos) => repos.forEach((r) => toWindow("lessons:changed", r)))
+      .catch((e) => appLog.debug("main.auditionSignals", "failed (ignored)", e));
   const over = runs.filter((r) => (r.stage === "ready" || r.stage === "failed") && prOver(states, r));
   for (const r of over) await endAudition(auditionHost(r.id), false).catch((e) => appLog.debug("main.endAudition", "failed (ignored)", e));
   if (over.length) runs = runs.filter((r) => !over.includes(r));
@@ -1858,8 +1868,9 @@ async function postAudition(id: string, by: PostedAudition["by"]): Promise<Poste
   auditionsPosting.add(id);
   features.patchAudition(id, { postError: undefined });
   auditionsChanged();
+  let review: { id?: number; node_id?: string } = {};
   try {
-    await auditions.post(f.folder, a, draft, a.source);
+    review = await auditions.post(f.folder, a, draft, a.source);
   } catch (e) {
     const msg = ((e as { stderr?: string }).stderr?.trim() || (e as Error).message).split("\n")[0];
     features.patchAudition(id, { postError: `GitHub refused the review: ${msg}` });
@@ -1868,8 +1879,14 @@ async function postAudition(id: string, by: PostedAudition["by"]): Promise<Poste
     auditionsPosting.delete(id);
     auditionsChanged();
   }
-  const posted = postedOf(a, draft, by);
+  const posted: PostedAudition = { ...postedOf(a, draft, by), ...(review.node_id ? { reviewId: review.node_id } : {}) };
   auditions.notePosted(posted);
+  // The node ids of the comments that applied a lesson, to read their reactions and replies later (else matched in the threads then).
+  if (posted.lessonComments?.length && review.id !== undefined)
+    await auditions
+      .commentIds(a, review.id, posted.lessonComments, a.source)
+      .then((lessonComments) => auditions.updatePosted(posted, lessonComments))
+      .catch((e) => appLog.debug("main.postAudition", "comment ids not read (ignored)", e));
   auditions.stale();
   await endAudition(f, true);
   auditionsChanged();
@@ -2637,7 +2654,7 @@ handle("coda:runArchived", (_e, folder: string): Promise<Result<Feature>> => {
 handle("lessons:list", (_e, repo: string) => {
   const c = coda();
   const feedback = c.feedback(repo);
-  return { lessons: c.lessons(repo), feedback: feedback.length, people: feedback.filter((x) => x.people).length, folder: c.folder(repo), laws: lawsInForce() };
+  return { lessons: c.lessons(repo), feedback: feedback.length, people: feedback.filter((x) => x.people).length, folder: c.folder(repo), laws: lawsInForce(), auditions: auditionTallies(auditions.posted(), repo) };
 });
 // Laws of the land: a lesson in force made law (told to every chat in every hall), or unmade.
 handle("lessons:laws", () => lawsInForce());

@@ -7,7 +7,30 @@
 //   <run>/audition.json     the draft: verdict, general comment, line comments
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { type AuditionDraft, type AuditionList, type AuditionPostpone, auditionKey, postponedNow, postponeFor, type DiffLines, diffLines, emptyDraft, parsePrStates, parseRequests, type PostedAudition, prStatesQuery, REQUESTS_QUERY, REQUESTS_SEARCH, reviewPayload } from "../../shared/auditions.ts";
+import {
+  type AuditionDraft,
+  type AuditionList,
+  type AuditionPostpone,
+  auditionKey,
+  postponedNow,
+  postponeFor,
+  type DiffLines,
+  diffLines,
+  emptyDraft,
+  matchCommentIds,
+  parsePostedSignals,
+  parsePrStates,
+  parseRequests,
+  type PostedAudition,
+  type PostedComment,
+  postedSignalsQuery,
+  prStatesQuery,
+  REQUESTS_QUERY,
+  REQUESTS_SEARCH,
+  reviewPayload,
+  signalsTracked,
+  withClosedSeen,
+} from "../../shared/auditions.ts";
 import { LONG_RUN_TIMEOUT_MS, run as runCommand } from "./run.ts";
 
 /** timeout (ms): for the long calls (fetch, worktree add); otherwise the runner's own. */
@@ -31,6 +54,9 @@ export class Auditions {
   private reading?: Promise<AuditionList>;
   /** PR states (by auditionKey) of approved PRs no longer requested, and when they were read. */
   private states: { at: number; map: Record<string, string> } = { at: 0, map: {} };
+  /** When the posted lesson comments' signals were last read, and the read under way. */
+  private signalsAt = 0;
+  private readingSignals?: Promise<string[]>;
 
   constructor(
     postedFile: string,
@@ -127,11 +153,76 @@ export class Auditions {
     return { checkout, prFile, diffFile, ...(repoFile?.trim() ? { repoFile } : {}) };
   }
 
-  /** Posts a draft as the user's review of the PR (at the commit it reviewed). */
-  async post(folder: string, pr: { slug: string; number: number; headSha: string }, draft: AuditionDraft, cwd: string): Promise<void> {
+  /** Posts a draft as the user's review of the PR (at the commit it reviewed). GitHub's answer: the review's ids, when it could be read. */
+  async post(folder: string, pr: { slug: string; number: number; headSha: string }, draft: AuditionDraft, cwd: string): Promise<{ id?: number; node_id?: string }> {
     const file = join(folder, "review-payload.json");
     writeFileSync(file, JSON.stringify(reviewPayload(draft, pr.headSha)));
-    await this.run("gh", ["api", "-X", "POST", `repos/${pr.slug}/pulls/${pr.number}/reviews`, "--input", file], cwd);
+    const out = await this.run("gh", ["api", "-X", "POST", `repos/${pr.slug}/pulls/${pr.number}/reviews`, "--input", file], cwd);
+    try {
+      const v = JSON.parse(out) as { id?: unknown; node_id?: unknown };
+      return { ...(typeof v.id === "number" ? { id: v.id } : {}), ...(typeof v.node_id === "string" ? { node_id: v.node_id } : {}) };
+    } catch {
+      return {};
+    }
+  }
+
+  /** The lesson comments of a posted review with their node ids, read from the review's comments on GitHub. */
+  async commentIds(pr: { slug: string; number: number }, reviewId: number, comments: PostedComment[], cwd: string): Promise<PostedComment[]> {
+    const out = await this.run("gh", ["api", `repos/${pr.slug}/pulls/${pr.number}/reviews/${reviewId}/comments?per_page=100`], cwd);
+    const list = JSON.parse(out) as unknown;
+    return Array.isArray(list) ? matchCommentIds(comments, list as Parameters<typeof matchCommentIds>[1]) : comments;
+  }
+
+  /**
+   * Reads how the posted comments that applied a lesson were received (👍, 👎, replies, resolved), at most once per
+   * AUDITIONS_FRESH_MS unless `force`: those posted within 90 days whose PR is open or unknown, or was first seen
+   * merged or closed (by `states`, by auditionKey) under 7 days ago. One query for all; when it fails, one per PR,
+   * and a PR that cannot be read keeps what was read before. The configured repos whose signals changed.
+   */
+  async readSignals(cwd: string, states: Record<string, string>, force = false): Promise<string[]> {
+    if (this.readingSignals) return this.readingSignals;
+    if (!force && this.now() - this.signalsAt < AUDITIONS_FRESH_MS) return [];
+    this.signalsAt = this.now();
+    this.readingSignals = this.readSignalsNow(cwd, states).finally(() => (this.readingSignals = undefined));
+    return this.readingSignals;
+  }
+
+  private async readSignalsNow(cwd: string, states: Record<string, string>): Promise<string[]> {
+    const now = this.now();
+    const marked = this.posted().map((p) => withClosedSeen(p, states[auditionKey(p)], now));
+    const tracked = marked.filter((p) => signalsTracked(p, now));
+    const ask = async (list: PostedAudition[]) => {
+      const q = postedSignalsQuery(list);
+      return q ? parsePostedSignals(await this.run("gh", ["api", "graphql", "-f", `query=${q}`], cwd), list, new Date(now)) : list;
+    };
+    let read: PostedAudition[] = [];
+    if (tracked.length) {
+      try {
+        read = await ask(tracked);
+      } catch {
+        const byPr = new Map<string, PostedAudition[]>();
+        for (const p of tracked) byPr.set(auditionKey(p), [...(byPr.get(auditionKey(p)) ?? []), p]);
+        read = (await Promise.all([...byPr.values()].map((list) => ask(list).catch(() => list)))).flat();
+      }
+    }
+    // Into the file as it is now: a review may have been posted while GitHub was asked.
+    const key = (p: PostedAudition) => `${auditionKey(p)}@${p.headSha}@${p.postedAt}`;
+    const update = new Map([...marked, ...read].map((p) => [key(p), p]));
+    const current = this.posted();
+    const changed = new Set<string>();
+    let dirty = false;
+    const next = current.map((p) => {
+      const u = update.get(key(p));
+      if (!u) return p;
+      const { closedSeenAt: _, lessonComments: __, ...rest } = p;
+      const merged: PostedAudition = { ...rest, ...(u.lessonComments ? { lessonComments: u.lessonComments } : {}), ...(u.closedSeenAt ? { closedSeenAt: u.closedSeenAt } : {}) };
+      const signals = (x: PostedAudition) => JSON.stringify((x.lessonComments ?? []).map((c) => [c.id, c.signals]));
+      if (signals(merged) !== signals(p) && p.repo) changed.add(p.repo);
+      if (JSON.stringify(merged) !== JSON.stringify(p)) dirty = true;
+      return merged;
+    });
+    if (dirty) this.writePosted(next);
+    return [...changed];
   }
 
   /** The checkout goes (and git forgets it); the run folder stays for the record unless `all`. */
@@ -152,8 +243,17 @@ export class Auditions {
   }
 
   notePosted(p: PostedAudition): void {
-    const list = [p, ...this.posted().filter((x) => !(x.slug === p.slug && x.number === p.number && x.headSha === p.headSha))].slice(0, POSTED_KEPT);
-    writeFileSync(this.postedFile, JSON.stringify(list, null, 2));
+    this.writePosted([p, ...this.posted().filter((x) => !(x.slug === p.slug && x.number === p.number && x.headSha === p.headSha))]);
+  }
+
+  /** Fills in a posted review's lesson comments (their node ids, read after posting). */
+  updatePosted(p: Pick<PostedAudition, "slug" | "number" | "headSha" | "postedAt">, lessonComments: PostedComment[]): void {
+    this.writePosted(this.posted().map((x) => (x.slug === p.slug && x.number === p.number && x.headSha === p.headSha && x.postedAt === p.postedAt ? { ...x, lessonComments } : x)));
+  }
+
+  /** The posted reviews kept (the newest POSTED_KEPT; the PR's state is never kept). */
+  private writePosted(list: PostedAudition[]): void {
+    writeFileSync(this.postedFile, JSON.stringify(list.slice(0, POSTED_KEPT).map(({ state: _, ...p }) => p), null, 2));
   }
 
   /** The review requests postponed and still in force (those run out are back in the list). */

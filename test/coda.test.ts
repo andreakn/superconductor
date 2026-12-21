@@ -9,7 +9,7 @@ import { Comments } from "../src/main/core/comments.ts";
 import { superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
 import { Store } from "../src/main/core/store.ts";
 import type { Chat } from "../src/shared/chat.ts";
-import { activeLessons, isBot, LAWS_KEY, lawsText, type Lesson, lessonsReport, lessonsText, onTrial, stage, stageLabel, TRIAL_FEATURES } from "../src/shared/coda.ts";
+import { activeLessons, auditionLessonsText, isBot, LAWS_KEY, lawsText, type Lesson, lessonsReport, lessonsText, onTrial, stage, stageLabel, TRIAL_FEATURES } from "../src/shared/coda.ts";
 import type { PrThread } from "../src/shared/github.ts";
 import type { Feature } from "../src/shared/types.ts";
 
@@ -249,4 +249,22 @@ test("lessons recorded directly, and old lessons without a trial, are in force; 
   assert.equal(find(c, id).retired, undefined, "a refused law leaves the lesson as it was");
   assert.deepEqual(laws.lessons(LAWS_KEY), []);
   assert.equal(makeLaw(c, laws, "web", direct.id).rule, "Asked to remember");
+});
+
+test("an audition is told the lessons in force with their ids (not proposals, retired ones or laws), cut to max", () => {
+  const ls = [
+    lesson({ id: "a1", rule: "Check errors", why: "they were swallowed", source: "people", seen: 3 }),
+    lesson({ id: "t1", rule: "On trial", trial: { since: "2026-01-01", passed: [] } }),
+    lesson({ id: "p1", rule: "A proposal", proposed: { run: "r", at: "2026-01-01" } }),
+    lesson({ id: "r1", rule: "Retired", retired: { at: "2026-01-01" } }),
+  ];
+  const text = auditionLessonsText("api", ls);
+  assert.match(text, /^Lessons from earlier work in api/);
+  assert.match(text, /- \[a1\] Check errors \(they were swallowed\)\n- \[t1\] On trial$/);
+  assert.match(text, /pass its id as `lesson` to AuditionComment; leave it out otherwise/);
+  assert.doesNotMatch(text, /proposal|Retired|Laws of the land/);
+  const cut = auditionLessonsText("api", ls, 40);
+  assert.match(cut, /\[t1\] On trial\n\(1 more not shown\.\)$/);
+  assert.doesNotMatch(cut, /\[a1\]/);
+  assert.equal(auditionLessonsText("api", [ls[2], ls[3]]), "");
 });

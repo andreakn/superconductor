@@ -1,6 +1,7 @@
 // A repo's Lessons tab (Coda): the lessons its earlier work left behind, kept on this machine only and
 // told to every new chat in the repo, beside the repo's lessons chat, where the user tweaks them.
 import { useEffect, useState } from "react";
+import { type AuditionTally, tallyLine } from "../../shared/auditions.ts";
 import type { Chat } from "../../shared/chat.ts";
 import { activeLessons, isProposal, LAWS_KEY, type Lesson, LESSON_SOURCES, lessonsReport, lessonVerdict, onTrial, rankLessons, stageLabel, TRIAL_FEATURES } from "../../shared/coda.ts";
 import { dispatch } from "./commands.ts";
@@ -10,7 +11,7 @@ import { LawsOfTheLand } from "./Laws.tsx";
 
 const api = window.superconductor;
 
-type Listing = { lessons: Lesson[]; feedback: number; people: number; folder: string; laws: Lesson[] };
+type Listing = { lessons: Lesson[]; feedback: number; people: number; folder: string; laws: Lesson[]; auditions: Record<string, AuditionTally> };
 
 /** A repo's lessons, read again whenever they change. */
 export function useLessons(repo: string) {
@@ -105,7 +106,7 @@ export function LessonsView({ f, repo, chat }: { f: Feature; repo: string; chat?
         )}
         {list && !active.length && <div className="muted">No lessons yet. Coda proposes them as features finish (learn them in the Coda view), or ask the chat beside to add one.</div>}
         {active.map((l) => (
-          <LessonCard key={l.id} l={l} onToggle={() => void toggle(l)} onLaw={() => void makeLaw(l)} />
+          <LessonCard key={l.id} l={l} tally={list?.auditions[l.id]} onToggle={() => void toggle(l)} onLaw={() => void makeLaw(l)} />
         ))}
         <LawsOfTheLand laws={list?.laws ?? []} onError={setError} />
         {retired.length > 0 && (
@@ -113,7 +114,7 @@ export function LessonsView({ f, repo, chat }: { f: Feature; repo: string; chat?
             {showRetired ? "Hide" : "Show"} {retired.length} retired
           </button>
         )}
-        {showRetired && retired.map((l) => <LessonCard key={l.id} l={l} onToggle={() => void toggle(l)} />)}
+        {showRetired && retired.map((l) => <LessonCard key={l.id} l={l} tally={list?.auditions[l.id]} onToggle={() => void toggle(l)} />)}
         {list && (
           <span className="muted small lessons-folder" title="Where Coda keeps this repo's lessons and review feedback">
             {list.folder}
@@ -127,7 +128,7 @@ export function LessonsView({ f, repo, chat }: { f: Feature; repo: string; chat?
   );
 }
 
-function LessonCard({ l, onToggle, onLaw }: { l: Lesson; onToggle: () => void; onLaw?: () => void }) {
+function LessonCard({ l, tally, onToggle, onLaw }: { l: Lesson; tally?: AuditionTally; onToggle: () => void; onLaw?: () => void }) {
   const v = lessonVerdict(l);
   return (
     <div className={`lesson${l.retired ? " retired" : ""}`}>
@@ -153,6 +154,14 @@ function LessonCard({ l, onToggle, onLaw }: { l: Lesson; onToggle: () => void; o
           title={`Told to the chats of ${v.told} feature${v.told === 1 ? "" : "s"}${l.toldIn?.length ? ` (${l.toldIn.join(", ")})` : ""}.${l.since?.length ? `\nMade again since:\n${l.since.join("\n")}` : ""}`}
         >
           {v.label}
+        </div>
+      )}
+      {tally && tally.comments > 0 && (
+        <div
+          className="lesson-auditions muted small"
+          title={`Audition comments that applied this lesson, and how they were received on GitHub (your own reactions and replies not counted; resolved and replied count comments). Kept apart from its trial: it never moves held or came back.\nPRs: ${tally.prs.join(", ")}`}
+        >
+          {tallyLine(tally)}
         </div>
       )}
       <div className="lesson-meta muted small">

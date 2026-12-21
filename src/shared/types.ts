@@ -2,7 +2,7 @@
 import type { CodaOverview, Lesson } from "./coda.ts";
 import type { TuningMute, TuningOverview } from "./tuning.ts";
 import type { PlaybillRepo } from "./playbill.ts";
-import type { AuditionAutopilot, AuditionDraft, AuditionList, AuditionPostpone, AuditionPosting, AuditionRun, AuditionVerdict, PostedAudition, RepoAuditions } from "./auditions.ts";
+import type { AuditionAutopilot, AuditionDraft, AuditionList, AuditionPostpone, AuditionPosting, AuditionRun, AuditionTally, AuditionVerdict, PostedAudition, RepoAuditions } from "./auditions.ts";
 import type { Agent, AgentProfile, BuiltinAgent, Chat, ChatCommand, ChatEvent, Effort, Mode, Model, ModelChoice, ModelOption } from "./chat.ts";
 import type { CommitList, DiffComment, FileChange, WorkspaceChanges } from "./diff.ts";
 import type { GitHubStatus, MergeMethod, MergeOutcome, PrDetails, ReviewerEntity, SyncWay } from "./github.ts";
@@ -1926,7 +1926,7 @@ export type SuperconductorApi = {
   /** The feature's artifacts (artifacts/), newest first. */
   listArtifacts(featureId: string): Promise<{ path: string; size: number; modified: string }[]>;
   /** A repo's Coda lessons (all, retired too), how many review comments are kept for it, and its Coda folder. */
-  listLessons(repo: string): Promise<{ lessons: Lesson[]; feedback: number; people: number; folder: string; laws: Lesson[] }>;
+  listLessons(repo: string): Promise<{ lessons: Lesson[]; feedback: number; people: number; folder: string; laws: Lesson[]; auditions: Record<string, AuditionTally> }>;
   /** The laws of the land in force: lessons told to every chat in every hall. */
   listLaws(): Promise<Lesson[]>;
   /** Elevates a lesson of a repo to a law of the land (the repo's copy is retired). */
