@@ -38,7 +38,7 @@ test("a merged run of an older issue with the same number does not keep the new 
 
 /** What an approving verifier gives besides its words: every criterion passed, low risk. */
 const PASS = { grade: "pass" as const, note: "checked" };
-const GOOD = { rubric: { requirements: PASS, builds: PASS, tests: PASS, coverage: PASS, testQuality: PASS, codeQuality: PASS, scope: PASS }, risk: "low" as const, riskReason: "small and tested" };
+const GOOD = { rubric: { requirements: PASS, builds: PASS, tests: PASS, coverage: PASS, testQuality: PASS, codeQuality: PASS, scope: PASS, recorded: PASS }, risk: "low" as const, riskReason: "small and tested" };
 
 const pr = (over: Partial<PrDetails> = {}): PrDetails =>
   ({ number: 12, headOid: "abc123", state: "OPEN", base: "main", mergeable: "MERGEABLE", mergeState: "CLEAN", checks: { state: "passing", total: 2, passed: 2, failed: [], pending: 0 }, requested: [], threads: [], mergeMethods: ["squash", "merge"], ...over }) as PrDetails;
