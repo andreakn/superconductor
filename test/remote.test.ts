@@ -206,6 +206,10 @@ test("a pairing code stops working after 5 wrong tries", () => {
   assert.equal(server.pair(code, "x"), null, "too many tries: a new code is needed");
 });
 
+test("the page says what a chat or feature waits for (the server decides it: shared/attention.ts)", () => {
+  assert.ok(REMOTE_PAGE.includes('"waiting for: " + c.waitingFor'), "chat rows carry the question it asks");
+  assert.ok(REMOTE_PAGE.includes('"waiting for: " + f.waitingFor'), "feature headings carry what it waits for");
+});
 test("the page's script parses (it lives in a template string, where escapes are easy to get wrong)", async () => {
   const script = /<script>([\s\S]*)<\/script>/.exec(REMOTE_PAGE)![1];
   assert.doesNotThrow(() => new Function(script));

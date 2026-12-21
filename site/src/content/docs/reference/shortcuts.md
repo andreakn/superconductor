@@ -16,10 +16,15 @@ Cmd on macOS, Ctrl on Windows and Linux.
 | Next / previous chat tab | Shift+] / Shift+[ |
 | Next / previous feature | Alt+Down / Alt+Up |
 | Back / forward to where you were | Cmd+[ / Cmd+] on macOS, Alt+← / Alt+→ on Windows and Linux |
+| Next unread: open the chat that asked, stopped or finished while you were away | Shift+U |
 | Run every program of the feature (Run tab) | R |
 | Stop the agent | . (or Esc in the message box) |
 | Add a wish | Shift+E |
 | Settings | , |
+
+## Next unread
+
+The 🔔 in the sidebar is the [inbox](../../guides/chats/#attention-and-the-inbox). **Next unread** (View menu, or the keys above) opens the most urgent unread chat: one that asked something first, then one that stopped, then one that finished. It opens like a click on the 🔔, so Back returns you to where you were.
 
 ## Back and forward
 

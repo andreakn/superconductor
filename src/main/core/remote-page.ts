@@ -468,8 +468,11 @@ function chatRow(c, inTree) {
   r.append(el("span", "dot" + (c.waiting ? " wait" : c.running ? " run" : "")));
   const t = el("div", "t");
   const status = c.waiting ? "needs you · " : c.running ? "working · " : "";
+  // What it waits for (the desktop's one-liner, worked out by the server): "waiting for: your answer: …".
+  if (c.waitingFor) t.title = "waiting for: " + c.waitingFor;
   if (inTree) t.append(el("b", "", c.title + (c.repo ? " · " + c.repo : "")), el("span", "muted small", status + c.agent));
   else t.append(el("b", "", (f ? (f.task ? f.task + " " : "") + (f.title || f.name) : "") + (c.repo ? " · " + c.repo : "")), el("span", "muted small", status + c.title + " · " + c.agent));
+  if (c.waitingFor) t.append(el("span", "muted small", "waiting for: " + c.waitingFor));
   r.append(t); r.onclick = () => { chatId = c.id; history.pushState({ chatId }, ""); refresh(); };
   return r;
 }
@@ -578,6 +581,8 @@ function featureHeading(f, label) {
   const waiting = cs.some((c) => c.waiting), running = cs.some((c) => c.running);
   if (waiting || running) { const d = el("span", "dot" + (waiting ? " wait" : " run")); d.title = waiting ? "A chat needs you" : "A chat is working"; h.append(d); }
   h.append(el("span", "nm", label || featureLabel(f)));
+  // Its state and what it waits for, as the desktop's sidebar says it (the server decides: shared/attention.ts).
+  if (f.waitingFor && f.attention !== "working" && f.attention !== "done") { const w = el("span", "muted small", "waiting for: " + f.waitingFor); w.title = w.textContent; h.append(w); }
   if (f.autopilot) { const a = el("span", "", "✈"); a.title = "Autopilot is on"; h.append(a); }
   if (f.cost) h.append(el("span", "muted small", f.cost));
   if (f.blessing) { const w = el("span", "wants", "✋ " + f.blessing); w.title = n_(f.blessing, "a comment", "comments") + " to bless"; h.append(w); }
@@ -884,6 +889,7 @@ function standaloneRow(f) {
   r.append(el("span", "dot" + (waiting ? " wait" : running ? " run" : "")));
   const t = el("div", "t");
   t.append(el("b", "", featureLabel(f)), el("span", "muted small", (waiting ? "needs you · " : running ? "working · " : "") + (c ? c.agent : "no chat")));
+  if (c && c.waitingFor) t.append(el("span", "muted small", "waiting for: " + c.waitingFor));
   r.append(t);
   if (c) r.onclick = () => { chatId = c.id; closingChat = null; history.pushState({ chatId }, ""); refresh(); };
   if (!(closingChat && closingChat.id === f.id)) {

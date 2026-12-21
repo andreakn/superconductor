@@ -79,4 +79,14 @@ Right-click a feature or chat in the sidebar for **Note to self…**: pick the h
 
 ## Sounds and notifications
 
-A sound (Configure → Sounds) plays when an agent is done or needs you; a wish worked unsupervised only gets a very subtle tick as it moves between steps. The sidebar marks a chat that needs you, and the Board shows badges only for what does.
+A sound (Configure → Sounds) plays when an agent is done or needs you; a wish worked unsupervised only gets a very subtle tick as it moves between steps.
+
+## Attention and the inbox
+
+Every chat and every feature is in one of five states: **needs you** (a question or permission request waits for an answer), **failing** (a turn stopped on an error you have not seen, or a PR has failing checks, conflicts or requested changes), **ready for review** (a chat finished while you were away, or a PR waits for a review or your merge), **working**, or **done**. With the first three comes a line, **waiting for: …**: the question the chat asks, the error it stopped on, or what the PR waits for. The sidebar rows, the Board and Offstage's phone page show the same state and line, because one function decides them.
+
+At the foot of the Music tab, **Group by attention** lists the features under their state, most urgent first (**Group by status** goes back to the status sections and your folders; folders and dragging are off while grouped).
+
+The 🔔 at the top of the sidebar is the inbox: the last 50 times a chat asked, stopped or finished while you were elsewhere, newest first, the unread ones in bold, with what it was about. Clicking one opens its chat; **Next unread** (⇧⌘U on macOS, Ctrl+Shift+U on Windows and Linux) opens the most urgent unread one, and **Mark all read** clears them. The inbox is kept while the window is open, not across a restart.
+
+![The sidebar grouped by attention, with the inbox open](../../../assets/screenshots/attention-dark.png)

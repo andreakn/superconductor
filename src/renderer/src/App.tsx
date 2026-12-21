@@ -23,7 +23,8 @@ import { instanceSwitched, useInstanceEpoch } from "./instance.ts";
 import { updateBlockedHint, updateCount, updateHintMode } from "../../shared/update.ts";
 import { runOfWish, TALLY_BUCKETS, tallyText, type WishTally, wishTally } from "../../shared/wishes.ts";
 import { anyAutoHandled, type Pane, paneOf, withoutCodaRuns } from "../../shared/panes.ts";
-import { attentionTitle } from "../../shared/attention.ts";
+import { attentionTitle, nextUnreadKey, waitingText } from "../../shared/attention.ts";
+import { featureLine, Inbox, WaitingLine } from "./attentionUi.tsx";
 import { UnsupervisedIndicator } from "./Unsupervised.tsx";
 import { agentNameNow } from "./agents.ts";
 import type { Chat } from "../../shared/chat.ts";
@@ -63,7 +64,7 @@ import {
   type Wish,
   type WishRun,
 } from "../../shared/types.ts";
-import { type Activity, activityOf, attentionOf, onActivityNotice, useActivityVersion } from "./activity.ts";
+import { type Activity, activityOf, attentionOf, chatLine, nextUnreadEntry, onActivityNotice, readChat, useActivityVersion } from "./activity.ts";
 import { ChangesView, useFeatureChanges } from "./Changes.tsx";
 import { CommitsView } from "./Commits.tsx";
 import { activeChat, ChatArea, rememberChat } from "./Chat.tsx";
@@ -104,7 +105,8 @@ import { featureOrder, normalize, placeInFolder } from "../../shared/sidebar.ts"
 import { WORKING_CONCEPTS, type WorkingChat, workingCount, workingTitle } from "../../shared/working.ts";
 import { deployProgress, reachedStages, repoDeploy, stageEmoji, stageReached } from "../../shared/stages.ts";
 import { filterRepos, isRepoFilter, REPO_FILTERS, type RepoFilter } from "../../shared/repofilter.ts";
-import { FeatureTree } from "./Sidebar.tsx";
+import { FeatureTree, type SidebarGroup } from "./Sidebar.tsx";
+import { overviewOf } from "./overviewCache.ts";
 import { LocalFilesOffer } from "./LocalFiles.tsx";
 import { RunView, useRunOverview } from "./Run.tsx";
 import { TerminalPanel, useTerminalDrawer, useTerminals } from "./Terminals.tsx";
@@ -272,6 +274,22 @@ export function App() {
     select(featureId);
     setTimeout(() => dispatch(`openChat:${chatId}`), 50);
   };
+  /**
+   * "Next unread" (the inbox): the most urgent unread attention event's chat, opened as the bell opens one (so Back
+   * returns to where the user was). Says so when nothing is unread.
+   */
+  const openNextUnread = () => {
+    const live = new Set(stateRef.current.chats.filter((c) => stateRef.current.features.some((f) => f.id === c.featureId && !f.archived)).map((c) => c.id));
+    const e = nextUnreadEntry((id) => live.has(id));
+    const c = e && stateRef.current.chats.find((x) => x.id === e.chatId);
+    if (!c) {
+      setNotice("Nothing unread.");
+      setTimeout(() => setNotice((n) => (n === "Nothing unread." ? null : n)), 4_000);
+      return;
+    }
+    readChat(c.id);
+    openChatAnywhere(c.featureId, c.id);
+  };
   /** The wish run of a feature, while it is paused for the user here. */
   const pausedWish = (featureId: string) => state.wishRuns?.find((r) => r.featureId === featureId && r.stage === "needs-human" && !r.handedOff);
   /** A feature picked in the left pane: its central chat (the conductor), whatever repo or tab was open in it before. */
@@ -284,6 +302,8 @@ export function App() {
     select(f.id);
     setTimeout(() => dispatch(`mainChat:${f.id}`), 50);
   };
+  /** The Music tab's grouping: by status (sections and folders) or by attention (what features want of the user). */
+  const [sidebarGroup, setSidebarGroup] = useState<SidebarGroup>(() => (localStorage.getItem("superconductor-sidebar-group") === "attention" ? "attention" : "status"));
   const [busy, setBusy] = useState<string | null>(null);
   // The failure in the red banner: closed with its ×, or gone by itself after five minutes (`expireFailure`). A new object
   // for every failure (`n` is the banner's key), so the same text again starts the five minutes again and never shows half-faded.
@@ -491,7 +511,8 @@ export function App() {
   );
 
   // Chats that want the user: waiting for an answer, or finished unseen (in live features only).
-  const attention = state.chats.filter((c) => state.features.some((f) => f.id === c.featureId && !f.archived && !hiding.has(f.id)) && attentionOf(c.id));
+  const liveChatList = state.chats.filter((c) => state.features.some((f) => f.id === c.featureId && !f.archived && !hiding.has(f.id)));
+  const attention = liveChatList.filter((c) => attentionOf(c.id));
   // Dock/taskbar badge: how many; the 🔔 in the sidebar says which.
   useEffect(() => {
     const count = attention.length;
@@ -546,6 +567,20 @@ export function App() {
     places.setCheck((p) => (p.screen === "feature" ? !p.feature || ids.has(p.feature) : p.screen === "archived" ? !p.detail || folders.has(p.detail) : true));
   }, [featureIds, endedFolders]);
   useHistoryInput();
+  // Next unread: the menu's accelerator on the desktop; a browser page (Offstage's desktop layout) has no menu, so it reads the key.
+  const nextUnreadRef = useRef(openNextUnread);
+  nextUnreadRef.current = openNextUnread;
+  useEffect(() => {
+    if (!inBrowser) return;
+    const mac = window.navigator.platform.toLowerCase().includes("mac");
+    const onKey = (e: KeyboardEvent) => {
+      if (!nextUnreadKey(e, mac)) return;
+      e.preventDefault();
+      nextUnreadRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   // Looking time (core/watching.ts): the feature on screen while the window is visible and focused.
   const watchedId = screen === "feature" && feature && !isChat(feature) && !feature.archived && !peerId ? feature.id : null;
   useEffect(() => {
@@ -692,6 +727,7 @@ export function App() {
     if (c.startsWith("openFeature:")) select(c.slice("openFeature:".length));
     if (c === "openCoda") setScreen("coda");
     if (c === "back" || c === "forward") places.go(c === "back" ? -1 : 1);
+    if (c === "nextUnread") openNextUnread();
     if (c.startsWith("openEnded:")) showEnded(c.slice("openEnded:".length));
     // The chat on screen moved to another hall (its row is in the Chats tab): the newest other chat takes its place, as
     // when one is closed. A feature that moved falls back to the newest live one by itself.
@@ -907,7 +943,7 @@ export function App() {
               },
             ]}
           />
-          <AttentionBell chats={attention} features={state.features} onOpen={(c) => openChatAnywhere(c.featureId, c.id)} />
+          <Inbox chats={liveChatList} features={state.features} wanting={attention.length} onOpen={(c) => openChatAnywhere(c.featureId, c.id)} onNext={openNextUnread} />
         </div>
         <div className="pane-tabs" role="tablist">
           <button role="tab" className={shownPane === "features" ? "active" : ""} onClick={() => setPane("features")} title="Music: features, work in repos named after songs">
@@ -945,6 +981,7 @@ export function App() {
                     key={f.id}
                     f={f}
                     activity={activity(f)}
+                    chats={state.chats.filter((c) => c.featureId === f.id)}
                     run={runSummary[f.id]}
                     wants={wants(f)}
                     paused={paused}
@@ -963,7 +1000,7 @@ export function App() {
             <section className="repo chat-list">
               {liveChats.length === 0 && <p className="muted small">No chats yet. A chat is for thinking out loud before there is a feature: promote it when it becomes one.</p>}
               {[...liveChats].reverse().map((f) => (
-                <ChatRow key={f.id} f={f} activity={activity(f)} wants={wants(f)} active={screen === "feature" && f.id === feature?.id} onClick={() => openMainChat(f)} onClose={() => void closeChat(f)} />
+                <ChatRow key={f.id} f={f} activity={activity(f)} chats={state.chats.filter((c) => c.featureId === f.id)} wants={wants(f)} active={screen === "feature" && f.id === feature?.id} onClick={() => openMainChat(f)} onClose={() => void closeChat(f)} />
               ))}
             </section>
           </>
@@ -977,6 +1014,12 @@ export function App() {
             sidebar={state.sidebar}
             features={liveFeatures}
             wants={wants}
+            groupBy={sidebarGroup}
+            onGroupBy={(g) => {
+              setSidebarGroup(g);
+              localStorage.setItem("superconductor-sidebar-group", g);
+            }}
+            lineOf={(f) => featureLine(f, state.chats.filter((c) => c.featureId === f.id), overviewOf(f.id))}
             working={(f) => Boolean(activity(f).running)}
             programs={(f) => runSummary[f.id]?.running ?? 0}
             onMakeMusic={(folderId) => {
@@ -984,7 +1027,7 @@ export function App() {
               setCreating(true);
             }}
             renderFeature={(f) => (
-              <FeatureRow f={f} activity={activity(f)} run={runSummary[f.id]} wants={wants(f)} active={screen === "feature" && f.id === feature?.id} onClick={() => openMainChat(f)} inStatusSection />
+              <FeatureRow f={f} activity={activity(f)} chats={state.chats.filter((c) => c.featureId === f.id)} run={runSummary[f.id]} wants={wants(f)} active={screen === "feature" && f.id === feature?.id} onClick={() => openMainChat(f)} inStatusSection />
             )}
           />
           {archived.length + ended.length + state.features.reduce((n, f) => n + (f.dropped?.length ?? 0), 0) > 0 && (
@@ -1384,10 +1427,11 @@ function useRowMenu(f: Feature) {
   };
 }
 
-function ChatRow(props: { f: Feature; activity?: Activity; wants?: number; active: boolean; onClick: () => void; onClose: () => void }) {
+function ChatRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; wants?: number; active: boolean; onClick: () => void; onClose: () => void }) {
   const { f, activity: a } = props;
   const [cls, title] = a?.waiting ? ["act-waiting", "Needs you"] : a?.running ? ["act-running", "Working"] : a?.unread ? ["act-unread", "Done"] : ["setup-ok", "Idle"];
   const menu = useRowMenu(f);
+  const line = props.chats ? featureLine(f, props.chats, undefined) : undefined;
   return (
     <div className="ws-row-wrap">
       {menu.popup}
@@ -1402,6 +1446,7 @@ function ChatRow(props: { f: Feature; activity?: Activity; wants?: number; activ
           {f.title ? <span className="ws-title">{f.title}</span> : <span className="ws-title untitled">{nameLabel(f.name)}</span>}
           {(props.wants ?? 0) > 0 && <span className={`wants-ind${a?.waiting ? " needs" : ""}`}>{props.wants}</span>}
         </span>
+        {line && <WaitingLine line={line} />}
         {/* The song is only the chat's name: on hover (the row's tooltip), not in the row. */}
         <span className="ws-branch">{menu.updating ? <span className="ws-updating">updating blurb…</span> : new Date(f.createdAt).toLocaleDateString()}</span>
       </button>
@@ -1511,9 +1556,11 @@ function prReposOf(f: Feature, ov: FeatureOverview | null | undefined): FeatureR
   });
 }
 
-function FeatureRow(props: { f: Feature; activity?: Activity; run?: RunSummary; wants?: number; paused?: WishRun; active: boolean; onClick: () => void; inStatusSection?: boolean }) {
+function FeatureRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; run?: RunSummary; wants?: number; paused?: WishRun; active: boolean; onClick: () => void; inStatusSection?: boolean }) {
   const { f, active, onClick, activity: a } = props;
   const { ov } = useOverview(f.archived ? undefined : f);
+  // What it waits for (shared/attention.ts): the one-liner under the heading, the same for every view.
+  const line = props.chats ? featureLine(f, props.chats, ov) : undefined;
   const menu = useRowMenu(f);
   const setup = f.repos.some((r) => r.setup === "failed") ? "failed" : f.repos.some((r) => r.setup === "running") ? "running" : "ok";
   // Most urgent first: an agent waiting for you, working; every branch merged; finished unseen; else the setup state.
@@ -1642,6 +1689,7 @@ function FeatureRow(props: { f: Feature; activity?: Activity; run?: RunSummary; 
           </span>
         )}
       </span>
+      {line && <WaitingLine line={line} />}
       <span className="ws-branch">
         {menu.updating ? <span className="ws-updating">updating blurb…</span> : f.jiraTask && f.title && f.title !== f.jiraTask.summary ? f.title : repos || "no repos"}
       </span>
@@ -2961,8 +3009,9 @@ function NeedsYou(props: { f: Feature; chats: Chat[]; reported: Record<string, L
     <div className="needs-you">
       <b>Needs you:</b>
       {waiting.map((c) => (
-        <button key={c.id} className="link" onClick={() => props.onOpenChat(c.id)}>
+        <button key={c.id} className="link" title={waitingText(chatLine(c.id))} onClick={() => props.onOpenChat(c.id)}>
           {c.repo ? `${repoLabel(c.repo)}'s chat` : c.title} is asking
+          {chatLine(c.id).waitingFor ? `: ${chatLine(c.id).waitingFor!.replace(/^your answer: /, "")}` : ""}
         </button>
       ))}
       {stuck.map(([repo, e]) => {
@@ -2998,7 +3047,7 @@ function NeedsYou(props: { f: Feature; chats: Chat[]; reported: Record<string, L
 /** A tab's chats that want the user: a dot, red when one is waiting for an answer; its tooltip names them. */
 function AttentionDot({ chats }: { chats: Chat[] }) {
   useActivityVersion();
-  const states = chats.map((c) => ({ title: chatName(c), state: attentionOf(c.id) }));
+  const states = chats.map((c) => ({ title: chatName(c), state: attentionOf(c.id), waitingFor: chatLine(c.id).waitingFor }));
   const title = attentionTitle(states);
   if (!title) return null;
   const needs = states.some((s) => s.state === "needs");
@@ -3016,47 +3065,6 @@ function BlessDot({ f }: { f: Feature }) {
 function chatName(c: Chat): string {
   if (c.title && c.title !== "New chat") return c.title;
   return c.repo ? `${repoLabel(c.repo)}'s chat` : "feature chat";
-}
-
-/** 🔔 n in the sidebar: which chats want the user, in which feature and repo; a click opens the chat. */
-function AttentionBell({ chats, features, onOpen }: { chats: Chat[]; features: Feature[]; onOpen: (c: Chat) => void }) {
-  const [open, setOpen] = useState(false);
-  if (!chats.length) return null;
-  const needs = chats.filter((c) => attentionOf(c.id) === "needs");
-  const done = chats.filter((c) => attentionOf(c.id) === "done");
-  const row = (c: Chat, what: string) => {
-    const f = features.find((x) => x.id === c.featureId);
-    return (
-      <button
-        key={c.id}
-        className="bell-row"
-        onClick={() => {
-          setOpen(false);
-          onOpen(c);
-        }}
-      >
-        <b>{f ? nameLabel(f.name) : "?"}</b>
-        <span>{c.repo ? `${repoLabel(c.repo)}'s chat` : c.title === "New chat" ? "feature chat" : c.title}</span>
-        <span className="muted small">{what}</span>
-      </button>
-    );
-  };
-  return (
-    <span className="info-wrap">
-      <button className={`brand-icon bell${needs.length ? " needs" : ""}`} onClick={() => setOpen(!open)} title={`${chats.length} chat${chats.length === 1 ? "" : "s"} want you: which ones`}>
-        🔔<span className="bell-count">{chats.length}</span>
-      </button>
-      {open && (
-        <>
-          <div className="popover-backdrop" onClick={() => setOpen(false)} />
-          <div className="popover bell-popover">
-            {needs.map((c) => row(c, "needs your answer"))}
-            {done.map((c) => row(c, "finished while you were away"))}
-          </div>
-        </>
-      )}
-    </span>
-  );
 }
 
 /** What all the feature's chats used so far (Claude's cost, else tokens), by its title; fetched when shown and every 15 s. */

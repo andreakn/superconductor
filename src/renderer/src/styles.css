@@ -1530,6 +1530,28 @@ button.primary.merge-ready:hover { background: color-mix(in srgb, var(--ok) 85%,
 .bell-row { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; text-align: left; background: none; border: 0; border-radius: 6px; padding: 6px 8px; color: var(--text); cursor: pointer; }
 .bell-row:hover { background: var(--accent-soft); }
 .bell-row .small { grid-column: 2; }
+/* The five attention states (shared/attention.ts): a tag, the row's "waiting for" line, the sidebar's groups, the inbox. */
+.state-tag { flex: none; padding: 0 6px; border-radius: 8px; font-size: 10.5px; font-weight: 600; line-height: 16px; white-space: nowrap; background: var(--card); color: var(--muted); border: 1px solid var(--border, color-mix(in srgb, var(--muted) 35%, transparent)); }
+.state-tag.st-needs { background: var(--danger); border-color: var(--danger); color: var(--card); }
+.state-tag.st-failing { color: var(--danger); border-color: var(--danger); }
+.state-tag.st-review { background: color-mix(in srgb, var(--info) 45%, transparent); border-color: transparent; color: var(--text); }
+.state-tag.st-working { color: var(--accent); border-color: var(--accent); }
+.ws-wait { grid-column: 2; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ws-wait.st-needs, .ws-wait.st-failing { color: var(--danger); }
+.board-line .ws-wait { grid-column: auto; flex: 0 1 38ch; }
+.attn-section.sec-attn-needs { --sec: var(--danger); }
+.attn-section.sec-attn-failing { --sec: var(--danger); }
+.attn-section.sec-attn-review { --sec: var(--info); }
+.attn-section.sec-attn-working { --sec: var(--accent); }
+.attn-section.sec-attn-done { --sec: var(--muted); }
+.inbox-head { display: flex; align-items: baseline; gap: 10px; padding: 2px 8px 6px; }
+.inbox-empty { padding: 6px 8px; }
+.inbox-row.read { opacity: 0.65; }
+.inbox-row:not(.read) .inbox-what { font-weight: 600; }
+.inbox-row .inbox-text { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.inbox-kind.k-needs { color: var(--danger); font-weight: 600; }
+.inbox-kind.k-failing { color: var(--danger); }
+.inbox-kind.k-review { color: var(--info); }
 .wants-dot { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--info); vertical-align: 1px; }
 .wants-dot.needs { background: var(--danger); }
 

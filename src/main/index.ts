@@ -33,6 +33,7 @@ import { nameLabel } from "../shared/songs.ts";
 import { normalize as normalizeSidebar, statusOf } from "../shared/sidebar.ts";
 import { agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProfileName, emptyView, localIdOf, type ModelChoice, profileModel, toolFlavor } from "../shared/chat.ts";
 import { type Ask, describeAsk, openAsk } from "../shared/asks.ts";
+import { type AttentionLine, chatAttention, featureAttention } from "../shared/attention.ts";
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
@@ -2770,6 +2771,8 @@ const lastComponents = new Map<string, RepoComponents>();
 const trackedNow = (featureId: string, repo: string) => lastComponents.get(`${featureId}\0${repo}`)?.tracked;
 /** Per feature, its PRs as the last overview saw them: the phone's home list shows them without asking GitHub. */
 const lastPrs = new Map<string, RemotePrSummary[]>();
+/** Per feature, what its repos' PRs and reports say (shared/attention.ts), as overviews saw them: the phone's state for it. */
+const lastRepoAttention = new Map<string, AttentionLine>();
 /** Per repo and PR number ("repo#12"), the live feature whose PR it is, as overviews saw them (the Playbill names a change's feature). */
 const prFeature = new Map<string, string>();
 /** A repo's release stages: its own, else its line's, else everyone's. */
@@ -2782,6 +2785,7 @@ const overviewOf = (featureId: string, fresh = false) =>
     keepFeedback(featureId, ov);
     for (const r of ov.repos) if (r.componentInfo) lastComponents.set(`${featureId}\0${r.name}`, r.componentInfo);
     lastPrs.set(featureId, ov.repos.flatMap((r) => (r.pr ? [{ repo: r.name, state: r.pr.state, checks: r.pr.checks.state }] : [])));
+    lastRepoAttention.set(featureId, featureAttention({ chats: [], repos: ov.repos }));
     for (const r of ov.repos) if (r.pr) prFeature.set(`${r.name}#${r.pr.number}`, featureId);
     // The sidebar knows the feature by its Jira task: keep its key and summary current.
     features.noteTask(featureId, ov.task ? { key: ov.task.key, ...("summary" in ov.task ? { summary: ov.task.summary } : {}) } : null);
@@ -3973,6 +3977,13 @@ const remote = new RemoteServer({
     const live = shown.features.filter((f) => !f.archived && !f.codaFor && !f.auditionFor);
     const locals = (cfg.localLlms ?? []).map((l) => ({ id: l.id, name: l.name }));
     const wishesTab = anyAutoHandled(cfg.repos, cfg.lines);
+    // What each chat waits for (shared/attention.ts, the same as the window's): the question it asks, else working or nothing.
+    const chatLines = new Map(
+      shown.chats.map((c) => {
+        const st = chats.state(c.id);
+        return [c.id, chatAttention({ running: st.running, unread: false, ...(st.waiting ? { ask: waitingAsk(c.id)?.short ?? "a question or permission request" } : {}) })] as const;
+      }),
+    );
     return {
       features: live.map((f) => ({
         id: f.id,
@@ -3981,6 +3992,7 @@ const remote = new RemoteServer({
         ...(f.jiraTask ? { task: f.jiraTask.key } : {}),
         ...(f.autopilot ? { autopilot: true } : {}),
         ...(f.autopilot?.blessing ? { blessing: f.autopilot.blessing } : {}),
+        ...featureLineOf(f.id, f.autopilot?.blessing, shown.chats, chatLines),
         ...costOf(f.id, shown.chats),
         status: statusOf(f),
         ...(lastPrs.has(f.id) ? { prs: lastPrs.get(f.id) } : {}),
@@ -3994,7 +4006,8 @@ const remote = new RemoteServer({
       chats: shown.chats.filter((c) => live.some((f) => f.id === c.featureId))
         .map((c) => {
           const st = chats.state(c.id);
-          return { id: c.id, featureId: c.featureId, title: c.title, ...(c.repo ? { repo: c.repo } : {}), agent: agentShortName(c.agent, locals), running: st.running, waiting: st.waiting };
+          const waitingFor = chatLines.get(c.id)?.waitingFor;
+          return { id: c.id, featureId: c.featureId, title: c.title, ...(c.repo ? { repo: c.repo } : {}), agent: agentShortName(c.agent, locals), running: st.running, waiting: st.waiting, ...(waitingFor ? { waitingFor } : {}) };
         }),
       // Waiting for you: with a question, or to merge a PR the verifier called riskier than this orchestra merges by itself.
       wishes: (store.get().wishRuns ?? []).filter((r) => isHeld(r) && (r.stage === "needs-human" || (r.stage === "pr" && r.riskNoted))).map(waitingWishOf),
@@ -4275,6 +4288,16 @@ function saveRadio(change: NonNullable<LocalConfig["radio"]>): void {
   void radioPeers.tick();
 }
 // The pager (core/pager.ts): what this instance waits for you on, sent to an address of your choosing while the radio is on.
+/** A feature's state and "waiting for" for the phone: its chats' and its repos' last known (shared/attention.ts). */
+function featureLineOf(featureId: string, blessing: number | undefined, all: Chat[], chatLines: Map<string, AttentionLine>) {
+  const repo = lastRepoAttention.get(featureId);
+  const line = featureAttention({
+    chats: [...all.filter((c) => c.featureId === featureId).flatMap((c) => chatLines.get(c.id) ?? []), ...(repo ? [repo] : [])],
+    repos: [],
+    ...(blessing ? { blessing } : {}),
+  });
+  return { attention: line.state, ...(line.waitingFor ? { waitingFor: line.waitingFor } : {}) };
+}
 /** What a chat waits for you on (its newest open question or permission request), or undefined. */
 function waitingAsk(chatId: string): Ask | undefined {
   const open = openAsk(chats.events(chatId).reduce(applyEvent, emptyView()).items);
