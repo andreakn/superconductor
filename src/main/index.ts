@@ -22,6 +22,7 @@ import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../sh
 import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureRepo, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, Hall, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
+import { WISH_FILE } from "../shared/wishfile.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, type AutoSteps, isChat, type MergeShadow, type Risk, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
@@ -2133,6 +2134,13 @@ const supervisor = new Supervisor({
   usage: featureUsage,
   turns: featureTurns,
   qaSkill: qaSkillOf,
+  // From the base branch (as auditions read .devtools/review.md), never the wish's own branch: it cannot change the rules it is judged by.
+  wishFile: async (f, repo, base) => {
+    const r = f.repos.find((x) => x.name === repo);
+    if (!r) return undefined;
+    const ref = base ? `origin/${base}` : r.baseRef;
+    return run("git", ["show", `${ref}:${WISH_FILE}`], existsSync(r.path) ? r.path : r.source).catch(() => undefined);
+  },
   verifierExamples: (f, repo) => codaOfFeature(f).verifierExamples(repo),
   writePlan: (f, text) => writeDoc(f.folder, "plan", text),
   merge: (path, pr, method) => github.merge(path, pr, method),

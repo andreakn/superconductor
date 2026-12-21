@@ -109,8 +109,9 @@ export function rubricLine(rubric: Rubric | undefined, risk: Risk | undefined): 
  * What every verifier is told about grading, after what to check (a wish's, an autopilot PR's): the repo's own QA
  * skill if it has one, the rubric, when the work is approved, and what the merge risk means.
  */
-export function verifierRubricLines(skill?: string, done?: string[]): string[] {
+export function verifierRubricLines(skill?: string, done?: string[], extra?: string[]): string[] {
   const items = (done ?? []).map(doneItem).filter(Boolean);
+  const own = gradedItems(undefined, extra).filter((x) => !items.some((y) => sameItem(x, y)));
   return [
     ...(skill ? ["", `This repo has its own QA review skill: read ${skill} first and apply its rules in your review, besides the rubric below.`] : []),
     "",
@@ -120,6 +121,12 @@ export function verifierRubricLines(skill?: string, done?: string[]): string[] {
       ? [
           "Besides the rubric, grade each item of the plan's \"Done means\" list pass or fail in done, with a one-line note of how you checked it (run its command, read its test or file yourself); give each item as written here. A failed or ungraded item makes it not approved, with a [Done: <the item>] fix:",
           ...items.map((x) => `- ${x}`),
+        ]
+      : []),
+    ...(own.length
+      ? [
+          "This repo's .devtools/wish.md adds criteria of its own: grade each of them pass or fail in done too, with a one-line note of how you checked it; give each item as written here. A failed or ungraded one makes it not approved, with a [Done: <the item>] fix:",
+          ...own.map((x) => `- ${x}`),
         ]
       : []),
     "approved only if it builds, the tests pass, it does what was asked and it is recorded (a failed requirements, builds, tests or recorded criterion makes it not approved whatever you tick); else not, with the concrete fixes. Each fix starts with what it cites in brackets: the rubric criterion it fails ([Builds], [Tests pass], [Meets requirements], …) or the done-means item of the wish or plan it leaves undone ([Done: <the item, short>]); a verdict with a fix that cites nothing is refused. For Recorded, find what the repo's CLAUDE.md or AGENTS.md says it keeps (a decisions log, changelog, docs, site) and read the diff of those files yourself: pass when this change is written there, n/a when the repo keeps no such record or nothing it describes changed.",
@@ -136,6 +143,16 @@ export const doneItem = (s: string): string =>
     .trim();
 
 const sameItem = (a: string, b: string) => doneItem(a).toLowerCase() === doneItem(b).toLowerCase();
+
+/**
+ * What the verifier grades in done: the plan's done-means items, then the repo's own rubric items from
+ * .devtools/wish.md (one that repeats a done item is graded once). enforceDone holds the verdict to all of them.
+ */
+export function gradedItems(done: string[] | undefined, extra: string[] | undefined): string[] {
+  const out: string[] = [];
+  for (const x of [...(done ?? []), ...(extra ?? [])].map(doneItem).filter(Boolean)) if (!out.some((y) => sameItem(x, y))) out.push(x);
+  return out;
+}
 
 /**
  * The plan as it is kept and shown: triage's plan, ending with its "## Done means" checklist (a list of its own
