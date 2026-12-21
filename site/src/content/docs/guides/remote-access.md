@@ -34,6 +34,10 @@ Offstage picks the concert hall it follows on its own (the desktop's stays). It 
 
 On a tablet (an iPad), 🖥 **Desktop layout** opens the desktop's own UI in the browser instead: every view (Changes, Files, Plan, Planning, Configure…), with long-press for right-click menus. Terminals, opening files on the machine and switching halls stay on the machine.
 
+## Scripts and agents
+
+The same API serves scripts, and agents outside the app: they pair as a device and send the token as a Bearer header. The `sc` CLI in the repo (`scripts/sc.mjs`) starts features, adds wishes, sends to chats and reads status. See [HTTP API and CLI](../../reference/api/).
+
 ## Several instances, one phone
 
 With the [radio](../several-machines/) on, Offstage also drives the other instances on your radio station: tap its title (host ▾), or the desktop layout's top-left switcher, and pick one. It is shown through the instance the device is paired with, over the radio, so you pair once.
