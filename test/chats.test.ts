@@ -1,14 +1,16 @@
 // Chats against a fake SDK query(), so no Claude usage and no network.
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { applyEvent, type ChatEvent, type ChatItem, emptyView } from "../src/shared/chat.ts";
 import { budgetOption, ClaudeProvider, type QueryLike } from "../src/main/core/agents/claude.ts";
 import { localTarget } from "../src/main/core/agents/local.ts";
 import { Chats } from "../src/main/core/chats.ts";
+import { initLog } from "../src/main/core/log.ts";
+import { addUsage, type TurnUsage } from "../src/shared/linernotes.ts";
 import { Store } from "../src/main/core/store.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-chats-"));
@@ -31,6 +33,13 @@ function fakeQuery() {
         n++;
         if (text === "slow") await gate;
         if (text === "crash") throw new Error("boom");
+        // The usage limit, as Claude Code reports it: a rejection with its reset (unix seconds), a reply marked rate_limit, a failed result.
+        if (text === "limit") {
+          yield { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1_798_000_000, rateLimitType: "five_hour" }, uuid: "rl", session_id: "sess-1" } as unknown as SDKMessage;
+          yield { type: "assistant", uuid: `l${n}`, parent_tool_use_id: null, error: "rate_limit", message: { content: [{ type: "text", text: "You've hit your 5-hour limit · resets 3:30am (Europe/Oslo)" }] } } as unknown as SDKMessage;
+          yield { type: "result", subtype: "success", is_error: true, uuid: `r${n}`, duration_ms: 5, num_turns: 1, result: "You've hit your 5-hour limit · resets 3:30am (Europe/Oslo)" } as unknown as SDKMessage;
+          continue;
+        }
         yield {
           type: "stream_event",
           parent_tool_use_id: null,
@@ -696,4 +705,148 @@ test("a wish's budget that is left caps the session (maxBudgetUsd); none, no cap
   await until(() => b.events.some((e) => e.t === "result"));
   assert.equal(b.fake.calls.options.maxBudgetUsd, 2.35, "to the cent");
   assert.equal(budgetOption(0).maxBudgetUsd, 0.01, "a spent budget stops the session at once, never means no cap");
+});
+
+/** state() and usage as they were derived before the summary: a replay of the whole transcript (plus the live status). */
+function replayed(events: ChatEvent[]) {
+  const v = view(events);
+  const texts = v.items.filter((i) => i.kind === "text");
+  let usage: TurnUsage = {};
+  for (const e of events) {
+    if (e.t === "continued") usage = {};
+    else if (e.t === "result") usage = addUsage(usage, { ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.tokens ? { tokens: e.tokens } : {}), ...(e.models ? { models: e.models } : {}) });
+  }
+  return {
+    state: {
+      running: v.running,
+      waiting: v.items.some((i) => (i.kind === "permission" && i.answer === undefined) || (i.kind === "question" && !i.answered)),
+      lastText: (texts.at(-1) as { text: string } | undefined)?.text,
+      turns: v.items.filter((i) => i.kind === "user").length,
+    },
+    usage,
+  };
+}
+
+test("a transcript cut off mid-line still opens: the torn line is skipped and logged, and the next event is a line of its own", () => {
+  const { chats, chatId } = setup();
+  const logDir = mkdtempSync(join(tmp, "log-"));
+  initLog(logDir);
+  const file = chats.file(chatId);
+  mkdirSync(dirname(file), { recursive: true });
+  const lines = [
+    { t: "user", id: "u1", text: "hi", at: "2026-12-01T10:00:00Z" },
+    { t: "text", id: "t1", text: "Hello" },
+    { t: "permission", id: "p1", tool: "Bash", input: { command: "ls" } },
+    { t: "result", id: "r1", ok: true, durationMs: 5, turns: 1, costUsd: 0.25 },
+  ];
+  writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n{"t":"text","id":"t2","te`);
+  assert.deepEqual(chats.events(chatId).map((e) => e.t), ["user", "text", "permission", "result"]);
+  assert.deepEqual(chats.state(chatId), { running: false, waiting: true, lastText: "Hello", turns: 1 });
+  assert.equal(chats.usageOf(chatId).costUsd, 0.25);
+  assert.deepEqual(view(chats.events(chatId)).items.map((i) => i.kind), ["user", "text", "permission", "result"]);
+  assert.match(readFileSync(join(logDir, "app.log"), "utf8"), new RegExp(`WARN \\[chats\\] chat ${chatId}: skipped 1 unparseable transcript line\\(s\\): line 5: `));
+
+  assert.ok(chats.note(chatId, "after the tear").ok);
+  const after = chats.events(chatId);
+  assert.deepEqual(after.map((e) => e.t), ["user", "text", "permission", "result", "user"]);
+  assert.equal((after.at(-1) as { text: string }).text, "after the tear");
+  assert.equal(chats.state(chatId).turns, 2);
+  const raw = readFileSync(file, "utf8").split("\n");
+  assert.equal(raw.at(-1), "", "the file ends in a newline again");
+  assert.equal(raw.at(-3), '{"t":"text","id":"t2","te', "the torn line stays as it was, on its own");
+  assert.doesNotThrow(() => JSON.parse(raw.at(-2)!));
+});
+
+test("the kept summary answers state() and usage as a replay of the transcript does, after every step and an append from outside", async () => {
+  const { store, chats, events, chatId } = setup();
+  const dataDir = dirname(dirname(chats.file(chatId)));
+  const check = (step: string) => {
+    const want = replayed(chats.events(chatId));
+    assert.deepEqual(chats.state(chatId), want.state, `state after ${step}`);
+    assert.deepEqual(chats.usageOf(chatId), want.usage, `usage after ${step}`);
+    // A fresh engine reads the transcript from scratch (no live session: nothing running).
+    const fresh = new Chats(store, dataDir, {}, () => {});
+    assert.deepEqual(fresh.state(chatId), { ...want.state, running: false }, `a fresh read after ${step}`);
+    assert.deepEqual(fresh.usageOf(chatId), want.usage, `a fresh read's usage after ${step}`);
+  };
+  check("nothing");
+  chats.send(chatId, "cost");
+  await until(() => events.filter((e) => e.t === "result").length === 1);
+  check("a turn with usage");
+
+  chats.send(chatId, "use tool");
+  await until(() => view(events).items.some((i) => i.kind === "permission"));
+  assert.ok(chats.state(chatId).waiting && chats.state(chatId).running);
+  check("an open permission");
+  chats.answerPermission(chatId, view(events).items.find((i) => i.kind === "permission")!.id, "allow");
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  check("the permission answered");
+
+  chats.send(chatId, "ask");
+  await until(() => view(events).items.some((i) => i.kind === "question"));
+  check("an open question");
+  chats.answerQuestion(chatId, view(events).items.find((i) => i.kind === "question")!.id, { "Which colour?": "Red" });
+  await until(() => events.filter((e) => e.t === "result").length === 3);
+  check("the question answered");
+
+  chats.send(chatId, "cost");
+  await until(() => events.filter((e) => e.t === "result").length === 4);
+  check("a second turn with usage");
+  assert.ok((chats.usageOf(chatId).costUsd ?? 0) > 0.5, "the second turn added its share");
+
+  // importHistory writes its lines itself, then records the marker: usage starts over.
+  chats.importHistory(chatId, [{ t: "question", id: "q-old", questions: [] }], { name: "oslo", archivedAt: "2026-11-01T10:00:00Z" });
+  check("a continued chat");
+  assert.deepEqual(chats.usageOf(chatId), {});
+
+  // Written from outside (a hand-written transcript, another writer): picked up by its size.
+  appendFileSync(chats.file(chatId), `${JSON.stringify({ t: "permission", id: "p-ext", tool: "Bash", input: {} })}\n${JSON.stringify({ t: "text", id: "t-ext", text: "from outside" })}\n${JSON.stringify({ t: "result", id: "r-ext", ok: true, durationMs: 1, turns: 1, costUsd: 2 })}\n`);
+  assert.deepEqual(chats.state(chatId), { running: false, waiting: true, lastText: "from outside", turns: 4 });
+  assert.equal(chats.usageOf(chatId).costUsd, 2);
+  check("an append from outside");
+});
+
+test("the summary is read from the transcript once: a file changed behind its back at the same size is not read again", () => {
+  const { chats, chatId } = setup();
+  chats.note(chatId, "aaaa");
+  assert.equal(chats.state(chatId).turns, 1);
+  const file = chats.file(chatId);
+  // Same bytes count, but no longer a user message: a re-read would count no turns.
+  writeFileSync(file, readFileSync(file, "utf8").replace('"t":"user"', '"t":"xxxx"'));
+  assert.equal(chats.state(chatId).turns, 1, "kept, not re-read");
+  appendFileSync(file, "\n");
+  assert.equal(chats.state(chatId).turns, 0, "a new size: read again");
+});
+
+test("a turn the usage limit stops is kept on the chat with its reset, the resumer is told, and the next message clears it", async () => {
+  const { store, chats, events, chatId } = setup();
+  const told: string[] = [];
+  chats.onQuotaStop = (id) => told.push(id);
+  chats.send(chatId, "limit");
+  await until(() => events.some((e) => e.t === "result"));
+  const result = events.find((e) => e.t === "result");
+  assert.ok(result && result.t === "result");
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.quota, { resetsAt: new Date(1_798_000_000_000).toISOString() }, "the SDK's reset time (seconds) wins over the text");
+  const stop = store.get().chats[0].quotaStop;
+  assert.equal(stop?.resetsAt, new Date(1_798_000_000_000).toISOString());
+  assert.ok(stop?.at);
+  assert.deepEqual(told, [chatId]);
+  assert.equal(chats.state(chatId).quota, true);
+  // Anything sent to it resumes it: it no longer waits on the limit.
+  chats.send(chatId, "hi");
+  assert.equal(store.get().chats[0].quotaStop, undefined);
+  assert.equal(chats.state(chatId).quota, undefined);
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  assert.equal(store.get().chats[0].quotaStop, undefined, "a good turn leaves no stop");
+});
+
+test("an ordinary failed turn is no quota stop", async () => {
+  const { quotaOf } = await import("../src/main/core/agents/claude.ts");
+  assert.equal(quotaOf(undefined, "API Error: 500 Internal server error"), undefined);
+  assert.equal(quotaOf(undefined, undefined), undefined);
+  assert.deepEqual(quotaOf({ resetsAt: 5 }, "anything"), { resetsAt: 5 });
+  assert.deepEqual(quotaOf({}, "Claude stopped."), {}, "marked by the SDK, with no time said");
+  const now = Date.parse("2026-12-19T21:58:45Z");
+  assert.deepEqual(quotaOf(undefined, "You've hit your 5-hour limit · resets 3:30am (Europe/Oslo)", now), { resetsAt: Date.parse("2026-12-20T02:30:00Z") }, "the time read from the words");
 });

@@ -207,6 +207,12 @@ export const FEATURE_STATUSES: FeatureStatus[] = ["planning", "active", "review"
 /** One status change: who made it (the user, or Superconductor by itself) and when. */
 export type StatusChange = { at: string; status: FeatureStatus; by: "you" | "auto" };
 
+/**
+ * Another live feature that changes some of the same files in a repo (core/overlaps.ts): `repo` is this feature's
+ * repo (its worktree's name), `files` the paths both change there, as git prints them.
+ */
+export type FileOverlap = { repo: string; other: { featureId: string; song: string; title?: string }; files: string[] };
+
 /** A piece of work: a song for a name, a folder, and one worktree per repo. */
 export type Feature = {
   id: string;
@@ -250,6 +256,11 @@ export type Feature = {
    * repos that allow them; 0: none. Absent: DEFAULT_REVISIONS.
    */
   revisions?: number;
+  /**
+   * How many more times its chats are resumed by themselves after the agent's usage limit stopped them (Claude's
+   * 5-hour window…), once the limit resets: one per reset, for all its stopped chats (core/quotaresume.ts). Absent: 0.
+   */
+  quotaResumes?: number;
   /** Where each repo's revisions stand (see core/revise.ts). */
   revision?: Record<string, RevisionState>;
   /** Other features (live or archived) linked to this one for context: the agents read their files and chats. */
@@ -1504,6 +1515,8 @@ export type SuperconductorApi = {
   /** Set only in a browser: the desktop UI as Offstage serves it to a tablet (renderer/src/webapi.ts), not a window. */
   browser?: true;
   getState(): Promise<State>;
+  /** The shown hall's ended features moved out of its state file (state-archive.json, decision in docs/DECISIONS.md): the timeline shows them too. */
+  archivedVisits(): Promise<StationVisit[]>;
   onStateChanged(listener: (state: State) => void): () => void;
 
   config(): Promise<ConfigInfo>;
@@ -1753,6 +1766,10 @@ export type SuperconductorApi = {
   setRepoModel(featureId: string, repo: string, choice: (ModelChoice & { agent: Agent }) | null): Promise<Result<void>>;
   /** At most how many revisions per repo (0: none); null: the default. */
   setRevisions(featureId: string, n: number | null): Promise<Result<void>>;
+  /** How many more times its chats resume by themselves after the usage limit (0: none). */
+  setQuotaResumes(featureId: string, n: number): Promise<Result<void>>;
+  /** Resumes its chats the usage limit stopped, now (no automatic resume used); the titles of those resumed. */
+  resumeQuotaNow(featureId: string): Promise<Result<string[]>>;
   /**
    * Puts the feature on autopilot. With `message` (Create PRs' request), it goes to its central chat (that chat's
    * id comes back); without, autopilot takes the feature on from where it stands (null). `fight`: 🥊, only until a
@@ -1783,6 +1800,8 @@ export type SuperconductorApi = {
   /** Marks an earlier platform superseded (its releases stop counting), or counted again. */
   supersedePlatform(featureId: string, n: number, superseded: boolean): Promise<Result<void>>;
   openPath(path: string): Promise<void>;
+  /** Where the app log (app.log) is on this machine. */
+  logPath(): Promise<string>;
   setupLog(featureId: string, repo: string): Promise<string>;
 
   /** A chat in the feature folder (central), or in one repo's worktree. */
@@ -1907,6 +1926,10 @@ export type SuperconductorApi = {
   onCodaFinished(listener: (news: { station: string; title?: string; proposed: number }) => void): () => void;
   /** A repo's lessons changed (by an agent, the Lessons tab or the Coda view; "" for the Coda runs). */
   onLessonsChanged(listener: (repo: string) => void): () => void;
+  /** Every live feature's file overlaps with others (core/overlaps.ts), by feature id, as last refreshed. */
+  overlaps(): Promise<Record<string, FileOverlap[]>>;
+  /** The overlaps changed after a refresh. */
+  onOverlapsChanged(listener: (all: Record<string, FileOverlap[]>) => void): () => void;
   readArtifact(featureId: string, path: string): Promise<Result<FileContent>>;
   /** Every file attached in the feature's chats (.context/attachments/), newest upload first; paths are absolute. */
   listAttachments(featureId: string): Promise<{ path: string; name: string; size: number; modified: string; batch: string; attached: string }[]>;
@@ -1934,11 +1957,15 @@ export type SuperconductorApi = {
   repoDir(featureId: string, repo: string, dir: string): Promise<Result<{ files: string[]; dirs: string[]; truncated: boolean }>>;
   /** One file of a repo's worktree. */
   readRepoFile(featureId: string, repo: string, path: string): Promise<Result<FileContent>>;
+  /** Writes a text file of a repo's worktree; refused when it no longer holds `expected` (what the editor opened). */
+  writeRepoFile(featureId: string, repo: string, path: string, text: string, expected: string): Promise<Result<void>>;
   /** A file as it was at the branch's base (what Changes compares with); null when it did not exist there. */
   readBaseFile(featureId: string, repo: string, path: string): Promise<Result<FileContent | null>>;
   /** VS Code on the feature folder, with this file of a repo open at `line`. */
   openInVsCode(featureId: string, repo: string, path: string, line?: number): Promise<Result<void>>;
   filePatch(featureId: string, repo: string, path: string): Promise<Result<string>>;
+  /** Reverts one hunk of a file's diff in the worktree; refused when the hunk at `hunkIndex` no longer has `header`. */
+  discardHunk(featureId: string, repo: string, path: string, hunkIndex: number, header: string): Promise<Result<void>>;
   /** The branch's own commits, then the latest ones on its base. */
   commits(featureId: string, repo: string): Promise<Result<CommitList>>;
   /** The files a commit changed (against its first parent). */
@@ -1958,6 +1985,8 @@ export type SuperconductorApi = {
   resolveComment(id: string, resolved: boolean): Promise<void>;
   /** Sends the unsent user comments to a chat as one message. */
   sendComments(featureId: string, chatId: string): Promise<Result<void>>;
+  /** Sends a repo's open PR review threads (those with the URLs, else all) to a chat; only Copilot's, the user's own and blessed ones. */
+  sendPrThreads(featureId: string, repo: string, chatId: string, urls?: string[]): Promise<Result<void>>;
 
   githubStatus(featureId: string, repo: string): Promise<Result<GitHubStatus>>;
   push(featureId: string, repo: string): Promise<Result<void>>;

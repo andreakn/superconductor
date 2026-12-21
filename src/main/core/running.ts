@@ -21,7 +21,7 @@ import { join } from "node:path";
 import type { RunningVersion } from "../../shared/types.ts";
 import { REPO_DIR } from "./config.ts";
 import { changedInFeature, repoFile } from "./mainline.ts";
-import { git } from "./run.ts";
+import { git, gitLong } from "./run.ts";
 import { findBash } from "./scripts.ts";
 
 export const RUNNING_SCRIPT = `${REPO_DIR}/running.sh`;
@@ -119,8 +119,8 @@ export async function resolveRunning(source: string, versions: RunningVersion[],
   const list = async () => (await git(source, "tag", "--list")).split("\n").filter(Boolean);
   let tags = await list().catch(() => [] as string[]);
   // A release cut since the last fetch (or a commit not fetched yet): fetch once.
-  if (versions.some((v) => !tagOf(v.version, tags))) {
-    await git(source, "fetch", "--quiet", "--tags", "origin").catch(() => "");
+  if (versions.some((v) => !v.commit && !tagOf(v.version, tags))) {
+    await gitLong(source, "fetch", "--quiet", "--tags", "origin").catch(() => "");
     tags = await list().catch(() => tags);
   }
   const has = (ref: string) =>
@@ -130,10 +130,11 @@ export async function resolveRunning(source: string, versions: RunningVersion[],
     );
   return Promise.all(
     versions.map(async (v) => {
-      const tag = tagOf(v.version, tags);
+      // A deployment of a branch knows its commit (master@b3ddcfb): no tag to look for.
+      const tag = v.commit ? undefined : tagOf(v.version, tags);
       if (tag) return mergeCommit ? { ...v, tag, contains: await has(tag) } : { ...v, tag };
       // No tag: a version that is a commit (an untagged deploy of the main line).
-      const short = commitOf(v.version);
+      const short = v.commit ?? commitOf(v.version);
       const commit = short ? await git(source, "rev-parse", "--verify", "--quiet", `${short}^{commit}`).catch(() => "") : "";
       if (!commit) return v;
       return mergeCommit ? { ...v, commit, contains: await has(commit) } : { ...v, commit };

@@ -235,6 +235,7 @@ function installBrowserApi(): void {
     onAuditionsChanged: on("auditions:changed"),
     onCodaFinished: on("coda:finished"),
     onLessonsChanged: on("lessons:changed"),
+    onOverlapsChanged: on("overlaps:changed"),
     onLinerNotes: (listener: (e: null) => void) => on("linernotes:changed")(() => listener(null)),
     // That machine's own: its halls, menu, terminals.
     onHallsChanged: none,

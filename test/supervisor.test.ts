@@ -27,6 +27,15 @@ test("new wishes start oldest first, within the orchestra's and each repo's limi
   assert.deepEqual(pickWishes(o, [wish(1)], [{ key: "web#1", line: "chn", stage: "needs-human" } as WishRun]), [], "one it already knows (paused) is not started again");
 });
 
+test("a merged run of an older issue with the same number does not keep the new issue from starting", () => {
+  const o = { line: "chn", settings: { enabled: true, parallel: 2 }, repos: [{ name: "web", path: "/w" }] };
+  const w = wish(1, "web", "new", "2026-12-20T09:19:03Z");
+  const stale = { key: "web#1", line: "chn", stage: "merged", startedAt: "2026-11-19T12:43:42Z" } as WishRun;
+  assert.deepEqual(pickWishes(o, [w], [stale]).map((x) => x.number), [1], "the run began before the issue did");
+  const own = { ...stale, startedAt: "2026-12-20T10:00:00Z" } as WishRun;
+  assert.deepEqual(pickWishes(o, [w], [own]), [], "its own run still keeps it from starting again");
+});
+
 /** What an approving verifier gives besides its words: every criterion passed, low risk. */
 const PASS = { grade: "pass" as const, note: "checked" };
 const GOOD = { rubric: { requirements: PASS, builds: PASS, tests: PASS, coverage: PASS, testQuality: PASS, codeQuality: PASS, scope: PASS }, risk: "low" as const, riskReason: "small and tested" };
@@ -103,7 +112,7 @@ function world(
   const comments: string[] = [];
   const stages: WishStage[] = [];
   const sent: { chat: string; text: string }[] = [];
-  const chats: (Chat & { turns: number; running: boolean; waiting?: string | Ask; lastText?: string })[] = [];
+  const chats: (Chat & { turns: number; running: boolean; waiting?: string | Ask; lastText?: string; quota?: boolean })[] = [];
   let baseMerged = true;
   let feature: Feature | undefined;
   let thePr: PrDetails | null = null;
@@ -174,7 +183,7 @@ function world(
       rename: (id, title) => void (chats.find((x) => x.id === id)!.title = title),
       state: (id) => {
         const c = chats.find((x) => x.id === id)!;
-        return { running: c.running, waiting: Boolean(c.waiting), turns: c.turns, ...(c.lastText ? { lastText: c.lastText } : {}) };
+        return { running: c.running, waiting: Boolean(c.waiting), turns: c.turns, ...(c.lastText ? { lastText: c.lastText } : {}), ...(c.quota ? { quota: true } : {}) };
       },
       waitingOn: (id) => {
         const c = chats.find((x) => x.id === id);
@@ -1851,4 +1860,48 @@ test("a 👍 never OKs high risk, and a hold at high does not offer it", async (
   assert.deepEqual(h.merged, []);
   assert.equal(h.runs()[0].acceptedRisk, undefined);
   assert.ok(!h.comments.some((c) => c.includes("React 👍 here.")));
+});
+
+test("a failing issue write during release is logged under its name and the release still resolves", async () => {
+  const { w } = await asked();
+  const entries: { scope: string; msg: string; err?: unknown }[] = [];
+  const note = (scope: string, msg: string, err?: unknown) => void entries.push({ scope, msg, err });
+  w.d.logger = { debug: note, info: note, warn: note, error: note };
+  w.d.issue.setStage = async () => {
+    throw new Error("boom setStage");
+  };
+  w.d.issue.unclaim = async () => {
+    throw new Error("boom unclaim");
+  };
+  assert.deepEqual(await w.s.release("web#1"), { ok: true, value: undefined });
+  const scopes = entries.map((e) => e.scope);
+  assert.ok(scopes.includes("supervisor.setStage"), scopes.join());
+  assert.ok(scopes.includes("supervisor.unclaim"), scopes.join());
+  assert.match(String((entries.find((e) => e.scope === "supervisor.setStage")!.err as Error).message), /boom setStage/);
+});
+
+test("a wish whose chat the usage limit stopped waits for the limit: no verification, no nudge, no escalation", async () => {
+  const w = world();
+  await w.s.tick();
+  const triage = w.chats.find((c) => c.title === "Triage")!;
+  // Triage stopped by the limit before its verdict: not nudged, it waits.
+  Object.assign(w.finish("Triage"), { quota: true });
+  const asked = w.sent.length;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging");
+  assert.equal(w.runs()[0].waitingFor, "the usage limit to reset (or to be resumed)");
+  assert.equal(w.sent.length, asked, "no nudge into a stopped chat");
+  delete (triage as { quota?: boolean }).quota;
+  w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "x" });
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  // The implementer stopped by the limit mid-work: no verification yet.
+  const main = Object.assign(w.finish("New chat"), { quota: true });
+  await w.s.tick();
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+  assert.equal(w.runs()[0].waitingFor, "the usage limit to reset (or to be resumed)");
+  delete (main as { quota?: boolean }).quota;
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "verifying", "resumed and finished: on to verification");
 });

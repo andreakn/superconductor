@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { HallStores } from "../src/main/core/hallstores.ts";
+import { backupPath, StateCorruptError } from "../src/main/core/store.ts";
 import { DEFAULT_HALL_ID, type HallPaths } from "../src/main/core/halls.ts";
 import type { Chat } from "../src/shared/chat.ts";
 import type { Feature, Hall, State } from "../src/shared/types.ts";
@@ -224,4 +225,69 @@ test("a feature moves to another hall with its chats, comments and visits; the s
   assert.equal(heard, 2);
   assert.throws(() => s.move("w", "nope"), /No such hall/);
   assert.throws(() => s.move("nope", "work"), /Unknown feature/);
+});
+
+// --- A hall's corrupt state file (wish #101): refused, never written over; the Home hall's left alone too.
+for (const [name, bytes] of [
+  ["truncated", Buffer.from(JSON.stringify({ features: [feature("work-1")], chats: [] }).slice(0, 20))],
+  ["garbage", Buffer.from("\u0000ÿnot json at all")],
+] as const) {
+  test(`a hall whose state file is ${name} is refused at start and by put(), and no state file is written`, () => {
+    const h = setup({ [DEFAULT_HALL_ID]: { features: [feature("home-1")] } });
+    const workFile = h.paths("work").stateFile;
+    mkdirSync(dirname(workFile), { recursive: true });
+    writeFileSync(workFile, bytes);
+    const homeFile = h.paths(DEFAULT_HALL_ID).stateFile;
+    const homeBefore = readFileSync(homeFile);
+
+    assert.throws(() => new HallStores(h.halls, DEFAULT_HALL_ID), (e: unknown) => e instanceof StateCorruptError && e.file === workFile);
+    assert.ok(readFileSync(workFile).equals(bytes));
+    assert.ok(readFileSync(homeFile).equals(homeBefore));
+
+    // Home alone starts; adding the corrupt hall throws and leaves both files as they were.
+    const s = new HallStores(h.halls.filter((x) => x.hall.id === DEFAULT_HALL_ID), DEFAULT_HALL_ID);
+    const homeNow = readFileSync(homeFile);
+    const work = h.halls.find((x) => x.hall.id === "work")!;
+    assert.throws(() => s.put(work.hall, work.paths), StateCorruptError);
+    assert.equal(s.has("work"), false);
+    s.update((x) => ({ ...x, features: [...x.features, feature("home-2")] }));
+    assert.ok(readFileSync(workFile).equals(bytes));
+    assert.notDeepEqual(readFileSync(homeFile), homeNow); // the Home hall is still written as usual
+    assert.deepEqual(
+      s.get().features.map((f) => f.id),
+      ["home-1", "home-2"],
+    );
+  });
+}
+
+test("every hall's state file is backed up on load", () => {
+  const h = setup({ [DEFAULT_HALL_ID]: { features: [feature("home-1")] }, work: { features: [feature("work-1")] } });
+  new HallStores(h.halls, DEFAULT_HALL_ID);
+  for (const id of [DEFAULT_HALL_ID, "work"]) {
+    const file = h.paths(id).stateFile;
+    assert.equal(readFileSync(backupPath(file, 1), "utf8"), readFileSync(file, "utf8"));
+  }
+});
+
+test("archived(): every hall's old visits (or one hall's), and the Home hall's old wish runs", () => {
+  const ago = (d: number) => new Date(Date.now() - d * 24 * 60 * 60 * 1000).toISOString();
+  const visit = (featureId: string) => ({ station: featureId, featureId, repos: [], createdAt: ago(210), endedAt: ago(200), ended: "archived" as const, merged: true });
+  const run = { key: "acme/web#1", repo: "acme/web", number: 1, title: "t", url: "u", line: "", stage: "merged" as const, rounds: 1, startedAt: ago(60), updatedAt: ago(40) };
+  const h = setup({ [DEFAULT_HALL_ID]: { visits: [visit("home-old")], wishRuns: [run] }, work: { visits: [visit("work-old")] } });
+  const s = new HallStores(h.halls, "work");
+  assert.deepEqual(s.get().visits, []);
+  assert.deepEqual(s.get().wishRuns, []);
+  assert.deepEqual(
+    s.archived().visits.map((v) => v.featureId),
+    ["home-old", "work-old"],
+  );
+  assert.deepEqual(
+    s.archived("work").visits.map((v) => v.featureId),
+    ["work-old"],
+  );
+  assert.deepEqual(
+    s.archived("work").wishRuns.map((r) => r.key),
+    ["acme/web#1"],
+  );
+  assert.ok(existsSync(join(dirname(h.paths("work").stateFile), "state-archive.json")));
 });

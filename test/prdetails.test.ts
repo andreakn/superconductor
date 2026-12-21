@@ -256,3 +256,32 @@ test("the base branch's rules narrow the merge methods the settings allow", () =
   assert.deepEqual(allowedMergeMethods(all, { rules: { nodes: [{ type: "PULL_REQUEST", parameters: { allowedMergeMethods: ["SQUASH"] } }, { type: "REQUIRED_LINEAR_HISTORY" }] } }), ["squash"], "rules add up");
   assert.deepEqual(allowedMergeMethods({ mergeCommitAllowed: true }, { rules: { nodes: [{ type: "REQUIRED_LINEAR_HISTORY" }] } }), ["merge"], "rules that leave nothing: the settings, GitHub decides");
 });
+
+test("threads carry their side and the line they were written on; one resolved on GitHub is gone at the next fresh read", async () => {
+  const node = (isResolved: boolean) => ({
+    id: "T1", isResolved, isOutdated: false, path: "src/a.ts", line: 12, diffSide: "LEFT", originalLine: 10,
+    comments: { totalCount: 1, nodes: [{ author: { __typename: "Bot", login: "copilot-pull-request-reviewer" }, body: "Why?", url: "u1" }] },
+  });
+  const p = shape("web", { number: 1, url: "pr", state: "OPEN", reviewThreads: { nodes: [node(false), { ...node(false), id: "T2", diffSide: "RIGHT", originalLine: null, comments: { totalCount: 1, nodes: [{ body: "x", url: "u2" }] } }] } });
+  assert.deepEqual(p.threads.map((t) => [t.side, t.originalLine]), [["old", 10], ["new", undefined]]);
+  assert.deepEqual(shape("web", { number: 1, url: "pr", state: "OPEN", reviewThreads: { nodes: [node(true)] } }).threads, [], "resolved threads are dropped");
+  assert.match(buildQuery([{ repo: "web", slug: "o/web", branch: "b" }]), /diffSide originalLine/);
+
+  // The overview polls (30 s, or on focus): once GitHub says the thread is resolved, it is gone.
+  let resolved = false;
+  const cache = new PrDetailsCache(async () => JSON.stringify({ data: { r0: { pullRequests: { nodes: [{ number: 1, url: "pr", state: "OPEN", reviewThreads: { nodes: [node(resolved)] } }] } } } }));
+  const qs = [{ repo: "web", slug: "o/web", branch: "b" }];
+  assert.equal((await cache.get(qs)).prs.web!.threads.length, 1);
+  resolved = true;
+  assert.equal((await cache.get(qs, true)).prs.web!.threads.length, 0);
+});
+
+test("a thread's whole body is kept up to 4000 characters, whoever wrote it (it may be sent to a chat in full)", () => {
+  const long = "z".repeat(5000);
+  const p = shape("web", { number: 1, url: "pr", state: "OPEN", reviewThreads: { nodes: [{ isResolved: false, path: "a", line: 1, comments: { totalCount: 1, nodes: [{ author: { __typename: "Bot", login: "copilot-pull-request-reviewer" }, body: long, url: "u" }] } }] } });
+  assert.equal(p.threads[0].body.length, 4000);
+  assert.equal(p.threads[0].clipped, true, "marked as cut, so nobody takes it for the whole comment");
+  assert.equal(p.threads[0].hash, textHash(long));
+  const short = shape("web", { number: 1, url: "pr", state: "OPEN", reviewThreads: { nodes: [{ isResolved: false, path: "a", line: 1, comments: { totalCount: 1, nodes: [{ body: "ok", url: "u" }] } }] } });
+  assert.equal(short.threads[0].clipped, undefined);
+});

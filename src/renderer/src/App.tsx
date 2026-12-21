@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { QuotaResumesChip } from "./Quota.tsx";
 import { StackedTabs } from "./StackedTabs.tsx";
 import { ArchiveIcon, CodaIcon, HandIcon, PlaneIcon, PullRequestIcon } from "./Icons.tsx";
 import { AutopilotHolds } from "./AutopilotHolds.tsx";
@@ -20,7 +21,7 @@ import { HallSwitcher } from "./Halls.tsx";
 import { RadioSwitcher } from "./Radio.tsx";
 import { instanceSwitched, useInstanceEpoch } from "./instance.ts";
 import { updateBlockedHint, updateCount, updateHintMode } from "../../shared/update.ts";
-import { TALLY_BUCKETS, tallyText, type WishTally, wishTally } from "../../shared/wishes.ts";
+import { runOfWish, TALLY_BUCKETS, tallyText, type WishTally, wishTally } from "../../shared/wishes.ts";
 import { anyAutoHandled, type Pane, paneOf, withoutCodaRuns } from "../../shared/panes.ts";
 import { attentionTitle } from "../../shared/attention.ts";
 import { UnsupervisedIndicator } from "./Unsupervised.tsx";
@@ -57,6 +58,7 @@ import {
   type Result,
   type RetireMode,
   type State,
+  type StationVisit,
   type Terminal,
   type Wish,
   type WishRun,
@@ -66,6 +68,7 @@ import { ChangesView, useFeatureChanges } from "./Changes.tsx";
 import { CommitsView } from "./Commits.tsx";
 import { activeChat, ChatArea, rememberChat } from "./Chat.tsx";
 import { dispatch, useCommand } from "./commands.ts";
+import { OverlapChips } from "./Overlaps.tsx";
 import { Configure } from "./Configure.tsx";
 import { JiraChip, RepoRow } from "./GitHub.tsx";
 import { ActivityView } from "./Activity.tsx";
@@ -120,7 +123,7 @@ import { SongName } from "./SongName.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { NowPlaying } from "./NowPlaying.tsx";
 import { lastMovementReleases, movementName, roman } from "../../shared/movements.ts";
-import { defaultRepoChat, repoChatTabs } from "../../shared/repochat.ts";
+import { checkAgainMessage, defaultRepoChat, repoChatTabs } from "../../shared/repochat.ts";
 
 const api = window.superconductor;
 /**
@@ -151,6 +154,28 @@ export function App() {
   const [screen, setScreen] = useState<Screen>("feature");
   const screenRef = useRef(screen);
   screenRef.current = screen;
+  // Ended features moved out of the state file (state-archive.json): the timeline still draws them. Read only while
+  // the Timeline is on screen, and again when a feature ends (the visits' count) or another hall (its first visit
+  // differs) or instance is shown. Not keyed on the state object itself: every state:changed is a fresh copy.
+  const [archivedVisits, setArchivedVisits] = useState<StationVisit[]>([]);
+  const onTimeline = screen === "timeline";
+  const visitsKey = `${rawState.visits.length}:${rawState.visits[0]?.featureId ?? ""}`;
+  useEffect(() => {
+    if (!onTimeline) return;
+    let live = true;
+    api
+      .archivedVisits()
+      .then((v) => live && setArchivedVisits(v))
+      // A radio peer from before the archive does not know the call: it has none.
+      .catch(() => live && setArchivedVisits([]));
+    return () => {
+      live = false;
+    };
+  }, [onTimeline, visitsKey, epoch]);
+  const timelineVisits = useMemo(() => {
+    const live = new Set(state.visits.map((v) => v.featureId));
+    return [...archivedVisits.filter((v) => !live.has(v.featureId)), ...state.visits];
+  }, [archivedVisits, state.visits]);
   /** Jira issues newly assigned while Planning was not open (its icon's count); `planningFresh`: those marked there. */
   const [planningNew, setPlanningNew] = useState<string[]>([]);
   const [planningFresh, setPlanningFresh] = useState<string[]>([]);
@@ -1024,8 +1049,8 @@ export function App() {
             onOpenFeature={select}
             onAdd={() => setWishing(true)}
             reload={wishesAdded}
-            featureOf={(w) => state.wishRuns?.find((r) => r.repo === w.repo && r.number === w.number)?.featureId}
-            runOf={(w) => state.wishRuns?.find((r) => r.repo === w.repo && r.number === w.number)}
+            featureOf={(w) => runOfWish(state.wishRuns ?? [], w)?.featureId}
+            runOf={(w) => runOfWish(state.wishRuns ?? [], w)}
             onLoaded={(v) => {
               tallySeq.current++; // this answer is newer than any fetch still under way
               tallyFrom(v);
@@ -1069,7 +1094,7 @@ export function App() {
         ) : screen === "timeline" ? (
           <TimelineView
             features={state.features}
-            visits={state.visits}
+            visits={timelineVisits}
             favourite={config.config.favouriteYear}
             onFavourite={(y) => void api.setFavouriteYear(y).then(loadConfig)}
             onOpen={select}
@@ -1400,6 +1425,7 @@ function StandaloneChatView(props: {
           </div>
         </div>
         <div className="row standalone-actions">
+          <QuotaResumesChip f={f} />
           <OpenAppButton path={f.folder} what="the chat's folder" />
           <button className="primary" onClick={props.onPromote} title="Make it a feature, in place: the folder and this conversation stay, and you add repos to it">
             Promote to feature…
@@ -2057,6 +2083,8 @@ function FeatureView(props: {
               </select>{" "}
               <ProfileChip f={f} profiles={config.config.agentProfiles?.length ? config.config.agentProfiles : DEFAULT_PROFILES} />
               <RevisionsChip f={f} repos={config.config.repos ?? []} />
+              <QuotaResumesChip f={f} />
+              {!f.archived && <OverlapChips featureId={f.id} open={(id) => dispatch(`openFeature:${id}`)} />}
               {lines.length > 0 && (
                 <select
                   className={`line-chip${f.line ? "" : " none"}`}
@@ -2264,7 +2292,7 @@ function FeatureView(props: {
         />
       )}
 
-      <NeedsYou f={f} chats={props.chats} reported={reported} onOpenChat={(id) => dispatch(`openChat:${id}`)} />
+      <NeedsYou f={f} chats={props.chats} reported={reported} merged={new Set((overview.ov?.repos ?? []).filter((r) => r.pr?.state === "MERGED").map((r) => r.name))} onOpenChat={(id) => dispatch(`openChat:${id}`)} />
 
       <StackedTabs activeIndex={scopeRepo ? 1 + visibleRepos.findIndex((r) => r.name === scopeRepo.name) : 0}>
         <button
@@ -2456,6 +2484,16 @@ function FeatureView(props: {
                     const r = await api.sendComments(f.id, chat.id);
                     if (r.ok) showChat(chat.repo);
                     else void tell(r.error);
+                  }}
+                  pr={overview.ov?.repos.find((r) => r.name === scopeRepo.name)?.pr ?? null}
+                  onPrChanged={() => void overview.refresh()}
+                  onSendPrThreads={async (urls) => {
+                    const chat = props.chats.filter((c) => c.repo === scopeRepo.name).at(-1) ?? activeChat(f, props.chats);
+                    if (!chat) return;
+                    const r = await api.sendPrThreads(f.id, scopeRepo.name, chat.id, urls);
+                    if (r.ok) showChat(chat.repo);
+                    else void tell(r.error);
+                    void overview.refresh();
                   }}
                 />
               )}
@@ -2878,10 +2916,12 @@ function WorkingList({ list, at, onOpen }: { list: WorkingChat[]; at: { left: nu
 }
 
 /** Only what waits for you: chats with a question or approval, repos that reported needs-input or blocked. */
-function NeedsYou(props: { f: Feature; chats: Chat[]; reported: Record<string, LogEntry | undefined>; onOpenChat: (id: string) => void }) {
+function NeedsYou(props: { f: Feature; chats: Chat[]; reported: Record<string, LogEntry | undefined>; merged: Set<string>; onOpenChat: (id: string) => void }) {
   useActivityVersion();
+  // The report (by its time) each repo was last asked about: a newer report enables the button again.
+  const [askedAgain, setAskedAgain] = useState<Record<string, string>>({});
   const waiting = props.chats.filter((c) => activityOf([c.id]).waiting > 0);
-  const stuck = Object.entries(props.reported).filter(([, e]) => e && (e.status === "needs-input" || e.status === "blocked"));
+  const stuck = Object.entries(props.reported).filter(([repo, e]) => e && (e.status === "needs-input" || (e.status === "blocked" && !props.merged.has(repo))));
   if (!waiting.length && !stuck.length) return null;
   return (
     <div className="needs-you">
@@ -2893,10 +2933,28 @@ function NeedsYou(props: { f: Feature; chats: Chat[]; reported: Record<string, L
       ))}
       {stuck.map(([repo, e]) => {
         const chat = props.chats.filter((c) => c.repo === repo).at(-1);
+        const asked = askedAgain[repo] === e!.at;
+        const checkAgain = async () => {
+          const target = defaultRepoChat(props.chats, repo);
+          if (!target) return void tell(`${repoLabel(repo)} has no chat to ask.`);
+          const r = await api.send(target.id, checkAgainMessage(repo, e!.status!, e!.text));
+          if (!r.ok) return void tell(r.error);
+          setAskedAgain((a) => ({ ...a, [repo]: e!.at }));
+        };
         return (
-          <button key={repo} className="link" title={e!.text} onClick={() => chat && props.onOpenChat(chat.id)}>
-            {repo}: {e!.status} — {e!.text.split("\n")[0].slice(0, 80)}
-          </button>
+          <span key={repo} className="needs-you-item">
+            <button className="link" title={e!.text} onClick={() => chat && props.onOpenChat(chat.id)}>
+              {repo}: {e!.status} — {e!.text.split("\n")[0].slice(0, 80)}
+            </button>
+            <button
+              className="link"
+              disabled={asked}
+              onClick={() => void checkAgain()}
+              title="Ask this repo's chat to check whether that still holds and report its current status; the warning goes away when it does"
+            >
+              {asked ? "asked…" : "check again"}
+            </button>
+          </span>
         );
       })}
     </div>

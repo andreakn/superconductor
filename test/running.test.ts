@@ -134,6 +134,9 @@ test("an untagged version that is a commit (a deploy of every push, by short sha
     { ...v("north", "prod", "bff@1.0.15"), tag: "bff@1.0.15", contains: false },
     v("volt", "test", "ffffffff"),
   ]);
+  // A deployment of a branch knows its commit: it is not looked for among the tags.
+  const branch = { component: "north", env: "test", version: "master@" + after.slice(0, 7), commit: after, source: "deployment" as const };
+  assert.deepEqual(await resolveRunning(repo, [branch], merge), [{ ...branch, commit: after, contains: true }]);
 });
 
 test("a failed running.sh is uncertain: errored data never counts as deployed", () => {

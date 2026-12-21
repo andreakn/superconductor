@@ -26,7 +26,7 @@ import { stageKind } from "../../shared/stages.ts";
 import type { ReleaseStage, RepoEntry, Running, RunningVersion } from "../../shared/types.ts";
 import { mainLineRef } from "./mainline.ts";
 import { slugOf } from "./prdetails.ts";
-import { git } from "./run.ts";
+import { git, gitLong } from "./run.ts";
 import { resolveRunning } from "./running.ts";
 
 export type PlaybillDeps = {
@@ -63,7 +63,8 @@ export class Playbill {
 
   constructor(d: PlaybillDeps) {
     this.d = d;
-    this.git = d.git ?? git;
+    // A fetch talks to origin at length: it gets the long timeout.
+    this.git = d.git ?? ((cwd, ...args) => (args[0] === "fetch" ? gitLong : git)(cwd, ...args));
   }
 
   /** A repo's playbill: kept for two minutes; `fresh` fetches origin and reads it again. */

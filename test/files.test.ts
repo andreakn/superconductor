@@ -1,12 +1,12 @@
 // The Files tab: what git sees in a worktree, and reading one file without leaving it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { linkDir, tryLinkFile } from "./helpers/symlink.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { listDir, listFiles, readFileAt, readRepoFile } from "../src/main/core/files.ts";
+import { listDir, listFiles, readFileAt, readRepoFile, writeRepoFile } from "../src/main/core/files.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-files-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -69,4 +69,25 @@ test("a file as it was at a commit: text, missing, refused outside the repo", as
   assert.deepEqual(await readFileAt(repo, "HEAD", "src/a.ts"), { kind: "text", size: 20, text: "export const a = 1;\n" });
   assert.equal(await readFileAt(repo, "HEAD", "new.md"), null, "untracked: not in the commit");
   await assert.rejects(readFileAt(repo, "HEAD", "../secret.txt"), /Not a path inside the repo/);
+});
+
+test("writes a file inside the repo, never outside it, and not over a change made since it was opened", (t) => {
+  const w = join(tmp, "writable");
+  const outside = join(tmp, "outside-w");
+  mkdirSync(join(w, "src"), { recursive: true });
+  mkdirSync(outside);
+  writeFileSync(join(w, "src", "e.ts"), "one\r\ntwo\r\n");
+  writeFileSync(join(outside, "secret.txt"), "outside\n");
+  writeRepoFile(w, "src/e.ts", "one\r\nTWO\r\n", "one\r\ntwo\r\n");
+  assert.equal(readFileSync(join(w, "src", "e.ts"), "utf8"), "one\r\nTWO\r\n");
+  assert.throws(() => writeRepoFile(w, "src/e.ts", "x", "one\r\ntwo\r\n"), /Changed on disk since you opened it/);
+  assert.equal(readFileSync(join(w, "src", "e.ts"), "utf8"), "one\r\nTWO\r\n", "refused: left as it was");
+  assert.throws(() => writeRepoFile(w, "../outside-w/secret.txt", "x", "outside\n"), /Not a path inside the repo/);
+  assert.throws(() => writeRepoFile(w, join(outside, "secret.txt"), "x", "outside\n"), /Not a path inside the repo/);
+  linkDir(outside, join(w, "out"));
+  assert.throws(() => writeRepoFile(w, "out/secret.txt", "x", "outside\n"), /points outside the repo/);
+  if (tryLinkFile(join(outside, "secret.txt"), join(w, "link.txt"))) {
+    assert.throws(() => writeRepoFile(w, "link.txt", "x", "outside\n"), /points outside the repo/);
+  } else t.diagnostic("file symlinks need Developer Mode on Windows: only the folder link was checked");
+  assert.equal(readFileSync(join(outside, "secret.txt"), "utf8"), "outside\n");
 });

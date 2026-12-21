@@ -3,6 +3,7 @@
 // Copilot CLI's own, or the GitHub CLI's (gh auth login). One runtime process
 // serves every Copilot chat.
 import { addUsage, type TurnUsage } from "../../../shared/linernotes.ts";
+import { parseResetsAt } from "../../../shared/quota.ts";
 import type { CopilotClient, CopilotSession, ModelInfo, PermissionRequest, PermissionRequestResult, SessionConfig, Tool } from "@github/copilot-sdk";
 import { isAbsolute, relative } from "node:path";
 import { type Chat, type Effort, EFFORTS, type Mode, type ModelOption } from "../../../shared/chat.ts";
@@ -90,7 +91,7 @@ export class CopilotProvider implements AgentProvider {
     let effort = chat.effort;
     const outbox: string[] = [];
     // The turn in progress: when it started, how many model turns, the last error.
-    let turn: { started: number; turns: number; error?: string; aborted?: boolean; usage?: TurnUsage } | undefined;
+    let turn: { started: number; turns: number; error?: string; aborted?: boolean; usage?: TurnUsage; limit?: boolean } | undefined;
     const drafts = new Map<string, string>();
 
     /** The effort to ask for, if the model supports it. */
@@ -178,8 +179,11 @@ export class CopilotProvider implements AgentProvider {
             );
             break;
           case "session.error":
-            if (turn) turn.error = e.data.message;
-            else host.ended(e.data.message);
+            if (turn) {
+              turn.error = e.data.message;
+              // A rate limit (Copilot's weekly or global one) passes; a used-up quota ("quota") waits for the month, so is no stop to resume.
+              if (e.data.errorType === "rate_limit") turn.limit = true;
+            } else host.ended(e.data.message);
             break;
           case "session.idle":
             if (!turn) break;
@@ -189,6 +193,7 @@ export class CopilotProvider implements AgentProvider {
               durationMs: Date.now() - turn.started,
               turns: Math.max(1, turn.turns),
               error: turn.error ?? (turn.aborted || e.data.aborted ? "Interrupted" : undefined),
+              ...(turn.limit && turn.error ? { quota: resetOf(turn.error) } : {}),
               ...(turn.usage ?? {}),
             });
             turn = undefined;
@@ -302,3 +307,9 @@ export function copilotEnv(env: NodeJS.ProcessEnv = process.env): Record<string,
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (out[k]?.startsWith("ghp_")) delete out[k];
   return out;
 }
+
+/** When a rate limit resets, if its message says. */
+const resetOf = (error: string): { resetsAt?: number } => {
+  const resetsAt = parseResetsAt(error);
+  return resetsAt ? { resetsAt } : {};
+};

@@ -1,4 +1,5 @@
 // Electron glue: window, IPC and state wiring. The real work is in ./core.
+import { initLog, log as appLog, logPath } from "./core/log.ts";
 import { type HookCallback, query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { homedir, hostname } from "node:os";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, protocol, safeStorage, screen, shell, systemPreferences } from "electron";
@@ -16,18 +17,19 @@ import { hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsIn
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
-import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
+import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureRepo, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, Hall, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, autoOn, type AutopilotState, type AutoSteps, DEFAULT_REVISIONS, isChat, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
-import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, revisionSteps } from "./core/revise.ts";
+import { blessedCommentsMessage, copilotCommentsMessage, freshRevisions, reviewThreadsMessage, reviseEach, reviseState, revisionSteps } from "./core/revise.ts";
+import { threadsToSend } from "../shared/prthreads.ts";
 import { type AutopilotInput, autopilotStep, changesMessage, type ChatNow, fixVerifyMessage, greenlight, keepVerdicts, needsFreshLook, recordVerification, resolveMessage, verifyMessage } from "./core/autopilot.ts";
 import { auditionAutopilotAllowed, autopilotAllowed, autopilotOffer, autopilotStage, featureAutopilotAllowed, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
 import { normalize as normalizeSidebar, statusOf } from "../shared/sidebar.ts";
-import { agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProfileName, emptyView, localIdOf, type ModelChoice, profileModel } from "../shared/chat.ts";
+import { agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProfileName, emptyView, localIdOf, type ModelChoice, profileModel, toolFlavor } from "../shared/chat.ts";
 import { type Ask, describeAsk, openAsk } from "../shared/asks.ts";
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
@@ -39,6 +41,7 @@ import { stationScalars } from "./core/radio.ts";
 import { Pager, pagerInstanceId, parsePagerUrl } from "./core/pager.ts";
 import { normalizeStation } from "../shared/radio.ts";
 import { remoteDenied, runsHere } from "../shared/remote-api.ts";
+import { dispatchGuarded, type HandlerEntry, handlerEntry, refuseRemote } from "./core/remote-guard.ts";
 import { TrustedLogin } from "./core/trust.ts";
 import { cleanWishAgents, listedWishRepos, Wishes, wishRepoChoices } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
@@ -70,11 +73,13 @@ import QRCode from "qrcode";
 import type { AgentProvider } from "./core/agents/types.ts";
 import { copilotEnv, CopilotProvider } from "./core/agents/copilot.ts";
 import { Chats, type SentBy } from "./core/chats.ts";
+import { QuotaResumer } from "./core/quotaresume.ts";
 import { Coordinator } from "./core/coordination.ts";
+import { handoverNotice, Handovers, outcomeOf } from "./core/handovers.ts";
 import { addTodo, appendLog, readDocs, setTask, setTodo, writeDoc, writeRepoBrief } from "./core/docs.ts";
 import { appendNote, cleanName, createNote, deleteNote, listNotes, NOTE_TO_SELF, readNote, writeNote } from "./core/scratchpad.ts";
 import { Coda, makeLaw, unmakeLaw } from "./core/coda.ts";
-import { activate, activeHall, addHall, allHalls, DEFAULT_HALL_ID, ensureHall, hallPaths, hallsFile, moveHall, readHalls, removeHall, renameHall, writeHalls } from "./core/halls.ts";
+import { activate, activeHall, addHall, allHalls, DEFAULT_HALL_ID, ensureHall, hallPaths, type HallPaths, hallsFile, moveHall, readHalls, removeHall, renameHall, writeHalls } from "./core/halls.ts";
 import { TodoListStore } from "./core/todolist.ts";
 import { workedMusic } from "./core/worklog.ts";
 import { normalize as normalizeTodoList, type TodoList } from "../shared/todolist.ts";
@@ -117,8 +122,9 @@ import { KeychainCodec } from "./core/keychain.ts";
 import { appIconPath, availableApps, openIn, openVsCodeAt, realMachine } from "./core/apps.ts";
 import { conductorImport, conductorRules } from "./core/conductor.ts";
 import { commitFiles, commitPatch, listCommits } from "./core/commits.ts";
-import { changes, filePatch, mergeBase } from "./core/diff.ts";
-import { listDir, listFiles, readFileAt, readRepoFile } from "./core/files.ts";
+import { changes, discardHunk, filePatch, mergeBase } from "./core/diff.ts";
+import { Overlaps } from "./core/overlaps.ts";
+import { listDir, listFiles, readFileAt, readRepoFile, writeRepoFile } from "./core/files.ts";
 import { ARTIFACTS_DIR, type AttachmentInput, artifactPath, listArtifacts, listAttachments, saveAttachments } from "./core/artifacts.ts";
 import { doctor } from "./core/doctor.ts";
 import { checkRepo, Features, movePath, type RekeyOptions, scanRepos } from "./core/features.ts";
@@ -134,11 +140,13 @@ import { readIgnoreFile, strategyOf, tagNextRelease, tagPlan } from "./core/tagg
 import { archivedChatEvents, archivedDocs, listArchived } from "./core/archived.ts";
 import { DEFAULT_LOCAL_FILES, scanLocalFiles } from "./core/localfiles.ts";
 import { LocalSync } from "./core/localsync.ts";
-import { auditionInstructionsFile, type LinkedContext, type StartFeatureInput, superconductorCopilotTools, superconductorInstructions, superconductorMcp } from "./core/mcp.ts";
+import { auditionInstructionsFile, type LinkedContext, type StartFeatureInput, superconductorCopilotTools, superconductorInstructions, superconductorMcp, toolName } from "./core/mcp.ts";
 import { featureOverview } from "./core/overview.ts";
 import { Blessings } from "./core/blessings.ts";
 import { PrDetailsCache, slugOf } from "./core/prdetails.ts";
 import { HallStores } from "./core/hallstores.ts";
+import { StateCorruptError, Store } from "./core/store.ts";
+import { recoverCorrupt, type RecoverUi } from "./core/statefile.ts";
 import { ReleaseWatch, visitReleases } from "./core/releasewatch.ts";
 import { PlanningWatch, type PlanningSetup } from "./core/planning.ts";
 import { retire, retirePlan, transcriptMarkdown } from "./core/retire.ts";
@@ -182,6 +190,7 @@ app.on("second-instance", (_e, _argv, _cwd, data) => {
 });
 
 const dataDir = app.getPath("userData");
+initLog(dataDir);
 /** The commit this copy of Superconductor was started from (the checkout may move on while it runs). */
 const runningCommit = git(app.getAppPath(), "rev-parse", "HEAD").catch(() => undefined);
 /** The personal Todo list (core/todolist.ts): this machine only, in the data folder. */
@@ -199,6 +208,12 @@ const hallsAtStart = readHalls(hallsPath);
  * each kept in its own hall's state file (the default hall's is <userData>/state.json, as it always was).
  * The window shows one hall, `store.active`; switching changes only that.
  */
+/**
+ * State files that are there but do not parse (core/store.ts): each stands in as an empty state that is never
+ * written, nothing in the background starts (`stateOk`), and at ready the user is asked what to do instead of
+ * the window opening (core/statefile.ts).
+ */
+const corruptStates: StateCorruptError[] = [];
 const store = new HallStores(
   allHalls(hallsAtStart, settings).map((hall) => {
     const paths = hallPaths(hall, settings, dataDir);
@@ -206,7 +221,37 @@ const store = new HallStores(
     return { hall, paths };
   }),
   activeHall(hallsAtStart, settings).id,
+  (file) => {
+    try {
+      return new Store(file);
+    } catch (e) {
+      if (!(e instanceof StateCorruptError)) throw e;
+      appLog.error("main.state", `corrupt state file ${file}; not loaded, not written`, e);
+      corruptStates.push(e);
+      return Store.readOnly(file);
+    }
+  },
 );
+/** Every state file loaded: what runs in the background may start. */
+const stateOk = corruptStates.length === 0;
+/** The corrupt-state dialog, Electron's own (no renderer). */
+const recoverUi = (): RecoverUi => ({
+  showMessageBox: (o) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, o) : dialog.showMessageBox(o)),
+  relaunch: () => app.relaunch(),
+  exit: (code) => app.exit(code),
+  showItemInFolder: (p) => shell.showItemInFolder(p),
+});
+/** A hall's state read while running (halls:add, halls:move): a corrupt file is offered for restore, else the error reaches the caller and nothing is written. */
+async function putHall(hall: Hall, paths: HallPaths): Promise<void> {
+  try {
+    store.put(hall, paths);
+  } catch (e) {
+    if (!(e instanceof StateCorruptError)) throw e;
+    appLog.error("main.state", `corrupt state file ${e.file} in hall ${hall.name}; not loaded, not written`, e);
+    if ((await recoverCorrupt([e], recoverUi(), { atStart: false })) !== "restored") throw e;
+    store.put(hall, paths);
+  }
+}
 /** A hall's settings: the machine-wide ones with its folders laid over them. */
 const configOf = (hall: string) => applyHall(settings, store.paths(hall));
 /** The settings of the hall a feature is in (its archive, Coda, liner notes). */
@@ -231,7 +276,8 @@ function savedSecrets(): string[] {
   const of = (read: () => unknown) => {
     try {
       return sealedSecrets(read());
-    } catch {
+    } catch (e) {
+      appLog.debug("main.savedSecrets", "failed (ignored)", e);
       return []; // not valid JSON: said where the file is read
     }
   };
@@ -257,7 +303,7 @@ const github = new GitHub();
 const features = new Features(store, localConfig, store.paths(store.active).logsDir, jira, github);
 features.useHalls({ active: () => store.active, config: configOf, logDir: (hall) => store.paths(hall).logsDir, hallOf: (id) => store.hallOf(id), has: (id) => store.has(id), move: (id, hall) => store.move(id, hall) });
 // Worktrees and features thrown away while Superconductor was quitting (in any hall): finish deleting them.
-for (const root of new Set(store.ids().flatMap((h) => featureRoots(configOf(h))))) void rm(join(root, ".superconductor-trash"), { recursive: true, force: true }).catch(() => {});
+for (const root of new Set(store.ids().flatMap((h) => featureRoots(configOf(h))))) void rm(join(root, ".superconductor-trash"), { recursive: true, force: true }).catch((e) => appLog.debug("main.rm", "failed (ignored)", e));
 /** The app's icon (assets/icon.svg, rendered by scripts/make-icon.mjs). */
 const APP_ICON = join(app.getAppPath(), "assets", "icon.png");
 const featureById = (id: string) => store.get().features.find((f) => f.id === id);
@@ -465,6 +511,8 @@ const chats = new Chats(
       if (host?.codaFor) setImmediate(() => finishCoda(host.id));
       // An audition's turn ended: its review waits in the view, or is posted now where the repo says so.
       if (host?.auditionFor) setImmediate(() => void auditionTurnEnded(host.id));
+      // A repo chat finished work Superconductor handed it on its own: the central chat is told what came of it.
+      if (handovers.has(chatId)) setImmediate(() => void handoverFinished(chatId));
     } else if (e.t === "status" && featureById(store.get().chats.find((c) => c.id === chatId)?.featureId ?? "")?.auditionFor) auditionsChanged();
   },
   () => ({
@@ -515,7 +563,8 @@ function savedBounds(): Electron.Rectangle | undefined {
     const area = screen.getDisplayMatching(b).workArea;
     const visible = b.x < area.x + area.width - 100 && b.x + b.width > area.x + 100 && b.y >= area.y - 20 && b.y < area.y + area.height - 100;
     return visible ? b : undefined;
-  } catch {
+  } catch (e) {
+    appLog.debug("main.loadWindowBounds", "failed (ignored)", e);
     return undefined;
   }
 }
@@ -578,7 +627,7 @@ function createWindow() {
           mkdirSync(dirname(shot), { recursive: true });
           writeFileSync(shot, image.toPNG());
         } catch (e) {
-          console.error("screenshot failed:", e);
+          appLog.error("main.screenshot", "failed", e);
           process.exitCode = 1;
         }
         app.quit();
@@ -606,11 +655,13 @@ function liveRepo(featureId: string, repo: string) {
 // Every IPC channel is registered through handle(): the same handlers serve the window and, for a peer on the
 // radio station, its calls (dispatchRemote). While the window looks at a peer (radio:select), the window's calls
 // go to that peer instead (routed); the radio's own channels and the remote-access switch always stay here.
-// Declared before the first registration below: handle() runs while the module loads.
+// Declared before the first registration below: handle() runs while the module loads. Each handler is stored with
+// its channel's argument schema (shared/remote-schemas.ts), which dispatchRemote checks; the window's own ipcMain
+// calls are trusted and not checked.
 type Handler = (...args: any[]) => unknown;
-const handlers = new Map<string, Handler>();
+const handlers = new Map<string, HandlerEntry>();
 function handle(channel: string, fn: Handler): void {
-  handlers.set(channel, fn);
+  handlers.set(channel, handlerEntry(channel, fn));
   ipcMain.handle(channel, (e, ...args: unknown[]) => routed(channel, () => fn(e, ...args), args));
 }
 /** The peer the window is looking at (null: this instance). */
@@ -619,6 +670,8 @@ let remoteTarget: string | null = null;
 /** What the window sees of the state: the hall it shows. */
 const shownState = () => store.of(store.active);
 handle("state:get", () => shownState());
+// The shown hall's visits moved out of its state file (state-archive.json), for the timeline.
+handle("state:archivedVisits", () => store.archived(store.active).visits);
 handle("sidebar:save", (_e, sidebar: Sidebar) => store.update((s) => ({ ...s, sidebar })));
 handle("todolist:get", () => todoList.get());
 handle("todolist:save", (e, list: TodoList) => {
@@ -798,7 +851,7 @@ store.subscribe(() => {
   spotifySongs = key;
   scheduleSpotify();
 });
-void app.whenReady().then(() => scheduleSpotify());
+if (stateOk) void app.whenReady().then(() => scheduleSpotify());
 handle("config:setFavouriteYear", (_e, year: number | null) =>
   attempt(() => {
     const stored = readLocalConfig(configDir);
@@ -849,12 +902,13 @@ function hallIdle(id: string, name: string): void {
 }
 handle("halls:list", () => hallsView());
 handle("halls:add", (_e, name: string, root: string) =>
-  attempt(() => {
+  attempt(async () => {
     const r = addHall(readHalls(hallsPath), settings, name, root);
     const paths = hallPaths(r.hall, settings, dataDir);
     ensureHall(paths);
+    // Its state first: a corrupt one stops the hall being added (halls.json is not written).
+    await putHall(r.hall, paths);
     writeHalls(hallsPath, r.halls);
-    store.put(r.hall, paths);
     return hallsView();
   }),
 );
@@ -868,15 +922,15 @@ handle("halls:rename", (_e, id: string, name: string) =>
   }),
 );
 handle("halls:move", (_e, id: string, root: string) =>
-  attempt(() => {
+  attempt(async () => {
     const v = moveHall(activate(readHalls(hallsPath), store.active), settings, id, root);
     const h = v.halls.find((x) => x.id === id)!;
     hallIdle(id, h.name);
     const paths = hallPaths(h, settings, dataDir);
     ensureHall(paths);
+    // Its state is read again from the new folder (what was in the old one stays there); a corrupt one stops the move.
+    await putHall(h, paths);
     writeHalls(hallsPath, v);
-    // Its state is read again from the new folder (what was in the old one stays there).
-    store.put(h, paths);
     return hallsView();
   }),
 );
@@ -933,7 +987,7 @@ handle("halls:moveFeature", (_e, featureId: string, hallId: string) =>
         mkdirSync(dirname(to), { recursive: true });
         movePath(from, to);
       } catch (e) {
-        console.error(`moving ${from} to ${to}: ${(e as Error).message}`);
+        appLog.error("main.movePath", `moving ${from} to ${to}`, e);
       }
     };
     for (const [id, from] of transcripts) follow(from, chats.file(id));
@@ -965,7 +1019,7 @@ handle("feature:details", (_e, featureId: string, details: FeatureDetails) => {
   const out = features.setDetails(featureId, details);
   // Un-pausing a feature whose wish waits for the user is the same as Carry on in 🔁.
   const run = wasPaused && details.status && details.status !== "paused" ? (store.get().wishRuns ?? []).find((r) => r.featureId === featureId && r.stage === "needs-human" && !r.handedOff) : undefined;
-  if (run) void supervisor.answer(run.key, [], true, "Superconductor (the feature un-paused)").catch(() => {});
+  if (run) void supervisor.answer(run.key, [], true, "Superconductor (the feature un-paused)").catch((e) => appLog.debug("main.answer", "failed (ignored)", e));
   return out;
 });
 /**
@@ -1000,7 +1054,8 @@ handle("feature:components", (_e, featureId: string, repo: string, components: s
 const repoOwn = (source: string) => {
   try {
     return loadRepoConfig(source);
-  } catch {
+  } catch (e) {
+    appLog.debug("main.repoOwn", "failed (ignored)", e);
     return {};
   }
 };
@@ -1244,19 +1299,19 @@ async function createFeature(input: NewFeature, opts: { by?: SentBy; prepare?: (
   return r.ok ? { ok: true, value: featureById(r.value.id) ?? r.value } : r;
 }
 /**
- * A new, separate feature started by a feature's agent when the user asked or agreed (the StartFeature tool): in the
- * same hall, linked back to the feature that started it, and noted in both logs.
+ * A new, separate feature started by the agent of a feature or standalone chat when the user asked or agreed (the
+ * StartFeature tool): in the same hall, linked back to the feature or chat that started it, and noted in both logs.
  */
 async function startFeatureFrom(fromId: string, input: StartFeatureInput): Promise<Result<Feature>> {
   const from = featureById(fromId);
   if (!from) return { ok: false, error: "Unknown feature." };
-  const origin = `${from.name}${from.title ? ` (${from.title})` : ""}`;
+  const origin = `${isChat(from) ? "chat" : "feature"} ${from.name}${from.title ? ` (${from.title})` : ""}`;
   const r = await createFeature(
     { text: input.text, ...(input.repos?.length ? { repos: input.repos } : {}), ...(input.size ? { size: input.size } : {}), ...(input.title ? { title: input.title } : {}), ...(input.agent ? { agent: input.agent } : {}), hall: store.hallOf(from.id) },
     {
       by: "superconductor",
       prepare: (f) => {
-        appendLog(f.folder, { from: "superconductor", text: `Started by the feature ${origin}, whose agent started it as you asked.` });
+        appendLog(f.folder, { from: "superconductor", text: `Started by the ${origin}, whose agent started it as you asked.` });
         features.setLink(f.id, { featureId: from.id, name: from.name, ...(from.title ? { title: from.title } : {}) }, true);
       },
     },
@@ -1362,7 +1417,7 @@ handle("feature:dropRepo", (_e, featureId: string, repo: string, mode: "archive"
     const pr = existsSync(r.path) ? await github.pr(r.path, r.branch).catch(() => null) : null;
     // Someone else's PR taken over is theirs to close.
     if (mode === "delete" && pr?.state === "OPEN" && !r.adopted?.byOther) await github.closePr(r.path, pr.number);
-    for (const t of terminals.list(featureId).filter((t) => t.repo === repo)) await terminals.stop(t.id, 3000).catch(() => {});
+    for (const t of terminals.list(featureId).filter((t) => t.repo === repo)) await terminals.stop(t.id, 3000).catch((e) => appLog.debug("main.list", "failed (ignored)", e));
     const out = await features.dropRepo(featureId, repo, mode, pr?.number);
     if (!out.ok) throw new Error(out.error);
     if (mode === "delete") for (const c of repoChats) chats.remove(c.id);
@@ -1430,7 +1485,7 @@ async function addWish(repo: string, title: string, body: string, agents?: WishA
       await wishes.claim(r.path, made.number, { by: name, at, beat: at });
       await wishes.setHolder(r.path, made.number, name, []);
     } catch (e) {
-      console.error(`wish ${repo}#${made.number}: could not claim it for ${name}: ${(e as Error).message}`);
+      appLog.error("main.claimWish", `wish ${repo}#${made.number}: could not claim it for ${name}`, e);
     }
   }
   return made;
@@ -1591,7 +1646,7 @@ async function auditionsOverview(force: boolean): Promise<AuditionsOverview> {
   for (const r of [...runs.filter((r) => r.stage === "ready" || r.stage === "failed"), ...stored.slice(0, 10)]) if (!requestedKeys.has(auditionKey(r))) asked.set(auditionKey(r), { slug: r.slug, number: r.number });
   const states = await auditions.prStates([...asked.values()], cwd, force).catch(() => ({}) as Record<string, string>);
   const over = runs.filter((r) => (r.stage === "ready" || r.stage === "failed") && prOver(states, r));
-  for (const r of over) await endAudition(auditionHost(r.id), false).catch(() => {});
+  for (const r of over) await endAudition(auditionHost(r.id), false).catch((e) => appLog.debug("main.endAudition", "failed (ignored)", e));
   if (over.length) runs = runs.filter((r) => !over.includes(r));
   const posted = withPrStates(stored, { ...states, ...Object.fromEntries([...requestedKeys].map((k) => [k, "OPEN"])) });
   const autopilot = await auditionAutopilots(list, posted, cwd, force).catch(() => ({}));
@@ -1744,7 +1799,7 @@ async function startAudition(repoName: string, number: number): Promise<Audition
     auditionsChanged();
     return auditionRun(featureById(host.id) ?? host);
   } catch (e) {
-    await auditions.cleanup(repo.path, checkout, folder).catch(() => {});
+    await auditions.cleanup(repo.path, checkout, folder).catch((e) => appLog.debug("main.cleanup", "failed (ignored)", e));
     throw new Error(`Audition of #${number} in ${repoName}: ${(e as Error).message}`);
   }
 }
@@ -1777,11 +1832,12 @@ async function endAudition(f: Feature, keep: boolean): Promise<void> {
   if (keep && chat) {
     try {
       writeFileSync(join(f.folder, "run.md"), transcriptMarkdown(chat, chats.events(chat.id).filter((e) => e.t !== "status")));
-    } catch {
+    } catch (e) {
+      appLog.debug("main.endAudition.writeTranscript", "failed (ignored)", e);
       // The transcript is a courtesy.
     }
   }
-  await auditions.cleanup(a.source, a.checkout, keep ? undefined : f.folder).catch(() => {});
+  await auditions.cleanup(a.source, a.checkout, keep ? undefined : f.folder).catch((e) => appLog.debug("main.cleanup", "failed (ignored)", e));
   chats.forgetFeature(f.id);
   features.forget(f.id);
 }
@@ -1827,7 +1883,7 @@ async function auditionTurnEnded(id: string): Promise<void> {
   const r = auditionRun(f);
   if (r.stage !== "ready" || f.auditionFor.post !== "auto" || f.auditionFor.postError) return;
   const done = await attempt(() => postAudition(id, "itself"));
-  if (!done.ok) console.error(done.error);
+  if (!done.ok) appLog.error("main.done", done.error);
 }
 /** Auditions under way when Superconductor last quit carry on; those that ended wait in the view (or post, where they would have). */
 function resumeAuditions(): void {
@@ -1910,7 +1966,7 @@ function applyCommissions(): void {
     slackSocket.start();
   }
 }
-void keychainReady.then(applyCommissions);
+if (stateOk) void keychainReady.then(applyCommissions);
 handle("commissions:status", async () => {
   await Promise.race([commissionsAuth, new Promise((r) => setTimeout(r, 5_000))]);
   return commissionsStatus();
@@ -2025,9 +2081,12 @@ const supervisor = new Supervisor({
 });
 // Wish features whose runs were lost (kept across restarts only since decision 243): paused for the user.
 supervisor.restore(store.get().features, (featureId) => store.get().chats.find((c) => c.featureId === featureId && c.title === "Triage")?.id);
-setTimeout(() => void supervisor.tick(), 20_000);
-setInterval(() => void supervisor.tick(), 30_000);
-handle("supervisor:runs", () => store.get().wishRuns ?? []);
+if (stateOk) {
+  setTimeout(() => void supervisor.tick(), 20_000);
+  setInterval(() => void supervisor.tick(), 30_000);
+}
+// The Unsupervised history: the live runs, then the ones moved to the archive (state-archive.json).
+handle("supervisor:runs", () => [...(store.get().wishRuns ?? []), ...store.archived().wishRuns]);
 handle("features:usage", (_e, featureId: string) => featureUsage(featureId));
 // A wish with a budget: its chats stop (the SDK's maxBudgetUsd) at what is left of it when a session starts.
 chats.budgetFor = (featureId) => {
@@ -2035,14 +2094,41 @@ chats.budgetFor = (featureId) => {
   const cap = run && localConfig.lines[run.line]?.unsupervised?.maxUsd;
   return run && cap ? Math.max(0, cap - ((featureUsage(featureId).costUsd ?? 0) - (run.budgetBase ?? 0))) : undefined;
 };
+// Chats the usage limit stopped carry on once it resets, while their feature has automatic resumes left (DECISIONS.md, "Automatic resumes after the usage limit").
+const quotaResumer = new QuotaResumer({
+  state: () => store.get(),
+  send: (chatId, text) => chats.send(chatId, text),
+  setBudget: (featureId, n) => void features.setQuotaResumes(featureId, n),
+  log: (featureId, text) => {
+    const f = featureById(featureId);
+    if (f) appendLog(f.folder, { from: "superconductor", text });
+  },
+});
+chats.onQuotaStop = (chatId) => {
+  quotaResumer.plan();
+  const c = store.get().chats.find((x) => x.id === chatId);
+  const f = c && featureById(c.featureId);
+  if (c?.quotaStop && f && !f.codaFor && !f.auditionFor) {
+    const left = f.quotaResumes ?? 0;
+    const when = c.quotaStop.resetsAt ? `; it resets ${new Date(c.quotaStop.resetsAt).toLocaleString()}` : "";
+    appendLog(f.folder, { from: "superconductor", text: `“${c.title}” was stopped by the usage limit${when}. ${left ? `It resumes by itself then (${left} automatic resume${left === 1 ? "" : "s"} left).` : "No automatic resumes are left: it waits for you."}` });
+  }
+};
+setTimeout(() => quotaResumer.plan(), 5_000);
+handle("feature:setQuotaResumes", (_e, featureId: string, n: number) => {
+  const r = features.setQuotaResumes(featureId, n);
+  if (r.ok) quotaResumer.plan();
+  return r;
+});
+handle("feature:resumeQuotaNow", (_e, featureId: string) => quotaResumer.resumeNow(featureId));
 // A chat's request answered (in the window or on the remote page): a wish it paused carries on where it was.
 function answerPermission(chatId: string, id: string, answer: "allow" | "always" | "deny"): void {
   chats.answerPermission(chatId, id, answer);
-  void supervisor.chatAnswered(chatId).catch(() => {});
+  void supervisor.chatAnswered(chatId).catch((e) => appLog.debug("main.chatAnswered", "failed (ignored)", e));
 }
 function answerQuestion(chatId: string, id: string, answers: Record<string, string> | null): void {
   chats.answerQuestion(chatId, id, answers);
-  void supervisor.chatAnswered(chatId).catch(() => {});
+  void supervisor.chatAnswered(chatId).catch((e) => appLog.debug("main.chatAnswered", "failed (ignored)", e));
 }
 // Another instance's wish (or one nobody is on) taken by this one, by hand; one of this instance's let go.
 async function takeOverWish(repo: string, number: number, carrier?: WishCarrier): Promise<Result<string>> {
@@ -2090,7 +2176,7 @@ handle("repo:starts", (_e, repoName: string, query: string) =>
     if (!root) throw new Error(`${entry.path} is not a git repository.`);
     if (Date.now() - (startsFetched.get(root) ?? 0) > 60_000) {
       startsFetched.set(root, Date.now());
-      await Promise.race([fetchOrigin(root).then(() => fetchTags(root)).catch(() => {}), new Promise((r) => setTimeout(r, 8_000))]);
+      await Promise.race([fetchOrigin(root).then(() => fetchTags(root)).catch((e) => appLog.debug("main.fetchOrigin", "failed (ignored)", e)), new Promise((r) => setTimeout(r, 8_000))]);
     }
     const [base, list, trees, tags] = await Promise.all([defaultBaseRef(root), branchesLike(root, query), worktrees(root).catch(() => []), tagsLike(root, query).catch(() => [])]);
     const inFeature = (branch: string) => store.get().features.find((f) => !f.archived && f.repos.some((r) => r.source === root && r.branch === branch));
@@ -2216,7 +2302,7 @@ const notesGitHub = ghNotes(
   (slug, n) => github.prText(slug, n, homedir()),
   (slug, n) => github.issueBody(slug, n, homedir()),
 );
-const notesLog = (msg: string) => console.error(`liner notes: ${msg}`);
+const notesLog = (msg: string) => appLog.warn("main.linerNotes", msg);
 async function archiveNote(folder: string, root: string): Promise<void> {
   try {
     await notesForArchive(root, folder, { github: notesGitHub, log: notesLog });
@@ -2279,7 +2365,7 @@ handle("linernotes:openFolder", () => {
 const watching = new Watching({ dir: (featureId) => store.paths(store.hallOf(featureId)).watchDir, idleSeconds: () => powerMonitor.getSystemIdleTime() });
 // The window says which feature it shows (null: none, or it is hidden or not focused); a peer's features are not this instance's.
 ipcMain.on("watch:report", (_e, featureId: string | null) => watching.report(remoteTarget ? null : featureId));
-setInterval(() => watching.tick(), 60_000);
+if (stateOk) setInterval(() => watching.tick(), 60_000);
 
 /** A sketch once merged, a piece once in prod: archived, when nobody is working on it (see autoarchive.ts). */
 async function archiveIfDone(f: Feature, ov: FeatureOverview): Promise<void> {
@@ -2299,15 +2385,17 @@ async function archiveIfDone(f: Feature, ov: FeatureOverview): Promise<void> {
 handle("feature:copyLocalFiles", (_e, featureId: string, repo: string) => features.copyLocalFilesAgain(featureId, repo));
 // Local files out of step with the main checkouts, both ways: offered in the feature (core/localsync.ts).
 const localSync = new LocalSync({ store, patterns: (repo, root) => features.localFilePatterns(repo, root) });
-localSync.start();
+if (stateOk) localSync.start();
 handle("feature:syncLocalFiles", (_e, featureId: string, repo: string, paths: string[], how: "take" | "send" | "keep") =>
   localSync.sync(featureId, repo, paths, how),
 );
 handle("feature:localFilePair", (_e, featureId: string, repo: string, path: string) => localSync.pair(featureId, repo, path));
 handle("feature:restore", (_e, id: string) => features.restore(id));
 handle("feature:setupLog", (_e, id: string, repo: string) => features.setupLog(id, repo));
+handle("app:logPath", () => logPath(dataDir));
 handle("shell:openPath", (_e, path: string) => {
   // Only folders Superconductor knows about.
+  if (path === logPath(dataDir)) return shell.openPath(path); // the app log, exactly
   const known = store.get().features.some((f) => f.folder === path || f.repos.some((r) => r.path === path) || resolve(path).startsWith(f.folder + sep));
   if (known) return shell.openPath(path);
 });
@@ -2408,7 +2496,8 @@ function finishCoda(hostId: string): void {
   if (!outcome.ended) return;
   try {
     if (chat) writeFileSync(join(host.folder, "run.md"), transcriptMarkdown(chat, events.filter((e) => e.t !== "status")));
-  } catch {
+  } catch (e) {
+    appLog.debug("main.codaFinished.writeTranscript", "failed (ignored)", e);
     // The transcript is a courtesy.
   }
   const hostCoda = codaOfFeature(host);
@@ -2650,11 +2739,26 @@ function keepFeedback(featureId: string, ov: FeatureOverview): void {
     try {
       codaOfFeature(f).recordThreads(r.name, f.name, r.pr.number, readable);
     } catch (e) {
-      console.error(`coda: could not keep ${r.name}'s review feedback: ${(e as Error).message}`);
+      appLog.error("main.coda", `could not keep ${r.name}'s review feedback`, e);
     }
   }
 }
 handle("feature:overview", (_e, featureId: string, fresh?: boolean) => overviewOf(featureId, Boolean(fresh)));
+// Overlaps (core/overlaps.ts): live features, in every hall, that change the same files in the same repo; the Board,
+// the feature header and autopilot's resolve message name them. Its own pass, since the window only reads the open feature.
+const overlaps = new Overlaps();
+handle("overlaps:get", () => overlaps.all());
+async function refreshOverlaps(): Promise<void> {
+  try {
+    if (await overlaps.refresh(store.get().features)) toWindow("overlaps:changed", overlaps.all());
+  } catch (e) {
+    appLog.debug("main.overlaps", "refresh failed (ignored)", e);
+  }
+}
+if (stateOk) {
+  setTimeout(() => void refreshOverlaps(), 30_000);
+  setInterval(() => void refreshOverlaps(), 90_000);
+}
 /**
  * Blesses or dismisses a comment of someone else's on one of the feature's PRs, as it reads now (`hash`: of its whole text,
  * from what the user was shown). A comment edited since has another hash and is not found: it has to be looked at again.
@@ -2685,7 +2789,7 @@ const releaseWatch = new ReleaseWatch({
     return withDeployments(report, deployedVersions(deployments));
   },
 });
-releaseWatch.start();
+if (stateOk) releaseWatch.start();
 
 // The Playbill (core/playbill.ts): per repo, the version in each environment and the changes still on their way there.
 /** The feature a main-line change came from: by its PR (as overviews saw it), its merge commit (ended features, earlier platforms) or its branch. */
@@ -2766,11 +2870,11 @@ function planningSetups(): PlanningSetup[] {
   });
 }
 const planningWatch = new PlanningWatch({ store, setups: planningSetups, notify: (news) => toWindow("planning:new", news) });
-planningWatch.start();
+if (stateOk) planningWatch.start();
 handle("jira:planning", () => planningWatch.load());
 handle("jira:planningCurrent", (_e, url: string, on: boolean) => planningWatch.setCurrent(url, on));
 // Taken-over branches named locally otherwise than on origin get origin's name (see Features.matchAdoptedNames).
-void features.matchAdoptedNames().catch(() => {});
+if (stateOk) void features.matchAdoptedNames().catch((e) => appLog.debug("main.matchAdoptedNames", "failed (ignored)", e));
 
 // Revisions (see core/revise.ts): Copilot's unanswered comments and failing CI handed to the
 // repo's chat by itself, in the repos that allow it, at most `revisions` rounds each.
@@ -2779,29 +2883,33 @@ const revisionAllowed = (repo: string) => {
   return { copilot: Boolean(e?.autoCopilot), ci: Boolean(e?.autoCi) };
 };
 let revising = false;
+const revisingState = reviseState();
 async function revise(): Promise<void> {
   if (revising) return;
   revising = true;
   try {
-    for (const f of store.get().features) {
-      if (f.archived) continue;
-      // A wish worked unsupervised, or a feature on autopilot, has its PRs revised whatever its repos say:
-      // nobody else would. Autopilot also hands over others' review comments; fight (🥊) leaves those to the
-      // human reviewer. The feature's ✈️/🧞 menu can leave CI or PR feedback to the user (Feature.autoSteps).
-      const feedback = autoOn(f, "feedback");
-      const fight = f.autopilot?.goal === "review";
-      const allowed = (repo: string) =>
-        f.autopilot ? { copilot: feedback, ci: autoOn(f, "ci"), reviews: !fight && feedback } : f.wish ? { copilot: feedback, ci: autoOn(f, "ci") } : revisionAllowed(repo);
-      const revisions = (f.revisions ?? DEFAULT_REVISIONS) > 0 && f.repos.some((r) => allowed(r.name).copilot || allowed(r.name).ci);
-      if (!revisions && !f.autopilot) continue;
-      const ov = await overviewOf(f.id).catch(() => null);
-      if (!ov) continue;
-      if (revisions) await reviseFeature(f, ov, allowed);
-      if (f.autopilot) await autopilot(f.id, ov).catch((e: Error) => appendLog(f.folder, { from: "superconductor", text: `${fight ? "Fight" : "Autopilot"}: ${e.message.split("\n")[0]} (trying again)` }));
-    }
+    // Each feature gets REVISE_STEP_MS: one that hangs (a git or gh call that never answers) is logged and
+    // skipped, and the others' revisions and autopilot go on in the same round.
+    await reviseEach(store.get().features.filter((f) => !f.archived), reviseOne, { log: (f, text) => appendLog(f.folder, { from: "superconductor", text }), state: revisingState });
   } finally {
     revising = false;
   }
+}
+/** One feature's revisions and autopilot for this round. */
+async function reviseOne(f: Feature): Promise<void> {
+  // A wish worked unsupervised, or a feature on autopilot, has its PRs revised whatever its repos say:
+  // nobody else would. Autopilot also hands over others' review comments; fight (🥊) leaves those to the
+  // human reviewer. The feature's ✈️/🧞 menu can leave CI or PR feedback to the user (Feature.autoSteps).
+  const feedback = autoOn(f, "feedback");
+  const fight = f.autopilot?.goal === "review";
+  const allowed = (repo: string) =>
+    f.autopilot ? { copilot: feedback, ci: autoOn(f, "ci"), reviews: !fight && feedback } : f.wish ? { copilot: feedback, ci: autoOn(f, "ci") } : revisionAllowed(repo);
+  const revisions = (f.revisions ?? DEFAULT_REVISIONS) > 0 && f.repos.some((r) => allowed(r.name).copilot || allowed(r.name).ci);
+  if (!revisions && !f.autopilot) return;
+  const ov = await overviewOf(f.id).catch(() => null);
+  if (!ov) return;
+  if (revisions) await reviseFeature(f, ov, allowed);
+  if (f.autopilot) await autopilot(f.id, ov).catch((e: Error) => appendLog(f.folder, { from: "superconductor", text: `${fight ? "Fight" : "Autopilot"}: ${e.message.split("\n")[0]} (trying again)` }));
 }
 async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: string) => { copilot: boolean; ci: boolean; reviews?: boolean }): Promise<void> {
   const busy = (repo: string) => {
@@ -2838,7 +2946,8 @@ async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: st
       if (s.kind === "ci") message = fixCiMessage([{ repo: s.repo, pr: s.pr, checks: s.checks }]);
       else if (s.kind === "reviews") message = blessedCommentsMessage(s.pr, s.comments, s.notes, ov.repos.find((x) => x.name === s.repo)?.pr?.me);
       else message = copilotCommentsMessage(s.pr, s.comments);
-      const sent = chats.send(made.value.id, message);
+      const what = s.kind === "ci" ? `fix the failing CI on PR #${s.pr}` : `answer ${s.kind === "reviews" ? "reviewers'" : "Copilot's"} comments on PR #${s.pr}`;
+      const sent = await handOver(f, r, made.value.id, what, message);
       if (!sent.ok) {
         appendLog(f.folder, { from: "superconductor", text: `${s.repo}: could not hand over a revision: ${sent.error}` });
         continue;
@@ -2854,8 +2963,33 @@ async function reviseFeature(f: Feature, ov: FeatureOverview, allowed: (repo: st
     toWindow("feature:revision", { featureId: f.id, station: f.name, ...(f.title ? { title: f.title } : {}), repo: s.repo, kind: s.kind, text });
   }
 }
-setTimeout(() => void revise(), 45_000);
-setInterval(() => void revise(), 90_000);
+/** Repo chats that were handed work by Superconductor itself (core/handovers.ts): when they finish, the central chat is told. */
+const handovers = new Handovers();
+async function handOver(f: Feature, r: FeatureRepo, chatId: string, what: string, message: string): Promise<Result<void>> {
+  await handovers.track({ chatId, featureId: f.id, repo: r.name, path: r.path, branch: r.branch, what });
+  const sent = chats.send(chatId, message);
+  if (!sent.ok) handovers.finish(chatId);
+  return sent;
+}
+async function handoverFinished(chatId: string): Promise<void> {
+  const h = handovers.finish(chatId);
+  const f = h && featureById(h.featureId);
+  const central = f && centralChat(f.id);
+  if (!h || !f || !central) return;
+  try {
+    const o = await outcomeOf(h, chats.state(chatId).lastText);
+    const agent = toolFlavor(central.agent ?? "claude");
+    const notice = handoverNotice(h, o, { getRepoChat: toolName(agent, "GetRepoChat"), messageRepoChat: toolName(agent, "MessageRepoChat") });
+    chats.send(central.id, notice);
+    appendLog(f.folder, { from: "superconductor", text: `${h.repo}: its chat finished ${h.what}; the central chat was told (${o.commits.length ? `${o.commits.length} new commit(s)${o.unpushed ? `, ${o.unpushed} not pushed` : ", pushed"}` : "no new commits"}).` });
+  } catch (e) {
+    appendLog(f.folder, { from: "superconductor", text: `${h.repo}: could not tell the central chat what its chat did: ${(e as Error).message.split("\n")[0]}` });
+  }
+}
+if (stateOk) {
+  setTimeout(() => void revise(), 45_000);
+  setInterval(() => void revise(), 90_000);
+}
 
 // Autopilot (core/autopilot.ts): a feature's PRs opened, kept up to date, revised and merged by themselves.
 const chatNow = (chatId: string): ChatNow => {
@@ -2978,13 +3112,15 @@ async function autopilot(featureId: string, ov: FeatureOverview, fresh = false):
     } else if (x.kind === "fixVerify") {
       const c = repoChat(x.repo) ?? orCreate(() => chats.create(f.id, undefined, x.repo));
       if (!c) throw new Error(`could not start a chat for ${x.repo}`);
-      const sent = chats.send(c.id, fixVerifyMessage(x));
+      const r = f.repos.find((y) => y.name === x.repo)!;
+      const sent = await handOver(f, r, c.id, `fix what the verifier found in PR #${x.pr}`, fixVerifyMessage(x));
       if (!sent.ok) throw new Error(`could not hand ${x.repo} what the verifier found: ${sent.error}`);
       log(`the verifier found problems in ${x.repo}'s PR #${x.pr}; asked its chat to fix them.`);
     } else if (x.kind === "resolve" || x.kind === "changes") {
       const c = repoChat(x.repo) ?? orCreate(() => chats.create(f.id, undefined, x.repo));
       if (!c) throw new Error(`could not start a chat for ${x.repo}`);
-      const sent = chats.send(c.id, x.kind === "resolve" ? resolveMessage(x) : changesMessage(x));
+      const r = f.repos.find((y) => y.name === x.repo)!;
+      const sent = await handOver(f, r, c.id, x.kind === "resolve" ? `bring PR #${x.pr} up to date with ${x.base}` : `make the changes ${x.reviewers.join(", ")} requested on PR #${x.pr}`, x.kind === "resolve" ? resolveMessage(x, overlaps.of(f.id, x.repo)) : changesMessage(x));
       if (!sent.ok) throw new Error(`could not hand ${x.repo} its task: ${sent.error}`);
       if (x.kind === "resolve") log(`${x.repo}'s PR #${x.pr} ${x.behind ? "is behind" : "conflicts with"} ${x.base}; asked its chat to bring it up to date (try ${x.n}).`);
       else log(`${x.reviewers.join(", ")} requested changes on ${x.repo}'s PR #${x.pr}; asked its chat to make them.`);
@@ -3130,7 +3266,7 @@ handle("chat:sendUser", (_e, chatId: string, m: ComposerMessage) =>
       send: (id, text) => chats.send(id, text, "you"),
       note: (id, text) => chats.note(id, text),
       answer: (key, text, fully) => supervisor.answer(key, [text], fully, FROM_CHAT),
-      sentToChat: (id) => void supervisor.chatAnswered(id).catch(() => {}),
+      sentToChat: (id) => void supervisor.chatAnswered(id).catch((e) => appLog.debug("main.chatAnswered", "failed (ignored)", e)),
     },
     chatId,
     m,
@@ -3195,6 +3331,9 @@ handle("files:dir", (_e, featureId: string, repo: string, dir: string) => attemp
 handle("files:read", (_e, featureId: string, repo: string, path: string) =>
   attempt(() => readRepoFile(liveRepo(featureId, repo).r.path, path)),
 );
+handle("files:write", (_e, featureId: string, repo: string, path: string, text: string, expected: string) =>
+  attempt(() => writeRepoFile(liveRepo(featureId, repo).r.path, path, text, expected)),
+);
 handle("files:readBase", (_e, featureId: string, repo: string, path: string) =>
   attempt(async () => {
     const { r } = liveRepo(featureId, repo);
@@ -3220,6 +3359,15 @@ handle("diff:patch", (_e, featureId: string, repo: string, path: string) =>
     const c = await changes(r.path, r.baseRef);
     const file = c.files.find((f) => f.path === path);
     return file ? filePatch(r.path, c.base, file) : "";
+  }),
+);
+handle("diff:discardHunk", (_e, featureId: string, repo: string, path: string, hunkIndex: number, header: string) =>
+  attempt(async () => {
+    const { r } = liveRepo(featureId, repo);
+    const c = await changes(r.path, r.baseRef);
+    const file = c.files.find((f) => f.path === path);
+    if (!file) throw new Error("The diff has changed; look again.");
+    await discardHunk(r.path, c.base, file, header, hunkIndex);
   }),
 );
 handle("commits:list", (_e, featureId: string, repo: string) =>
@@ -3250,6 +3398,27 @@ handle("comments:send", (_e, featureId: string, chatId: string) => {
   if (r.ok) comments.markSent(unsent.map((c) => c.id));
   return r;
 });
+// The PR's open review threads, sent to a chat from the Changes view: read again from GitHub (never the window's text),
+// and only Copilot's, the user's own and blessed ones (shared/prthreads.ts).
+handle("prthreads:send", (_e, featureId: string, repo: string, chatId: string, urls?: string[] | null) =>
+  attempt(async () => {
+    const { r } = liveRepo(featureId, repo);
+    const chat = store.get().chats.find((c) => c.id === chatId);
+    if (!chat || chat.featureId !== featureId) throw new Error("That chat is not this feature's.");
+    const slug = await slugOf(r.source);
+    if (!slug) throw new Error(`${r.name} is not on GitHub.`);
+    const b = await github.branchStatus(r.path, r.baseRef, false);
+    const branch = remoteBranch(b.upstream) ?? b.head ?? r.branch;
+    const res = await prDetails.get([{ repo: r.name, slug, branch }], true);
+    if (res.error) throw new Error(`GitHub: ${res.error}`);
+    const pr = res.prs[r.name];
+    if (!pr) throw new Error(`${r.name} has no PR.`);
+    const picked = threadsToSend(pr, urls ?? undefined);
+    if (!picked.ok) throw new Error(picked.error);
+    const sent = chats.send(chatId, reviewThreadsMessage(pr.number, picked.value, pr.me), "you");
+    if (!sent.ok) throw new Error(sent.error);
+  }),
+);
 
 // --- github
 handle("github:status", (_e, featureId: string, repo: string) =>
@@ -3473,7 +3642,8 @@ async function updatePeer(peer: string): Promise<{ ok: true; value: undefined } 
     let run: UpdateRun | null;
     try {
       run = (await radioPeers.invoke(peer, "app:updateStatus", [])) as UpdateRun | null;
-    } catch {
+    } catch (e) {
+      appLog.debug("main.updatePeer.poll", "failed (ignored)", e);
       continue; // restarting: not answering for a moment
     }
     // A run that is gone means a new process: the peer restarted into the new version.
@@ -3506,7 +3676,7 @@ function setLookFromRemote(scheme: unknown, theme: unknown): void {
   nativeTheme.themeSource = next.theme;
   win?.webContents.send("app:look", next);
 }
-ipcMain.on("app:rendererError", (_e, text: string) => console.error(`[renderer] ${String(text).slice(0, 4000)}`));
+ipcMain.on("app:rendererError", (_e, text: string) => appLog.error("renderer", String(text).slice(0, 4000)));
 ipcMain.on("window:focus", () => {
   if (win?.isMinimized()) win.restore();
   win?.show();
@@ -3613,7 +3783,10 @@ function routed(channel: string, local: () => unknown, args: unknown[]): unknown
   if (!target || runsHere(channel)) return local();
   // "New version" while a peer is shown: the peer's update (started there, followed through its restart).
   if (channel === "app:update") return updatePeer(target);
-  if (remoteDenied(channel)) throw new Error("That stays on the instance it runs on (terminals, opening files, pickers and previews do not work on a peer yet).");
+  if (remoteDenied(channel)) {
+    refuseRemote(channel, "not in the remote allow-list", "window-to-peer");
+    throw new Error("That stays on the instance it runs on (terminals, opening files, pickers and previews do not work on a peer yet).");
+  }
   // Attachments picked or dropped here are files on this machine: they go to the peer as their bytes.
   if (channel === "chat:attach") {
     let files: AttachmentInput[];
@@ -3639,9 +3812,8 @@ function filesAsBytes(files: AttachmentInput[]): AttachmentInput[] {
 }
 /** A peer's call: the channel's own handler, run here (never sent on to another peer). */
 function dispatchRemote(channel: string, args: unknown[]): Promise<unknown> {
-  const fn = handlers.get(channel);
-  if (!fn) return Promise.reject(new Error("Unknown request."));
-  return Promise.resolve().then(() => fn(undefined, ...args));
+  // Remote calls are gated here (allow-list + zod schema, core/remote-guard.ts); the window's own ipcMain calls are trusted and not checked.
+  return dispatchGuarded(handlers, channel, args);
 }
 
 /** A wish waiting for the user, as the remote page shows it (its feature only while live). */
@@ -3982,7 +4154,7 @@ const pager = new Pager({
     });
   },
 });
-pager.start();
+if (stateOk) pager.start();
 let lastPageFetch = 0;
 let remoteError: string | undefined;
 let remoteNotify: ReturnType<typeof setTimeout> | undefined;
@@ -4054,7 +4226,7 @@ async function applyRemote(): Promise<void> {
     remoteError = (e as Error).message;
   }
 }
-void applyRemote();
+if (stateOk) void applyRemote();
 const remoteStatus = (): RemoteStatus => {
   const relay = etherRelay();
   // The ether address is shown once a key is read (applyRemote reads it while on ether): looking at the settings makes none.
@@ -4106,7 +4278,8 @@ function storedStation(): string | null | undefined {
     try {
       // A bare string is an early build's: encrypted without the { enc } wrapper.
       radioNameMemo = { stored: key, name: normalizeStation(typeof s === "string" ? codec.decrypt(s) : unseal(s, codec)) };
-    } catch {
+    } catch (e) {
+      appLog.debug("main.radioName.decrypt", "failed (ignored)", e);
       return null;
     }
   }
@@ -4130,7 +4303,7 @@ const radioPeers = new RadioPeers({
   label: () => instanceLabel,
   manual: () => localConfig.radio?.peers ?? [],
 });
-radioPeers.start();
+if (stateOk) radioPeers.start();
 const radioStatus = (): RadioStatus => {
   const r = localConfig.radio;
   const stored = storedStation();
@@ -4225,7 +4398,8 @@ async function sendRemoteState(peer: string): Promise<void> {
   try {
     const s = await radioPeers.invoke(peer, "state:get", []);
     if (remoteTarget === peer) win?.webContents.send("remote:state", s);
-  } catch {
+  } catch (e) {
+    appLog.debug("main.sendRemoteState", "failed (ignored)", e);
     // The peer is unreachable for now: the follow loop tries again.
   }
 }
@@ -4245,7 +4419,8 @@ handle("radio:peerLook", async () => {
     const l = o.look as { scheme?: unknown; theme?: unknown } | undefined;
     // An older peer does not tell its look: the window keeps its own.
     return l && typeof l === "object" ? cleanLook(l.scheme, l.theme) : null;
-  } catch {
+  } catch (e) {
+    appLog.debug("main.peerLook", "failed (ignored)", e);
     return null;
   }
 });
@@ -4295,6 +4470,11 @@ app.whenReady().then(async () => {
   });
   // Run from a clone, Superconductor is Electron itself: give it its own icon in the Dock.
   if (process.platform === "darwin" && existsSync(APP_ICON)) app.dock?.setIcon(nativeImage.createFromPath(APP_ICON));
+  // A corrupt state file: the user decides (restore and relaunch, or quit) before anything opens.
+  if (!stateOk) {
+    await recoverCorrupt(corruptStates, recoverUi());
+    return;
+  }
   installMenu(() => win);
   createWindow();
   // Coda runs under way when Superconductor quit carry on in the background.
@@ -4312,6 +4492,7 @@ app.on("before-quit", (e) => {
   watching.stop();
   void copilot.stop();
   chats.stopAll();
+  quotaResumer.stop();
   if (terminalsClosed || !terminals.anyRunning()) return;
   // Let the terminals' processes end first (a ConPTY closing during exit can hang it on Windows).
   e.preventDefault();

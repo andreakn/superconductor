@@ -454,6 +454,9 @@ pre code { background: none; padding: 0; }
 .wish-banner { padding: 6px 14px; border-top: 1px solid var(--border); font-size: 13px; }
 .wish-banner.waiting { border-top-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); display: flex; flex-direction: column; gap: 3px; }
 .wish-banner .error, .wish-outcome.error { color: var(--danger); }
+/* A chat the usage limit stopped: when it resets, and whether it carries on by itself (core/quotaresume.ts). */
+.quota-banner { padding: 6px 14px; border-top: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.quota-actions { gap: 10px; align-items: center; flex-wrap: wrap; }
 .wish-questions { margin: 2px 0 0; padding-left: 22px; }
 .wish-outcome { max-width: 860px; margin: 6px auto 0; }
 .composer-bar.answering { flex-wrap: wrap; row-gap: 6px; }
@@ -564,10 +567,43 @@ table.diff { border-collapse: collapse; width: 100%; font: 12px/1.55 var(--mono)
   opacity: 0;
 }
 .diff tr.line:hover .add-comment { opacity: 1; }
+.diff .hunk-head { display: flex; align-items: center; gap: 10px; }
+.diff .hunk-header { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff .hunk-discard { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12px; opacity: 0.7; }
+.diff .hunk-discard:hover { opacity: 1; color: var(--danger); }
+/* Editing a file in place: a textarea with invisible text over the same text highlighted, same metrics, same scroll */
+.file-diff.editing { display: flex; flex-direction: column; overflow: hidden; padding-right: 12px; }
+.file-head .edit-hint { font-size: 12px; margin-right: auto; }
+.file-editor { position: relative; flex: 1; min-height: 160px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg); }
+.file-editor pre, .file-editor textarea {
+  position: absolute; inset: 0; box-sizing: border-box; margin: 0; border: 0; border-radius: 0;
+  padding: 8px 10px; font: 12px/1.55 var(--mono); letter-spacing: 0; tab-size: 4; white-space: pre; overflow-wrap: normal; word-break: normal;
+}
+/* Room to scroll as far as the textarea (whose scrollbars take space) */
+.file-editor pre { overflow: hidden; color: var(--text); pointer-events: none; padding: 8px 40px 40px 10px; }
+.file-editor pre code { font: inherit; }
+.file-editor textarea { overflow: auto; resize: none; outline: none; background: transparent; color: transparent; caret-color: var(--text); }
+.file-editor textarea::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: transparent; }
+.file-editor:focus-within { border-color: var(--accent); }
+/* Split: old | new side by side, each half wrapping inside its own column so a long line never widens the table */
+table.diff.split { table-layout: fixed; }
+.diff.split col.ln-col { width: 52px; }
+.diff.split td.ln { width: auto; min-width: 0; }
+.diff.split td.code { overflow-wrap: anywhere; }
+.diff.split td.code.del, .diff.split td.ln.del { background: color-mix(in srgb, var(--danger) 13%, transparent); }
+.diff.split td.code.add, .diff.split td.ln.add { background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.diff.split td.filler { background: color-mix(in srgb, var(--muted) 9%, transparent); }
+.diff.split td.code + td.ln { border-left: 1px solid var(--border); }
 .comments-row td { padding: 6px 8px 8px 60px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13px; }
 .comment { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--card); padding: 8px 10px; margin-bottom: 6px; max-width: 760px; }
 .comment.by-claude { border-left-color: var(--ok); }
 .comment.resolved { opacity: 0.55; }
+.comment.pr-thread { border-left-color: var(--muted); }
+.comment.pr-thread.trust-other { border-left-color: var(--danger); }
+.pr-badge { font: 600 10px var(--mono); padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); }
+.outdated-badge { font-size: 11px; padding: 0 5px; border-radius: 4px; background: var(--warn); color: #fff; }
+.bless-first { font-size: 11px; color: var(--danger); font-weight: 600; }
+.comment-count.pr-count { color: var(--muted); }
 .comment-head { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
 .comment-body { white-space: pre-wrap; }
 .comment-line { margin: 4px 0; font: 12px var(--mono); color: var(--muted); white-space: pre-wrap; }
@@ -778,6 +814,8 @@ textarea.wide:focus { outline: none; border-color: var(--accent); }
 /* Needs you, repo chats, dialog */
 .needs-you { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; padding: 6px 10px; border: 1px solid var(--danger); border-radius: var(--radius); background: color-mix(in srgb, var(--danger) 10%, transparent); font-size: 13px; }
 .needs-you .link { color: var(--text); font-size: 13px; text-decoration: underline dotted; }
+.needs-you-item { display: inline-flex; gap: 6px; align-items: baseline; }
+.needs-you .link:disabled { opacity: 0.6; cursor: default; }
 .repo-tab { font-weight: 500; }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.35); display: flex; align-items: flex-start; justify-content: center; padding-top: 14vh; box-sizing: border-box; }
 .dialog { width: min(560px, 90vw); background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35); display: grid; gap: 10px; max-height: calc(100vh - 14vh - 24px); overflow-y: auto; }
@@ -1008,6 +1046,9 @@ button.repo-open:hover { color: var(--accent); text-decoration: underline; }
 .update-modes .working-popover button.working-row:hover { background: var(--accent-soft); }
 div.working-row { cursor: default; }
 .chip.merged-chip { background: color-mix(in srgb, var(--merged) 20%, transparent); color: var(--merged); }
+.chip.overlap-chip { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--text); white-space: nowrap; }
+.chip.overlap-chip.clickable { cursor: pointer; }
+.chip.overlap-chip.clickable:hover { background: color-mix(in srgb, var(--warn) 30%, transparent); }
 
 /* Tabs that look like tabs. Two levels, each a panel of its own shade:
    the bar (Feature | repos) opens onto the level's panel, its tabs (Chat,

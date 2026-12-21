@@ -1,0 +1,123 @@
+---
+title: Superconductor
+description: Run coding agents side by side, each in its own git worktree, from the first prompt to the merged PR.
+template: splash
+hero:
+  tagline: Run coding agents side by side, each in its own git worktree. From the first prompt to the merged PR, across every repo a change touches, on your own machine.
+  image:
+    file: ../../assets/logo.svg
+    alt: Superconductor
+  actions:
+    - text: Get started
+      link: ./getting-started/install/
+      icon: right-arrow
+      variant: primary
+    - text: Why Superconductor
+      link: ./why/
+      icon: open-book
+      variant: secondary
+    - text: GitHub
+      link: https://github.com/andreakn/superconductor
+      icon: github
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
+import { Image } from "astro:assets";
+import chat from "../../assets/screenshots/chat-dark-top.png";
+import chatLight from "../../assets/screenshots/chat-light-top.png";
+import board from "../../assets/screenshots/board-dark-top.png";
+import changes from "../../assets/screenshots/changes-split-dark-top.png";
+import run from "../../assets/screenshots/run-dark-top.png";
+import playbill from "../../assets/screenshots/playbill-dark-top.png";
+import makeMusic from "../../assets/screenshots/make-music-dark-top.png";
+import plan from "../../assets/screenshots/plan-dark-top.png";
+
+<figure class="shot hero-shot">
+  <Image src={chat} alt="A feature in Superconductor: the sidebar with three features, and the central chat of one of them after a turn, with its tool calls, its summary and the cost in the header" widths={[800, 1200, 2000]} sizes="(max-width: 80rem) 100vw, 80rem" loading="eager" />
+  <figcaption>A feature with two repos: the central chat has read the code, planned, written the change and run the tests. The sidebar keeps the other features going.</figcaption>
+</figure>
+
+<CardGrid stagger>
+  <Card title="One feature, every repo" icon="seti:git">
+    A feature is a folder with a git worktree for each repo involved, named after a song. A central chat sees all of them and hands focused work to a chat per repo.
+  </Card>
+  <Card title="Claude Code and Copilot, as equals" icon="rocket">
+    Both run through their official SDKs under your own login. Pick one per chat, per feature or as the default; local models through Ollama can join.
+  </Card>
+  <Card title="The whole loop" icon="approve-check-circle">
+    Changes with inline comments, a Run tab with every program, PRs opened and merged from the app, reviews answered, CI fixed, the release followed to test and prod.
+  </Card>
+  <Card title="Unsupervised, within a budget" icon="star">
+    Label an issue <code>wish</code> and an orchestra triages, plans, implements, verifies with a second model, opens the PR and merges it when the risk is low.
+  </Card>
+  <Card title="It learns" icon="pencil">
+    Coda reads what finished features taught, from review comments, CI fixes and your corrections, and proposes lessons every new chat in that repo is told.
+  </Card>
+  <Card title="From your phone" icon="laptop">
+    Offstage shows what needs you, answers questions and permissions, adds wishes and starts features, over Tailscale, your local network or a relay you deploy yourself.
+  </Card>
+</CardGrid>
+
+## How a feature flows
+
+<ol class="flow">
+  <li><strong>Make music</strong>Describe the work, or just press Enter. The repos get their worktrees right away.</li>
+  <li><strong>Talk to the conductor</strong>The central chat plans, works, and breaks out a chat per repo when it needs to.</li>
+  <li><strong>Look and run</strong>Review the changes with inline comments, run every program on its own port, leave notes in the plan.</li>
+  <li><strong>Ship</strong>Create the PRs, let autopilot answer reviews and fix CI, merge, and follow the change to prod.</li>
+</ol>
+
+## A look around
+
+<div class="gallery">
+  <figure>
+    <Image src={makeMusic} alt="The Make music dialog" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Make music.</strong> Agent, size, profile, orchestra and repos, and one optional text box.</figcaption>
+  </figure>
+  <figure>
+    <Image src={plan} alt="The Plan tab" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>The plan.</strong> A checklist, a brief and a brief per repo, as plain files you and the agents both edit.</figcaption>
+  </figure>
+  <figure>
+    <Image src={changes} alt="The Changes tab, split layout" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Changes.</strong> Unified or split, comments that go to the agent, a hunk discarded or a file edited in place.</figcaption>
+  </figure>
+  <figure>
+    <Image src={run} alt="The Run tab" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Run.</strong> Every repo's programs, each on its own port, started in a terminal tab.</figcaption>
+  </figure>
+  <figure>
+    <Image src={playbill} alt="The Playbill" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Playbill.</strong> What is on test and prod per repo, and the merged changes still waiting in the wings.</figcaption>
+  </figure>
+  <figure>
+    <Image src={board} alt="The Board" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Board.</strong> Every feature at a glance, with badges only for what needs you.</figcaption>
+  </figure>
+  <figure>
+    <Image src={chatLight} alt="The same feature in the light theme" widths={[600, 1000, 2000]} sizes="(max-width: 50rem) 100vw, 40rem" />
+    <figcaption><strong>Light or dark</strong>, in several colour schemes, on the desktop and on the phone.</figcaption>
+  </figure>
+</div>
+
+## Built for the rest of the job
+
+<CardGrid>
+  <LinkCard title="Wishlist and Commissions" description="Work from GitHub issues or a Slack channel, unsupervised, with a verifier, a risk grade and a cost cap." href="./guides/wishlist/" />
+  <LinkCard title="Autopilot" description="PRs opened, conflicts resolved, reviews answered, CI fixed and merged together, with control handed back only when stuck." href="./guides/autopilot/" />
+  <LinkCard title="Auditions" description="An agent reviews the PRs that wait for you, read-only; you post the review or let the repo post it." href="./guides/auditions/" />
+  <LinkCard title="Playbill and Tuning" description="What is on each stage per repo, and a sketch that fixes the Dependabot alerts an orchestra is out of tune by." href="./guides/playbill/" />
+  <LinkCard title="Halls" description="Several roots of features at once, each with its own archive, lessons and liner notes; the window shows one while the others keep working." href="./guides/halls/" />
+  <LinkCard title="Liner notes" description="A summary of every archived feature, with what it took: your prompts, compute, cost and models." href="./guides/liner-notes/" />
+</CardGrid>
+
+## Runs from a clone
+
+```sh
+git clone https://github.com/andreakn/superconductor.git
+cd superconductor
+npm ci && npm start
+```
+
+macOS, Windows and Linux. Node 22.12 or newer, git, `gh`, and Claude Code or GitHub Copilot logged in. Nothing is hosted, no credentials are stored, and the repos you add see only a neutral `.devtools/` folder. Licensed under the AGPL.

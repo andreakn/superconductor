@@ -105,6 +105,11 @@ const api: SuperconductorApi = {
     ipcRenderer.on("lessons:changed", handler);
     return () => ipcRenderer.removeListener("lessons:changed", handler);
   },
+  onOverlapsChanged: (listener) => {
+    const handler = (_e: unknown, all: Parameters<typeof listener>[0]) => listener(all);
+    ipcRenderer.on("overlaps:changed", handler);
+    return () => ipcRenderer.removeListener("overlaps:changed", handler);
+  },
   onRemoteReset: (listener) => {
     const handler = () => remoteMode && listener();
     ipcRenderer.on("remote:reset", handler);

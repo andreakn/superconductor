@@ -39,6 +39,41 @@ export function componentOfTagFilter(filter: string): string | undefined {
   return name && !name.includes("/") && !/^v?\d*$/i.test(name) ? name : undefined;
 }
 
+/** Words in a workflow's file name that only say which environment it deploys to. */
+const ENV_WORDS = new Set(["test", "prod", "production", "stage", "staging", "stg", "qa", "uat", "dev", "preprod", "live"]);
+
+/** A workflow file's name without its environment words and separators: 800-1_TEST_build.yaml and 800-1_PROD_build.yaml are both "8001build". */
+const workflowKey = (file: string) =>
+  (file.split("/").pop() ?? file)
+    .replace(/\.ya?ml$/i, "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w && !ENV_WORDS.has(w))
+    .join("");
+
+/**
+ * The component a workflow deploys, for a deployment of a branch (no tag to read it from): its own tag filter's, else
+ * its counterpart's in another environment (800-2_TEST_sync.yml → 800-2_PROD_sync.yml, on tags '800-2-C_**' → 800-2-C),
+ * else the longest of `known` its file is named after (800-1_TEST_build.yaml → 800-1); undefined when none says.
+ */
+export function componentOfWorkflow(file: string, workflows: { file: string; tags: string[] }[], known: string[]): string | undefined {
+  const name = (f: string) => f.split("/").pop() ?? f;
+  const one = (tags: string[]) => {
+    const names = [...new Set(tags.map(componentOfTagFilter).filter((x): x is string => Boolean(x)))];
+    return names.length === 1 ? names[0] : undefined;
+  };
+  const own = workflows.find((w) => name(w.file) === name(file));
+  const fromOwn = own ? one(own.tags) : undefined;
+  if (fromOwn) return fromOwn;
+  const key = workflowKey(file);
+  const counterparts = workflows.filter((w) => name(w.file) !== name(file) && w.tags.length && workflowKey(w.file) === key);
+  const fromCounterpart = one(counterparts.flatMap((w) => w.tags));
+  if (fromCounterpart) return fromCounterpart;
+  const base = name(file).toLowerCase();
+  const bounded = (c: string) => new RegExp(`(?:^|[^a-z0-9])${c.toLowerCase().replace(/[.+^${}()|[\]\\*?-]/g, "\\$&")}(?:$|[^a-z0-9])`).test(base);
+  return [...known].filter(bounded).sort((a, b) => b.length - a.length)[0];
+}
+
 /** A path glob (`**` any folders, `*` within one, `?` one character) as a regex over "/"-separated paths. */
 export function pathGlob(glob: string): RegExp {
   let g = glob.trim().replace(/^\.?\//, "");

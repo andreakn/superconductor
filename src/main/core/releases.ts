@@ -5,7 +5,7 @@
 // claim orders_TEST_v1.436). Repos with several services tag them with
 // different prefixes (orderws_v1.335, stockws_v1.004): each prefix is reported.
 import type { ReleaseStage, StageRelease } from "../../shared/types.ts";
-import { git } from "./run.ts";
+import { git, gitLong } from "./run.ts";
 
 /** A glob (* and ?) as a whole-string regex. */
 export function globRegex(glob: string): RegExp {
@@ -43,7 +43,7 @@ export async function releasesOf(root: string, commit: string, stages: ReleaseSt
     out = await list();
   } catch {
     // The merge commit may not be fetched yet.
-    await git(root, "fetch", "--quiet", "--tags", "origin").catch(() => "");
+    await gitLong(root, "fetch", "--quiet", "--tags", "origin").catch(() => "");
     out = await list().catch(() => "");
   }
   return lowestPerStage(out.split("\n").filter(Boolean), stages);

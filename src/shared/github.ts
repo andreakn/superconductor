@@ -115,7 +115,12 @@ export const isCopilotLogin = (login: string, bot?: boolean): boolean => COPILOT
  * `trust` and `hash` (of the comment's whole text) are set where the PR is read (core/prdetails.ts); without `trust` it is
  * Copilot's only by its login. `editedBy`: someone else edited the comment after its author.
  */
-export type PrThread = { id?: string; path: string; line: number | null; outdated: boolean; author: string; body: string; url: string; replies: number; bot?: boolean; trust?: Trust; hash?: string; editedBy?: string };
+/**
+ * An open review thread. `line` is where it sits now (null when GitHub no longer places it: outdated); `side` which side
+ * of the diff (RIGHT: "new", LEFT: "old"); `originalLine` the line it was written on; `clipped`: its body is only the
+ * first part of a longer comment (prdetails keeps 4000 characters).
+ */
+export type PrThread = { id?: string; path: string; line: number | null; side?: "new" | "old"; originalLine?: number; outdated: boolean; author: string; body: string; url: string; replies: number; bot?: boolean; trust?: Trust; hash?: string; editedBy?: string; clipped?: boolean };
 
 /** Text on a PR that is not in a thread: the body of a review (`state` says which), or a comment on the PR. */
 export type PrNote = { kind: "review" | "comment"; url: string; author: string; body: string; at?: string; state?: string; bot?: boolean; trust?: Trust; hash?: string; editedBy?: string };
@@ -141,7 +146,7 @@ export type BlessItem = { key: string; url: string; hash: string; kind: "thread"
 export function awaitingBless(pr: Pick<PrDetails, "threads" | "notes">): BlessItem[] {
   const out: BlessItem[] = [];
   for (const t of pr.threads) {
-    if (threadTrust(t) !== "other" || t.replies > 0 || t.outdated || !t.url) continue;
+    if (!blessableThread(t)) continue;
     out.push({ key: t.url, url: t.url, hash: t.hash ?? "", kind: "thread", author: t.author, body: t.body, path: t.path, line: t.line, ...(t.editedBy ? { editedBy: t.editedBy } : {}), ...(t.bot ? { bot: true } : {}), blocking: true });
   }
   for (const n of pr.notes ?? []) {
@@ -151,6 +156,14 @@ export function awaitingBless(pr: Pick<PrDetails, "threads" | "notes">): BlessIt
     out.push({ key: n.url, url: n.url, hash: n.hash ?? "", kind: n.kind, author: n.author, body: n.body, ...(n.at ? { at: n.at } : {}), ...(n.state ? { state: n.state } : {}), ...(n.editedBy ? { editedBy: n.editedBy } : {}), blocking: n.kind === "review" && n.state === "CHANGES_REQUESTED" });
   }
   return out;
+}
+
+/**
+ * Whether someone else's thread can be blessed (or dismissed): only one nobody has answered, still at a line. One already
+ * answered or outdated is never offered (`awaitingBless`), and main refuses to bless it.
+ */
+export function blessableThread(t: PrThread): boolean {
+  return threadTrust(t) === "other" && t.replies === 0 && !t.outdated && Boolean(t.url);
 }
 
 /** The comments autopilot waits on for the user's blessing (the others' threads it would hand over, a review asking for changes). */

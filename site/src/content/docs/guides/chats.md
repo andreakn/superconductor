@@ -1,0 +1,82 @@
+---
+title: Chats and agents
+description: The central chat and the repo chats, Claude Code and Copilot, profiles, permission modes, the Plan tab and the scratchpad.
+---
+
+## Central chat and repo chats
+
+Each feature has a **central chat** (the conductor): it runs in the feature folder, sees every repo, and can hand work to the repos' own chats and follow them up. A **repo chat** runs in that repo's worktree. Break one out from the repo's tab, or let the central chat do it when some repos need focused follow-up. The user sees and can talk to every chat; the feature's **Activity** tab gathers them all.
+
+![The Activity tab: every chat's events in one list](../../../assets/screenshots/activity-dark.png)
+
+Standalone chats (not in a feature) have a folder of their own under the features folder.
+
+![The central chat of a feature](../../../assets/screenshots/chat-dark.png)
+
+## Two agents, as equals
+
+Claude Code runs through the Claude Agent SDK (the official Claude Code binary), GitHub Copilot through GitHub's Copilot SDK (the official Copilot CLI runtime), each under your own login. Configure → Agents picks the **main agent** new chats use; any chat can use the other. Both get the same Superconductor tools (see [Agent tools](../../reference/agent-tools/)), from one table of definitions.
+
+[Local LLMs](../local-llms/) (Ollama and the like) are agents of their own beside these two.
+
+## Profiles
+
+A **profile** says how much model a feature gets: the model and effort its conductor starts on, and the ones its musicians start on, per agent. The defaults:
+
+| Profile | Central chat (Claude) | Repo chats (Claude) |
+| --- | --- | --- |
+| easy | sonnet, medium effort | haiku, medium |
+| hard | opus, high | sonnet, high |
+| critical | opus, max | opus, xhigh |
+
+Edit them, add your own and pick the default in Configure → Agents. The profile is picked in Make music (**custom** picks the models for this one feature) and can be changed in the feature's header; each chat also has its own model and effort pickers.
+
+## Permission modes
+
+Every chat has a mode, with a default in Configure → Agents:
+
+| Mode | What it means |
+| --- | --- |
+| Ask before acting | Asks before edits and commands; reading files in the feature is free. |
+| Accept edits | File edits inside the feature go through; commands, web and MCP tools ask. |
+| Plan only | The agent plans and reads, and changes nothing. |
+| Bypass permissions | Never asks (as in Conductor). The worktree isolates git work, not your machine. |
+
+Permission prompts show in the chat and on the phone ([Offstage](../remote-access/)), with the reason when the agent gives one.
+
+## What a chat shows
+
+Text, thinking, tool calls and their results stream in as they happen. Stop a chat with Cmd/Ctrl+. (or Esc in the message box); what you type while it works is queued. Chats resume by session id after a restart, and every chat's transcript is kept on disk in Superconductor's own format. Attach files with 📎, a drop or a paste.
+
+## When the usage limit stops a chat
+
+When the agent's usage limit (Claude's 5-hour window, a weekly limit, a Copilot rate limit) stops a chat, a banner under it says when the limit resets. With **Resume when it resets** the chat carries on by itself once it does; **Resume now** tells it to carry on at once.
+
+Each feature, and each standalone chat, has a budget of such automatic resumes: the **auto-resume** chip in its header (none by default). Set it before you walk away, or from the banner after a stop. One reset resumes all the feature's stopped chats and uses one. A wish worked unsupervised waits while one of its chats is stopped, instead of moving on.
+
+## The Plan tab
+
+The feature's plan is plain files in the feature folder, which both you and the agents edit:
+
+- `brief.md`: the goal.
+- `plan.md`: a checklist, ticked as items are done (a section per movement in a symphony).
+- `briefs/<repo>.md`: each repo's part.
+- `log.md`: append-only; agents report their status and decisions there.
+
+Your notes in the Plan tab go to the chats they are for.
+
+![The Plan tab: the checklist with its progress, the brief, each musician's brief and the log](../../../assets/screenshots/plan-dark.png)
+
+## Changes, comments and the Run tab from the chat
+
+Agents see the feature's changes as you do (GetWorkspaceDiff), can leave inline comments in the Changes view and read yours, read your terminals, and start and stop the Run tab's programs to check their work. See [Repositories and scripts](../repositories/).
+
+## Scratchpad and notes to self
+
+The terminal drawer has a **Scratchpad** on its right: tabs of plain notes that save as you type. "+" makes a note for the feature (`<feature folder>/scratchpad/*.md`) or for one of its repos (shared by every feature with that repo).
+
+Right-click a feature or chat in the sidebar for **Note to self…**: pick the hall, the feature or one of its repos, write, and it is added (dated) to that note-to-self note. The hall's note shows as the tab **⌂ note-to-self** in every feature of the hall.
+
+## Sounds and notifications
+
+A sound (Configure → Sounds) plays when an agent is done or needs you; a wish worked unsupervised only gets a very subtle tick as it moves between steps. The sidebar marks a chat that needs you, and the Board shows badges only for what does.

@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { componentOfTag, componentOfTagFilter, componentsText, pathGlob, rootComponents, sharedSummary, stageVariantOf, shownComponents, suggestComponents, tagOfComponents, trackedComponents } from "../src/shared/components.ts";
-import { Components, type Deployment, deployedVersions, envTagVersions, parseMapping, parseWorkflowPush, withDeployments } from "../src/main/core/components.ts";
+import { componentOfTag, componentOfTagFilter, componentOfWorkflow, componentsText, pathGlob, rootComponents, sharedSummary, stageVariantOf, shownComponents, suggestComponents, tagOfComponents, trackedComponents } from "../src/shared/components.ts";
+import { Components, type Deployment, deployedVersions, deploymentVersion, envTagVersions, parseMapping, parseWorkflowPush, runUrlOf, withDeployments } from "../src/main/core/components.ts";
 import { deployProgress } from "../src/shared/stages.ts";
 import type { RepoComponents } from "../src/shared/types.ts";
 
@@ -91,7 +91,7 @@ test("stale components are hidden unless tracked, suggested or all are asked for
   assert.ok(tagOfComponents("cri_v1.2", ["cri"]) && !tagOfComponents("cris_v1", ["cri"]));
 });
 
-test("deployments: the newest successful one per component and environment, a newer waiting one as next; branches are not components", () => {
+test("deployments: the newest successful one per component and environment, a newer waiting one as next; a branch no workflow names a component for is none", () => {
   const d: Deployment[] = [
     { env: "prod", ref: "cri_v1.138", commit: "c138", at: "2026-12-08T12:41:20Z", state: "WAITING" },
     { env: "test", ref: "cri_v1.138", commit: "c138", at: "2026-12-08T12:39:28Z", state: "SUCCESS" },
@@ -129,6 +129,109 @@ test("deployments: environments that are neither test nor prod (apps-registry) d
     [["prod", "idp_v1.214"]],
   );
   assert.deepEqual(deployedVersions([dep("apps-registry", "idp_v1.167", "2026-09-25T08:44:08Z")]).map((v) => v.env), ["apps-registry"]);
+});
+
+test("deployments of a branch: the component its workflow deploys, at the branch's commit; newer than a release tag's deploy, it is what runs", () => {
+  const d: Deployment[] = [
+    { env: "test", ref: "master", commit: "b3ddcfb1aaaa", at: "2026-12-15T11:30:50Z", state: "SUCCESS", component: "800-1" },
+    { env: "test", ref: "master", commit: "abd882e8bbbb", at: "2026-12-15T13:17:45Z", state: "IN_PROGRESS", component: "800-1" },
+    { env: "test", ref: "800-1_v1.1.19", commit: "a37b96b9", at: "2026-12-10T10:51:44Z", state: "SUCCESS" },
+    { env: "prod", ref: "800-1_v1.1.19", commit: "a37b96b9", at: "2026-12-10T10:54:24Z", state: "SUCCESS" },
+    { env: "test", ref: "master", commit: "abd882e8bbbb", at: "2026-12-15T13:17:45Z", state: "SUCCESS", component: "800-2-C" },
+  ];
+  assert.deepEqual(deployedVersions(d), [
+    { component: "800-2-C", env: "test", version: "master@abd882e", commit: "abd882e8bbbb", source: "deployment", at: "2026-12-15T13:17:45Z" },
+    {
+      component: "800-1",
+      env: "test",
+      version: "master@b3ddcfb",
+      commit: "b3ddcfb1aaaa",
+      source: "deployment",
+      at: "2026-12-15T11:30:50Z",
+      next: { version: "master@abd882e", state: "IN_PROGRESS", at: "2026-12-15T13:17:45Z" },
+    },
+    { component: "800-1", env: "prod", version: "800-1_v1.1.19", source: "deployment", at: "2026-12-10T10:54:24Z" },
+  ]);
+  // A tag names its own component, whatever the workflow said.
+  assert.deepEqual(deploymentVersion({ env: "test", ref: "cri_v1.2", commit: "c", at: "", state: "SUCCESS", component: "x" }), { component: "cri", version: "cri_v1.2" });
+});
+
+test("deployments: a dry run (prod-dry-run) deploys nothing", () => {
+  const dep = (env: string): Deployment => ({ env, ref: "800-3-C_v1.1.10", commit: "c", at: "2026-12-10T13:41:08Z", state: "SUCCESS" });
+  assert.deepEqual(deployedVersions([dep("prod"), dep("prod-dry-run"), dep("test_dryrun")]).map((v) => v.env), ["prod"]);
+});
+
+test("a workflow's component: its own tag filter's, else its counterpart's in another environment, else a known component it is named after", () => {
+  const w = (file: string, tags: string[] = []) => ({ file: `.github/workflows/${file}`, tags });
+  const workflows = [
+    w("800-1_TEST_build-and-deploy.yaml"),
+    w("800-1_PROD_build-and-deploy.yaml", ["800-1_**"]),
+    w("800-2_TEST_sync-appsettings.yml"),
+    w("800-2_PROD_sync-appsettings.yml", ["800-2-C_**"]),
+    w("shared_TEST-sync-appsettings.yml"),
+    w("shared_PROD_sync-appsettings.yml", ["shared-C_**"]),
+    w("800-3_TEST_build-and-deploy-docker.yaml"),
+    w("cibuild.yml"),
+  ];
+  const known = ["800-1", "800-1-C", "800-2", "800-2-C", "800-3", "800-3-C", "shared-C"];
+  const of = (file: string) => componentOfWorkflow(`.github/workflows/${file}`, workflows, known);
+  assert.equal(of("800-1_TEST_build-and-deploy.yaml"), "800-1");
+  assert.equal(of("800-1_PROD_build-and-deploy.yaml"), "800-1", "dispatched on a branch: its own tag filter");
+  assert.equal(of("800-2_TEST_sync-appsettings.yml"), "800-2-C", "the config sync deploys the config component, as its PROD counterpart says");
+  assert.equal(of("shared_TEST-sync-appsettings.yml"), "shared-C", "separators do not matter");
+  assert.equal(of("800-3_TEST_build-and-deploy-docker.yaml"), "800-3", "no counterpart: named after a known component");
+  assert.equal(of("cibuild.yml"), undefined);
+  assert.equal(componentOfWorkflow(".github/workflows/orders-test-deploy.yml", [], ["orders", "order"]), "orders", "the longest known name");
+});
+
+test("a deployment status's log is in an Actions run", () => {
+  assert.equal(runUrlOf("https://github.com/Varner-AS/ecom-app-commerce/actions/runs/49549117946/job/152558241092"), "https://github.com/Varner-AS/ecom-app-commerce/actions/runs/49549117946");
+  assert.equal(runUrlOf("https://example.com/actions/runs/1"), undefined);
+  assert.equal(runUrlOf('https://github.com/a/b/actions/runs/1"){x}'), undefined);
+  assert.equal(runUrlOf(null), undefined);
+});
+
+test("deployments from GitHub: a branch's gets the component of the workflow its run is of, each run looked up once", async () => {
+  const repo = join(tmp, "commerce");
+  mkdirSync(join(repo, ".github", "workflows"), { recursive: true });
+  sh(repo, "init", "-q", "-b", "master");
+  sh(repo, "config", "user.email", "t@example.com");
+  sh(repo, "config", "user.name", "T");
+  sh(repo, "remote", "add", "origin", "https://github.com/Varner-AS/ecom-app-commerce.git");
+  writeFileSync(join(repo, ".github", "workflows", "800-1_TEST_build.yaml"), "on:\n  push:\n    branches: [master]\n");
+  writeFileSync(join(repo, ".github", "workflows", "800-1_PROD_build.yaml"), "on:\n  push:\n    tags:\n    - '800-1_**'\n");
+  sh(repo, "add", "-A");
+  sh(repo, "commit", "-qm", "start");
+  sh(repo, "tag", "800-1_v1.1.19");
+  const run = (id: number) => `https://github.com/Varner-AS/ecom-app-commerce/actions/runs/${id}`;
+  const node = (ref: string, prefix: string, logUrl: string, createdAt: string) => ({ environment: "test", createdAt, commitOid: "abc1234def", ref: { name: ref, prefix }, latestStatus: { state: "SUCCESS", logUrl } });
+  const lookedUp: string[] = [];
+  const c = new Components(async (args) => {
+    const query = args.find((a) => a.startsWith("query="))!;
+    if (query.includes("deployments(")) {
+      const nodes = [
+        node("master", "refs/heads/", `${run(2)}/job/9`, "2026-12-15T11:30:50Z"),
+        node("master", "refs/heads/", `${run(3)}/job/9`, "2026-12-15T11:00:00Z"),
+        node("800-1_v1.1.19", "refs/tags/", `${run(1)}/job/9`, "2026-12-10T10:51:44Z"),
+      ];
+      return JSON.stringify({ data: { repository: { deployments: { pageInfo: { hasNextPage: false }, nodes } } } });
+    }
+    lookedUp.push(query);
+    return JSON.stringify({ data: { r0: { file: { path: ".github/workflows/800-1_TEST_build.yaml" } }, r1: null } });
+  });
+  const got = await c.deployments(repo);
+  assert.deepEqual(
+    got.map((d) => [d.ref, d.component]),
+    [
+      ["master", "800-1"],
+      ["master", undefined],
+      ["800-1_v1.1.19", undefined],
+    ],
+  );
+  assert.equal(lookedUp.length, 1);
+  assert.ok(lookedUp[0].includes(run(2)) && lookedUp[0].includes(run(3)) && !lookedUp[0].includes(run(1)), "only branches' runs");
+  await c.deployments(repo, true);
+  assert.equal(lookedUp.length, 1, "a run's workflow is asked once");
 });
 
 test("deployed: every tracked component has the change in that environment; others do not block, unknown is not deployed, pre-merge builds do not count", () => {
