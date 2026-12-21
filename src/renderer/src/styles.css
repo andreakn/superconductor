@@ -486,6 +486,10 @@ pre code { background: none; padding: 0; }
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 3px 6px;
+  /* A long model name (the SDK's "Use the default model (currently …) · …") shrinks rather than pushing Send off the bar. */
+  min-width: 0;
+  max-width: 240px;
+  text-overflow: ellipsis;
 }
 .spacer { flex: 1; }
 .msg-text a { color: var(--accent); }
@@ -3069,3 +3073,31 @@ html.browser body { overscroll-behavior: none; }
 .playbill-view .playbill-actions.link { padding: 0; font-size: 10px; line-height: 1; }
 /* The release tag, when it opens its Actions run. */
 .playbill-view .playbill-release .link { padding: 0; font: inherit; }
+
+/* The composer's running usage (Chat.tsx ChatUsage) */
+.composer-usage { flex-shrink: 0; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; }
+
+/* Usage (Usage.tsx): the liner notes' chart palette (shared/linernotes.ts STYLE), light and dark */
+.usage-view { --usage-dot: #2a78d6; --usage-line: #0b0b0b; }
+:root[data-theme="dark"] .usage-view { --usage-dot: #3987e5; --usage-line: #f0efec; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .usage-view { --usage-dot: #3987e5; --usage-line: #f0efec; }
+}
+.usage-view .ws-header { flex-wrap: wrap; gap: 10px; }
+.usage-view .usage-caption { max-width: 880px; margin: 4px 0 12px; }
+.usage-view .usage-total { font-size: 28px; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
+.usage-view .usage-total .muted { font-size: 14px; }
+.usage-view .usage-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 12px; }
+.usage-view .usage-card h2, .usage-view .usage-chart figcaption { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+.usage-view .usage-chart { margin: 0 0 12px; max-width: 880px; }
+.usage-view .usage-chart svg text { fill: var(--muted); font-size: 10px; }
+.usage-view .usage-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; max-width: 1100px; }
+.usage-view .usage-tables .usage-card { margin: 0; }
+.usage-view table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.usage-view td { padding: 3px 4px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.usage-view tr:last-child td { border-bottom: 0; }
+.usage-view .usage-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.usage-view .usage-bar-cell { width: 40%; }
+.usage-view .usage-bar { display: block; height: 8px; border-radius: 3px; background: var(--usage-dot); min-width: 1px; }
+.usage-view .usage-amount, .usage-view .usage-share { text-align: right; }
+.usage-view .usage-share { width: 3em; }

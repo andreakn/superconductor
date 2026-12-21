@@ -166,7 +166,8 @@ import { autoArchiveReason } from "./core/autoarchive.ts";
 import { Terminals } from "./core/terminals.ts";
 import { checkForUpdate, update } from "./core/updater.ts";
 import { installMenu } from "./menu.ts";
-import { addUsage, autoStatus, type TurnUsage, usageText } from "../shared/linernotes.ts";
+import { addUsage, autoStatus, type NoteRecord, type TurnUsage, usageText } from "../shared/linernotes.ts";
+import { liveRows, noteRows, type UsageRow } from "../shared/usage.ts";
 import { ghNotes, type NoteSource, noteFile, noteOfArchive, notesForArchive, rebuildAll, writeIndexes, writeNote as writeLinerNote } from "./core/linernotes.ts";
 import { Watching } from "./core/watching.ts";
 
@@ -2090,6 +2091,29 @@ if (stateOk) {
 // The Unsupervised history: the live runs, then the ones moved to the archive (state-archive.json).
 handle("supervisor:runs", () => [...(store.get().wishRuns ?? []), ...store.archived().wishRuns]);
 handle("features:usage", (_e, featureId: string) => featureUsage(featureId));
+// The Usage view (shared/usage.ts): the shown hall's liner notes (notes.json; none yet: nothing) and its live features' turns.
+handle("usage:summary", (): UsageRow[] => {
+  let notes: NoteRecord[] = [];
+  try {
+    const read = JSON.parse(readFileSync(join(linerNotesRoot(), "notes.json"), "utf8")) as unknown;
+    if (Array.isArray(read)) notes = read as NoteRecord[];
+  } catch {
+    // No liner notes yet.
+  }
+  const { features: live, chats: all } = shownState();
+  const lasting = (e: ChatEvent): e is LastingEvent => e.t !== "status" && e.t !== "draft" && e.t !== "draft_clear" && e.t !== "mcp_auth";
+  return [
+    ...noteRows(notes),
+    ...live
+      .filter((f) => !f.archived && f.kind !== "chat" && !f.codaFor)
+      .flatMap((f) =>
+        liveRows(
+          { id: f.id, name: f.name, ...(f.title ? { title: f.title } : {}), ...(f.line ? { line: f.line } : {}), repos: f.repos.map((r) => r.name), createdAt: f.createdAt },
+          all.filter((c) => c.featureId === f.id).map((c) => ({ ...(c.repo ? { repo: c.repo } : {}), createdAt: c.createdAt, events: chats.events(c.id).filter(lasting) })),
+        ),
+      ),
+  ];
+});
 // A wish with a budget: its chats stop (the SDK's maxBudgetUsd) at what is left of it when a session starts.
 chats.budgetFor = (featureId) => {
   const run = (store.get().wishRuns ?? []).find((r) => r.featureId === featureId && !r.handedOff && r.stage !== "merged");
@@ -3057,6 +3081,7 @@ handle("chat:commands", (_e, chatId: string) => chats.commands(chatId));
 handle("chat:remove", (_e, chatId: string) => chats.remove(chatId));
 // Synchronous on purpose: chat events sent after this reply are newer than the file it read.
 handle("chat:events", (_e, chatId: string) => chats.events(chatId));
+handle("chat:usage", (_e, chatId: string) => chats.usageOf(chatId));
 // What the shown hall's chats are doing now, for a window that (re)loads while they work (a hall switch reloads it):
 // it hears only the events after this. Synchronous for the same reason as chat:events.
 handle("chat:activity", () =>
