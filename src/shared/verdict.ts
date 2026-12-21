@@ -211,6 +211,28 @@ export function doneMarkdown(done: DoneGrade[] | undefined): string {
  * What every wish verifier is told after the rubric when the repo has scored example verdicts
  * (`<coda>/<repo>/verifier-examples.md`): the user's own, to calibrate how strictly to grade. None: nothing.
  */
+/**
+ * What tells a verifier to look at the change as a user sees it: the repo's run scripts that declare a URL (the
+ * Run tab's 🌐), to start with StartProgram and open with Screenshot / ReadPage. Only those localhost pages: an
+ * external site asks the user first, which would hold the wish. None declared: nothing is added.
+ */
+export function verifierPageLines(repo: string, urls: { program: string; url: string }[] | undefined): string[] {
+  const list = (urls ?? []).filter((x) => x?.program && x?.url);
+  if (!list.length) return [];
+  const programs = [...new Set(list.map((x) => x.program))];
+  return [
+    "",
+    `${repo} has a program that serves pages (its run script declares the URL), so also check the change as a user sees it:`,
+    ...list.map((x) => `- program ${x.program}: ${x.url}`),
+    `- Start it with StartProgram (repo ${repo}, program ${programs.length === 1 ? programs[0] : `${programs.join(" or ")}, whichever serves the page the change is on`}), then look at the change with Screenshot and ReadPage on the URL(s) above (pass url explicitly).`,
+    "- Open only those localhost pages, never an external site: that asks the user and holds the wish.",
+    "- In the verdict's summary, cite what you saw: which URL(s), and what the page showed that confirms the change or shows it is broken.",
+    "- If the program will not start or the page will not load, say so in the verdict, with the output from GetTerminalOutput.",
+    "- StopProgram when you are done.",
+    "- The build and the tests are still required, as above.",
+  ];
+}
+
 export function verifierExampleLines(examples: string | undefined): string[] {
   const text = examples?.trim();
   if (!text) return [];
