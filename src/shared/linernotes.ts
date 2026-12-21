@@ -597,7 +597,8 @@ const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
-const weekStart = (t: number) => {
+/** The local Monday 00:00 of the week a time falls in (ms). */
+export const weekStart = (t: number) => {
   const d = new Date(t);
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
