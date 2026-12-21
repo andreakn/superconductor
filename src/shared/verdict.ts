@@ -1,7 +1,7 @@
 // The verifier's rubric and risk (decision 337): what each criterion got, whether the work may be called
 // approved, and whether its risk lets it be merged without a person. Pure: the supervisor decides with it, the
 // issue comments, the wish card and the phone page show it.
-import { RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type RubricGrade, type WishVerdict } from "./types.ts";
+import { RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type RubricEntry, type RubricGrade, type WishVerdict } from "./types.ts";
 
 type Verification = Extract<WishVerdict, { kind: "verification" }>;
 
@@ -61,6 +61,9 @@ export function enforceRubric(v: Verification): { verdict: Verification; changed
   return { verdict, ...(notes.length ? { changed: notes.join("; ") } : {}) };
 }
 
+/** One criterion's entry. A rubric saved before the criterion existed has none: it counts as n/a. */
+export const rubricEntry = (rubric: Rubric, c: RubricCriterion): RubricEntry => rubric[c] ?? { grade: "n/a", note: "" };
+
 const GRADE_MARK: Record<RubricGrade, string> = { pass: "✅", fail: "❌", "n/a": "➖" };
 export const RISK_MARK: Record<Risk, string> = { low: "🟢 Low", medium: "🟠 Medium", high: "🔴 High" };
 
@@ -69,8 +72,10 @@ export function rubricMarkdown(rubric: Rubric | undefined, risk: Risk | undefine
   const lines: string[] = [];
   if (rubric) {
     lines.push("| Criterion | | Note |", "|---|---|---|");
-    // A rubric saved before a criterion existed has no entry for it: shown as n/a.
-    for (const c of RUBRIC_CRITERIA) lines.push(`| ${RUBRIC_TEXT[c].label} | ${GRADE_MARK[rubric[c]?.grade ?? "n/a"]} | ${(rubric[c]?.note ?? "").replace(/\|/g, "\\|").replace(/\n+/g, " ")} |`);
+    for (const c of RUBRIC_CRITERIA) {
+      const e = rubricEntry(rubric, c);
+      lines.push(`| ${RUBRIC_TEXT[c].label} | ${GRADE_MARK[e.grade]} | ${e.note.replace(/\|/g, "\\|").replace(/\n+/g, " ")} |`);
+    }
   }
   if (risk) lines.push(...(lines.length ? [""] : []), `**Merge risk: ${RISK_MARK[risk]}**${riskReason ? `: ${riskReason}` : ""}`);
   return lines.join("\n");
