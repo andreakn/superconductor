@@ -13,6 +13,25 @@ export function componentOfTag(tag: string): string | undefined {
   return /^(.+)_v\d+(?:[._-]\d+)*(?:[+-].*)?$/.exec(tag)?.[1];
 }
 
+/**
+ * The root a prefix is a stage variant of: `cma_TEST`, `cma_PROD`, `cma_PROD,` (a stray comma), `cma_Staging-x` are
+ * variants of `cma` when `cma` is among `names`; undefined for a prefix that is no variant of any of them. The marker
+ * (test, prod, staging, qa, any case) ends at a non-alphanumeric, so `cma_products` is not a variant of `cma`.
+ */
+export function stageVariantOf(prefix: string, names: ReadonlySet<string>): string | undefined {
+  for (const m of prefix.matchAll(/_(?:test|prod|staging|qa)(?![a-z0-9])/gi)) {
+    const root = prefix.slice(0, m.index);
+    if (root && names.has(root)) return root;
+  }
+  return undefined;
+}
+
+/** The roots among component names: those that are not a stage variant of another (`cma` of cma, cma_TEST, cma_PROD,). */
+export function rootComponents(names: Iterable<string>): Set<string> {
+  const all = new Set([...names].filter(Boolean));
+  return new Set([...all].filter((n) => !stageVariantOf(n, all)));
+}
+
 /** A workflow's tag filter → the component it releases: 'cri_**' → cri, '301-1_v**' → 301-1, 'v*' → undefined. */
 export function componentOfTagFilter(filter: string): string | undefined {
   const literal = filter.trim().replace(/^['"]|['"]$/g, "").split(/[*?[]/)[0];

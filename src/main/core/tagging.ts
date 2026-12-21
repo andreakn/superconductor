@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ReleaseStrategy, RepoConfig, RepoEntry } from "../../shared/types.ts";
+import { rootComponents } from "../../shared/components.ts";
 import { isIgnoredTag } from "../../shared/stages.ts";
 import { expandHome } from "./config.ts";
 import { git, gitLong } from "./run.ts";
@@ -22,7 +23,9 @@ export function tagPrefixes(tagsNewestFirst: string[]): string[] {
     // Stage tags like orders_TEST_v1.2 belong to a stage, not a release prefix.
     if (m && !/_(TEST|PROD|STAGING|QA)$/i.test(m[1]) && !out.includes(m[1])) out.push(m[1]);
   }
-  return out;
+  // A stray variant (orders_PROD,_v1.2) is no prefix beside the root it belongs to.
+  const roots = rootComponents(out);
+  return out.filter((p) => roots.has(p));
 }
 
 /**

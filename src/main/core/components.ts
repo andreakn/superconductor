@@ -12,7 +12,7 @@
 // and environment (shared/components.ts has the rules that need no git).
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { areaOf, componentOfTag, componentOfTagFilter, componentOfWorkflow, isStale, suggestComponents } from "../../shared/components.ts";
+import { areaOf, componentOfTag, componentOfTagFilter, componentOfWorkflow, isStale, rootComponents, stageVariantOf, suggestComponents } from "../../shared/components.ts";
 import { stageKind } from "../../shared/stages.ts";
 import type { ComponentSource, RepoComponent, RepoComponents, RunningVersion } from "../../shared/types.ts";
 import { REPO_DIR } from "./config.ts";
@@ -106,13 +106,23 @@ export function parseWorkflowPush(text: string): { tags: string[]; paths: string
  * The newest successful deployment per component and environment, with a newer one that has not succeeded (yet) as `next`.
  * Only test and prod environments say what runs: others (an `apps-registry` that records image pushes, say) are
  * left out, unless the repo has no test or prod environment at all (then its own names are all there is).
+ * A dead environment is left out too: one whose newest successful deployment is older than STALE_DAYS, while the
+ * repo has another live environment of the same kind (an old `staging` beside a live `test`, a `cma_Prod` beside `prod`).
  */
-export function deployedVersions(deployments: Deployment[]): RunningVersion[] {
+export function deployedVersions(deployments: Deployment[], now = Date.now()): RunningVersion[] {
   const ok = new Set(["SUCCESS", "ACTIVE", "INACTIVE"]);
   // A dry run (prod-dry-run) deploys nothing.
   const runs = (env: string) => stageKind(env) !== "release" && !/dry-?run/i.test(env);
   const onlyRuns = deployments.some((d) => runs(d.env));
-  const sorted = deployments.filter((d) => !onlyRuns || runs(d.env)).sort((a, b) => b.at.localeCompare(a.at));
+  const lastOk = new Map<string, string>();
+  for (const d of deployments) if (ok.has(d.state) && d.at > (lastOk.get(d.env) ?? "")) lastOk.set(d.env, d.at);
+  const live = new Set<string>();
+  for (const [env, at] of lastOk) if (!isStale(at, now)) live.add(stageKind(env));
+  const dead = (env: string) => {
+    const at = lastOk.get(env);
+    return at !== undefined && isStale(at, now) && live.has(stageKind(env));
+  };
+  const sorted = deployments.filter((d) => (!onlyRuns || runs(d.env)) && !dead(d.env)).sort((a, b) => b.at.localeCompare(a.at));
   const done = new Set<string>();
   const next = new Map<string, NonNullable<RunningVersion["next"]>>();
   const out: RunningVersion[] = [];
@@ -339,8 +349,13 @@ export class Components {
       if (at && (!c.lastAt || at > c.lastAt)) c.lastAt = at;
       found.set(name, c);
     };
-    for (const t of tags) see(componentOfTag(t.name), "tag", t.at);
-    for (const d of deployments) see(deploymentVersion(d)?.component, "deployment", d.at);
+    // A tag or deployment of cma_TEST_v1.5, cma_PROD,_v1.132 counts for cma when the repo has that root.
+    const deployed = deployments.map((d) => deploymentVersion(d)?.component);
+    const tagged = [...tags.map((t) => componentOfTag(t.name)), ...deployed].filter((n): n is string => Boolean(n));
+    const roots = rootComponents([...tagged, ...running]);
+    const rootOf = (name: string | undefined) => (name ? (stageVariantOf(name, roots) ?? name) : undefined);
+    for (const t of tags) see(rootOf(componentOfTag(t.name)), "tag", t.at);
+    deployments.forEach((d, i) => see(rootOf(deployed[i]), "deployment", d.at));
     for (const m of running) see(m, "running");
     const areas: Record<string, string[]> = {};
     for (const w of workflows) {
