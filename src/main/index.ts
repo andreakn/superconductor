@@ -76,6 +76,7 @@ import {
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
 import { identity } from "../shared/claims.ts";
 import { agentsFor, FROM_CHAT, isHeld, Supervisor } from "./core/supervisor.ts";
+import { runnables } from "./core/runscripts.ts";
 import { appendVerdict, nextShadow, readVerdicts, verdictStats } from "./core/verdictlog.ts";
 import { type ComposerMessage, sendFromComposer } from "./core/wishreply.ts";
 import { remoteBranch } from "./core/github.ts";
@@ -2154,6 +2155,12 @@ const supervisor = new Supervisor({
     return run("git", ["show", `${ref}:${WISH_FILE}`], existsSync(r.path) ? r.path : r.source).catch(() => undefined);
   },
   verifierExamples: (f, repo) => codaOfFeature(f).verifierExamples(repo),
+  // The wish's run scripts with a declared URL (the Run tab's 🌐): configured ones carry none, so only run*.sh count.
+  programUrls: (f, repo) => {
+    const r = f.repos.find((x) => x.name === repo);
+    if (!r) return [];
+    return runnables(r.path, features.scriptsFor(r.name, r.source).run).flatMap((s) => s.urls.map((u) => ({ program: s.moniker ?? s.label, url: u.url })));
+  },
   writePlan: (f, text) => writeDoc(f.folder, "plan", text),
   merge: (path, pr, method) => github.merge(path, pr, method),
   prMessage: (f) => {
