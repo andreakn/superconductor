@@ -35,7 +35,7 @@
 import { type Logger, log as moduleLog } from "./log.ts";
 import type { Ask } from "../../shared/asks.ts";
 import type { Agent, Chat } from "../../shared/chat.ts";
-import { avoids, BEAT_MS, canTakeOver, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, MAX_TAKEOVERS, missingTags, needsOf } from "../../shared/claims.ts";
+import { avoids, BEAT_MS, canTakeOver, type Claim, cleanName, DEFAULT_STALE_MINUTES, holderOf, type InstanceIdentity, isStale, missingTags, needsOf } from "../../shared/claims.ts";
 import { auditTakeover } from "../../shared/takeover-audit.ts";
 import type { TakeoverEvidence } from "./wishes.ts";
 import { type PrDetails, unansweredCopilotThreads } from "../../shared/github.ts";
@@ -238,7 +238,7 @@ export function retryPrompt(prompt: string, attempt: number, max: number, lastFa
 const withTimeout = <T>(p: Promise<T>, what: string): Promise<T> => withStepTimeout(p, STEP_MS, what);
 
 const settingsWith = (s: UnsupervisedSettings) => ({ ...UNSUPERVISED_DEFAULTS, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) }) as Required<
-  Pick<UnsupervisedSettings, "label" | "parallel" | "maxRounds" | "maxHours" | "maxMergeRisk" | "shadowMerges">
+  Pick<UnsupervisedSettings, "label" | "parallel" | "maxRounds" | "maxHours" | "maxMergeRisk" | "shadowMerges" | "maxTakeovers">
 > &
   UnsupervisedSettings;
 
@@ -589,15 +589,16 @@ export class Supervisor {
     const over = w.claim && w.claim.by !== me.name ? w.claim.by : undefined;
     let claimId = w.claim?.by === me.name ? w.claim.id : undefined;
     let beatAt = w.claim?.by === me.name ? w.claim.beat : undefined;
-    // Every takeover counts on the issue (the claim's n); past MAX_TAKEOVERS it is a person's to look at.
+    // Every takeover counts on the issue (the claim's n); past the orchestra's maxTakeovers it is a person's to look at.
     // Answered (the label removed, or a reply in a Commission's thread), the cap is lifted: the takeovers count afresh.
+    const cap = settingsWith(o.settings).maxTakeovers;
     let lifted = false;
-    if (!claimId && over && !canTakeOver(w.claim)) {
+    if (!claimId && over && !canTakeOver(w.claim, cap)) {
       if (w.labels.includes(WISH_STAGE_LABELS["needs-human"].label)) return "capped";
       lifted = await this.capAnswered(w, path);
       if (!lifted) {
         const how = w.carrier === "slack" ? "reply in this thread" : "remove `sc:needs-human`";
-        await this.io(w).comment(path, w.number, `${CAPPED} ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${MAX_TAKEOVERS}); ${how} to let it go on (its takeovers then count afresh).`).catch(this.swallow("comment"));
+        await this.io(w).comment(path, w.number, `${CAPPED} ${w.claim?.n ?? 0} times; repeated takeovers point to a larger problem, please look. Superconductor stops taking it over (at most ${cap}); ${how} to let it go on (its takeovers then count afresh).`).catch(this.swallow("comment"));
         await this.io(w).setStage(path, w.number, "needs-human").catch(this.swallow("setStage"));
         return "capped";
       }
@@ -727,7 +728,7 @@ ${note}`);
     if (mine && w.claim && w.claim.id === mine.claimId) return { ok: false, error: "This instance is working on it already." };
     const from = w.claim && w.claim.by !== me.name ? w.claim.by : undefined;
     const started = await this.start(o, w);
-    if (started === "capped") return { ok: false, error: `It has been taken over ${w.claim?.n ?? 0} times already (the limit is ${MAX_TAKEOVERS}): repeated takeovers point to a larger problem. It needs a person to look.` };
+    if (started === "capped") return { ok: false, error: `It has been taken over ${w.claim?.n ?? 0} times already (the limit is ${settingsWith(o.settings).maxTakeovers}): repeated takeovers point to a larger problem. It needs a person to look.` };
     if (!started) return { ok: false, error: "Another instance claimed it at the same moment." };
     return { ok: true, value: from ? `Taken over from ${from}.` : "Taken." };
   }

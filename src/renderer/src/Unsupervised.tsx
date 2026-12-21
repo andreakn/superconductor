@@ -65,7 +65,7 @@ export function UnsupervisedSection(props: {
   const set = (patch: Partial<UnsupervisedSettings>) => props.onChange({ ...v, ...patch });
   const [enabled, setEnabled] = useState(Boolean(v.enabled));
   useEffect(() => setEnabled(Boolean(props.value?.enabled)), [props.value?.enabled]);
-  const num = (key: "parallel" | "maxRounds" | "maxHours", label: string, hint: string) => (
+  const num = (key: "parallel" | "maxRounds" | "maxHours" | "maxTakeovers", label: string, hint: string) => (
     <label>
       <span className="muted small">{label}</span>
       <input type="number" min={1} max={50} value={v[key] ?? ""} placeholder={String(UNSUPERVISED_DEFAULTS[key])} title={hint} onChange={(e) => set({ [key]: Number(e.target.value) || undefined })} />
@@ -112,6 +112,7 @@ export function UnsupervisedSection(props: {
         </label>
         {num("maxRounds", "Rounds", "Implement ⇄ verify rounds before it asks you")}
         {num("maxHours", "Hours", "Hours on one wish before it asks you")}
+        {num("maxTakeovers", "Takeovers", "How many times a wish may be taken over (by hand or from a quiet holder) before it needs a person")}
         <label>
           <span className="muted small">Budget $</span>
           <input
