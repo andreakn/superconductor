@@ -1,10 +1,13 @@
 // Secrets sealed through the keychain's async API (core/keychain.ts), read and sealed synchronously by the rest of the app.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyConfigInput, configView, jiraToken, sealedSecrets, SecretPending } from "../src/main/core/config.ts";
+import { applyConfigInput, configView, jiraToken, resealIn, sealedSecrets, SecretPending } from "../src/main/core/config.ts";
 import { type AsyncKeychain, KeychainCodec } from "../src/main/core/keychain.ts";
 
-/** A keychain that seals as "ours:<text>" and cannot read anything else; counts its calls. */
+/**
+ * A keychain that seals as "ours:<text>", reads "old:<text>" (sealed with its previous key: shouldReEncrypt) and
+ * cannot read anything else; counts its calls.
+ */
 function fakeKeychain(available = true) {
   const calls = { encrypt: 0, decrypt: 0 };
   const k: AsyncKeychain = {
@@ -12,8 +15,9 @@ function fakeKeychain(available = true) {
     encrypt: async (t) => (calls.encrypt++, `ours:${t}`),
     decrypt: async (s) => {
       calls.decrypt++;
-      if (!s.startsWith("ours:")) throw new Error("Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.");
-      return s.slice(5);
+      if (s.startsWith("ours:")) return { text: s.slice(5), shouldReEncrypt: false };
+      if (s.startsWith("old:")) return { text: s.slice(4), shouldReEncrypt: true };
+      throw new Error("Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.");
     },
   };
   return { k, calls };
@@ -75,4 +79,83 @@ test("every sealed secret in a config is found, an early build's bare station to
   });
   assert.deepEqual(found.sort(), ["j", "k", "old", "s"]);
   assert.deepEqual(sealedSecrets(undefined), []);
+});
+
+test("secrets the keychain flags are sealed again, once; the new ciphertext reads without the keychain", async () => {
+  const { k, calls } = fakeKeychain();
+  const codec = new KeychainCodec(k);
+  await codec.start(["old:a", "ours:b"]);
+  assert.equal(codec.decrypt("old:a"), "a", "the old one still reads");
+  const map = await codec.reseal();
+  assert.deepEqual([...map], [["old:a", "ours:a"]]);
+  assert.equal(calls.encrypt, 1);
+  const decrypts = calls.decrypt;
+  assert.equal(codec.decrypt("ours:a"), "a");
+  assert.equal(calls.decrypt, decrypts, "no keychain call for the new ciphertext");
+  assert.equal((await codec.reseal()).size, 0, "nothing the second time");
+  assert.equal(calls.encrypt, 1);
+});
+
+test("without a keychain to encrypt with, nothing is sealed again", async () => {
+  const { k, calls } = fakeKeychain(false);
+  const codec = new KeychainCodec(k);
+  await codec.start(["old:a"]);
+  assert.equal((await codec.reseal()).size, 0);
+  assert.equal(calls.encrypt, 0);
+});
+
+test("a secret whose new sealing fails is left as it is, and reseal() does not throw", async () => {
+  const { k } = fakeKeychain();
+  const codec = new KeychainCodec({ ...k, encrypt: async () => Promise.reject(new Error("keychain locked")) });
+  await codec.start(["old:a"]);
+  assert.equal((await codec.reseal()).size, 0);
+  assert.equal(codec.decrypt("old:a"), "a");
+});
+
+test("another app's secret (unreadable) is never sealed again", async () => {
+  const { k, calls } = fakeKeychain();
+  const codec = new KeychainCodec(k);
+  await codec.start(["caboose:x", "old:a"]);
+  const map = await codec.reseal();
+  assert.deepEqual([...map.keys()], ["old:a"]);
+  assert.equal(calls.encrypt, 1);
+});
+
+test("resealIn replaces each old ciphertext in the config and the ether key, and changes nothing else", () => {
+  const map = new Map([
+    ["old:a", "ours:a"],
+    ["old:sl", "ours:sl"],
+    ["old:k", "ours:k"],
+    ["old:s", "ours:s"],
+    ["old:e", "ours:e"],
+  ]);
+  const config = {
+    featuresRoot: "/f",
+    jira: { level: "optional" as const, token: { enc: "old:a" } },
+    lines: { Work: { slack: { token: { enc: "old:sl" } }, jira: { level: "off" as const, token: { plain: "p" } } } },
+    localLlms: [
+      { id: "l", name: "l", baseUrl: "http://x", apiKey: { enc: "old:k" } },
+      { id: "m", name: "m", baseUrl: "http://y", apiKey: { enc: "other" } },
+    ],
+    radio: { enabled: true, station: "old:s" as never },
+  };
+  const before = structuredClone(config);
+  const out = resealIn(config, map);
+  assert.deepEqual(config, before, "the input is not changed");
+  assert.deepEqual(out, {
+    featuresRoot: "/f",
+    jira: { level: "optional", token: { enc: "ours:a" } },
+    lines: { Work: { slack: { token: { enc: "ours:sl" } }, jira: { level: "off", token: { plain: "p" } } } },
+    localLlms: [
+      { id: "l", name: "l", baseUrl: "http://x", apiKey: { enc: "ours:k" } },
+      { id: "m", name: "m", baseUrl: "http://y", apiKey: { enc: "other" } },
+    ],
+    radio: { enabled: true, station: "ours:s" },
+  });
+  const ether = { v: 1, key: { enc: "old:e" } };
+  assert.deepEqual(resealIn(ether, map), { v: 1, key: { enc: "ours:e" } });
+  assert.deepEqual(ether, { v: 1, key: { enc: "old:e" } });
+  const untouched = { v: 1, key: { enc: "ours:z" } };
+  assert.equal(resealIn(untouched, map), untouched, "nothing matched: the same object");
+  assert.equal(resealIn(config, new Map()), config);
 });

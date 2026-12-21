@@ -8,7 +8,8 @@ import { SecretPending, type SecretCodec } from "./config.ts";
 export type AsyncKeychain = {
   available(): Promise<boolean>;
   encrypt(plain: string): Promise<string>;
-  decrypt(sealed: string): Promise<string>;
+  /** The text, and whether the keychain asks for it to be sealed again (safeStorage's shouldReEncrypt: its key changed). */
+  decrypt(sealed: string): Promise<{ text: string; shouldReEncrypt: boolean }>;
 };
 
 export class KeychainCodec implements SecretCodec {
@@ -20,6 +21,8 @@ export class KeychainCodec implements SecretCodec {
   /** Text → its ciphertext, sealed ahead by prepare(). */
   private readonly sealed = new Map<string, string>();
   private readonly reading = new Map<string, Promise<void>>();
+  /** Ciphertexts the keychain asked to be sealed again (reseal()). */
+  private readonly stale = new Set<string>();
 
   private readonly keychain: AsyncKeychain;
 
@@ -46,7 +49,10 @@ export class KeychainCodec implements SecretCodec {
       p = this.keychain
         .decrypt(s)
         .then(
-          (text) => void this.plain.set(s, text),
+          ({ text, shouldReEncrypt }) => {
+            this.plain.set(s, text);
+            if (shouldReEncrypt) this.stale.add(s);
+          },
           (e: unknown) => void this.plain.set(s, e instanceof Error ? e : new Error(String(e))),
         )
         .finally(() => this.reading.delete(s));
@@ -78,6 +84,32 @@ export class KeychainCodec implements SecretCodec {
         this.plain.set(s, t);
       }),
     );
+  }
+
+  /**
+   * Seals again the secrets the keychain asked for (shouldReEncrypt): old ciphertext → new, for the files to be
+   * rewritten with (resealIn). Nothing while the keychain cannot encrypt; a secret whose encryption fails is left
+   * as it is (it is tried again on the next start). Never throws.
+   */
+  async reseal(): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!this.canEncrypt) return out;
+    await Promise.all(
+      [...this.stale].map(async (old) => {
+        const text = this.plain.get(old);
+        if (typeof text !== "string") return void this.stale.delete(old);
+        try {
+          const s = await this.keychain.encrypt(text);
+          this.plain.set(s, text);
+          this.sealed.set(text, s);
+          this.stale.delete(old);
+          out.set(old, s);
+        } catch {
+          // left as it is: the old ciphertext still reads
+        }
+      }),
+    );
+    return out;
   }
 
   /** A secret sealed ahead by prepare(). */

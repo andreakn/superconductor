@@ -120,6 +120,7 @@ import {
   readLocalConfig,
   saveLocalConfig,
   seal,
+  resealIn,
   sealedSecrets,
   type SecretCodec,
   unseal,
@@ -280,7 +281,10 @@ const reloadConfig = () => {
 const keychain = new KeychainCodec({
   available: () => safeStorage.isAsyncEncryptionAvailable(),
   encrypt: async (s) => (await safeStorage.encryptStringAsync(s)).toString("base64"),
-  decrypt: async (s) => (await safeStorage.decryptStringAsync(Buffer.from(s, "base64"))).result,
+  decrypt: async (s) => {
+    const r = await safeStorage.decryptStringAsync(Buffer.from(s, "base64"));
+    return { text: r.result, shouldReEncrypt: r.shouldReEncrypt };
+  },
 });
 const codec: SecretCodec = keychain;
 /** Every sealed secret saved on this machine: the config's and the ether key's. */
@@ -298,6 +302,32 @@ function savedSecrets(): string[] {
 }
 /** Resolves once the keychain is open and the saved secrets are read. */
 const keychainReady = app.whenReady().then(() => keychain.start(savedSecrets()));
+/**
+ * The secrets the keychain asked to be sealed again (its key changed) are, once it is read, and the config and the
+ * ether key are rewritten with the new ciphertexts. After keychainReady, not part of it: the window does not wait.
+ */
+void keychainReady.then(async () => {
+  try {
+    const map = await keychain.reseal();
+    if (map.size === 0) return;
+    const config = readLocalConfig(configDir);
+    const resealed = resealIn(config, map);
+    if (resealed !== config) {
+      saveLocalConfig(configDir, resealed);
+      reloadConfig();
+      features.setConfig(localConfig);
+    }
+    const ether = etherKeyFile(dataDir);
+    if (existsSync(ether)) {
+      const key = JSON.parse(readFileSync(ether, "utf8")) as unknown;
+      const next = resealIn(key, map);
+      if (next !== key) writeFileSync(ether, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+    }
+    appLog.info("main.keychain", `re-sealed ${map.size} secret${map.size === 1 ? "" : "s"} the keychain asked for`);
+  } catch (e) {
+    appLog.error("main.keychain", "re-sealing secrets failed", e);
+  }
+});
 /** A Jira client for a line (its own Jira, or the general one) when that is on and has site, email and token. */
 function jira(line?: string): Jira | null {
   const j = forLine(localConfig, line).jira;
