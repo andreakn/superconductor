@@ -68,6 +68,7 @@ export default defineConfig({
             { label: ".devtools in a repo", link: "/reference/devtools/" },
             { label: "Keyboard shortcuts", link: "/reference/shortcuts/" },
             { label: "Agent tools", link: "/reference/agent-tools/" },
+            { label: "HTTP API and CLI", link: "/reference/api/" },
           ],
         },
         { label: "FAQ", link: "/faq/" },

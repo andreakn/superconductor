@@ -8,6 +8,7 @@
     "start": "electron-vite build && node scripts/start.mjs",
     "test": "node --test --test-force-exit test/",
     "typecheck": "tsc -p .",
+    "sc": "node scripts/sc.mjs",
     "spike": "node spike/phase0.ts"
   },
   "license": "AGPL-3.0-only",
