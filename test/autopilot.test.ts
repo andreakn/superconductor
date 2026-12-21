@@ -556,7 +556,7 @@ import { fixVerifyMessage, MAX_VERIFY, recordVerification, verifyMessage } from 
 import type { WishVerdict } from "../src/shared/types.ts";
 
 const PASS = { grade: "pass" as const, note: "ok" };
-const RUBRIC = { requirements: PASS, builds: PASS, tests: PASS, coverage: PASS, testQuality: PASS, codeQuality: PASS, scope: PASS };
+const RUBRIC = { requirements: PASS, builds: PASS, tests: PASS, coverage: PASS, testQuality: PASS, codeQuality: PASS, scope: PASS, recorded: PASS };
 const verdict = (over: Partial<Extract<WishVerdict, { kind: "verification" }>> = {}): Extract<WishVerdict, { kind: "verification" }> => ({ kind: "verification", approved: true, summary: "fine", rubric: RUBRIC, risk: "low", riskReason: "small", ...over });
 const verifying = (over: Partial<AutopilotInput> = {}) => input({ verify: { max: "low", chats: {} }, ...over });
 const approved = (risk: "low" | "medium" | "high", head = "c1", more: object = {}) => ({ head, chatId: "v1", turns: 0, rounds: 0, done: { approved: true, risk, summary: "fine", at: long }, ...more });
