@@ -20,6 +20,10 @@ In this order:
 3. Configure → Pull requests → Auditions, the instructions for every repo.
 4. The built-in default.
 
+## Lessons in a review
+
+The agent is told the repo's [lessons](../coda/) in force, each with its id (never the laws of the land). When one of its comments applies a lesson, it says which. After the review is posted, each refresh of the Auditions view reads how those comments were received: 👍 and 👎, replies and whether the thread was resolved, leaving out your own reactions and replies. It reads them for 90 days after posting, and stops 7 days after the PR is merged or closed. The counts show per lesson in the repo's [Lessons tab](../coda/#the-lessons-tab).
+
 ## On the phone
 
 [Offstage](../remote-access/) has the same list: read a drafted review, drop comments, post it, and talk to its chat.

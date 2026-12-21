@@ -55,6 +55,8 @@ export type AuditionComment = {
   body: string;
   /** The line's text, to show the comment beside its code. */
   lineText?: string;
+  /** The Coda lesson of the PR's repo it applies (its id): its reactions and replies are counted for that lesson. */
+  lesson?: string;
 };
 
 /** The review as drafted (in the run folder, audition.json). */
@@ -124,6 +126,28 @@ export type PostedAudition = {
   author?: string;
   /** The PR's state now, when GitHub could be asked (absent: unknown, shown as open). Not kept in the file. */
   state?: PrState;
+  /** The line comments that applied a Coda lesson: how GitHub received them is read at the Auditions poll. */
+  lessonComments?: PostedComment[];
+  /** The review's GraphQL node id, when GitHub answered the post. */
+  reviewId?: string;
+  /** When the PR was first seen merged or closed: its comments are read for SIGNALS_AFTER_CLOSE_MS more. */
+  closedSeenAt?: string;
+};
+
+/** How a posted comment was received, not counting the user's own reactions and replies. */
+export type CommentSignals = { up: number; down: number; replied: number; resolved: boolean };
+
+/** A posted line comment that applied a lesson, and how it was received on GitHub. */
+export type PostedComment = {
+  lesson: string;
+  path: string;
+  line: number;
+  body: string;
+  /** The review comment's GraphQL node id (filled in at posting, else from the threads when first read). */
+  id?: string;
+  signals?: CommentSignals;
+  /** When the signals were last read. */
+  readAt?: string;
 };
 
 export type PrState = "OPEN" | "MERGED" | "CLOSED";
@@ -166,7 +190,14 @@ export function postedOf(
     by,
     repo: a.repo,
     author: a.author,
+    ...lessonCommentsOf(draft),
   };
+}
+
+/** The draft's comments that applied a lesson, as kept with the posted review (nothing when none did). */
+function lessonCommentsOf(draft: AuditionDraft): Pick<PostedAudition, "lessonComments"> {
+  const list = draft.comments.flatMap((c): PostedComment[] => (c.lesson ? [{ lesson: c.lesson, path: c.path, line: c.line, body: c.body }] : []));
+  return list.length ? { lessonComments: list } : {};
 }
 
 /** Why ✈ Autopilot is offered for an approved PR (AuditionsOverview.autopilot): its repo allows autopilot, or its author is a customer. */
@@ -200,6 +231,148 @@ export const prOver = (states: Record<string, string>, r: { slug: string; number
   const s = states[auditionKey(r)];
   return s === "MERGED" || s === "CLOSED";
 };
+
+// --- how the comments that applied a lesson were received (read at the Auditions poll, counted per lesson)
+
+const DAY_MS = 24 * 60 * 60_000;
+/** A posted review's lesson comments are read for this long after posting… */
+export const SIGNALS_MAX_AGE_MS = 90 * DAY_MS;
+/** …and no longer than this after its PR was first seen merged or closed. */
+export const SIGNALS_AFTER_CLOSE_MS = 7 * DAY_MS;
+
+/** Whether a posted review's lesson comments are still read at `now`: posted within 90 days, its PR open (or unknown) or closed under 7 days ago. */
+export function signalsTracked(p: Pick<PostedAudition, "lessonComments" | "postedAt" | "closedSeenAt">, now: number): boolean {
+  if (!p.lessonComments?.length) return false;
+  const posted = Date.parse(p.postedAt);
+  if (!Number.isFinite(posted) || now - posted > SIGNALS_MAX_AGE_MS) return false;
+  return !p.closedSeenAt || now - Date.parse(p.closedSeenAt) <= SIGNALS_AFTER_CLOSE_MS;
+}
+
+/** The entry with when its PR was first seen closed, from its state now (a reopened PR is tracked again). */
+export function withClosedSeen(p: PostedAudition, state: string | undefined, now: number): PostedAudition {
+  const s = asPrState(state);
+  if (s === "OPEN" && p.closedSeenAt) {
+    const { closedSeenAt: _, ...rest } = p;
+    return rest;
+  }
+  if ((s === "MERGED" || s === "CLOSED") && !p.closedSeenAt) return { ...p, closedSeenAt: new Date(now).toISOString() };
+  return p;
+}
+
+/** The PRs of some posted entries, each once, in order (the aliases p0, p1… of postedSignalsQuery). */
+const signalPrs = (entries: { slug: string; number: number }[]) => [...new Map(entries.map((e) => [auditionKey(e), { slug: e.slug, number: e.number }])).values()];
+const validPr = (p: { slug: string; number: number }) => /^[\w.-]+\/[\w.-]+$/.test(p.slug) && Number.isInteger(p.number) && p.number > 0;
+
+/** One query for the review threads of the entries' PRs (aliases p0, p1…, one per PR) and the signed-in login. Slugs and numbers are checked first. */
+export function postedSignalsQuery(entries: { slug: string; number: number }[]): string | null {
+  const prs = signalPrs(entries);
+  const parts = prs.map((p, i) => {
+    if (!validPr(p)) return "";
+    const [owner, name] = p.slug.split("/");
+    return `p${i}: repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${p.number}) { reviewThreads(first: 100) { nodes { isResolved path line originalLine comments(first: 50) { nodes { id body author { login } reactionGroups { content viewerHasReacted reactors { totalCount } } } } } } } }`;
+  });
+  if (!parts.some(Boolean)) return null;
+  return `query { viewer { login } ${parts.filter(Boolean).join(" ")} }`;
+}
+
+type RawThreadComment = { id?: string; body?: string; author?: { login?: string } | null; reactionGroups?: { content?: string; viewerHasReacted?: boolean; reactors?: { totalCount?: number } }[] };
+type RawThread = { isResolved?: boolean; path?: string; line?: number | null; originalLine?: number | null; comments?: { nodes?: RawThreadComment[] } };
+
+const sameText = (a: string, b: string) => a.replace(/\r\n/g, "\n").trim() === b.replace(/\r\n/g, "\n").trim();
+
+/**
+ * The entries with their lesson comments' signals from postedSignalsQuery's answer: each comment is found by the
+ * node id of its thread's first comment, else (no id yet) by path, line and body among the user's own threads. 👍 and
+ * 👎 on it and later replies in its thread are counted without the user's own. PRs not answered are left as they were.
+ */
+export function parsePostedSignals(json: string, entries: PostedAudition[], now: Date = new Date()): PostedAudition[] {
+  const v = JSON.parse(json) as { data?: Record<string, { login?: string } | { pullRequest?: { reviewThreads?: { nodes?: RawThread[] } } | null } | null> };
+  const viewer = (v.data?.viewer as { login?: string } | undefined)?.login?.toLowerCase();
+  const prs = signalPrs(entries);
+  const threadsOf = new Map<string, RawThread[]>();
+  prs.forEach((p, i) => {
+    const pr = (v.data?.[`p${i}`] as { pullRequest?: { reviewThreads?: { nodes?: RawThread[] } } | null } | null | undefined)?.pullRequest;
+    if (pr?.reviewThreads) threadsOf.set(auditionKey(p), pr.reviewThreads.nodes ?? []);
+  });
+  const mine = (login: string | undefined) => Boolean(viewer && login?.toLowerCase() === viewer);
+  const used = new Set<RawThread>();
+  return entries.map((e) => {
+    const threads = threadsOf.get(auditionKey(e));
+    if (!threads || !e.lessonComments?.length) return e;
+    const lessonComments = e.lessonComments.map((c) => {
+      const first = (t: RawThread) => t.comments?.nodes?.[0];
+      const t = c.id
+        ? threads.find((x) => first(x)?.id === c.id)
+        : threads.find((x) => {
+            const f = first(x);
+            return !used.has(x) && f && (!viewer || mine(f.author?.login)) && x.path === c.path && (x.line === c.line || x.originalLine === c.line) && sameText(f.body ?? "", c.body);
+          });
+      const head = t && first(t);
+      if (!t || !head?.id) return c;
+      used.add(t);
+      const count = (content: string) => {
+        const g = head.reactionGroups?.find((r) => r.content === content);
+        return Math.max(0, (g?.reactors?.totalCount ?? 0) - (g?.viewerHasReacted ? 1 : 0));
+      };
+      const replied = (t.comments?.nodes ?? []).slice(1).filter((x) => !mine(x.author?.login)).length;
+      return { ...c, id: head.id, signals: { up: count("THUMBS_UP"), down: count("THUMBS_DOWN"), replied, resolved: Boolean(t.isResolved) }, readAt: now.toISOString() };
+    });
+    return { ...e, lessonComments };
+  });
+}
+
+/** A review comment as `GET repos/{slug}/pulls/{n}/reviews/{id}/comments` lists it. */
+type RestReviewComment = { node_id?: string; path?: string; line?: number | null; original_line?: number | null; body?: string };
+
+/** The lesson comments with their node ids from the posted review's comments, matched by path, line and body. */
+export function matchCommentIds(comments: PostedComment[], rest: RestReviewComment[]): PostedComment[] {
+  const used = new Set<RestReviewComment>();
+  return comments.map((c) => {
+    if (c.id) return c;
+    const r = rest.find((x) => !used.has(x) && x.node_id && x.path === c.path && (x.line === c.line || x.original_line === c.line) && sameText(x.body ?? "", c.body));
+    if (!r) return c;
+    used.add(r);
+    return { ...c, id: r.node_id };
+  });
+}
+
+/** How a lesson's audition comments were received, summed over the posted reviews: comments, 👍, 👎, how many were resolved and how many were replied to. */
+export type AuditionTally = { comments: number; up: number; down: number; resolved: number; replied: number; prs: string[] };
+
+/** A lesson's tally over the posted reviews (`repo`: only those of that configured repo). */
+export function auditionTally(posted: PostedAudition[], lessonId: string, repo?: string): AuditionTally {
+  return auditionTallies(posted, repo)[lessonId] ?? { comments: 0, up: 0, down: 0, resolved: 0, replied: 0, prs: [] };
+}
+
+/** Every lesson's tally over the posted reviews, by lesson id (`repo`: only those of that configured repo). */
+export function auditionTallies(posted: PostedAudition[], repo?: string): Record<string, AuditionTally> {
+  const out: Record<string, AuditionTally> = {};
+  for (const p of posted) {
+    if (repo !== undefined && p.repo !== repo) continue;
+    for (const c of p.lessonComments ?? []) {
+      const t = (out[c.lesson] ??= { comments: 0, up: 0, down: 0, resolved: 0, replied: 0, prs: [] });
+      t.comments++;
+      t.up += c.signals?.up ?? 0;
+      t.down += c.signals?.down ?? 0;
+      if (c.signals?.resolved) t.resolved++;
+      if (c.signals?.replied) t.replied++;
+      const pr = `${p.slug}#${p.number}`;
+      if (!t.prs.includes(pr)) t.prs.push(pr);
+    }
+  }
+  return out;
+}
+
+/** "auditions: 5 comments · 3 👍 · 1 👎 · 2 resolved · 1 replied" (parts that are zero left out, but the comments). */
+export function tallyLine(t: AuditionTally): string {
+  return [
+    `auditions: ${t.comments} comment${t.comments === 1 ? "" : "s"}`,
+    ...(t.up ? [`${t.up} 👍`] : []),
+    ...(t.down ? [`${t.down} 👎`] : []),
+    ...(t.resolved ? [`${t.resolved} resolved`] : []),
+    ...(t.replied ? [`${t.replied} replied`] : []),
+  ].join(" · ");
+}
 
 /** A review request put off: until a moment (ISO), or indefinitely (no `until`). Kept in dataDir/auditions-postponed.json. */
 export type AuditionPostpone = { slug: string; number: number; title?: string; until?: string };

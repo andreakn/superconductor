@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { auditionReadRefusal, Auditions, AUDITIONS_FRESH_MS, prMarkdown, readDraft, writeDraft } from "../src/main/core/auditions.ts";
 import { codaAnswer } from "../src/main/core/chats.ts";
+import { Coda } from "../src/main/core/coda.ts";
 import { Comments } from "../src/main/core/comments.ts";
 import { superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
 import { Store } from "../src/main/core/store.ts";
@@ -17,6 +18,15 @@ import {
   auditionAutopilotTitle,
   auditionCount,
   type AuditionRun,
+  auditionTallies,
+  auditionTally,
+  matchCommentIds,
+  parsePostedSignals,
+  type PostedAudition,
+  postedSignalsQuery,
+  signalsTracked,
+  tallyLine,
+  withClosedSeen,
   parsePrStates,
   postedDone,
   prOver,
@@ -548,4 +558,235 @@ test("the autopilot sketch's title and prompt: nothing to implement, merge", () 
   assert.match(text, /approved in an audition/);
   assert.match(text, /nothing to implement/i);
   assert.match(text, /merge/);
+});
+
+// --- lessons in auditions: the comments that applied one, and how GitHub received them
+
+const lessonsCoda = () => {
+  const c = new Coda(() => join(tmp, "coda-aud"));
+  const l = c.add("api", { rule: "Handle the error path", why: "it swallowed failures", source: "people" });
+  const proposed = c.add("api", { rule: "Proposed only", source: "copilot", proposed: { run: "r1" } });
+  return { c, id: l.id, proposedId: proposed.id };
+};
+
+test("an audition is told its repo's lessons in force with their ids, and AuditionComment takes a known one", () => {
+  const { c, id, proposedId } = lessonsCoda();
+  const text = superconductorInstructions(host, "claude", undefined, [], [], undefined, (repo) => c.lessons(repo), [{ id: "law1", rule: "A law", source: "you", evidence: [], seen: 1, createdAt: "" }]);
+  assert.match(text, new RegExp(`- \\[${id}\\] Handle the error path \\(it swallowed failures\\)`));
+  assert.match(text, /pass its id as `lesson` to AuditionComment/);
+  assert.doesNotMatch(text, /Proposed only|A law|law1/);
+  assert.doesNotMatch(superconductorInstructions(host, "claude"), /pass its id as `lesson`/, "no lessons: nothing said");
+
+  writeDraft(runFolder, emptyDraft());
+  const h = superconductorHandlers(() => host, new Comments(new Store(join(tmp, "state-l.json"))), undefined, { coda: c });
+  assert.match(h.auditionComment({ path: "src/app.ts", line: 12, body: "x", lesson: "nope" }), /no lesson in force with the id nope.*Nothing was recorded/);
+  assert.match(h.auditionComment({ path: "src/app.ts", line: 12, body: "x", lesson: proposedId }), /no lesson in force/, "a proposal is not in force");
+  assert.match(h.auditionComment({ path: "src/app.ts", line: 12, body: "c is never used", lesson: id }), new RegExp(`applying lesson ${id}`));
+  assert.match(h.auditionComment({ path: "src/app.ts", line: 13, body: "plain" }), /Recorded comment 2/);
+  const d = readDraft(runFolder);
+  assert.equal(d.comments[0].lesson, id, "kept through readDraft");
+  assert.equal(d.comments[1].lesson, undefined);
+  assert.match(h.auditionDraft(), new RegExp(`\\(lesson ${id}\\)`));
+  writeDraft(runFolder, emptyDraft());
+});
+
+const run7 = { slug: "acme/api", number: 7, title: "t", url: "u", headSha: "abc", repo: "api", author: "ola" };
+
+test("postedOf keeps the comments that applied a lesson, and only those", () => {
+  const p = postedOf(
+    run7,
+    {
+      verdict: "comment",
+      body: "",
+      comments: [
+        { id: "1", path: "a.ts", line: 3, side: "RIGHT", body: "uses L1", lesson: "L1" },
+        { id: "2", path: "a.ts", line: 4, side: "RIGHT", body: "plain" },
+      ],
+    },
+    "you",
+  );
+  assert.equal(p.comments, 2);
+  assert.deepEqual(p.lessonComments, [{ lesson: "L1", path: "a.ts", line: 3, body: "uses L1" }]);
+  assert.equal(postedOf(run7, { verdict: "approve", body: "", comments: [] }, "you").lessonComments, undefined);
+});
+
+test("notePosted still keeps 50 and keeps the lesson comments", () => {
+  const a = new Auditions(join(tmp, "posted-cap.json"));
+  const p: PostedAudition = { ...run7, verdict: "comment", comments: 1, postedAt: "2026-12-10T10:00:00Z", by: "you", lessonComments: [{ lesson: "L1", path: "a.ts", line: 3, body: "b" }] };
+  for (let n = 1; n <= 55; n++) a.notePosted({ ...p, number: n });
+  assert.equal(a.posted().length, 50);
+  assert.equal(a.posted()[0].number, 55);
+  assert.deepEqual(a.posted()[0].lessonComments, p.lessonComments);
+});
+
+const thread = (over: { id?: string; resolved?: boolean; path?: string; line?: number; body?: string; author?: string; up?: number; upMine?: boolean; down?: number; replies?: string[] }) => ({
+  isResolved: over.resolved ?? false,
+  path: over.path ?? "a.ts",
+  line: over.line ?? 3,
+  originalLine: over.line ?? 3,
+  comments: {
+    nodes: [
+      {
+        id: over.id ?? "C1",
+        body: over.body ?? "uses L1",
+        author: { login: over.author ?? "me" },
+        reactionGroups: [
+          { content: "THUMBS_UP", viewerHasReacted: over.upMine ?? false, reactors: { totalCount: over.up ?? 0 } },
+          { content: "THUMBS_DOWN", viewerHasReacted: false, reactors: { totalCount: over.down ?? 0 } },
+          { content: "HEART", viewerHasReacted: false, reactors: { totalCount: 4 } },
+        ],
+      },
+      ...(over.replies ?? []).map((login, i) => ({ id: `R${i}`, body: "reply", author: { login }, reactionGroups: [] })),
+    ],
+  },
+});
+const entry = (over: Partial<PostedAudition> = {}): PostedAudition => ({ ...run7, verdict: "comment", comments: 1, postedAt: "2026-12-10T10:00:00Z", by: "you", lessonComments: [{ lesson: "L1", path: "a.ts", line: 3, body: "uses L1", id: "C1" }], ...over });
+
+test("posted signals: one aliased query per PR, odd slugs left out", () => {
+  const q = postedSignalsQuery([entry(), entry({ headSha: "def" }), entry({ slug: 'evil"/x' }), entry({ slug: "acme/web", number: 3 })])!;
+  assert.match(q, /viewer \{ login \}/);
+  assert.match(q, /p0: repository\(owner: "acme", name: "api"\) \{ pullRequest\(number: 7\) \{ reviewThreads\(first: 100\)/);
+  assert.doesNotMatch(q, /p1:|evil/, "one alias per PR");
+  assert.match(q, /p2: repository\(owner: "acme", name: "web"\)/);
+  assert.match(q, /reactionGroups \{ content viewerHasReacted reactors \{ totalCount \} \}/);
+  assert.equal(postedSignalsQuery([entry({ slug: "x" })]), null);
+});
+
+test("posted signals: 👍 and 👎 and replies without the user's own, resolution, matched by id or by place and body", () => {
+  const e1 = entry({
+    lessonComments: [
+      { lesson: "L1", path: "a.ts", line: 3, body: "uses L1", id: "C1" },
+      { lesson: "L2", path: "b.ts", line: 9, body: "uses L2\n" },
+      { lesson: "L1", path: "c.ts", line: 1, body: "gone" },
+    ],
+  });
+  const other = entry({ slug: "acme/web", number: 3, lessonComments: [{ lesson: "L1", path: "a.ts", line: 3, body: "x", id: "W1" }] });
+  const json = JSON.stringify({
+    data: {
+      viewer: { login: "Me" },
+      p0: {
+        pullRequest: {
+          reviewThreads: {
+            nodes: [
+              thread({ id: "C1", up: 3, upMine: true, down: 1, resolved: true, replies: ["ola", "me", "copilot"] }),
+              thread({ id: "X9", path: "b.ts", line: 9, body: "uses L2", author: "someone-else", up: 5 }),
+              thread({ id: "C2", path: "b.ts", line: 9, body: "uses L2\r\n", up: 1 }),
+            ],
+          },
+        },
+      },
+      p1: null,
+    },
+  });
+  const now = new Date("2026-12-11T10:00:00Z");
+  const [a, b] = parsePostedSignals(json, [e1, other], now);
+  assert.deepEqual(a.lessonComments![0], { lesson: "L1", path: "a.ts", line: 3, body: "uses L1", id: "C1", signals: { up: 2, down: 1, replied: 2, resolved: true }, readAt: now.toISOString() });
+  assert.equal(a.lessonComments![1].id, "C2", "found by path, line and body; another's thread with the same text is not ours");
+  assert.deepEqual(a.lessonComments![1].signals, { up: 1, down: 0, replied: 0, resolved: false });
+  assert.deepEqual(a.lessonComments![2], e1.lessonComments![2], "not found: left as it was");
+  assert.equal(b, other, "a PR not answered is left as it was");
+});
+
+test("the comment ids are matched from the posted review's comments", () => {
+  const list = [
+    { lesson: "L1", path: "a.ts", line: 3, body: "one" },
+    { lesson: "L2", path: "a.ts", line: 3, body: "two" },
+    { lesson: "L3", path: "z.ts", line: 1, body: "none" },
+  ];
+  const out = matchCommentIds(list, [
+    { node_id: "N2", path: "a.ts", line: 3, body: "two" },
+    { node_id: "N1", path: "a.ts", line: null, original_line: 3, body: "one\r\n" },
+  ]);
+  assert.deepEqual(out.map((c) => c.id), ["N1", "N2", undefined]);
+});
+
+test("the tracking window: 90 days from posting, 7 days after the PR was seen closed", () => {
+  const now = Date.parse("2026-12-20T10:00:00Z");
+  const day = 24 * 60 * 60_000;
+  assert.equal(signalsTracked(entry({ postedAt: new Date(now - 10 * day).toISOString() }), now), true, "open");
+  assert.equal(signalsTracked(entry({ postedAt: new Date(now - 91 * day).toISOString() }), now), false, "older than 90 days");
+  assert.equal(signalsTracked(entry({ postedAt: new Date(now - 10 * day).toISOString(), closedSeenAt: new Date(now - 6 * day).toISOString() }), now), true, "closed 6 days ago");
+  assert.equal(signalsTracked(entry({ postedAt: new Date(now - 10 * day).toISOString(), closedSeenAt: new Date(now - 8 * day).toISOString() }), now), false, "closed 8 days ago");
+  assert.equal(signalsTracked(entry({ lessonComments: [] }), now), false, "no lesson comments");
+  const closed = withClosedSeen(entry(), "MERGED", now);
+  assert.equal(closed.closedSeenAt, new Date(now).toISOString());
+  assert.equal(withClosedSeen(closed, "CLOSED", now + day).closedSeenAt, closed.closedSeenAt, "first seen kept");
+  assert.equal(withClosedSeen(closed, "OPEN", now).closedSeenAt, undefined, "reopened");
+  assert.equal(withClosedSeen(entry(), undefined, now).closedSeenAt, undefined, "unknown");
+});
+
+test("Auditions.readSignals: tracked entries only, once per poll, per PR when the batch fails, signals kept when a read fails", async () => {
+  const day = 24 * 60 * 60_000;
+  let now = Date.parse("2026-12-20T10:00:00Z");
+  const file = join(tmp, "posted-signals.json");
+  const calls: string[] = [];
+  let failAll = false;
+  let failWeb = false;
+  const a = new Auditions(
+    file,
+    async (_f, args) => {
+      const q = args.find((x) => x.startsWith("query="))!;
+      calls.push(q);
+      if (failAll && q.includes("p1")) throw new Error("Could not resolve");
+      if (failWeb && q.includes('name: "web"')) throw new Error("HTTP 502");
+      const data: Record<string, unknown> = { viewer: { login: "me" } };
+      for (const m of q.matchAll(/(p\d+): repository\(owner: "\w+", name: "(\w+)"\)/g))
+        data[m[1]] = { pullRequest: { reviewThreads: { nodes: [thread({ id: m[2] === "web" ? "W1" : "C1", up: 2, replies: ["ola"] })] } } };
+      return JSON.stringify({ data });
+    },
+    () => now,
+  );
+  const iso = (t: number) => new Date(t).toISOString();
+  writeFileSync(
+    file,
+    JSON.stringify([
+      entry({ postedAt: iso(now - day) }),
+      entry({ slug: "acme/web", number: 3, repo: "web", postedAt: iso(now - day), lessonComments: [{ lesson: "L9", path: "a.ts", line: 3, body: "uses L1", id: "W1" }] }),
+      entry({ number: 8, postedAt: iso(now - 100 * day) }),
+      entry({ number: 9, postedAt: iso(now - day), closedSeenAt: iso(now - 8 * day) }),
+      entry({ number: 10, postedAt: iso(now - day), lessonComments: undefined }),
+    ]),
+  );
+  assert.deepEqual((await a.readSignals(tmp, { "acme/api#7": "OPEN", "acme/web#3": "MERGED" })).sort(), ["api", "web"]);
+  assert.equal(calls.length, 1);
+  assert.doesNotMatch(calls[0], /number: (8|9|10)\b/, "old, long closed and lesson-less ones are not read");
+  let posted = a.posted();
+  assert.deepEqual(posted[0].lessonComments![0].signals, { up: 2, down: 0, replied: 1, resolved: false });
+  assert.equal(posted[1].closedSeenAt, iso(now), "first seen closed now");
+  assert.equal(posted[2].lessonComments![0].signals, undefined);
+  assert.deepEqual(await a.readSignals(tmp, {}), [], "kept until the next poll");
+  assert.equal(calls.length, 1);
+
+  // The batch fails: each PR on its own; the one that cannot be read keeps what it had.
+  now += 6 * 60_000;
+  calls.length = 0;
+  failAll = true;
+  failWeb = true;
+  assert.deepEqual(await a.readSignals(tmp, {}, true), []);
+  assert.equal(calls.length, 3, "the batch, then each");
+  posted = a.posted();
+  assert.deepEqual(posted[1].lessonComments![0].signals, { up: 2, down: 0, replied: 1, resolved: false });
+  // Eight days after the web PR was seen merged, it is read no longer.
+  now += 8 * day;
+  calls.length = 0;
+  failAll = failWeb = false;
+  await a.readSignals(tmp, {}, true);
+  assert.doesNotMatch(calls.join(" "), /name: "web"/);
+});
+
+test("the audition tally per lesson: summed over reviews, per repo", () => {
+  const s = (up: number, down: number, replied: number, resolved: boolean) => ({ up, down, replied, resolved });
+  const posted = [
+    entry({ lessonComments: [{ lesson: "L1", path: "a", line: 1, body: "b", signals: s(2, 1, 3, true) }, { lesson: "L2", path: "a", line: 2, body: "b" }] }),
+    entry({ number: 8, lessonComments: [{ lesson: "L1", path: "a", line: 1, body: "b", signals: s(1, 0, 0, false) }] }),
+    entry({ slug: "acme/web", number: 3, repo: "web", lessonComments: [{ lesson: "L1", path: "a", line: 1, body: "b", signals: s(5, 5, 5, true) }] }),
+    entry({ number: 9, lessonComments: undefined }),
+  ];
+  assert.deepEqual(auditionTally(posted, "L1", "api"), { comments: 2, up: 3, down: 1, resolved: 1, replied: 1, prs: ["acme/api#7", "acme/api#8"] });
+  assert.equal(auditionTally(posted, "L1").comments, 3, "every repo");
+  assert.deepEqual(auditionTally(posted, "L2", "api"), { comments: 1, up: 0, down: 0, resolved: 0, replied: 0, prs: ["acme/api#7"] });
+  assert.equal(auditionTally(posted, "L3").comments, 0);
+  assert.deepEqual(Object.keys(auditionTallies(posted, "web")), ["L1"]);
+  assert.equal(tallyLine(auditionTally(posted, "L1", "api")), "auditions: 2 comments · 3 👍 · 1 👎 · 1 resolved · 1 replied");
+  assert.equal(tallyLine(auditionTally(posted, "L2", "api")), "auditions: 1 comment");
 });
