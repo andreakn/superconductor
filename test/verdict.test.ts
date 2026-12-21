@@ -1,7 +1,7 @@
 // The verifier's rubric and risk (shared/verdict.ts): what counts, and how it reads on the issue and the wish card.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowedRisk, enforceRubric, riskWithin, rubricLine, rubricMarkdown } from "../src/shared/verdict.ts";
+import { allowedRisk, enforceRubric, riskWithin, rubricEntry, rubricLine, rubricMarkdown } from "../src/shared/verdict.ts";
 import type { Rubric, WishVerdict } from "../src/shared/types.ts";
 
 const g = (grade: "pass" | "fail" | "n/a", note = "ok") => ({ grade, note });
@@ -72,4 +72,10 @@ test("rubricMarkdown: a rubric saved before a criterion existed shows it as n/a"
   const { recorded: _dropped, ...old } = rubric();
   const md = rubricMarkdown(old as Rubric, "low");
   assert.match(md, /\| Recorded \| ➖ \|  \|/);
+});
+
+test("rubricEntry: a criterion missing from an old rubric is n/a with no note (what RubricList shows instead of crashing)", () => {
+  const { recorded: _dropped, ...old } = rubric({ tests: g("fail", "red") });
+  assert.deepEqual(rubricEntry(old as Rubric, "recorded"), { grade: "n/a", note: "" });
+  assert.deepEqual(rubricEntry(old as Rubric, "tests"), { grade: "fail", note: "red" });
 });

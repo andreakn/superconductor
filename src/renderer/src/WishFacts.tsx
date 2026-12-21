@@ -3,7 +3,7 @@
 import { usageText } from "../../shared/linernotes.ts";
 import { useState } from "react";
 import { RUBRIC_CRITERIA, type Rubric, type WishRun } from "../../shared/types.ts";
-import { RISK_MARK, RUBRIC_TEXT, rubricLine } from "../../shared/verdict.ts";
+import { RISK_MARK, RUBRIC_TEXT, rubricEntry, rubricLine } from "../../shared/verdict.ts";
 import { askConfirm } from "./Dialog.tsx";
 
 const api = window.superconductor;
@@ -14,12 +14,15 @@ const MARK = { pass: "✅", fail: "❌", "n/a": "➖" } as const;
 export function RubricList({ rubric }: { rubric: Rubric }) {
   return (
     <ul>
-      {RUBRIC_CRITERIA.map((c) => (
-        <li key={c}>
-          {MARK[rubric[c].grade]} {RUBRIC_TEXT[c].label}
-          {rubric[c].note ? <span className="muted"> · {rubric[c].note}</span> : null}
-        </li>
-      ))}
+      {RUBRIC_CRITERIA.map((c) => {
+        const e = rubricEntry(rubric, c);
+        return (
+          <li key={c}>
+            {MARK[e.grade]} {RUBRIC_TEXT[c].label}
+            {e.note ? <span className="muted"> · {e.note}</span> : null}
+          </li>
+        );
+      })}
     </ul>
   );
 }
