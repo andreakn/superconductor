@@ -39,12 +39,15 @@ import {
   type AgentPick,
   autoOn,
   type Feature,
+  type MergeShadow,
   type NewFeature,
   type Result,
   REVERIFY_MAX,
   type Risk,
   UNSUPERVISED_DEFAULTS,
   type UnsupervisedSettings,
+  type VerdictDecision,
+  type VerdictRecord,
   type Wish,
   WISH_AGENT_ROLES,
   WISH_STAGE_LABELS,
@@ -163,6 +166,12 @@ export type SupervisorDeps = {
   /** Where swallowed errors go (default: the app log); tests inject one. */
   logger?: Logger;
   notify(text: string): void;
+  /** The orchestra's shadow trial of a raised "Merges up to" (core/verdictlog.ts), if one runs; kept in the app's state. */
+  shadow?(line: string): MergeShadow | undefined;
+  /** Saves it (undefined: the trial is over, or dropped). */
+  setShadow?(line: string, s: MergeShadow | undefined): void;
+  /** Appends a wish's verdict record to verdicts.jsonl (best effort). */
+  logVerdict?(rec: VerdictRecord): void;
 };
 
 /** The conflict round is over (its merge approved): nothing of it stays on the run. */
@@ -189,7 +198,7 @@ export const STEP_MS = 2 * 60_000;
 const withTimeout = <T>(p: Promise<T>, what: string): Promise<T> => withStepTimeout(p, STEP_MS, what);
 
 const settingsWith = (s: UnsupervisedSettings) => ({ ...UNSUPERVISED_DEFAULTS, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) }) as Required<
-  Pick<UnsupervisedSettings, "label" | "parallel" | "maxRounds" | "maxHours" | "maxMergeRisk">
+  Pick<UnsupervisedSettings, "label" | "parallel" | "maxRounds" | "maxHours" | "maxMergeRisk" | "shadowMerges">
 > &
   UnsupervisedSettings;
 
@@ -639,6 +648,7 @@ ${note}`);
       await this.io(r).setStage(path, r.number, "new").catch(this.swallow("setStage"));
       await this.io(r).comment(path, r.number, `🎵 **${this.d.me().name}** has let this wish go: another Superconductor may take it.`).catch(this.swallow("comment"));
     }
+    this.endVerdict(r, "abandoned", r.pr ? "open" : "none", "you");
     await this.handOff(r, undefined, true);
     return { ok: true, value: undefined };
   }
@@ -751,7 +761,8 @@ ${note}`);
             const risk = (delta || conflictRound) && r.verified ? maxRisk(r.verified.risk, v.risk) : (v.risk ?? "high");
             const riskReason = risk === v.risk || !r.verified?.riskReason ? v.riskReason : r.verified.riskReason;
             const verified: VerifiedWork = { risk, ...(riskReason ? { riskReason } : {}), ...(v.rubric ? { rubric: v.rubric } : {}), ...(head ? { head } : {}), round, at: new Date(this.d.now()).toISOString() };
-            this.update(r.key, { verified, riskNoted: undefined, ...(head ? { verifiedHead: head } : {}) });
+            // A new verdict: its end gets a record of its own (one worked again after "Would not merge" was logged); a whole new one is not held yet.
+            this.update(r.key, { verified, riskNoted: undefined, verdictLogged: undefined, ...(delta || conflictRound ? {} : { shadowHeld: undefined }), ...(head ? { verifiedHead: head } : {}) });
             const graded = rubricMarkdown(v.rubric, verified.risk, verified.riskReason);
             const what = delta ? "what was pushed after the first approval" : conflictRound ? `the merge of \`${r.conflictBase ?? "the base"}\`` : `round ${round}`;
             await this.io(r).comment(path, r.number, `✅ **${delta ? "Re-verified" : "Verified"}** (${what}${head ? `, commit ${head.slice(0, 8)}` : ""}):\n\n${v.summary}${graded ? `\n\n${graded}` : ""}`);
@@ -801,6 +812,11 @@ ${note}`);
         const pr = await this.d.pr(f.id);
         const main = this.d.chat.main(f.id);
         if (main && this.d.chat.state(main.id).waiting) return this.chatAsks(r, main.id, "The implementer");
+        // Closed without merging while it waited in the shadow trial: a "would not merge"; asked about, not opened again.
+        if (pr?.state === "CLOSED" && r.shadowHeld && !r.acceptedRisk && r.pr === pr.number) {
+          const t = this.endVerdict(r, "closed", "closed");
+          return this.escalate(this.run(r.key) ?? r, `PR #${pr.number} was closed without merging while it waited in the shadow trial${t ? ` for "Merges up to ${RISK_MARK[t.to]}"` : ""}: counted as a "would not merge"${t ? " (the trial starts its count again)" : ""}. Say what should change, or close the issue if it is not wanted.`, { short: `PR #${pr.number} closed in the shadow trial` });
+        }
         if (!pr || pr.state === "CLOSED") {
           if (!autoOn(f, "createPr")) {
             if (!r.prLeft) this.update(r.key, { prLeft: true });
@@ -821,7 +837,13 @@ ${note}`);
         }
         const seen = r.prSeenAt ? Date.parse(r.prSeenAt) : this.d.now();
         if (!r.prSeenAt || r.pr !== pr.number || r.prLeft) this.update(r.key, { pr: pr.number, prSeenAt: new Date(seen).toISOString(), prLeft: undefined });
-        if (pr.state === "MERGED") return this.merged(r, path, pr.number);
+        if (pr.state === "MERGED") return this.merged(r, path, pr.number, undefined, "merged-by-you");
+        // The issue closed while its PR waited in the shadow trial: a "would not merge" too.
+        if (r.shadowHeld && r.riskNoted && !r.acceptedRisk && !(await this.io(r).open(path, r.number))) {
+          this.endVerdict(r, "issue-closed", "open");
+          this.update(r.key, { stage: "merged", note: "Its issue was closed.", waitingFor: undefined });
+          return;
+        }
         // Still pushing (or doing anything else): let it finish first.
         if (main && this.d.chat.state(main.id).running) return this.waiting(r, "the implementer to push");
         // Other work merged meanwhile and the PR conflicts with its base (or is behind it, where the repo
@@ -854,15 +876,25 @@ ${note}`);
         if (!autoOn(f, "merge")) return this.waiting(r, `you to merge PR #${pr.number} (auto-merge is off)`);
         if (s.merge === false) return this.waiting(r, `you to merge PR #${pr.number} (merging is off for this orchestra)`);
         const now = this.run(r.key);
-        const ready = mergeReadiness(pr, seen, this.d.now(), now?.verifiedHead, { ci: autoOn(f, "ci"), feedback: autoOn(f, "feedback") }, { risk: now?.verified?.risk, max: s.maxMergeRisk, reason: now?.verified?.riskReason, accepted: now?.acceptedRisk?.risk });
+        // A shadow trial of a raised "Merges up to": merged by itself only up to where it was raised from, until it is passed.
+        const shadow = this.activeShadow(r.line, s);
+        const ready = mergeReadiness(pr, seen, this.d.now(), now?.verifiedHead, { ci: autoOn(f, "ci"), feedback: autoOn(f, "feedback") }, { risk: now?.verified?.risk, max: shadow ? shadow.from : s.maxMergeRisk, reason: now?.verified?.riskReason, accepted: now?.acceptedRisk?.risk });
         if (now?.riskNoted && (ready.merge || !ready.hold)) this.update(r.key, { riskNoted: undefined }); // no longer held for the user
         if (!ready.merge && ready.reverify) return this.reverify(now ?? r, f, pr, ready.reverify.from);
         // Marked OK at 🟠 Medium where it lives (a Commission: 👍 in its thread), as OK at Medium in the app: it merges at the next tick.
-        if (!ready.merge && ready.hold && now?.riskNoted === "medium" && now.verified?.risk === "medium" && !now.acceptedRisk && (await this.io(r).riskApproved?.(path, r.number).catch(() => false))) {
+        if (
+          !ready.merge &&
+          ready.hold &&
+          now?.riskNoted &&
+          now.verified?.risk === now.riskNoted &&
+          (now.riskNoted === "medium" || now.shadowHeld) &&
+          !now.acceptedRisk &&
+          (await this.io(r).riskApproved?.(path, r.number).catch(() => false))
+        ) {
           const ok = await this.acceptRisk(r.key, "you (👍 in Slack)");
           if (ok.ok) return;
         }
-        if (!ready.merge && ready.hold) return this.holdForUser(now ?? r, path, pr.number, ready.hold);
+        if (!ready.merge && ready.hold) return shadow && now && this.inTrial(now, shadow, s) ? this.shadowHold(now, path, pr.number, shadow, s) : this.holdForUser(now ?? r, path, pr.number, ready.hold);
         if (!ready.merge) return ready.human ? this.escalate(r, ready.human) : this.waiting(r, `PR #${pr.number}: ${ready.wait}`);
         const method = pr.mergeMethods?.includes("squash") || !pr.mergeMethods?.length ? "squash" : pr.mergeMethods[0];
         await this.d.merge(path, pr.number, method);
@@ -872,12 +904,14 @@ ${note}`);
     }
   }
 
-  private async merged(r: WishRun, path: string, pr: number, how?: string): Promise<void> {
+  /** `decision`: how it came to be merged (default: by itself, or after you marked it OK). */
+  private async merged(r: WishRun, path: string, pr: number, how?: string, decision?: VerdictDecision): Promise<void> {
     if (r.featureId) r = this.refreshUsage(r, r.featureId);
     const cost = r.usage?.costUsd;
     await this.io(r).comment(path, r.number, `🎉 **Merged** in #${pr}${how ? ` (${how})` : ""}${cost ? `. It cost ${money(cost)} of Claude usage in ${r.rounds + 1} round(s)` : ""}.`).catch(this.swallow("comment"));
     await this.io(r).setStage(path, r.number, "merged").catch(this.swallow("setStage"));
     this.update(r.key, { stage: "merged", pr, waitingFor: undefined });
+    this.endVerdict(r, decision ?? (this.run(r.key)?.acceptedRisk ? "marked-ok" : "auto-merged"), "merged");
     if (r.featureId) this.d.log(r.featureId, `Unsupervised: merged PR #${pr}; wish ${r.key} is done.`);
     this.d.notify(`${r.key} merged (#${pr}): ${r.title}`);
   }
@@ -992,10 +1026,13 @@ ${note}`);
     const r = this.run(key);
     if (!r || !isHeld(r) || r.stage !== "pr") return { ok: false, error: "This wish has no PR waiting for you here." };
     if (r.acceptedRisk) return { ok: true, value: `Already marked OK at ${RISK_MARK[r.acceptedRisk.risk]} risk.` };
+    const settings = settingsWith(this.d.settingsOf(r.line));
+    // In a shadow trial: an agreement with what the raised setting would have done (it counts toward the trial).
+    const shadow = this.activeShadow(r.line, settings);
+    if (shadow && r.verified && this.inTrial(r, shadow, settings)) return this.agreeInTrial(r, shadow, by);
     if (r.verified?.risk !== "medium") return { ok: false, error: r.verified ? `Its verified risk is ${RISK_MARK[r.verified.risk]}: only 🟠 Medium can be marked OK.` : "It has not been verified yet." };
     const path = this.d.repoPath(r.repo);
     if (!path) return { ok: false, error: `${r.repo} is not configured here.` };
-    const settings = settingsWith(this.d.settingsOf(r.line));
     if (riskWithin("medium", settings.maxMergeRisk)) return { ok: true, value: "This orchestra already merges 🟠 Medium risk by itself." };
     await this.io(r).comment(path, r.number, `👍 **Marked OK at ${RISK_MARK.medium} risk by ${by}**: only 🔴 High merge risk pauses it now; 🟢 Low and 🟠 Medium merge by themselves, in later rounds too.`).catch(this.swallow("comment"));
     this.update(r.key, { acceptedRisk: { risk: "medium", by, at: new Date(this.d.now()).toISOString() }, riskNoted: undefined });
@@ -1003,13 +1040,136 @@ ${note}`);
     return { ok: true, value: "Marked OK at 🟠 Medium risk. It merges within half a minute." };
   }
 
+  /**
+   * "Would not merge" on a PR held in the shadow trial: the user disagrees with what the raised setting would have
+   * done. The trial's count starts again, and the wish waits for the user (sc:needs-human) with why.
+   */
+  async rejectShadow(key: string, by = "you"): Promise<Result<string>> {
+    const r = this.run(key);
+    if (!r || !isHeld(r) || r.stage !== "pr" || !r.shadowHeld || !r.riskNoted || r.acceptedRisk) return { ok: false, error: "This wish has no PR held in a shadow trial here." };
+    if (!this.d.repoPath(r.repo)) return { ok: false, error: `${r.repo} is not configured here.` };
+    const t = this.endVerdict(r, "would-not-merge", "open", by);
+    const v = r.verified;
+    const risk = v ? `${RISK_MARK[v.risk]}${v.riskReason ? `: ${v.riskReason}` : ""}` : "ungraded";
+    await this.escalate(
+      this.run(key) ?? r,
+      `${by} would not merge PR #${r.pr ?? "?"} (${risk}), which the shadow trial${t ? ` for "Merges up to ${RISK_MARK[t.to]}"` : ""} would have merged${t ? `: the trial starts its count again (0 of ${t.needed})` : ""}. Say what should change, or merge or close the PR yourself.`,
+      { short: `you would not merge PR #${r.pr ?? "?"}` },
+    );
+    return { ok: true, value: "Noted: the shadow trial starts its count again, and the wish waits for you." };
+  }
+
+  /** The orchestra's shadow trial, if one runs and still applies (its setting is above where the trial started). */
+  private activeShadow(line: string, s: ReturnType<typeof settingsWith>): MergeShadow | undefined {
+    const sh = this.d.shadow?.(line);
+    if (!sh || s.shadowMerges <= 0 || riskWithin(s.maxMergeRisk, sh.from)) return undefined;
+    return sh;
+  }
+
+  /** Whether the wish's verified risk is one the trial is about: above where it started, within the raised setting. */
+  private inTrial(r: WishRun, sh: MergeShadow, s: ReturnType<typeof settingsWith>): boolean {
+    const risk = r.verified?.risk;
+    return Boolean(risk) && !riskWithin(risk, sh.from) && riskWithin(risk, s.maxMergeRisk);
+  }
+
+  /** A PR the raised setting would have merged, held in its trial: said on the issue once, then it waits for the user's OK (or "Would not merge"). */
+  private async shadowHold(r: WishRun, path: string, pr: number, sh: MergeShadow, s: ReturnType<typeof settingsWith>): Promise<void> {
+    const v = r.verified!;
+    const trial = `shadow trial for "Merges up to ${RISK_MARK[sh.to]}": ${sh.agreed} of ${s.shadowMerges} agreements`;
+    if (r.riskNoted !== v.risk || !r.shadowHeld) {
+      const hint = this.io(r).riskOkHint;
+      await this.io(r)
+        .comment(path, r.number, `🧪 **Would have merged** PR #${pr} (${RISK_MARK[v.risk]}${v.riskReason ? `: ${v.riskReason}` : ""}) — ${trial}. Mark it OK (or merge it) if you agree; "Would not merge" if not.${hint ? `\n\n${hint}` : ""}`)
+        .catch(this.swallow("comment"));
+      this.update(r.key, { riskNoted: v.risk, shadowHeld: true });
+      if (r.featureId) this.d.log(r.featureId, `Unsupervised: would have merged PR #${pr} (${trial}); it waits for you.`);
+      this.d.notify(`${r.key}: would have merged PR #${pr} (${RISK_MARK[v.risk]}): ${trial}. Mark it OK or "Would not merge".`);
+    }
+    return this.waiting(r, `you: would have merged PR #${pr} (${trial})`);
+  }
+
+  /** Marked OK in a shadow trial: one more agreement (at the trial's count it is over), and the wish merges at the next tick. */
+  private async agreeInTrial(r: WishRun, sh: MergeShadow, by: string): Promise<Result<string>> {
+    const risk = r.verified!.risk;
+    const path = this.d.repoPath(r.repo);
+    if (!path) return { ok: false, error: `${r.repo} is not configured here.` };
+    this.update(r.key, { acceptedRisk: { risk, by, at: new Date(this.d.now()).toISOString() }, riskNoted: undefined, shadowHeld: true });
+    const t = this.shadowCount(this.run(r.key) ?? r, true);
+    const progress = t ? (t.done ? `the trial is passed: ${RISK_MARK[sh.to]} now merges by itself` : `${t.agreed} of ${t.needed} agreements`) : "";
+    await this.io(r).comment(path, r.number, `👍 **Marked OK at ${RISK_MARK[risk]} risk by ${by}** (shadow trial for "Merges up to ${RISK_MARK[sh.to]}"${progress ? `: ${progress}` : ""}). It merges now.`).catch(this.swallow("comment"));
+    if (r.featureId) this.d.log(r.featureId, `Unsupervised: ${r.key} marked OK at ${RISK_MARK[risk]} risk by ${by} in the shadow trial${progress ? ` (${progress})` : ""}.`);
+    return { ok: true, value: `Marked OK${progress ? ` (${progress})` : ""}. It merges within half a minute.` };
+  }
+
+  /**
+   * An agreement (+1; at the trial's count the trial is over and the raised setting takes full effect) or a
+   * disagreement (back to 0) in the wish's orchestra's shadow trial. Where the trial stands after it; none: no trial runs.
+   */
+  private shadowCount(r: WishRun, agree: boolean): { agreed: number; needed: number; done: boolean; to: Risk } | undefined {
+    const s = settingsWith(this.d.settingsOf(r.line));
+    const sh = this.activeShadow(r.line, s);
+    if (!sh) return undefined;
+    const agreed = agree ? sh.agreed + 1 : 0;
+    const done = agreed >= s.shadowMerges;
+    this.d.setShadow?.(r.line, done ? undefined : { ...sh, agreed });
+    if (done) {
+      const text = `${RISK_MARK[sh.to]} now merges by itself in ${r.line} (the shadow trial is passed: ${agreed} agreements in a row).`;
+      if (r.featureId) this.d.log(r.featureId, `Unsupervised: ${text}`);
+      this.d.notify(text);
+    } else if (!agree && r.featureId) this.d.log(r.featureId, `Unsupervised: the shadow trial for "Merges up to ${RISK_MARK[sh.to]}" starts its count again (you would not have merged ${r.key}).`);
+    return { agreed, needed: s.shadowMerges, done, to: sh.to };
+  }
+
+  /**
+   * A wish ended (or the user said "Would not merge"): one record of it in the verdict log, once (a later approval
+   * allows another). In a shadow hold not yet marked OK, it counts in the trial too: merged by you agrees, a no disagrees.
+   * Where the trial stands after it, if one runs.
+   */
+  private endVerdict(r: WishRun, decision: VerdictDecision, fate: VerdictRecord["fate"], by?: string): ReturnType<Supervisor["shadowCount"]> {
+    const run = this.run(r.key) ?? r;
+    if (run.verdictLogged) return undefined;
+    const s = settingsWith(this.d.settingsOf(run.line));
+    const v = run.verified;
+    // What a person decided, where they decided: yes (merged it, marked it OK) or no.
+    const yes = decision === "merged-by-you" || decision === "marked-ok" ? true : decision === "would-not-merge" || decision === "closed" || decision === "issue-closed" ? false : undefined;
+    // Agreement is counted where the setting would have merged it (the raised one, in a trial).
+    const agreed = v && riskWithin(v.risk, s.maxMergeRisk) && yes !== undefined ? yes : undefined;
+    const t = run.shadowHeld && !run.acceptedRisk && yes !== undefined ? this.shadowCount(run, yes) : undefined;
+    this.update(run.key, { verdictLogged: true });
+    const rec: VerdictRecord = {
+      at: new Date(this.d.now()).toISOString(),
+      line: run.line,
+      repo: run.repo,
+      number: run.number,
+      key: run.key,
+      title: run.title,
+      approved: Boolean(v),
+      ...(v ? { risk: v.risk, ...(v.riskReason ? { riskReason: v.riskReason } : {}) } : {}),
+      decision,
+      ...(by ?? run.acceptedRisk?.by ? { by: by ?? run.acceptedRisk?.by } : {}),
+      ...(run.pr ? { pr: run.pr } : {}),
+      fate,
+      ...(run.shadowHeld ? { shadow: true } : {}),
+      ...(agreed !== undefined ? { agreed } : {}),
+    };
+    try {
+      this.d.logVerdict?.(rec);
+    } catch (e) {
+      this.logger.debug("supervisor.logVerdict", "failed", e);
+    }
+    return t ?? (run.shadowHeld ? (() => {
+      const sh = this.activeShadow(run.line, s);
+      return sh ? { agreed: sh.agreed, needed: s.shadowMerges, done: false, to: sh.to } : undefined;
+    })() : undefined);
+  }
+
   /** A PR that waits for the user to merge: said on the issue once per risk, and in the wish's waiting text. */
   private async holdForUser(r: WishRun, path: string, pr: number, why: string): Promise<void> {
     const risk = r.verified?.risk ?? "high";
-    if (r.riskNoted !== risk) {
+    if (r.riskNoted !== risk || r.shadowHeld) {
       const hint = risk === "medium" ? this.io(r).riskOkHint : undefined;
       await this.io(r).comment(path, r.number, `⏸ **PR #${pr} waits for you to merge it**: ${why}.${hint ? `\n\n${hint}` : ""}`).catch(this.swallow("comment"));
-      this.update(r.key, { riskNoted: risk });
+      this.update(r.key, { riskNoted: risk, shadowHeld: undefined });
       if (r.featureId) this.d.log(r.featureId, `Unsupervised: PR #${pr} waits for you: ${why}.`);
       this.d.notify(`${r.key}: PR #${pr} waits for you to merge: ${why}`);
     }
@@ -1180,8 +1340,9 @@ ${note}`);
     // Done meanwhile (the user merged its PR, or closed the issue): no longer waiting for anyone.
     const f = r.featureId ? this.d.feature(r.featureId) : undefined;
     const pr = f && !f.archived ? await this.d.pr(f.id).catch(() => null) : null;
-    if (pr?.state === "MERGED") return this.merged(r, path, pr.number, "merged by you");
+    if (pr?.state === "MERGED") return this.merged(r, path, pr.number, "merged by you", "merged-by-you");
     if (!(await this.io(r).open(path, r.number))) {
+      this.endVerdict(r, "issue-closed", pr?.state === "OPEN" ? "open" : pr?.state === "CLOSED" ? "closed" : "none");
       this.update(r.key, { stage: "merged", note: "Its issue was closed.", waitingFor: undefined });
       return;
     }

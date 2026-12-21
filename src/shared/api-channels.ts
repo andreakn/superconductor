@@ -42,6 +42,8 @@ export const INVOKE_CHANNELS = {
   answerWish: "supervisor:answer",
   answerWishFromChat: "supervisor:answerFromChat",
   acceptWishRisk: "supervisor:acceptRisk",
+  rejectWishShadow: "supervisor:rejectShadow",
+  verdictStats: "supervisor:verdictStats",
   pauseUnsupervised: "supervisor:pauseAll",
   setUnsupervised: "supervisor:setEnabled",
   setFavouriteYear: "config:setFavouriteYear",
