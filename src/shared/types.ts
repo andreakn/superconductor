@@ -1183,6 +1183,27 @@ export type ConfigInfo = {
 /** An issue's status for the overview. Category: new (to do), indeterminate (in progress), done. */
 export type JiraStatus = { key: string; summary: string; status: string; category: "new" | "indeterminate" | "done"; assignee?: string; url: string };
 
+/**
+ * A subtask Superconductor made (a "<repo>: <KEY>" line of a live or archived feature's jira.txt) that never
+ * got a PR, for Configure → Jira → Clean up empty subtasks (core/subtaskcleanup.ts). `reason`: "no-pr" (GitHub
+ * has no PR for its branch or key), "unchecked" (could not ask GitHub; `detail` says why) or "not-found"
+ * (Jira has no such issue, or none Superconductor can reach; it cannot be closed).
+ */
+export type EmptySubtask = {
+  key: string;
+  summary: string;
+  status: string;
+  url?: string;
+  /** The feature's title, else its song. */
+  feature: string;
+  archived: boolean;
+  repo: string;
+  reason: "no-pr" | "unchecked" | "not-found";
+  detail?: string;
+};
+/** What closing one subtask came to: its new status, or why it was not closed. */
+export type SubtaskCloseOutcome = { key: string; ok: true; status: string } | { key: string; ok: false; error: string };
+
 /** One repo in the overview. `pr`: undefined = unknown (no GitHub), null = none on the branch. */
 export type RepoOverview = {
   name: string;
@@ -1721,6 +1742,10 @@ export type SuperconductorApi = {
 
   /** `line`: that line's Jira (its own, or the general one). */
   jiraTest(line?: string): Promise<Result<string>>;
+  /** Subtasks Superconductor made that never got a PR and are not done in Jira (Configure → Jira → Clean up empty subtasks). */
+  emptySubtasks(): Promise<Result<EmptySubtask[]>>;
+  /** Closes these subtasks (each of Superconductor's own, on its own): one outcome per key. */
+  closeSubtasks(keys: string[]): Promise<Result<SubtaskCloseOutcome[]>>;
   jiraIssue(key: string, line?: string): Promise<Result<JiraIssue>>;
   jiraMyIssues(line?: string): Promise<Result<JiraIssue[]>>;
   /** The Planning screen's issues, fetched now (newly assigned ones are also announced, see onPlanningNew). */

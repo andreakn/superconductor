@@ -67,6 +67,8 @@ export const INVOKE_CHANNELS = {
   checkRepo: "config:checkRepo",
   scanRepos: "config:scanRepos",
   jiraTest: "jira:test",
+  emptySubtasks: "jira:emptySubtasks",
+  closeSubtasks: "jira:closeSubtasks",
   jiraIssue: "jira:issue",
   jiraMyIssues: "jira:mine",
   planning: "jira:planning",

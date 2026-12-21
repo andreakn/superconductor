@@ -16,6 +16,21 @@ export { leadingKey } from "../../shared/jirakey.ts";
 
 type IssueType = { id: string; name: string; subtask: boolean };
 
+/** A transition as Jira's /transitions lists it. */
+export type JiraTransition = { id: string; name: string; to?: { name?: string; statusCategory?: { key?: string } } };
+
+/**
+ * The transition that closes an issue nobody worked on: one to a status in the "done" category, a
+ * Won't Do / Cancelled / Rejected / Closed kind before a plain Done (the work was not done), else the first
+ * one to a done status; undefined when there is none.
+ */
+export function pickCloseTransition(transitions: JiraTransition[]): JiraTransition | undefined {
+  const done = transitions.filter((t) => t.to?.statusCategory?.key === "done");
+  const named = (re: RegExp) => done.find((t) => re.test(t.to?.name ?? "") || re.test(t.name));
+  return named(/won'?t do|cancel|reject|declin|obsolete|abandon|closed/i) ?? named(/done/i) ?? done[0];
+}
+
+
 /**
  * Issue types that belong to another team's or kind of work: never picked by guessing. SHOP lists its
  * "Design Sub-Task" first, and taking the first sub-task type put developers' subtasks on the design
@@ -147,11 +162,27 @@ export class Jira {
     const k = encodeURIComponent(key);
     const now = await this.call<{ fields?: { status?: { name?: string; statusCategory?: { key?: string } } } }>("GET", `/rest/api/3/issue/${k}?fields=status`);
     if (now.fields?.status?.statusCategory?.key === "indeterminate") return null;
-    type Transition = { id: string; name: string; to?: { name?: string; statusCategory?: { key?: string } } };
-    const { transitions } = await this.call<{ transitions: Transition[] }>("GET", `/rest/api/3/issue/${k}/transitions`);
+    const { transitions } = await this.call<{ transitions: JiraTransition[] }>("GET", `/rest/api/3/issue/${k}/transitions`);
     const working = transitions.filter((t) => t.to?.statusCategory?.key === "indeterminate");
     const pick = working.find((t) => /in progress/i.test(t.to?.name ?? t.name)) ?? working[0];
     if (!pick) throw new Error(`${key} (${now.fields?.status?.name ?? "?"}) has no transition to a status in progress.`);
+    await this.call("POST", `/rest/api/3/issue/${k}/transitions`, { transition: { id: pick.id } });
+    return pick.to?.name ?? pick.name;
+  }
+
+  /**
+   * Closes an issue: through a transition to a status in Jira's "done" category (pickCloseTransition: a
+   * Won't Do / Cancelled / Closed kind first, then Done). The new status's name; throws when the issue has
+   * no such transition.
+   */
+  async close(key: string): Promise<string> {
+    const k = encodeURIComponent(key);
+    const { transitions } = await this.call<{ transitions?: JiraTransition[] }>("GET", `/rest/api/3/issue/${k}/transitions`);
+    const pick = pickCloseTransition(transitions ?? []);
+    if (!pick) {
+      const now = await this.call<{ fields?: { status?: { name?: string } } }>("GET", `/rest/api/3/issue/${k}?fields=status`).catch(() => ({}) as { fields?: { status?: { name?: string } } });
+      throw new Error(`${key} (${now.fields?.status?.name ?? "?"}) has no transition to a done status.`);
+    }
     await this.call("POST", `/rest/api/3/issue/${k}/transitions`, { transition: { id: pick.id } });
     return pick.to?.name ?? pick.name;
   }
