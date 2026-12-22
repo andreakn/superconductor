@@ -4,16 +4,9 @@
 // are picked around (likelier the nearer). Click the line to move it.
 import { useEffect, useRef, useState } from "react";
 import { FIRST_YEAR, LAST_YEAR, nameLabel, songOf, SPREAD_YEARS } from "../../shared/songs.ts";
-import { deployProgress } from "../../shared/stages.ts";
-import type { Feature, FeatureOverview, StationVisit } from "../../shared/types.ts";
-import { allMerged, useOverview } from "./Overview.tsx";
-
-/**
- * Where a feature stands, as on its dot: green while active, brown while
- * GitHub checks run, purple once merged; when it has ended, light purple
- * (merged, archived), grey (merged, deleted) or red (abandoned).
- */
-export type StationState = "active" | "busy" | "merged" | "aborted" | "archived" | "deleted";
+import type { Feature, StationVisit } from "../../shared/types.ts";
+import { useOverview } from "./Overview.tsx";
+import { liveState, shippedAll, type StationState } from "./stationState.ts";
 
 export const STATE_LABELS: Record<StationState, string> = {
   active: "active",
@@ -24,25 +17,9 @@ export const STATE_LABELS: Record<StationState, string> = {
   deleted: "merged and deleted",
 };
 
-/** Every tracked repo is tagged for its last stage (e.g. in prod). */
-export function shippedAll(repos: Parameters<typeof deployProgress>[0]): boolean {
-  const progress = deployProgress(repos);
-  const last = progress.at(-1);
-  return Boolean(last && last.total > 0 && last.done === last.total);
-}
-
 /** An ended feature's releases as repos with stages (as the overview gives them). */
 const visitRepos = (v: StationVisit) =>
   (v.releases ?? []).map((r) => ({ name: r.repo, stages: r.stages, release: r.release, running: r.running, components: r.components }));
-
-/** A live feature's state from its overview. */
-export function liveState(f: Feature, ov: FeatureOverview | null | undefined): StationState {
-  const merged = allMerged(ov);
-  if (f.archived) return merged ? "archived" : "aborted";
-  if (merged) return "merged";
-  const checking = ov?.repos.some((r) => r.pr && (r.pr.state === "OPEN" || r.pr.state === "DRAFT") && r.pr.checks.state === "pending");
-  return checking ? "busy" : "active";
-}
 
 const visitState = (v: StationVisit): StationState => (!v.merged ? "aborted" : v.ended === "archived" ? "archived" : "deleted");
 

@@ -11,7 +11,7 @@ import { type MenuAt, type MenuItem, MenuPopup } from "./Menu.tsx";
 import { allMerged, useOverview } from "./Overview.tsx";
 import { askChoice, askText } from "./Dialog.tsx";
 import { NoteToSelf } from "./NoteToSelf.tsx";
-import { liveState, shippedAll } from "./Timeline.tsx";
+import { liveState, shippedAll } from "./stationState.ts";
 import { type FeatureRepoPr, HUMAN_GLYPH, humanAtGlance, humanDecided, humanSummary } from "../../shared/github.ts";
 import { repoLabel, useRepoLabels } from "./labels.ts";
 import { AutoStepsMenu } from "./AutoStepsMenu.tsx";
