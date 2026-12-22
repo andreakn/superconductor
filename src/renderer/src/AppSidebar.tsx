@@ -22,8 +22,7 @@ import { NowPlaying } from "./NowPlaying.tsx";
 import { ChatRowOf, FeatureRowOf, WorkingInd } from "./SidebarRows.tsx";
 import { UpdateHint } from "./UpdateHint.tsx";
 import { shallowEqual, useAppState } from "./store.ts";
-import type { useCoda } from "./Coda.tsx";
-import type { useAgentsOverview } from "./AgentsOverview.tsx";
+import type { useAgentsOverview, useCoda } from "./screenData.ts";
 import type { Screen } from "./Router.tsx";
 
 const api = window.superconductor;

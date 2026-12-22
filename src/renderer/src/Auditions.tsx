@@ -15,36 +15,6 @@ export { auditionCount };
 
 const api = window.superconductor;
 
-/** The Auditions overview (the sidebar's count and the view), read again when it changes and every 5 minutes. */
-export function useAuditions(enabled: boolean): { view: AuditionsOverview | null; error: string | null; loading: boolean; reload: (force?: boolean) => Promise<void> } {
-  const [view, setView] = useState<AuditionsOverview | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const seq = useRef(0);
-  const reload = async (force = false) => {
-    const mine = ++seq.current;
-    if (force) setLoading(true);
-    const r = await api.auditions(force).catch((e: Error) => ({ ok: false as const, error: e.message }));
-    if (mine !== seq.current) return; // a newer read answers instead
-    setLoading(false);
-    if (r.ok) {
-      setView(r.value);
-      setError(null);
-    } else setError(r.error);
-  };
-  useEffect(() => {
-    if (!enabled) return setView(null);
-    void reload();
-    const off = api.onAuditionsChanged(() => void reload());
-    const t = setInterval(() => void reload(), 5 * 60_000);
-    return () => {
-      off();
-      clearInterval(t);
-    };
-  }, [enabled]);
-  return { view, error, loading, reload };
-}
-
 const key = auditionKey;
 
 /** "until Fri 12 Dec, 14:00" or "indefinitely". */

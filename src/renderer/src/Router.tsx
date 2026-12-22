@@ -4,11 +4,12 @@
 import { memo, useCallback, useMemo } from "react";
 import { WishlistView } from "./Wishlist.tsx";
 import { PlanningScreen } from "./Planning.tsx";
-import { CodaScreen, type useCoda } from "./Coda.tsx";
+import { CodaScreen } from "./Coda.tsx";
 import { TuningScreen } from "./Tuning.tsx";
-import { AuditionsScreen, type useAuditions } from "./Auditions.tsx";
-import { AgentsScreen, type useAgentsOverview } from "./AgentsOverview.tsx";
-import { TodoListScreen, type useTodoList } from "./TodoList.tsx";
+import { AuditionsScreen } from "./Auditions.tsx";
+import { AgentsScreen } from "./AgentsOverview.tsx";
+import { TodoListScreen } from "./TodoList.tsx";
+import type { useAgentsOverview, useAuditions, useCoda, useTodoList } from "./screenData.ts";
 import type { TodoNode } from "../../shared/todolist.ts";
 import { runOfWish } from "../../shared/wishes.ts";
 import { type ArchivedFeature, type ConfigInfo, type Feature, isChat, type StationVisit, type Terminal, type Wish } from "../../shared/types.ts";

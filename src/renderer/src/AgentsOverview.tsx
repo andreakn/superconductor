@@ -5,33 +5,13 @@ import { Fragment, useEffect, useState } from "react";
 import { type AgentRow, agentTally, isHeavy, subagentTally } from "../../shared/agentsview.ts";
 import { agentShortName, EFFORTS, type Effort } from "../../shared/chat.ts";
 import { elapsedShort, isBigContext, modelShort, type Subagent, tokensShort } from "../../shared/subagents.ts";
-import { useActivityVersion } from "./activity.ts";
 import { useLocalLlms } from "./agents.ts";
 import { ModelOptions, useAgentModels } from "./Profiles.tsx";
 import { repoLabel } from "./labels.ts";
-import { share } from "./store.ts";
 
 const api = window.superconductor;
 
 const CONCEPT: Record<AgentRow["concept"], string> = { music: "Music", wish: "Wish", chat: "Chat", coda: "Coda" };
-
-/** The working chats in every hall, kept fresh: on activity here, and every few seconds for the other halls. */
-export function useAgentsOverview(): AgentRow[] | null {
-  const [rows, setRows] = useState<AgentRow[] | null>(null);
-  const version = useActivityVersion();
-  // The same rows stay the same objects (store.ts share): a poll that finds nothing new renders nothing.
-  const load = () => void api.agentsOverview().then((next) => setRows((was) => share(was, next)), () => {});
-  useEffect(load, [version]);
-  useEffect(() => {
-    const t = setInterval(load, 5000);
-    const off = api.onHallsChanged(load);
-    return () => {
-      clearInterval(t);
-      off();
-    };
-  }, []);
-  return rows;
-}
 
 export function AgentsScreen({ rows, onOpen }: { rows: AgentRow[] | null; onOpen: (r: AgentRow) => void }) {
   const locals = useLocalLlms();

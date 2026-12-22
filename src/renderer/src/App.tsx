@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { useCoda } from "./Coda.tsx";
-import { urgentCount, useTuning } from "./Tuning.tsx";
-import { auditionCount, useAuditions } from "./Auditions.tsx";
-import { useAgentsOverview } from "./AgentsOverview.tsx";
+import { useAgentsOverview, useAuditions, useCoda, useTodoList, useTuning } from "./screenData.ts";
+import { urgentCount } from "../../shared/tuning.ts";
+import { auditionCount } from "../../shared/auditions.ts";
 import { isHeavy } from "../../shared/agentsview.ts";
-import { useTodoList } from "./TodoList.tsx";
 import { localDay, markBecame, type TodoNode } from "../../shared/todolist.ts";
 import { AddWish } from "./AddWish.tsx";
 import { afterWish, type FailedWish, wishClosed, wishFailed, type WishForm } from "../../shared/wishsubmit.ts";
