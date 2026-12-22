@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { type Feature, isChat, type Terminal } from "../../shared/types.ts";
 import { Scratchpad, useScratchVisible } from "./Scratchpad.tsx";
-import { XtermView } from "./XtermView.tsx";
 import { tell } from "./Dialog.tsx";
 
 const api = window.superconductor;
+/** xterm.js (and its stylesheet) load with the first terminal shown, not with the window. */
+const XtermView = lazy(() => import("./XtermView.tsx").then((m) => ({ default: m.XtermView })));
 
 /** All open terminals, kept current from the main process. */
 export function useTerminals(): Terminal[] {
@@ -158,9 +159,11 @@ export function TerminalPanel(props: {
                   </button>
                 </div>
               )}
-              {terminals.map((t) => (
-                <XtermView key={t.id} id={t.id} visible={t.id === active?.id} />
-              ))}
+              <Suspense fallback={null}>
+                {terminals.map((t) => (
+                  <XtermView key={t.id} id={t.id} visible={t.id === active?.id} />
+                ))}
+              </Suspense>
             </div>
           )}
         </div>

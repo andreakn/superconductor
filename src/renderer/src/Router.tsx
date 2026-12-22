@@ -1,27 +1,14 @@
 // Which screen the main pane shows: the feature on screen (FeatureView, or a standalone chat), or one of the screens
 // the sidebar's icons open. Each screen reads the slices of the state it needs from the store (store.ts) in its own
 // route component, so a state push renders only the screen that shows what changed.
-import { memo, useCallback, useMemo } from "react";
-import { WishlistView } from "./Wishlist.tsx";
-import { PlanningScreen } from "./Planning.tsx";
-import { CodaScreen } from "./Coda.tsx";
-import { TuningScreen } from "./Tuning.tsx";
-import { AuditionsScreen } from "./Auditions.tsx";
-import { AgentsScreen } from "./AgentsOverview.tsx";
-import { TodoListScreen } from "./TodoList.tsx";
+import { lazy, memo, Suspense, useCallback, useMemo } from "react";
 import type { useAgentsOverview, useAuditions, useCoda, useTodoList } from "./screenData.ts";
 import type { TodoNode } from "../../shared/todolist.ts";
 import { runOfWish } from "../../shared/wishes.ts";
 import { type ArchivedFeature, type ConfigInfo, type Feature, isChat, type StationVisit, type Terminal, type Wish } from "../../shared/types.ts";
-import { Configure } from "./Configure.tsx";
 import { Board } from "./Overview.tsx";
 import type { Prefill } from "../../shared/prefill.ts";
 import { TimelineView } from "./Timeline.tsx";
-import { UsageView } from "./Usage.tsx";
-import { PlaybillView } from "./Playbill.tsx";
-import { ArchivedView } from "./Archived.tsx";
-import { RepertoireView } from "./Repertoire.tsx";
-import { LinerNotesView } from "./LinerNotes.tsx";
 import { FeatureView } from "./FeatureView.tsx";
 import { StandaloneChatView } from "./StandaloneChat.tsx";
 import { appState, sameItems, useAppState, useRawState } from "./store.ts";
@@ -33,6 +20,23 @@ const api = window.superconductor;
  * is elsewhere: its terminals, halls, radio and remote access stay there.
  */
 const inBrowser = Boolean(api.browser);
+
+// The screens off the first paint are loaded when first opened (each its own chunk); the feature screen, the sidebar
+// and the Board (its Overview module serves the rows too) are in the main one.
+const WishlistView = lazy(() => import("./Wishlist.tsx").then((m) => ({ default: m.WishlistView })));
+const PlanningScreen = lazy(() => import("./Planning.tsx").then((m) => ({ default: m.PlanningScreen })));
+const CodaScreen = lazy(() => import("./Coda.tsx").then((m) => ({ default: m.CodaScreen })));
+const TuningScreen = lazy(() => import("./Tuning.tsx").then((m) => ({ default: m.TuningScreen })));
+const AuditionsScreen = lazy(() => import("./Auditions.tsx").then((m) => ({ default: m.AuditionsScreen })));
+const AgentsScreen = lazy(() => import("./AgentsOverview.tsx").then((m) => ({ default: m.AgentsScreen })));
+const TodoListScreen = lazy(() => import("./TodoList.tsx").then((m) => ({ default: m.TodoListScreen })));
+const UsageView = lazy(() => import("./Usage.tsx").then((m) => ({ default: m.UsageView })));
+const PlaybillView = lazy(() => import("./Playbill.tsx").then((m) => ({ default: m.PlaybillView })));
+const ArchivedView = lazy(() => import("./Archived.tsx").then((m) => ({ default: m.ArchivedView })));
+const RepertoireView = lazy(() => import("./Repertoire.tsx").then((m) => ({ default: m.RepertoireView })));
+const LinerNotesView = lazy(() => import("./LinerNotes.tsx").then((m) => ({ default: m.LinerNotesView })));
+/** Configure, loaded when first opened (App's first-run screen uses it too). */
+export const Configure = lazy(() => import("./Configure.tsx").then((m) => ({ default: m.Configure })));
 
 export type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents" | "usage";
 
@@ -80,65 +84,70 @@ export function Router(props: {
   const { screen, config, peerId, terminals, agentRows, todo, coda, auditions, planningFresh, wishesAdded, ended, openEnded, notesOf, notesPath } = props;
   const { select, openChatAnywhere, showEnded, setNotesPath, setScreen, turnTodoInto, loadConfig, makeMusic } = props.actions;
   const feature = useAppState((s) => s.features.find((f) => f.id === props.featureId));
-  return screen === "agents" ? (
-    <AgentsScreen rows={agentRows} onOpen={(r) => (!r.hall.shown ? void api.switchHall(r.hall.id) : r.lessons ? select(r.featureId) : openChatAnywhere(r.featureId, r.chatId))} />
-  ) : screen === "todolist" ? (
-    <TodoListScreen list={todo.list} update={todo.update} onTransform={(k, n) => void turnTodoInto(k, n)} canWish={(config.config.repos ?? []).length > 0} onOpenFeature={select} onOpenArchived={showEnded} orchestras={Object.keys(config.config.lines ?? {})} />
-  ) : screen === "coda" ? (
-    <CodaScreen view={coda} />
-  ) : screen === "auditions" ? (
-    <AuditionsRoute auditions={auditions} onOpenFeature={select} />
-  ) : screen === "tuning" ? (
-    <TuningRoute config={config} onOpenFeature={select} />
-  ) : screen === "planning" ? (
-    <PlanningScreen
-      fresh={planningFresh}
-      onConfigure={() => {
-        localStorage.setItem("superconductor-config-tab", "features"); // Configure opens on its Jira settings
-        setScreen("configure");
-      }}
-      onMakeMusic={(p) => makeMusic(p)}
-    />
-  ) : screen === "wishlist" ? (
-    <WishlistRoute config={config} reload={wishesAdded} actions={props.actions} />
-  ) : screen === "repertoire" ? (
-    <RepertoireRoute ended={ended} notesOf={notesOf} actions={props.actions} />
-  ) : screen === "linernotes" ? (
-    <LinerNotesView path={notesPath} onPath={setNotesPath} />
-  ) : screen === "usage" ? (
-    <UsageView />
-  ) : screen === "playbill" ? (
-    <PlaybillView
-      repos={config.config.repos ?? []}
-      onOpenFeature={(f) => {
-        if (appState().features.some((x) => x.id === f.id)) return select(f.id);
-        const a = ended.find((x) => x.id === f.id);
-        if (a) showEnded(a.folder);
-      }}
-    />
-  ) : screen === "timeline" ? (
-    <TimelineRoute config={config} archivedVisits={props.archivedVisits} ended={ended} actions={props.actions} />
-  ) : screen === "archived" && ended.some((a) => a.folder === openEnded) ? (
-    <ArchivedRoute key={openEnded} a={ended.find((a) => a.folder === openEnded)!} config={config} notes={notesOf[openEnded!]} actions={props.actions} />
-  ) : screen === "board" ? (
-    <BoardRoute onOpen={select} onNew={() => makeMusic()} />
-  ) : screen === "configure" ? (
-    <Configure
-      // A different instance's config: the form is loaded again from it.
-      key={peerId ?? "here"}
-      peer={Boolean(peerId) || inBrowser}
-      onSaved={() => void loadConfig()}
-      onDone={() => {
-        void loadConfig();
-        setScreen("feature");
-      }}
-    />
-  ) : feature && isChat(feature) && !feature.archived ? (
-    <StandaloneChatRoute key={feature.id} f={feature} terminals={terminals} actions={props.actions} />
-  ) : feature ? (
-    <FeatureRoute key={feature.id} f={feature} config={config} terminals={terminals} remote={Boolean(peerId) || inBrowser} actions={props.actions} />
-  ) : (
-    <Empty hasRepos={(config.config.repos ?? []).length > 0} onNew={() => makeMusic()} />
+  // A lazy screen shows nothing for the moment its chunk loads (a local file).
+  return (
+    <Suspense fallback={null}>
+      {screen === "agents" ? (
+        <AgentsScreen rows={agentRows} onOpen={(r) => (!r.hall.shown ? void api.switchHall(r.hall.id) : r.lessons ? select(r.featureId) : openChatAnywhere(r.featureId, r.chatId))} />
+      ) : screen === "todolist" ? (
+        <TodoListScreen list={todo.list} update={todo.update} onTransform={(k, n) => void turnTodoInto(k, n)} canWish={(config.config.repos ?? []).length > 0} onOpenFeature={select} onOpenArchived={showEnded} orchestras={Object.keys(config.config.lines ?? {})} />
+      ) : screen === "coda" ? (
+        <CodaScreen view={coda} />
+      ) : screen === "auditions" ? (
+        <AuditionsRoute auditions={auditions} onOpenFeature={select} />
+      ) : screen === "tuning" ? (
+        <TuningRoute config={config} onOpenFeature={select} />
+      ) : screen === "planning" ? (
+        <PlanningScreen
+          fresh={planningFresh}
+          onConfigure={() => {
+            localStorage.setItem("superconductor-config-tab", "features"); // Configure opens on its Jira settings
+            setScreen("configure");
+          }}
+          onMakeMusic={(p) => makeMusic(p)}
+        />
+      ) : screen === "wishlist" ? (
+        <WishlistRoute config={config} reload={wishesAdded} actions={props.actions} />
+      ) : screen === "repertoire" ? (
+        <RepertoireRoute ended={ended} notesOf={notesOf} actions={props.actions} />
+      ) : screen === "linernotes" ? (
+        <LinerNotesView path={notesPath} onPath={setNotesPath} />
+      ) : screen === "usage" ? (
+        <UsageView />
+      ) : screen === "playbill" ? (
+        <PlaybillView
+          repos={config.config.repos ?? []}
+          onOpenFeature={(f) => {
+            if (appState().features.some((x) => x.id === f.id)) return select(f.id);
+            const a = ended.find((x) => x.id === f.id);
+            if (a) showEnded(a.folder);
+          }}
+        />
+      ) : screen === "timeline" ? (
+        <TimelineRoute config={config} archivedVisits={props.archivedVisits} ended={ended} actions={props.actions} />
+      ) : screen === "archived" && ended.some((a) => a.folder === openEnded) ? (
+        <ArchivedRoute key={openEnded} a={ended.find((a) => a.folder === openEnded)!} config={config} notes={notesOf[openEnded!]} actions={props.actions} />
+      ) : screen === "board" ? (
+        <BoardRoute onOpen={select} onNew={() => makeMusic()} />
+      ) : screen === "configure" ? (
+        <Configure
+          // A different instance's config: the form is loaded again from it.
+          key={peerId ?? "here"}
+          peer={Boolean(peerId) || inBrowser}
+          onSaved={() => void loadConfig()}
+          onDone={() => {
+            void loadConfig();
+            setScreen("feature");
+          }}
+        />
+      ) : feature && isChat(feature) && !feature.archived ? (
+        <StandaloneChatRoute key={feature.id} f={feature} terminals={terminals} actions={props.actions} />
+      ) : feature ? (
+        <FeatureRoute key={feature.id} f={feature} config={config} terminals={terminals} remote={Boolean(peerId) || inBrowser} actions={props.actions} />
+      ) : (
+        <Empty hasRepos={(config.config.repos ?? []).length > 0} onNew={() => makeMusic()} />
+      )}
+    </Suspense>
   );
 }
 

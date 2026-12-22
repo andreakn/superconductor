@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useAgentsOverview, useAuditions, useCoda, useTodoList, useTuning } from "./screenData.ts";
 import { urgentCount } from "../../shared/tuning.ts";
 import { auditionCount } from "../../shared/auditions.ts";
@@ -15,7 +15,6 @@ import { type ArchivedFeature, type ConfigInfo, type Feature, type RunSummary, F
 import { nextUnreadEntry, onActivityNotice, readChat } from "./activity.ts";
 import { rememberChat } from "./Chat.tsx";
 import { dispatch, useCommand } from "./commands.ts";
-import { Configure } from "./Configure.tsx";
 import { WinSelectPopup } from "./WinSelect.tsx";
 import { askChoice, askConfirm, DialogHost } from "./Dialog.tsx";
 import { NewFeature } from "./NewFeature.tsx";
@@ -29,7 +28,7 @@ import { hide, retireReport, unhide } from "./hiding.ts";
 import { appState, setAppState, share, useAppState, useRawState } from "./store.ts";
 import { useStable } from "./stable.ts";
 import { AppSidebar, liveLists } from "./AppSidebar.tsx";
-import { Router, type Screen } from "./Router.tsx";
+import { Configure, Router, type Screen } from "./Router.tsx";
 import { expireFailure } from "./failureBanner.ts";
 import { featureOrder, normalize, placeInFolder } from "../../shared/sidebar.ts";
 import { stageReached } from "../../shared/stages.ts";
@@ -722,7 +721,9 @@ export function App() {
     return (
       <div className="app">
         <main className="main">
-          <Configure onDone={() => void loadConfig()} />
+          <Suspense fallback={null}>
+            <Configure onDone={() => void loadConfig()} />
+          </Suspense>
         </main>
         <DialogHost />
       </div>
