@@ -14,10 +14,13 @@
 // feature's baseline (FeatureRepo.localBase). A file whose main-checkout copy
 // left the baseline changed there (offer it to the feature); one whose feature
 // copy left it changed in the feature (offer it back to the main checkout,
-// from where the other features are offered it in turn); both: a choice.
+// from where the other features are offered it in turn); both: a choice. A file
+// with a baseline that is gone from one side was deleted there (offer the
+// deletion to the other side, or the file back); one without a baseline that
+// only the feature has was made there (offer it to the main checkout).
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import type { LocalDrift } from "../../shared/types.ts";
@@ -100,7 +103,8 @@ export async function scanLocalFiles(root: string, patterns: string[]): Promise<
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
-    } catch {
+    } catch (e) {
+      if (!rel) throw e; // the checkout itself: a failed scan, not an empty one
       return;
     }
     for (const e of entries) {
@@ -122,8 +126,8 @@ export async function scanLocalFiles(root: string, patterns: string[]): Promise<
   };
 }
 
-/** Which of the paths git ignores (git check-ignore, fed through stdin). */
-function gitIgnored(root: string, paths: string[]): Promise<Set<string>> {
+/** Which of the paths git ignores (git check-ignore, fed through stdin); a tracked file never is. They need not exist. */
+export function gitIgnored(root: string, paths: string[]): Promise<Set<string>> {
   if (!paths.length) return Promise.resolve(new Set());
   return new Promise((resolve, reject) => {
     const child = spawn("git", ["check-ignore", "-z", "--stdin"], { cwd: root, windowsHide: true, env: noPromptEnv() });
@@ -160,7 +164,7 @@ export function copyLocalFiles(from: string, to: string, files: string[]): Recor
   return hashes;
 }
 
-/** A file's content hash (null: there is no such file). */
+/** A file's content hash (null: there is no such file, or it cannot be read). */
 export function hashFile(path: string): string | null {
   try {
     return createHash("sha1").update(readFileSync(path)).digest("hex");
@@ -169,12 +173,42 @@ export function hashFile(path: string): string | null {
   }
 }
 
+/** No file at that path, as `copyState` says it. */
+const MISSING = "";
+
+/**
+ * One side's copy of a file: its content hash, MISSING when nothing is there, null when something is that
+ * cannot be read. Only ENOENT counts as missing: an unreadable file must never pass for a deleted one.
+ */
+function copyState(root: string, rel: string): string | null {
+  const path = nativePath(root, rel);
+  try {
+    lstatSync(path);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? MISSING : null;
+  }
+  return hashFile(path);
+}
+
+/**
+ * Of a worktree's local files (`files`, as scanned there), those that are missing in the main checkout and
+ * that git ignores in both: the ones that may be offered as deleted there or as made in the feature. Where
+ * the main checkout does not ignore the path (or tracks it), sending the file would leave a change there.
+ */
+export async function onlyInFeature(source: string, worktree: string, files: string[]): Promise<string[]> {
+  const gone = files.filter((rel) => copyState(source, rel) === MISSING);
+  const [there, here] = await Promise.all([gitIgnored(source, gone), gitIgnored(worktree, gone)]);
+  return gone.filter((rel) => there.has(rel) && here.has(rel));
+}
+
 /**
  * How a worktree's local files stand against the main checkout's, given the baseline of the last
  * sync (`base`) and the pairs the user chose to leave as they are (`kept`: path → "<source>:<feature>"
- * hashes). `files`: what the patterns select in the main checkout now. Returns the files out of step,
- * and the baseline to keep (files found in step get theirs). A file gone from the main checkout, or
- * deleted in the feature after it was copied in, is not offered.
+ * hashes). `files`: what the patterns select in the main checkout now; `here`: the files only the feature
+ * has (see onlyInFeature); `settling`: the feature's setup is still making files, so new ones are not
+ * offered yet. Returns the files out of step, and the baseline to keep (files found in step get theirs; one
+ * gone on both sides loses it). The copy a deletion or a new file is about is always in `files` or `here`:
+ * a file that is there but no longer selected, or tracked now, is not offered.
  */
 export function localDrift(
   source: string,
@@ -182,32 +216,46 @@ export function localDrift(
   files: string[],
   base: Record<string, string> = {},
   kept: Record<string, string> = {},
+  here: string[] = [],
+  settling = false,
 ): { drift: LocalDrift[]; base: Record<string, string> } {
+  const inMain = new Set(files);
+  const inFeature = new Set(here);
   const drift: LocalDrift[] = [];
   const nextBase: Record<string, string> = {};
-  for (const rel of files) {
-    const s = hashFile(nativePath(source, rel));
-    if (!s) continue;
-    const w = hashFile(nativePath(worktree, rel));
-    const b = base[rel];
+  for (const rel of [...new Set([...files, ...here, ...Object.keys(base)])].sort()) {
+    const s = copyState(source, rel);
+    const w = copyState(worktree, rel);
+    const b: string | undefined = base[rel];
+    if (s === MISSING && w === MISSING) continue;
+    if (b) nextBase[rel] = b;
+    if (s === null || w === null) continue;
+    if (!(s === MISSING ? inFeature : inMain).has(rel)) continue;
     if (s === w) {
       nextBase[rel] = s;
       continue;
     }
-    if (b) nextBase[rel] = b;
-    if (kept[rel] === `${s}:${w ?? ""}`) continue;
-    if (!w) {
-      if (!b) drift.push({ path: rel, change: "new" });
-      continue;
-    }
-    drift.push({ path: rel, change: !b ? "differs" : s === b ? "feature" : w === b ? "source" : "both" });
+    if (kept[rel] === `${s}:${w}`) continue;
+    if (s === MISSING) {
+      if (b) drift.push({ path: rel, change: "source-deleted", ...(w !== b ? { edited: true } : {}) });
+      else if (!settling) drift.push({ path: rel, change: "feature-only" });
+    } else if (w === MISSING) {
+      drift.push(b ? { path: rel, change: "feature-deleted", ...(s !== b ? { edited: true } : {}) } : { path: rel, change: "new" });
+    } else drift.push({ path: rel, change: !b ? "differs" : s === b ? "feature" : w === b ? "source" : "both" });
   }
   return { drift, base: nextBase };
 }
 
-/** The pair of hashes that "leave it as it is" remembers for a file (see localDrift's `kept`). */
-export function keptPair(source: string, worktree: string, rel: string): string {
-  return `${hashFile(nativePath(source, rel)) ?? ""}:${hashFile(nativePath(worktree, rel)) ?? ""}`;
+/** The pair of hashes that "leave it as it is" remembers for a file (see localDrift's `kept`); null when a copy cannot be read now. */
+export function keptPair(source: string, worktree: string, rel: string): string | null {
+  const s = copyState(source, rel);
+  const w = copyState(worktree, rel);
+  return s === null || w === null ? null : `${s}:${w}`;
+}
+
+/** Deletes one checkout's copy of a file: the file only, never the folder it was in. */
+export function deleteLocalFile(root: string, rel: string): void {
+  unlinkSync(nativePath(root, rel));
 }
 
 /** The two copies of a file, for showing how they differ (null: missing on that side). */

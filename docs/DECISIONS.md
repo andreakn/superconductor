@@ -38,7 +38,7 @@ to this index, under every area it is about.
 - **Songs, names and the map**: 6, 141–144, 157, 203, 205, 210–212, 230, 264, 273a, 319,
   336
 - **Repo config, local files, scripts, Run and terminals**: 4, 31–38, 69, 70, 79–86, 88,
-  117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393
+  117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393, 395
 - **Changes, files and diffs**: 26–30, 129, 135, 136, 149, 172, 187, 224, 298, 369, 373,
   374, 387
 - **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
@@ -3289,7 +3289,8 @@ unless one below says otherwise.
      under the feature's header (`LocalFiles.tsx`); what is out of step is kept
      on the repo (`localDrift`, `localKept`) so it shows after a restart.
      Deletions on either side are not offered, nor are files made only in the
-     feature (finding them would mean walking every worktree each look). The
+     feature (finding them would mean walking every worktree each look; since
+     offered too, see 395). The
      scan for local files is now asynchronous (`fs/promises` readdir) so a
      big checkout never holds up the main process. Node `fs` and `crypto` only:
      the same on every OS.
@@ -4287,3 +4288,16 @@ Tuning (323) only sees Dependabot *security alerts*, so an SDK that was merely b
 - **A rebuild while the window runs** replaces the hashed chunk files. Every chunk is preloaded when the window is idle after its first paint (`chunks.ts`), a chunk that still fails to load offers Reload (React.lazy keeps its failure, so Try again cannot help), and the terminal has its own error boundary so it never takes the chat down. Main's `will-navigate` now lets the window reload its own URL: before, it blocked `location.reload()`, so the boundaries' Reload did nothing.
 - Checked against before/after `scripts/drive.ts` screenshots over a seeded hall (44 shots): what differs is subpixel antialiasing and the scrollbar thumb in the chat (its total height is partly estimated), and the decided Show switch.
 - Out of scope, still open: main pushes the whole state over IPC at every `store.update` (§6.4 of the analysis): the store stops the renders, not the IPC; Offstage's phone layout (`remote-page.ts`) is still its own UI.
+
+## 395. Local-file sync offers deletions and files made only in the feature (#131)
+
+324 kept local files in step only where the main checkout had the file. A file deleted there, a copy deleted in a feature and a file made in a feature were silently ignored. They are now offered in the same banner, with **Compare…** (against "(no file)") as the preview; nothing is copied or deleted without the user's click.
+
+- **Three more `LocalDrift` kinds**, with `take` / `send` / `keep` as before. `source-deleted` (a baseline, gone in the main checkout): **Delete here** or **Put back in main checkout**. `feature-deleted` (a baseline, gone in the feature): **Copy in again** or **Delete in main checkout**, which offers the deletion to the checkout's other features at once. `feature-only` (no baseline, not in the main checkout): **Send to main checkout**; `take` is refused, since it would delete the only copy. `edited` says the copy that is left changed since the last sync. Gone on both sides: the baseline is dropped.
+- **Every deletion asks first**, naming the files, the side and the changes that go with it; **Take all** never includes one. There is no trash, as there is none for overwriting. Only the file is deleted, never its folder.
+- **"Missing" is `lstat` saying ENOENT**, never "not in the scan" or "could not be read": a file that is there but tracked, unselected or unreadable now is not offered as deleted. A failed scan of either side skips the repo's look and keeps its drift and baselines (it used to count as an empty checkout). The main checkout must ignore the path too (`onlyInFeature`), so a send never leaves an untracked change there.
+- **`sync` looks at the disk again before acting**: if any of the files is no longer as it was offered, nothing is changed, the user is told and the offer is brought up to date.
+- **The cost 324 avoided**: worktrees are walked one at a time, in the periodic looks at most once per ten minutes each (a file made in a feature can take that long to show; a deletion shows at the next look), and afresh for a look after the user's choice. Files made while the setup script runs wait until it is done.
+- **What a setup script generates in every feature is offered once per feature**; **Leave as is** or a `!pattern` in the repo's rules silences it.
+- "Copy again" keeps the baselines and choices of files it did not copy, or a `source-deleted` file would turn into `feature-only`. Restoring an archived feature drops all of them: its copies went with the old worktree, so they are offered as new rather than as deleted there.
+- Not done: rescuing files made only in a feature when it is archived. Node `fs` and `git` with argument arrays only: the same on every OS.

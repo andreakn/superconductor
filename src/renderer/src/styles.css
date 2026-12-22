@@ -938,7 +938,9 @@ textarea.wide:focus { outline: none; border-color: var(--accent); }
 .local-files-head, .local-file-row { display: flex; align-items: center; gap: 10px; }
 .local-files-head { padding-bottom: 4px; }
 .local-file { padding: 3px 0; border-top: 1px solid color-mix(in srgb, var(--warn) 25%, transparent); }
-.local-file-row code { font-size: 12px; }
+.local-file-row code { font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+/* The buttons keep their width: a long name or text wraps instead. */
+.local-file-row button { flex: none; white-space: nowrap; }
 .local-file-row .local-both, .local-file-row .local-differs { color: var(--warn); }
 .local-compare { width: min(1100px, 94vw); max-height: 80vh; grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .local-compare-head, .local-compare-meta, .local-compare-actions { display: flex; align-items: center; gap: 10px; }

@@ -1,7 +1,8 @@
 // The feature's local files (.env, *.local.*) out of step with the repos' main
 // checkouts (core/localsync.ts): a banner under the header that offers to take
 // the main checkout's copy, send the feature's back (the other features are
-// then offered it), or leave it as it is.
+// then offered it), or leave it as it is. A file deleted on one side is offered
+// as such: pass the deletion on, or put the file back.
 import { type ReactNode, useEffect, useState } from "react";
 import { changedSpan, foldSame, lineDiff, type SideRow, sideBySide } from "../../shared/linediff.ts";
 import type { Feature, LocalDrift } from "../../shared/types.ts";
@@ -16,7 +17,13 @@ const WHAT: Record<LocalDrift["change"], string> = {
   both: "changed here and in the main checkout",
   new: "new in the main checkout",
   differs: "differs from the main checkout",
+  "source-deleted": "deleted in the main checkout",
+  "feature-deleted": "deleted here",
+  "feature-only": "only in this feature",
 };
+
+/** What happened to the file, and with a deletion whether the copy that is left changed since. */
+const what = (d: LocalDrift) => `${WHAT[d.change]}${!d.edited ? "" : d.change === "source-deleted" ? ", changed here since" : ", changed in the main checkout since"}`;
 
 type Row = { repo: string; d: LocalDrift };
 
@@ -36,10 +43,32 @@ export function LocalFilesOffer({ f }: { f: Feature }) {
   const name = (row: Row) => (many ? `${repoLabel(row.repo)}/${row.d.path}` : row.d.path);
 
   const act = async (picked: Row[], how: "take" | "send" | "keep") => {
-    const names = picked.map(name).join(", ");
-    if (how === "send" && !(await askConfirm(`Copy ${names} from this feature into the main checkout, overwriting it there?\nThe other features using it are offered the change.`))) return;
-    const overwrites = picked.filter((r) => ["feature", "both", "differs"].includes(r.d.change));
-    if (how === "take" && overwrites.length && !(await askConfirm(`Overwrite this feature's ${overwrites.map(name).join(", ")} with the main checkout's? Its changes here are lost.`, { danger: true }))) return;
+    const names = (rs: Row[]) => rs.map(name).join(", ");
+    const those = (...kinds: LocalDrift["change"][]) => picked.filter((r) => kinds.includes(r.d.change));
+    // Deletions first, each naming the files and the side.
+    const deletes = how === "send" ? those("feature-deleted") : how === "take" ? those("source-deleted") : [];
+    if (deletes.length) {
+      const edited = deletes.filter((r) => r.d.edited);
+      const text =
+        how === "send"
+          ? [
+              `Delete ${names(deletes)} in the main checkout?`,
+              edited.length ? `The changes made there to ${names(edited)} since the last sync are lost.` : "",
+              "This cannot be undone. The other features using it are offered the deletion.",
+            ]
+          : [
+              `Delete ${names(deletes)} in this feature?`,
+              edited.length ? `The changes made here to ${names(edited)} since the last sync are lost.` : "",
+              "This cannot be undone: the main checkout has no copy either.",
+            ];
+      if (!(await askConfirm(text.filter(Boolean).join("\n"), { danger: true, ok: "Delete" }))) return;
+    }
+    const adds = how === "send" ? those("source-deleted", "feature-only") : [];
+    if (adds.length && !(await askConfirm(`Copy ${names(adds)} from this feature into the main checkout, which has no such file now?\nThe other features on it are offered the file.`))) return;
+    const sends = how === "send" ? picked.filter((r) => !deletes.includes(r) && !adds.includes(r)) : [];
+    if (sends.length && !(await askConfirm(`Copy ${names(sends)} from this feature into the main checkout, overwriting it there?\nThe other features using it are offered the change.`))) return;
+    const overwrites = how === "take" ? those("feature", "both", "differs") : [];
+    if (overwrites.length && !(await askConfirm(`Overwrite this feature's ${names(overwrites)} with the main checkout's? Its changes here are lost.`, { danger: true }))) return;
     setBusy(true);
     try {
       for (const repo of new Set(picked.map((r) => r.repo))) {
@@ -51,6 +80,7 @@ export function LocalFilesOffer({ f }: { f: Feature }) {
     }
   };
 
+  // Never a deletion, nor a file put back after one: those are chosen one by one.
   const updates = rows.filter((r) => r.d.change === "source" || r.d.change === "new");
   const open = comparing ? rows.findIndex((r) => keyOf(r) === comparing.key) : -1;
   return (
@@ -58,7 +88,7 @@ export function LocalFilesOffer({ f }: { f: Feature }) {
       <div className="local-files-head">
         <span>
           <strong>Local files</strong> out of step with the main checkout
-          <span className="muted"> (gitignored files copied into this feature)</span>
+          <span className="muted"> (gitignored files, such as .env)</span>
         </span>
         <span className="spacer" />
         {updates.length > 1 && (
@@ -71,7 +101,7 @@ export function LocalFilesOffer({ f }: { f: Feature }) {
         <div key={keyOf(row)} className="local-file">
           <div className="local-file-row">
             <code>{name(row)}</code>
-            <span className={`muted local-${row.d.change}`}>{WHAT[row.d.change]}</span>
+            <span className={`muted local-${row.d.change}`}>{what(row.d)}</span>
             <span className="spacer" />
             <button onClick={() => setComparing({ key: keyOf(row), at: i })} title="See the two copies side by side before choosing">
               Compare…
@@ -96,27 +126,42 @@ export function LocalFilesOffer({ f }: { f: Feature }) {
   );
 }
 
+type Choice = { label: string; title: string; cls?: string };
+const TAKE: Partial<Record<LocalDrift["change"], Choice>> = {
+  source: { label: "Take update", title: "Copy the main checkout's file into this feature", cls: "primary" },
+  new: { label: "Copy in", title: "Copy the main checkout's file into this feature", cls: "primary" },
+  "source-deleted": { label: "Delete here", title: "Delete this feature's copy too", cls: "danger" },
+  "feature-deleted": { label: "Copy in again", title: "Copy the main checkout's file into this feature again" },
+};
+const SEND: Partial<Record<LocalDrift["change"], Choice>> = {
+  feature: { label: "Send to main checkout", title: "Copy this feature's file into the main checkout; the other features using it are offered it", cls: "primary" },
+  "source-deleted": { label: "Put back in main checkout", title: "Copy this feature's file into the main checkout again" },
+  "feature-deleted": { label: "Delete in main checkout", title: "Delete the main checkout's copy too; the other features using it are offered the deletion", cls: "danger" },
+  "feature-only": { label: "Send to main checkout", title: "Copy this feature's file into the main checkout; the other features on it are offered it", cls: "primary" },
+};
+
 /** What can be done with a file out of step: take the main checkout's, send the feature's, or leave both. */
 function Actions({ row, busy, act }: { row: Row; busy: boolean; act: (rows: Row[], how: "take" | "send" | "keep") => Promise<void> }) {
   const c = row.d.change;
+  // Only here: the main checkout has nothing to take, and taking that would delete the only copy.
+  const canTake = c !== "feature-only";
   // Changed only in the main checkout: sending would put the feature's older copy back over it.
   const canSend = c !== "new" && c !== "source";
+  const take = TAKE[c] ?? { label: "Take main checkout's", title: "Copy the main checkout's file into this feature" };
+  const send = SEND[c] ?? { label: "Send this one", title: "Copy this feature's file into the main checkout; the other features using it are offered it" };
   return (
     <>
-      <button className={c === "source" || c === "new" ? "primary" : ""} disabled={busy} onClick={() => void act([row], "take")} title="Copy the main checkout's file into this feature">
-        {c === "new" ? "Copy in" : c === "source" ? "Take update" : "Take main checkout's"}
-      </button>
-      {canSend && (
-        <button
-          className={c === "feature" ? "primary" : ""}
-          disabled={busy}
-          onClick={() => void act([row], "send")}
-          title="Copy this feature's file into the main checkout; the other features using it are offered it"
-        >
-          {c === "feature" ? "Send to main checkout" : "Send this one"}
+      {canTake && (
+        <button className={take.cls ?? ""} disabled={busy} onClick={() => void act([row], "take")} title={take.title}>
+          {take.label}
         </button>
       )}
-      <button className="link" disabled={busy} onClick={() => void act([row], "keep")} title="Leave both copies as they are; asked again once either changes">
+      {canSend && (
+        <button className={send.cls ?? ""} disabled={busy} onClick={() => void act([row], "send")} title={send.title}>
+          {send.label}
+        </button>
+      )}
+      <button className="link" disabled={busy} onClick={() => void act([row], "keep")} title="Leave both sides as they are; asked again once either changes">
         Leave as is
       </button>
     </>
@@ -177,7 +222,7 @@ function CompareDialog(props: { featureId: string; row: Row; name: string; at: n
       <div className="dialog local-compare" role="dialog">
         <div className="local-compare-head">
           <h2>
-            <code>{props.name}</code> <span className={`muted local-${d.change}`}>{WHAT[d.change]}</span>
+            <code>{props.name}</code> <span className={`muted local-${d.change}`}>{what(d)}</span>
           </h2>
           <span className="spacer" />
           {props.count > 1 && (

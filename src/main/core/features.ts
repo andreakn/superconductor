@@ -596,7 +596,8 @@ export class Features {
         ...x,
         archived: false,
         port: this.freePort(featureId),
-        repos: x.repos.map((r) => ({ ...r, setup: this.scriptsFor(r.name, r.source).setup ? "running" : "none" })),
+        // The local files went with the old worktree: without their baselines they are offered as new, not as deleted here.
+        repos: x.repos.map(({ localBase: _b, localDrift: _d, localKept: _k, ...r }) => ({ ...r, setup: this.scriptsFor(r.name, r.source).setup ? "running" : "none" })),
       }));
       for (const r of this.get(featureId)!.repos) {
         const setup = this.scriptsFor(r.name, r.source).setup;
@@ -608,7 +609,11 @@ export class Features {
     }
   }
 
-  /** Copies the repo's local files from its main checkout again (they changed there), overwriting. */
+  /**
+   * Copies the repo's local files from its main checkout again (they changed there), overwriting. What is
+   * known of the others (deleted there, or only in the feature) stays: without its baseline, a file deleted
+   * in the main checkout would pass for one made in the feature.
+   */
   async copyLocalFilesAgain(featureId: string, repoName: string): Promise<Result<string[]>> {
     const f = this.get(featureId);
     const r = f?.repos.find((x) => x.name === repoName);
@@ -620,8 +625,16 @@ export class Features {
         ...x,
         repos: x.repos.map((y) => {
           if (y.name !== r.name) return y;
-          const { localDrift: _d, localKept: _k, ...rest } = y;
-          return { ...rest, copied: files, localBase };
+          const { localDrift, localKept, ...rest } = y;
+          const drift = (localDrift ?? []).filter((d) => !(d.path in localBase));
+          const kept = Object.entries(localKept ?? {}).filter(([p]) => !(p in localBase));
+          return {
+            ...rest,
+            copied: files,
+            localBase: { ...y.localBase, ...localBase },
+            ...(drift.length ? { localDrift: drift } : {}),
+            ...(kept.length ? { localKept: Object.fromEntries(kept) } : {}),
+          };
         }),
       }));
       return ok(files);
