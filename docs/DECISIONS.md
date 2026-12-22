@@ -4206,3 +4206,11 @@ When the wish's repo has a run script that declares a URL, the verifier's messag
 - **Jira decides what is done already**: `Jira.statuses` per feature's Jira (`jira(line)`), at most 100 keys a call; keys in the done category are left out, keys Jira does not know are shown as not found and cannot be closed.
 - **Closing** is `Jira.close(key)`: a transition to a status in the done category (`pickCloseTransition`), a Won't Do / Cancelled / Rejected / Closed kind before a plain Done, since the work was not done; an issue without one fails with "<KEY> (<status>) has no transition to a done status". Each key is closed on its own and reported on its own, so one failure stops nothing. A key not in any `jira.txt` is refused, so the channel cannot close someone else's subtask. `jira.txt` is left as it is.
 - Local to the window (not on the remote allow-list: it closes Jira issues) and not an agent tool. The window gets keys, summaries, statuses, URLs, feature and repo names and outcomes, never the token. `gh` runs with `execFile` and an argument array, so nothing differs on Windows or Linux.
+
+## 356. Dependabot version updates, so a stale dependency is a PR
+
+Tuning (323) only sees Dependabot *security alerts*, so an SDK that was merely behind (claude-agent-sdk 0.3.318 hid Opus 5.6 and Fable 5.2 from the model picker) never showed. `.github/dependabot.yml` now opens version-update PRs, which Tuning already counts (`dependabotPrs`).
+
+- **The agent SDKs (`@anthropic-ai/*`, `@github/copilot*`) are checked daily and grouped**, since they carry the model lists; the rest of the app's npm packages are one daily group of minor and patch updates; majors come as their own PRs.
+- **`site/` and GitHub Actions weekly.**
+- Tuning does not list stale packages itself yet (follow-up if wanted).
