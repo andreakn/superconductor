@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { isChunkLoadError } from "./chunks.ts";
 
 /** Sends a renderer error to the main process, which writes it to superconductor.log (best effort). */
 export function reportError(kind: string, error: unknown, extra?: string): void {
@@ -26,6 +27,20 @@ export class ErrorBoundary extends Component<
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
+    // A part of the window whose file a build replaced while it ran (chunks.ts): only reloading the window brings it,
+    // and trying again would fail the same way (React.lazy keeps the failure).
+    if (isChunkLoadError(error))
+      return (
+        <div className="error-boundary" role="alert">
+          <h2>{this.props.pane ? `${this.props.pane} needs a reload` : "The window needs a reload"}</h2>
+          <p className="error-boundary-message">Superconductor was rebuilt while this window was open, so this part of it can no longer be loaded. Reload the window to load the new version.</p>
+          <div className="error-boundary-actions">
+            <button className="primary" onClick={() => location.reload()}>
+              Reload
+            </button>
+          </div>
+        </div>
+      );
     return (
       <div className="error-boundary" role="alert">
         <h2>{this.props.pane ? `${this.props.pane} failed to show` : "Something went wrong"}</h2>

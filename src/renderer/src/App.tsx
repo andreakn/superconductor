@@ -27,6 +27,7 @@ import { RetireDialog } from "./Retire.tsx";
 import { hide, retireReport, unhide } from "./hiding.ts";
 import { appState, setAppState, share, useAppState, useRawState } from "./store.ts";
 import { useStable } from "./stable.ts";
+import { preloadWhenIdle } from "./chunks.ts";
 import { AppSidebar, liveLists } from "./AppSidebar.tsx";
 import { Configure, Router, type Screen } from "./Router.tsx";
 import { expireFailure } from "./failureBanner.ts";
@@ -463,6 +464,8 @@ export function App() {
     places.setCheck((p) => (p.screen === "feature" ? !p.feature || ids.has(p.feature) : p.screen === "archived" ? !p.detail || folders.has(p.detail) : true));
   }, [featureIds, endedFolders]);
   useHistoryInput();
+  // The parts loaded apart (screens, xterm) while their files are surely there: a build later replaces them (chunks.ts).
+  useEffect(() => preloadWhenIdle(), []);
   // Next unread: the menu's accelerator on the desktop; a browser page (Offstage's desktop layout) has no menu, so it reads the key.
   const nextUnreadRef = useRef(openNextUnread);
   nextUnreadRef.current = openNextUnread;

@@ -1,11 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { chunks, lazyFrom } from "./chunks.ts";
+import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { type Feature, isChat, type Terminal } from "../../shared/types.ts";
 import { Scratchpad, useScratchVisible } from "./Scratchpad.tsx";
 import { tell } from "./Dialog.tsx";
 
 const api = window.superconductor;
 /** xterm.js (and its stylesheet) load with the first terminal shown, not with the window. */
-const XtermView = lazy(() => import("./XtermView.tsx").then((m) => ({ default: m.XtermView })));
+const XtermView = lazyFrom(chunks.chunk(() => import("./XtermView.tsx")), (m) => m.XtermView);
 
 /** All open terminals, kept current from the main process. */
 export function useTerminals(): Terminal[] {
@@ -159,11 +161,14 @@ export function TerminalPanel(props: {
                   </button>
                 </div>
               )}
-              <Suspense fallback={null}>
-                {terminals.map((t) => (
-                  <XtermView key={t.id} id={t.id} visible={t.id === active?.id} />
-                ))}
-              </Suspense>
+              {/* Its own boundary: a terminal that fails (its chunk gone after a rebuild, say) never takes the chat with it. */}
+              <ErrorBoundary pane="The terminal" resetKey={ws.id}>
+                <Suspense fallback={null}>
+                  {terminals.map((t) => (
+                    <XtermView key={t.id} id={t.id} visible={t.id === active?.id} />
+                  ))}
+                </Suspense>
+              </ErrorBoundary>
             </div>
           )}
         </div>

@@ -1,14 +1,14 @@
 // Which screen the main pane shows: the feature on screen (FeatureView, or a standalone chat), or one of the screens
 // the sidebar's icons open. Each screen reads the slices of the state it needs from the store (store.ts) in its own
 // route component, so a state push renders only the screen that shows what changed.
-import { lazy, memo, Suspense, useCallback, useMemo } from "react";
+import { memo, Suspense, useCallback, useMemo } from "react";
+import { chunks, lazyFrom } from "./chunks.ts";
 import type { useAgentsOverview, useAuditions, useCoda, useTodoList } from "./screenData.ts";
 import type { TodoNode } from "../../shared/todolist.ts";
 import { runOfWish } from "../../shared/wishes.ts";
 import { type ArchivedFeature, type ConfigInfo, type Feature, isChat, type StationVisit, type Terminal, type Wish } from "../../shared/types.ts";
 import { Board } from "./Overview.tsx";
 import type { Prefill } from "../../shared/prefill.ts";
-import { TimelineView } from "./Timeline.tsx";
 import { FeatureView } from "./FeatureView.tsx";
 import { StandaloneChatView } from "./StandaloneChat.tsx";
 import { appState, sameItems, useAppState, useRawState } from "./store.ts";
@@ -21,22 +21,24 @@ const api = window.superconductor;
  */
 const inBrowser = Boolean(api.browser);
 
-// The screens off the first paint are loaded when first opened (each its own chunk); the feature screen, the sidebar
-// and the Board (its Overview module serves the rows too) are in the main one.
-const WishlistView = lazy(() => import("./Wishlist.tsx").then((m) => ({ default: m.WishlistView })));
-const PlanningScreen = lazy(() => import("./Planning.tsx").then((m) => ({ default: m.PlanningScreen })));
-const CodaScreen = lazy(() => import("./Coda.tsx").then((m) => ({ default: m.CodaScreen })));
-const TuningScreen = lazy(() => import("./Tuning.tsx").then((m) => ({ default: m.TuningScreen })));
-const AuditionsScreen = lazy(() => import("./Auditions.tsx").then((m) => ({ default: m.AuditionsScreen })));
-const AgentsScreen = lazy(() => import("./AgentsOverview.tsx").then((m) => ({ default: m.AgentsScreen })));
-const TodoListScreen = lazy(() => import("./TodoList.tsx").then((m) => ({ default: m.TodoListScreen })));
-const UsageView = lazy(() => import("./Usage.tsx").then((m) => ({ default: m.UsageView })));
-const PlaybillView = lazy(() => import("./Playbill.tsx").then((m) => ({ default: m.PlaybillView })));
-const ArchivedView = lazy(() => import("./Archived.tsx").then((m) => ({ default: m.ArchivedView })));
-const RepertoireView = lazy(() => import("./Repertoire.tsx").then((m) => ({ default: m.RepertoireView })));
-const LinerNotesView = lazy(() => import("./LinerNotes.tsx").then((m) => ({ default: m.LinerNotesView })));
+// The screens off the first paint are chunks of their own (chunks.ts: loaded when the window is idle after its first
+// paint, or when first opened); the feature screen, the sidebar and the Board (its Overview module serves the rows
+// too) are in the main one.
+const WishlistView = lazyFrom(chunks.chunk(() => import("./Wishlist.tsx")), (m) => m.WishlistView);
+const PlanningScreen = lazyFrom(chunks.chunk(() => import("./Planning.tsx")), (m) => m.PlanningScreen);
+const CodaScreen = lazyFrom(chunks.chunk(() => import("./Coda.tsx")), (m) => m.CodaScreen);
+const TuningScreen = lazyFrom(chunks.chunk(() => import("./Tuning.tsx")), (m) => m.TuningScreen);
+const AuditionsScreen = lazyFrom(chunks.chunk(() => import("./Auditions.tsx")), (m) => m.AuditionsScreen);
+const AgentsScreen = lazyFrom(chunks.chunk(() => import("./AgentsOverview.tsx")), (m) => m.AgentsScreen);
+const TodoListScreen = lazyFrom(chunks.chunk(() => import("./TodoList.tsx")), (m) => m.TodoListScreen);
+const UsageView = lazyFrom(chunks.chunk(() => import("./Usage.tsx")), (m) => m.UsageView);
+const PlaybillView = lazyFrom(chunks.chunk(() => import("./Playbill.tsx")), (m) => m.PlaybillView);
+const ArchivedView = lazyFrom(chunks.chunk(() => import("./Archived.tsx")), (m) => m.ArchivedView);
+const RepertoireView = lazyFrom(chunks.chunk(() => import("./Repertoire.tsx")), (m) => m.RepertoireView);
+const TimelineView = lazyFrom(chunks.chunk(() => import("./Timeline.tsx")), (m) => m.TimelineView);
+const LinerNotesView = lazyFrom(chunks.chunk(() => import("./LinerNotes.tsx")), (m) => m.LinerNotesView);
 /** Configure, loaded when first opened (App's first-run screen uses it too). */
-export const Configure = lazy(() => import("./Configure.tsx").then((m) => ({ default: m.Configure })));
+export const Configure = lazyFrom(chunks.chunk(() => import("./Configure.tsx")), (m) => m.Configure);
 
 export type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents" | "usage";
 
