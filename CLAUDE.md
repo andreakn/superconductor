@@ -40,7 +40,9 @@ GitHub Copilot) in parallel git worktrees. Personal/team-internal, never commerc
   state), callbacks read `appState()`. `App.tsx` is the shell, `AppSidebar.tsx` the left pane,
   `Router.tsx` the screens (lazy-loaded off the first paint), `FeatureView.tsx` a feature. Rows and
   FeatureView are memoised: hand them stable props (`useStable`, `stable.ts`). The chat transcript is
-  virtualised (Chat.tsx): only the rows in view are in the DOM, so find and anything else reads items.
+  virtualised (Chat.tsx): only the rows in view are in the DOM, so find and anything else reads items,
+  and a card's unsent input lives in `drafts.ts`, not in the row. Lazy parts are `chunks.ts` chunks
+  (preloaded at idle: a rebuild replaces their files while the window runs).
 - **The vocabulary is music, in the window only** (README's table: ensembles,
   movements, conductor, musicians, repertoire, encore). Buttons that do something keep
   plain words (Merge, Create PR, Run, Archive). The code keeps its older names
