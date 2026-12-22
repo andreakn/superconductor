@@ -1,5 +1,5 @@
 // A feature on screen: its header, the Feature scope's tabs and each repo's, and the pieces they share.
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { QuotaResumesChip } from "./Quota.tsx";
 import { StackedTabs } from "./StackedTabs.tsx";
 import { ArchiveIcon, CodaIcon, HandIcon, PlaneIcon, PullRequestIcon } from "./Icons.tsx";
@@ -84,10 +84,9 @@ function WaitingFor({ f }: { f: Feature }) {
 }
 
 type FeatureTab = "chat" | "plan" | "todo" | "artifacts" | "run" | "prs" | "jira" | "activity";
-
 type RepoTab = "files" | "changes" | "commits" | "chat" | "run" | "preview" | "lessons";
 
-export function FeatureView(props: {
+export const FeatureView = memo(function FeatureView(props: {
   feature: Feature;
   config: ConfigInfo;
   chats: Chat[];
@@ -1083,7 +1082,7 @@ export function FeatureView(props: {
       />
     </div>
   );
-}
+});
 
 /** ⓘ in the header: folder, ports, setup and copied files per repo, created. */
 function FeatureInfo({ f }: { f: Feature }) {

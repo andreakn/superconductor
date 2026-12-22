@@ -74,6 +74,9 @@ export function createStore<T>(initial: T): Store<T> {
   };
 }
 
+/** Two values that are deep-equal (as JSON would see them). */
+export const deepEqual = <T,>(a: T, b: T): boolean => share(a, b) === a;
+
 /** Two arrays with the same items (by identity) in the same order: for selectors that filter. */
 export function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
   return a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
@@ -104,7 +107,7 @@ export function selection<T, S>(equal: (a: S, b: S) => boolean = Object.is) {
 }
 
 /** A slice of a store; the caller renders again only when the slice changes (by `equal`, identity by default). */
-export function useStore<T, S>(store: Store<T>, selector: (v: T) => S, equal?: (a: S, b: S) => boolean): S {
+export function useStore<T, S>(store: Pick<Store<T>, "get" | "subscribe">, selector: (v: T) => S, equal?: (a: S, b: S) => boolean): S {
   const pick = useRef<ReturnType<typeof selection<T, S>> | null>(null);
   pick.current ??= selection<T, S>(equal);
   const select = pick.current;

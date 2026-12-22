@@ -1,64 +1,45 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { WishlistView } from "./Wishlist.tsx";
-import { PlanningScreen } from "./Planning.tsx";
-import { CodaScreen, useCoda } from "./Coda.tsx";
-import { TuningScreen, urgentCount, useTuning } from "./Tuning.tsx";
-import { auditionCount, AuditionsScreen, useAuditions } from "./Auditions.tsx";
-import { AgentsScreen, useAgentsOverview } from "./AgentsOverview.tsx";
+import { useEffect, useRef, useState } from "react";
+import { useCoda } from "./Coda.tsx";
+import { urgentCount, useTuning } from "./Tuning.tsx";
+import { auditionCount, useAuditions } from "./Auditions.tsx";
+import { useAgentsOverview } from "./AgentsOverview.tsx";
 import { isHeavy } from "../../shared/agentsview.ts";
-import { TodoListScreen, useTodoList } from "./TodoList.tsx";
+import { useTodoList } from "./TodoList.tsx";
 import { localDay, markBecame, type TodoNode } from "../../shared/todolist.ts";
 import { AddWish } from "./AddWish.tsx";
 import { afterWish, type FailedWish, wishClosed, wishFailed, type WishForm } from "../../shared/wishsubmit.ts";
-import { RemoteIndicator } from "./Remote.tsx";
-import { HallSwitcher } from "./Halls.tsx";
-import { RadioSwitcher } from "./Radio.tsx";
 import { instanceSwitched, useInstanceEpoch } from "./instance.ts";
-import { runOfWish, TALLY_BUCKETS, tallyText, type WishTally, wishTally } from "../../shared/wishes.ts";
+import { type WishTally, wishTally } from "../../shared/wishes.ts";
 import { anyAutoHandled, type Pane, paneOf } from "../../shared/panes.ts";
 import { nextUnreadKey } from "../../shared/attention.ts";
-import { featureLine, Inbox } from "./attentionUi.tsx";
-import { UnsupervisedIndicator } from "./Unsupervised.tsx";
 import { agentNameNow } from "./agents.ts";
 import { type ArchivedFeature, type ConfigInfo, type Feature, type RunSummary, FEATURE_SIZES, isChat, type FeatureSize, type Result, type RetireMode, type StationVisit, type Terminal, type Wish } from "../../shared/types.ts";
-import { activityOf, attentionOf, nextUnreadEntry, onActivityNotice, readChat, useActivityVersion } from "./activity.ts";
+import { nextUnreadEntry, onActivityNotice, readChat } from "./activity.ts";
 import { rememberChat } from "./Chat.tsx";
 import { dispatch, useCommand } from "./commands.ts";
 import { Configure } from "./Configure.tsx";
 import { WinSelectPopup } from "./WinSelect.tsx";
-import { Board } from "./Overview.tsx";
 import { askChoice, askConfirm, DialogHost } from "./Dialog.tsx";
 import { NewFeature } from "./NewFeature.tsx";
 import type { Prefill } from "../../shared/prefill.ts";
 import { notificationsOn, restoreOwnLook, showLook } from "./prefs.ts";
-import { TimelineView } from "./Timeline.tsx";
-import { UsageView } from "./Usage.tsx";
-import { PlaybillView } from "./Playbill.tsx";
-import { BackForward } from "./BackForward.tsx";
-import { BrandIcons } from "./BrandIcons.tsx";
-import { ArchivedView } from "./Archived.tsx";
 import { places, useHistoryInput, useReportPlace, useRestorePlace } from "./viewHistory.ts";
 import { repoLabel, setRepoLabels } from "./labels.ts";
 import { notifySound } from "./sounds.ts";
 import { RetireDialog } from "./Retire.tsx";
-import { hide, retireReport, unhide, withoutHidden } from "./hiding.ts";
-import { setAppState, useAppState, useRawState } from "./store.ts";
+import { hide, retireReport, unhide } from "./hiding.ts";
+import { appState, setAppState, share, useAppState, useRawState } from "./store.ts";
+import { useStable } from "./stable.ts";
+import { AppSidebar, liveLists } from "./AppSidebar.tsx";
+import { Router, type Screen } from "./Router.tsx";
 import { expireFailure } from "./failureBanner.ts";
 import { featureOrder, normalize, placeInFolder } from "../../shared/sidebar.ts";
-import { workingCount } from "../../shared/working.ts";
 import { stageReached } from "../../shared/stages.ts";
-import { FeatureTree, type SidebarGroup } from "./Sidebar.tsx";
-import { overviewOf } from "./overviewCache.ts";
+import { type SidebarGroup } from "./Sidebar.tsx";
 import { useTerminals } from "./Terminals.tsx";
 import { nameLabel } from "../../shared/songs.ts";
-import { RepertoireView } from "./Repertoire.tsx";
-import { LinerNotesView } from "./LinerNotes.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
-import { NowPlaying } from "./NowPlaying.tsx";
-import { ChatRow, FeatureRow, WorkingInd } from "./SidebarRows.tsx";
-import { FeatureView } from "./FeatureView.tsx";
-import { StandaloneChatView } from "./StandaloneChat.tsx";
-import { UpdateHint } from "./UpdateHint.tsx";
+
 
 const api = window.superconductor;
 /**
@@ -67,20 +48,17 @@ const api = window.superconductor;
  */
 const inBrowser = Boolean(api.browser);
 
-type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents" | "usage";
-
 export function App() {
   const terminals = useTerminals();
   const runSummary = useRunSummary(terminals);
-  // The instance's state lives in the store (store.ts): pushes and fetches go there, the window reads it from there.
-  const rawState = useRawState((s) => s);
-  const setState = setAppState;
-  // Coda runs work in the background: their hosts and chats are never listed (the Coda view shows the runs).
-  const state = useAppState((s) => s);
-  const codaRunsKey = rawState.features
-    .filter((f) => f.codaFor)
-    .map((f) => f.id)
-    .join(",");
+  // The instance's state lives in the store (store.ts): pushes and fetches go there (setAppState), and each part of
+  // the window reads its own slices there. App reads only what it decides by, so a push does not render it again.
+  const codaRunsKey = useRawState((s) =>
+    s.features
+      .filter((f) => f.codaFor)
+      .map((f) => f.id)
+      .join(","),
+  );
   // Bumped once the window shows another instance (a radio peer, or this one again): what was loaded once loads again.
   const epoch = useInstanceEpoch();
   const coda = useCoda(codaRunsKey);
@@ -96,7 +74,7 @@ export function App() {
   // differs) or instance is shown. Not keyed on the state object itself: every state:changed is a fresh copy.
   const [archivedVisits, setArchivedVisits] = useState<StationVisit[]>([]);
   const onTimeline = screen === "timeline";
-  const visitsKey = `${rawState.visits.length}:${rawState.visits[0]?.featureId ?? ""}`;
+  const visitsKey = useRawState((s) => `${s.visits.length}:${s.visits[0]?.featureId ?? ""}`);
   useEffect(() => {
     if (!onTimeline) return;
     let live = true;
@@ -109,10 +87,6 @@ export function App() {
       live = false;
     };
   }, [onTimeline, visitsKey, epoch]);
-  const timelineVisits = useMemo(() => {
-    const live = new Set(state.visits.map((v) => v.featureId));
-    return [...archivedVisits.filter((v) => !live.has(v.featureId)), ...state.visits];
-  }, [archivedVisits, state.visits]);
   /** Jira issues newly assigned while Planning was not open (its icon's count); `planningFresh`: those marked there. */
   const [planningNew, setPlanningNew] = useState<string[]>([]);
   const [planningFresh, setPlanningFresh] = useState<string[]>([]);
@@ -166,7 +140,7 @@ export function App() {
         setSwitchingTo(undefined);
         switchingRef.current = undefined;
         setPeerId(id);
-        if (s) setState(s);
+        if (s) setAppState(s);
         instanceSwitched();
         void loadConfig();
         void followPeerLook(id);
@@ -199,7 +173,7 @@ export function App() {
     localStorage.setItem("superconductor-selected", id);
     setScreen("feature");
     // Opening a chat or a feature (from the bell, a notification, the board…) shows its tab in the left pane.
-    const f = stateRef.current.features.find((x) => x.id === id);
+    const f = appState().features.find((x) => x.id === id);
     if (f) setPane(paneOf(f, wishesTabRef.current));
   };
   /** Opens a chat wherever it is: its feature, its repo's tab (or the feature's), its chat tab. */
@@ -212,9 +186,10 @@ export function App() {
    * returns to where the user was). Says so when nothing is unread.
    */
   const openNextUnread = () => {
-    const live = new Set(stateRef.current.chats.filter((c) => stateRef.current.features.some((f) => f.id === c.featureId && !f.archived)).map((c) => c.id));
+    const s = appState();
+    const live = new Set(s.chats.filter((c) => s.features.some((f) => f.id === c.featureId && !f.archived)).map((c) => c.id));
     const e = nextUnreadEntry((id) => live.has(id));
-    const c = e && stateRef.current.chats.find((x) => x.id === e.chatId);
+    const c = e && s.chats.find((x) => x.id === e.chatId);
     if (!c) {
       setNotice("Nothing unread.");
       setTimeout(() => setNotice((n) => (n === "Nothing unread." ? null : n)), 4_000);
@@ -224,10 +199,10 @@ export function App() {
     openChatAnywhere(c.featureId, c.id);
   };
   /** The wish run of a feature, while it is paused for the user here. */
-  const pausedWish = (featureId: string) => state.wishRuns?.find((r) => r.featureId === featureId && r.stage === "needs-human" && !r.handedOff);
+  const pausedWish = (featureId: string) => appState().wishRuns?.find((r) => r.featureId === featureId && r.stage === "needs-human" && !r.handedOff);
   /** A feature picked in the left pane: its central chat (the conductor), whatever repo or tab was open in it before. */
   const openMainChat = (f: Feature) => {
-    const chats = stateRef.current.chats.filter((c) => c.featureId === f.id);
+    const chats = appState().chats.filter((c) => c.featureId === f.id);
     const main = chats.find((c) => !c.repo) ?? chats[0];
     // Remembered before it mounts, so it opens there rather than switching after.
     localStorage.setItem(`superconductor-scope-${f.id}`, "feature");
@@ -252,7 +227,9 @@ export function App() {
   // Archived features, read from the archive folders; re-read when a feature ends or is continued.
   const [ended, setEnded] = useState<ArchivedFeature[]>([]);
   const [openEnded, setOpenEnded] = useState<string | null>(null);
-  useEffect(() => void api.archivedFeatures().then(setEnded), [state.visits.length, state.features.length, epoch]);
+  const visitCount = useAppState((s) => s.visits.length);
+  const featureCount = useAppState((s) => s.features.length);
+  useEffect(() => void api.archivedFeatures().then(setEnded), [visitCount, featureCount, epoch]);
   const showEnded = (folder: string) => {
     setOpenEnded(folder);
     setScreen("archived");
@@ -267,7 +244,6 @@ export function App() {
     setNotesPath(path);
     setScreen("linernotes");
   };
-  const activityVersion = useActivityVersion();
 
   const loadConfig = () =>
     api.config().then((c) => {
@@ -275,10 +251,10 @@ export function App() {
       setConfig(c);
     });
   useEffect(() => {
-    void api.getState().then(setState);
+    void api.getState().then(setAppState);
     void loadConfig();
     // While switching instance, the new one's state waits for the switch to be done (showInstance sets it with the rest).
-    return api.onStateChanged((s) => switchingRef.current === undefined && setState(s));
+    return api.onStateChanged((s) => switchingRef.current === undefined && setAppState(s));
   }, []);
   // The peer shown was lost: the main process is back on this instance already; so is the window, and it says why.
   useEffect(
@@ -290,7 +266,7 @@ export function App() {
         switchingRef.current = undefined;
         instanceSwitched();
         setError(why);
-        void api.getState().then(setState);
+        void api.getState().then(setAppState);
         void loadConfig();
       }),
     [],
@@ -304,12 +280,10 @@ export function App() {
   }, [peerId]);
 
   // System notifications while Superconductor is in the background; clicking one opens the chat.
-  const stateRef = useRef(state);
-  stateRef.current = state;
   useEffect(
     () =>
       onActivityNotice(({ chatId, kind, what, body }) => {
-        const s = stateRef.current;
+        const s = appState();
         const chat = s.chats.find((c) => c.id === chatId);
         const f = chat && s.features.find((x) => x.id === chat.featureId);
         // A wish worked unsupervised finishes a step now and then: that is progress, not a call for you.
@@ -344,7 +318,7 @@ export function App() {
         });
         note.onclick = () => {
           api.focusWindow();
-          if (stateRef.current.features.some((f) => f.id === n.featureId)) select(n.featureId);
+          if (appState().features.some((f) => f.id === n.featureId)) select(n.featureId);
         };
       }),
     [],
@@ -416,7 +390,7 @@ export function App() {
     () =>
       api.onAutopilotNews((n) => {
         if (!notificationsOn()) return;
-        const f = stateRef.current.features.find((x) => x.id === n.featureId);
+        const f = appState().features.find((x) => x.id === n.featureId);
         const what = f ? `${nameLabel(f.name)}${f.title ? ` (${f.title})` : ""}` : n.fight ? "Fight" : "Autopilot";
         const title = n.fight ? `🥊 ${what}: ${n.landed ? "ready for review" : "Fight needs you"}` : `✈ ${what}: ${n.landed ? "landed" : "needs you"}`;
         const note = new Notification(title, { body: n.text, silent: n.landed });
@@ -437,20 +411,11 @@ export function App() {
         const note = new Notification(`${what}: ${n.kind === "usedUp" ? "no revisions left" : "revising"}`, { body: n.text, silent: n.kind !== "usedUp" });
         note.onclick = () => {
           api.focusWindow();
-          if (stateRef.current.features.some((f) => f.id === n.featureId)) select(n.featureId);
+          if (appState().features.some((f) => f.id === n.featureId)) select(n.featureId);
         };
       }),
     [],
   );
-
-  // Chats that want the user: waiting for an answer, or finished unseen (in live features only).
-  const liveChatList = state.chats.filter((c) => state.features.some((f) => f.id === c.featureId && !f.archived && !hiding.has(f.id)));
-  const attention = liveChatList.filter((c) => attentionOf(c.id));
-  // Dock/taskbar badge: how many; the 🔔 in the sidebar says which.
-  useEffect(() => {
-    const count = attention.length;
-    api.setBadge(count);
-  }, [activityVersion, state.chats, state.features]);
 
   /** Runs an action, showing `label` while it runs and any error after. */
   async function act<T>(label: string, fn: () => Promise<Result<T> | null>): Promise<T | undefined> {
@@ -465,26 +430,27 @@ export function App() {
     }
   }
 
-  const live = withoutHidden(state.features, hiding).filter((f) => !f.archived);
-  /** Live features, live standalone chats (features of kind "chat") and live wish features: one tab each in the left pane (wishes stay in Music without a Wishes tab). */
-  const liveFeatures = live.filter((f) => paneOf(f, wishesTab) === "features");
-  const liveChats = live.filter(isChat);
-  const liveWishes = live.filter((f) => paneOf(f, wishesTab) === "wishes");
-  const archived = state.features.filter((f) => f.archived);
-  // Fall back to the newest live feature (or chat) when the remembered one is gone.
-  const feature = state.features.find((f) => f.id === selected && !hiding.has(f.id)) ?? liveFeatures.at(-1) ?? live.at(-1);
+  // The feature on screen; the newest live feature (or chat) when the remembered one is gone.
+  const featureId = useAppState((s) => {
+    const { live, liveFeatures } = liveLists(s, hiding, wishesTab);
+    return (s.features.find((f) => f.id === selected && !hiding.has(f.id)) ?? liveFeatures.at(-1) ?? live.at(-1))?.id;
+  });
   // A chat promoted while on screen (by its own agent too, PromoteChat) leaves the Chats tab: follow it to the features.
-  const shownKind = feature ? (isChat(feature) ? "chat" : "feature") : undefined;
+  const shownKind = useAppState((s) => {
+    const f = s.features.find((x) => x.id === featureId);
+    return f ? (isChat(f) ? "chat" : "feature") : undefined;
+  });
   const lastShown = useRef<{ id?: string; kind?: string }>({});
   useEffect(() => {
     const was = lastShown.current;
-    lastShown.current = { id: feature?.id, kind: shownKind };
+    lastShown.current = { id: featureId, kind: shownKind };
+    const feature = appState().features.find((f) => f.id === featureId);
     if (feature && was.id === feature.id && was.kind === "chat" && shownKind === "feature") setPane(paneOf(feature, wishesTabRef.current));
-  }, [feature?.id, shownKind]);
+  }, [featureId, shownKind]);
   // Back and forward (viewHistory.ts): the screen and the feature on it are App's part of the place; FeatureView and
   // ChatArea tell the rest.
   const shownDetail = screen === "archived" ? (openEnded ?? undefined) : screen === "linernotes" ? (notesPath ?? undefined) : undefined;
-  useReportPlace("app", { screen, ...(shownDetail ? { detail: shownDetail } : {}), ...(screen === "feature" && feature ? { feature: feature.id } : {}) });
+  useReportPlace("app", { screen, ...(shownDetail ? { detail: shownDetail } : {}), ...(screen === "feature" && featureId ? { feature: featureId } : {}) });
   useRestorePlace((p) => {
     if (p.screen === "feature" && p.feature) select(p.feature);
     else if (p.screen === "archived" && p.detail) showEnded(p.detail);
@@ -492,7 +458,7 @@ export function App() {
     else setScreen(p.screen as Screen);
   });
   // A feature or chat since ended or deleted, or in another hall or instance, is stepped over.
-  const featureIds = state.features.filter((f) => !hiding.has(f.id)).map((f) => f.id).join(",");
+  const featureIds = useAppState((s) => s.features.filter((f) => !hiding.has(f.id)).map((f) => f.id).join(","));
   const endedFolders = ended.map((a) => a.folder).join(",");
   useEffect(() => {
     const ids = new Set(featureIds.split(","));
@@ -515,7 +481,10 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   // Looking time (core/watching.ts): the feature on screen while the window is visible and focused.
-  const watchedId = screen === "feature" && feature && !isChat(feature) && !feature.archived && !peerId ? feature.id : null;
+  const watchedId = useAppState((s) => {
+    const feature = s.features.find((f) => f.id === featureId);
+    return screen === "feature" && feature && !isChat(feature) && !feature.archived && !peerId ? feature.id : null;
+  });
   useEffect(() => {
     const report = () => api.reportWatching(document.visibilityState === "visible" && document.hasFocus() ? watchedId : null);
     report();
@@ -540,7 +509,7 @@ export function App() {
   };
   /** A chat on screen leaves (closed, archived or moved to another hall): the newest other chat takes its place. */
   const showNextChat = (id: string) => {
-    const next = liveChats.filter((c) => c.id !== id).at(-1);
+    const next = liveLists(appState(), hiding, wishesTab).liveChats.filter((c) => c.id !== id).at(-1);
     setSelectedRaw(next?.id ?? null);
     if (next) localStorage.setItem("superconductor-selected", next.id);
     else localStorage.removeItem("superconductor-selected");
@@ -551,14 +520,14 @@ export function App() {
    */
   const retireInBackground = (f: Feature, mode: RetireMode) => {
     const label = nameLabel(f.name);
-    const wasOpen = screen === "feature" && feature?.id === f.id;
+    const wasOpen = screen === "feature" && featureId === f.id;
     // A chat that was open gives way to the newest other chat; a feature to the usual fallback (the newest live one).
     if (wasOpen && isChat(f)) showNextChat(f.id);
     setHiding((ids) => hide(ids, f.id));
     const show = async (outcome: Parameters<typeof retireReport>[2]) => {
       const report = retireReport(label, mode, outcome);
       // Wait for the state without it before the item may show again, so it never flashes back.
-      if (!report.unhide) await api.getState().then(setState, () => undefined);
+      if (!report.unhide) await api.getState().then(setAppState, () => undefined);
       setHiding((ids) => unhide(ids, f.id));
       if (report.error) setError(report.error);
       if (report.notice) {
@@ -642,17 +611,6 @@ export function App() {
     localStorage.setItem("superconductor-selected", r.id);
     setScreen("feature");
   };
-  const activity = (f: Feature) => activityOf(state.chats.filter((c) => c.featureId === f.id).map((c) => c.id));
-  /** How many of a feature's chats want the user. */
-  const wants = (f: Feature) => attention.filter((c) => c.featureId === f.id).length;
-  /** How many features, and standalone chats, have an agent working: their tabs say so, so quitting is never a surprise. */
-  const isRunning = (chatId: string) => activityOf([chatId]).running;
-  const musicWorking = workingCount(liveFeatures.map((f) => f.id), state.chats, isRunning);
-  const chatsWorking = workingCount(liveChats.map((f) => f.id), state.chats, isRunning);
-  const wishesWorking = workingCount(liveWishes.map((f) => f.id), state.chats, isRunning);
-  const chatsWant = liveChats.reduce((n, f) => n + wants(f), 0);
-  const wishesWant = liveWishes.reduce((n, f) => n + wants(f), 0);
-
   useCommand((c) => {
     if (c === "settings" || c === "addRepo") setScreen((s) => (s === "configure" ? "feature" : "configure"));
     if (c === "newFeature") setCreating(true);
@@ -667,9 +625,11 @@ export function App() {
     if (c.startsWith("moved:") && selected === c.slice("moved:".length) && shownPane === "chats") showNextChat(selected);
     if (c === "nextFeature" || c === "prevFeature") {
       // In the order the sidebar shows them: the Wishes tab's (newest first) when it is open, else Music's.
-      const order = shownPane === "wishes" ? [...liveWishes].reverse().map((f) => f.id) : featureOrder(normalize(state.sidebar, liveFeatures), liveFeatures);
+      const s = appState();
+      const { liveFeatures, liveWishes } = liveLists(s, hiding, wishesTab);
+      const order = shownPane === "wishes" ? [...liveWishes].reverse().map((f) => f.id) : featureOrder(normalize(s.sidebar, liveFeatures), liveFeatures);
       if (!order.length) return;
-      const i = order.indexOf(feature?.id ?? "");
+      const i = order.indexOf(featureId ?? "");
       select(order[(i + (c === "nextFeature" ? 1 : -1) + order.length) % order.length]);
     }
   });
@@ -682,7 +642,7 @@ export function App() {
   // Auditions' count: PRs requested of you or your teams waiting for a review, and reviews ready to post.
   const auditions = useAuditions(repoCount > 0);
   const auditionsWaiting = auditionCount(auditions.view?.list ?? null, auditions.view?.runs ?? [], auditions.view?.posted ?? [], auditions.view?.postponed ?? []);
-  const stagesKey = (state.wishRuns ?? []).map((r) => `${r.repo}#${r.number}:${r.stage}`).join(",");
+  const stagesKey = useAppState((s) => (s.wishRuns ?? []).map((r) => `${r.repo}#${r.number}:${r.stage}`).join(","));
   const tallySeq = useRef(0);
   const tallyFrom = (v: { wishes: Wish[]; repos: string[] }) => setTally(v.repos.length ? wishTally(v.wishes) : null);
   const loadTally = async () => {
@@ -699,33 +659,67 @@ export function App() {
     return () => clearInterval(t);
   }, [repoCount, wishesAdded, stagesKey, epoch]);
 
+  /** A wish's row in the left pane: the chat that asks when the wish is paused for the user, else its central chat. */
+  const openWishRow = (f: Feature) => {
+    const paused = pausedWish(f.id);
+    if (paused?.askingChatId) openChatAnywhere(f.id, paused.askingChatId);
+    else openMainChat(f);
+  };
+  /** Make music: plainly, or on a Planning issue (its prefill). */
+  const makeMusic = (p?: Prefill) => {
+    if (p) setPrefill(p);
+    setCreating(true);
+  };
+  const promoteChat = async (feature: Feature) => {
+    const pick = await askChoice({
+      title: "Promote to a feature",
+      body: "The chat becomes the feature's central chat, in the same folder; add musicians (repos) to it as to any feature. How big is it?",
+      input: { label: "Title", value: feature.title ?? "", placeholder: "What the feature is about (optional)" },
+      buttons: FEATURE_SIZES.map((s) => ({ id: s.value, label: s.label, primary: s.value === "piece" })),
+    });
+    if (!pick) return;
+    const f = await act("Promoting…", () => api.promoteChat(feature.id, { size: pick.id as FeatureSize, title: pick.value }));
+    if (f) select(f.id);
+  };
+  const retireChat = async (feature: Feature, mode: RetireMode) => {
+    const label = nameLabel(feature.name);
+    if (!(await askConfirm(mode === "archive" ? `Archive the chat ${label}? Its folder and transcript go to the archive (the Repertoire).` : `Delete the chat ${label}? Its folder and transcript are thrown away.`, { danger: mode !== "archive" }))) return;
+    retireInBackground(feature, mode);
+  };
+  // App's handlers for the sidebar and the screens: the same object at every render (stable.ts), calling the latest.
+  const actions = useStable({
+    showInstance,
+    setPane,
+    select,
+    openChatAnywhere,
+    openNextUnread,
+    openMainChat,
+    openWishRow,
+    newChat: () => void newChat(),
+    closeChat: (f: Feature) => void closeChat(f),
+    showNotes,
+    showEnded,
+    setNotesPath,
+    setScreen: (s: Screen) => setScreen(s),
+    turnTodoInto: (k: "chat" | "wish" | "music", n: TodoNode) => void turnTodoInto(k, n),
+    loadConfig: () => void loadConfig(),
+    setFavouriteYear: (y: number | null) => void api.setFavouriteYear(y).then(loadConfig),
+    makeMusic,
+    addWish: () => setWishing(true),
+    wishlistLoaded: (v: { wishes: Wish[]; repos: string[] }) => {
+      tallySeq.current++; // this answer is newer than any fetch still under way
+      tallyFrom(v);
+    },
+    promoteChat: (f: Feature) => void promoteChat(f),
+    retireChat: (f: Feature, mode: RetireMode) => void retireChat(f, mode),
+    archiveFeature: (f: Feature) => setRetiring(f),
+    restoreFeature: (f: Feature) => void act(`Restoring ${nameLabel(f.name)}…`, () => api.restoreFeature(f.id)),
+  });
+  // What the Add-a-wish dialog offers first (the feature on screen's repos) and the folder Make music makes in.
+  const featureRepos = useAppState((s) => s.features.find((f) => f.id === featureId)?.repos);
+  const creatingFolder = useAppState((s) => s.sidebar.folders.find((d) => d.id === creatingIn)?.name);
+
   if (!config) return null;
-  /** The Wishlist link with its tally and the Add-a-wish button: in Wishes when that tab is shown, else under Music. */
-  const wishlistLink = (config.config.repos ?? []).length > 0 && (
-    <div className="wishlist-link">
-      <button
-        className={`repertoire-link${screen === "wishlist" ? " active" : ""}`}
-        onClick={() => setScreen("wishlist")}
-        title="Wishes: each repo's own GitHub issues with the wish label. Add them, and see where unsupervised work stands"
-      >
-        Wishlist
-      </button>
-      {tally && (
-        <span className="wishlist-tally" title={tallyText(tally)} onClick={() => setScreen("wishlist")}>
-          {TALLY_BUCKETS.map(([k], i) => (
-            <span key={k}>
-              {i > 0 && <span className="wishlist-tally-sep">·</span>}
-              <span className={tally[k] ? "" : "zero"}>{tally[k]}</span>
-            </span>
-          ))}
-          {tally.needsHuman > 0 && <span className="del">❗{tally.needsHuman}</span>}
-        </span>
-      )}
-      <button className="wishlist-add" onClick={() => setWishing(true)} title="Add a wish (also in the File menu)" aria-label="Add a wish">
-        +
-      </button>
-    </div>
-  );
   if (config.firstRun) {
     return (
       <div className="app">
@@ -739,281 +733,35 @@ export function App() {
 
   return (
     <div className="app">
-      <aside className="sidebar">
-        {/* In a browser: the other instances on the radio, each its own desktop layout (webapi.ts). */}
-        <RadioSwitcher selected={peerId} switchingTo={switchingTo} onSelect={showInstance} />
-        {!peerId && !inBrowser && <HallSwitcher />}
-        <div className="brand">
-          <BackForward />
-          <BrandIcons
-            items={[
-              {
-                key: "playbill",
-                label: "Playbill",
-                title: "Playbill: per repo, the version in test and in prod, and the merged changes not there yet",
-                active: screen === "playbill",
-                onClick: () => setScreen((s) => (s === "playbill" ? "feature" : "playbill")),
-                icon: (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4Z M15 7v2 M15 11v2 M15 15v2" />
-                  </svg>
-                ),
-              },
-              {
-                key: "planning",
-                label: "Planning",
-                title: `Planning: your open Jira tasks, assigned and to test${planningNew.length ? ` (${planningNew.length} newly assigned)` : ""}`,
-                active: screen === "planning",
-                onClick: () => setScreen((s) => (s === "planning" ? "feature" : "planning")),
-                icon: (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2 M9 3h6v3H9Z M8.5 11l1.5 1.5 3-3 M8.5 16.5l1.5 1.5 3-3 M15 11.5h1 M15 17h1" />
-                  </svg>
-                ),
-                ...(planningNew.length > 0 ? { badge: <span className="bell-count planning-count">{planningNew.length}</span>, badgeText: String(planningNew.length) } : {}),
-              },
-              {
-                key: "coda",
-                label: "Coda",
-                title: `Coda: lessons finished features teach their repos, to learn or forget${coda?.proposals.length ? ` (${coda.proposals.length} to look at)` : ""}`,
-                active: screen === "coda",
-                onClick: () => setScreen((s) => (s === "coda" ? "feature" : "coda")),
-                icon: (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 2v20 M12 6.5a5.5 5.5 0 1 0 0.01 0Z M3 12h18" />
-                  </svg>
-                ),
-                ...(coda && coda.proposals.length > 0 ? { badge: <span className="bell-count planning-count">{coda.proposals.length}</span>, badgeText: String(coda.proposals.length) } : {}),
-              },
-              {
-                key: "tuning",
-                label: "Tuning",
-                title: `Tuning: each orchestra's repos and their open security alerts on GitHub, to tune up${tuningUrgent ? ` (${tuningUrgent} critical or high)` : ""}`,
-                active: screen === "tuning",
-                onClick: () => setScreen((s) => (s === "tuning" ? "feature" : "tuning")),
-                icon: (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M8 2v8a4 4 0 0 0 8 0V2 M12 14v8 M10 22h4" />
-                  </svg>
-                ),
-                ...(tuningUrgent > 0 ? { badge: <span className="bell-count tuning-count">{tuningUrgent}</span>, badgeText: String(tuningUrgent) } : {}),
-              },
-              {
-                key: "auditions",
-                label: "Auditions",
-                title: `Auditions: PRs whose review is requested of you or your teams, reviewed by an agent for you to post${auditionsWaiting ? ` (${auditionsWaiting} waiting for you)` : ""}`,
-                active: screen === "auditions",
-                onClick: () => setScreen((s) => (s === "auditions" ? "feature" : "auditions")),
-                icon: (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z M19 10v1a7 7 0 0 1-14 0v-1 M12 18v4 M8 22h8" />
-                  </svg>
-                ),
-                ...(auditionsWaiting > 0 ? { badge: <span className="bell-count planning-count">{auditionsWaiting}</span>, badgeText: String(auditionsWaiting) } : {}),
-              },
-              {
-                key: "todolist",
-                label: "Todo",
-                title: "Todo: your own list, in folders; turn an item into a chat, a wish or music",
-                active: screen === "todolist",
-                onClick: () => setScreen((s) => (s === "todolist" ? "feature" : "todolist")),
-                icon: (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M4 6.5l1.5 1.5 3-3 M4 13.5l1.5 1.5 3-3 M4 20.5l1.5 1.5 3-3 M12 6.5h8 M12 13.5h8 M12 20.5h8" transform="translate(0 -3)" />
-                  </svg>
-                ),
-              },
-              {
-                key: "agents",
-                label: "Agents",
-                title: `Agents: which agents work where, on which model and effort${agentRows?.length ? ` (${agentRows.length} working${heavyAgents ? `, ${heavyAgents} on xhigh or max` : ""})` : ""}`,
-                active: screen === "agents",
-                onClick: () => setScreen((s) => (s === "agents" ? "feature" : "agents")),
-                icon: (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3.5 17a8.5 8.5 0 1 1 17 0 M12 17l4-5.5 M12 17a1 1 0 1 0 0.01 0 M6.2 12.5l1.2.7 M12 8.5v1.4 M17.8 12.5l-1.2.7" />
-                  </svg>
-                ),
-                ...(agentRows && agentRows.length > 0 ? { badge: <span className={`bell-count agents-count${heavyAgents ? " heavy" : ""}`}>{agentRows.length}</span>, badgeText: String(agentRows.length) } : {}),
-              },
-              {
-                key: "usage",
-                label: "Usage",
-                title: "Usage: what the agents used, by model, orchestra, repo and week, from the liner notes and the live features",
-                active: screen === "usage",
-                onClick: () => setScreen((s) => (s === "usage" ? "feature" : "usage")),
-                icon: (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 21h18 M6 17v-5 M11 17V5 M16 17V9 M21 17v-3" />
-                  </svg>
-                ),
-              },
-              {
-                key: "timeline",
-                label: "Timeline",
-                title: "Timeline: every feature at the year of its song, and your favourite year",
-                active: screen === "timeline",
-                onClick: () => setScreen("timeline"),
-                more: true,
-                icon: (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M2 16h20 M5 13v6 M10 13v6 M15 13v6 M20 13v6 M8 10a1.6 1.6 0 1 0 0.01 0 M13 6a1.6 1.6 0 1 0 0.01 0 M13 9.5a1.6 1.6 0 1 0 0.01 0" />
-                  </svg>
-                ),
-              },
-              {
-                key: "board",
-                label: "Board",
-                title: "Board: every feature at a glance",
-                more: true,
-                active: screen === "board",
-                onClick: () => setScreen("board"),
-                icon: (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M4 4h7v7H4Z M13 4h7v7h-7Z M4 13h7v7H4Z M13 13h7v7h-7Z" />
-                  </svg>
-                ),
-              },
-            ]}
-          />
-          <Inbox chats={liveChatList} features={state.features} wanting={attention.length} onOpen={(c) => openChatAnywhere(c.featureId, c.id)} onNext={openNextUnread} />
-        </div>
-        <div className="pane-tabs" role="tablist">
-          <button role="tab" className={shownPane === "features" ? "active" : ""} onClick={() => setPane("features")} title="Music: features, work in repos named after songs">
-            Music <span className="pane-count">{liveFeatures.length || ""}</span>
-            {musicWorking > 0 && <WorkingInd n={musicWorking} noun="feature" />}
-          </button>
-          <button role="tab" className={shownPane === "chats" ? "active" : ""} onClick={() => setPane("chats")} title="Chats not connected to a feature (yet): promote, archive or delete them">
-            Chats <span className="pane-count">{liveChats.length || ""}</span>
-            {chatsWorking > 0 && <WorkingInd n={chatsWorking} noun="chat" />}
-            {chatsWant > 0 && <span className="wants-ind">{chatsWant}</span>}
-          </button>
-          {wishesTab && (
-            <button
-              role="tab"
-              className={shownPane === "wishes" ? "active" : ""}
-              onClick={() => setPane("wishes")}
-              title="Wishes: each repo's GitHub issues with the wish label, worked unsupervised. The features made from them, and the Wishlist"
-            >
-              Wishes <span className="pane-count">{liveWishes.length || ""}</span>
-              {wishesWorking > 0 && <WorkingInd n={wishesWorking} noun="wish" />}
-              {wishesWant > 0 && <span className="wants-ind">{wishesWant}</span>}
-            </button>
-          )}
-        </div>
-        {shownPane === "wishes" ? (
-          <>
-            {wishlistLink}
-            <section className="repo wish-list">
-              {liveWishes.length === 0 && <p className="muted small">No wishes being worked. Wishes picked up unsupervised show here while they are worked.</p>}
-              {[...liveWishes].reverse().map((f) => {
-                // A wish paused for the user: marked, and a click opens the chat that asks.
-                const paused = pausedWish(f.id);
-                return (
-                  <FeatureRow
-                    key={f.id}
-                    f={f}
-                    activity={activity(f)}
-                    chats={state.chats.filter((c) => c.featureId === f.id)}
-                    run={runSummary[f.id]}
-                    wants={wants(f)}
-                    paused={paused}
-                    active={screen === "feature" && f.id === feature?.id}
-                    onClick={() => (paused?.askingChatId ? openChatAnywhere(f.id, paused.askingChatId) : openMainChat(f))}
-                  />
-                );
-              })}
-            </section>
-          </>
-        ) : shownPane === "chats" ? (
-          <>
-            <button className="new-feature" onClick={() => void newChat()} title="A chat in its own folder (Configure: Chats folder), named after a song; promote it to a feature when it turns into work">
-              + New chat
-            </button>
-            <section className="repo chat-list">
-              {liveChats.length === 0 && <p className="muted small">No chats yet. A chat is for thinking out loud before there is a feature: promote it when it becomes one.</p>}
-              {[...liveChats].reverse().map((f) => (
-                <ChatRow key={f.id} f={f} activity={activity(f)} chats={state.chats.filter((c) => c.featureId === f.id)} wants={wants(f)} active={screen === "feature" && f.id === feature?.id} onClick={() => openMainChat(f)} onClose={() => void closeChat(f)} />
-              ))}
-            </section>
-          </>
-        ) : (
-          <>
-        <button className="new-feature" onClick={() => setCreating(true)}>
-          + Make music
-        </button>
-        <section className="repo">
-          <FeatureTree
-            sidebar={state.sidebar}
-            features={liveFeatures}
-            wants={wants}
-            groupBy={sidebarGroup}
-            onGroupBy={(g) => {
-              setSidebarGroup(g);
-              localStorage.setItem("superconductor-sidebar-group", g);
-            }}
-            lineOf={(f) => featureLine(f, state.chats.filter((c) => c.featureId === f.id), overviewOf(f.id))}
-            working={(f) => Boolean(activity(f).running)}
-            programs={(f) => runSummary[f.id]?.running ?? 0}
-            onMakeMusic={(folderId) => {
-              setCreatingIn(folderId);
-              setCreating(true);
-            }}
-            renderFeature={(f) => (
-              <FeatureRow f={f} activity={activity(f)} chats={state.chats.filter((c) => c.featureId === f.id)} run={runSummary[f.id]} wants={wants(f)} active={screen === "feature" && f.id === feature?.id} onClick={() => openMainChat(f)} inStatusSection />
-            )}
-          />
-          {archived.length + ended.length + state.features.reduce((n, f) => n + (f.dropped?.length ?? 0), 0) > 0 && (
-            <button
-              className={`repertoire-link${screen === "repertoire" || screen === "archived" ? " active" : ""}`}
-              onClick={() => setScreen("repertoire")}
-              title="Archived features: what you have played. Search them by name, date or repo"
-            >
-              Repertoire ({archived.length + ended.length})
-            </button>
-          )}
-          {ended.length > 0 && (
-            <button className={`repertoire-link${screen === "linernotes" ? " active" : ""}`} onClick={() => showNotes(null)} title="Liner notes: what each archived feature was about, its PRs and what it took, with trends">
-              Liner notes
-            </button>
-          )}
-          {!wishesTab && wishlistLink}
-        </section>
-          </>
-        )}
-        <NowPlaying />
-        <div className="sidebar-foot">
-          {/* Keyed by the instance shown: switching checks that instance's version. */}
-          <UpdateHint key={peerId ?? "here"} peer={Boolean(peerId) || inBrowser} onOpen={(w) => (w.lessons ? select(w.featureId) : openChatAnywhere(w.featureId, w.chatId))} />
-          <div className="row sidebar-foot-row">
-            <button
-              className={`link${screen === "configure" ? " active" : ""}`}
-              onClick={() => setScreen(screen === "configure" ? "feature" : "configure")}
-            >
-              ⚙ Configure
-            </button>
-            <span className="spacer" />
-            <UnsupervisedIndicator runs={state.wishRuns ?? []} onOpenFeature={select} onOpenChat={openChatAnywhere} />
-            {inBrowser ? (
-              // Back to Offstage's phone layout (remembered on this device: see remote-page.ts).
-              <button className="link" title="Offstage's phone layout" onClick={() => location.assign("../?layout=phone")}>
-                📱 Phone layout
-              </button>
-            ) : (
-              <RemoteIndicator
-                onSettings={() => {
-                  localStorage.setItem("superconductor-config-tab", "system");
-                  setScreen("feature");
-                  setTimeout(() => setScreen("configure"));
-                }}
-              />
-            )}
-          </div>
-        </div>
-      </aside>
+      <AppSidebar
+        config={config}
+        screen={screen}
+        setScreen={setScreen}
+        peerId={peerId}
+        switchingTo={switchingTo}
+        wishesTab={wishesTab}
+        shownPane={shownPane}
+        sidebarGroup={sidebarGroup}
+        setSidebarGroup={setSidebarGroup}
+        featureId={featureId}
+        hiding={hiding}
+        runSummary={runSummary}
+        ended={ended}
+        tally={tally}
+        planningNew={planningNew}
+        coda={coda}
+        tuningUrgent={tuningUrgent}
+        auditionsWaiting={auditionsWaiting}
+        agentRows={agentRows}
+        heavyAgents={heavyAgents}
+        setCreating={setCreating}
+        setCreatingIn={setCreatingIn}
+        setWishing={setWishing}
+        actions={actions}
+      />
 
       <main className="main">
-        <ErrorBoundary pane="This view" resetKey={`${screen}:${feature?.id ?? ""}`}>
+        <ErrorBoundary pane="This view" resetKey={`${screen}:${featureId ?? ""}`}>
         {busy ? (
           <div className="banner">{busy}</div>
         ) : (
@@ -1032,152 +780,25 @@ export function App() {
             Viewing a peer on your radio station: its features, chats and agents run there. Terminals, previews, file pickers and opening files stay on this instance. <button className="link" onClick={() => showInstance(null)}>Back to this instance</button>
           </div>
         )}
-        {screen === "agents" ? (
-          <AgentsScreen rows={agentRows} onOpen={(r) => (!r.hall.shown ? void api.switchHall(r.hall.id) : r.lessons ? select(r.featureId) : openChatAnywhere(r.featureId, r.chatId))} />
-        ) : screen === "todolist" ? (
-          <TodoListScreen list={todo.list} update={todo.update} onTransform={(k, n) => void turnTodoInto(k, n)} canWish={(config.config.repos ?? []).length > 0} onOpenFeature={select} onOpenArchived={showEnded} orchestras={Object.keys(config.config.lines ?? {})} />
-        ) : screen === "coda" ? (
-          <CodaScreen view={coda} />
-        ) : screen === "auditions" ? (
-          <AuditionsScreen view={auditions.view} error={auditions.error} loading={auditions.loading} reload={auditions.reload} features={rawState.features} chats={rawState.chats} onOpenFeature={select} />
-        ) : screen === "tuning" ? (
-          <TuningScreen repos={config.config.repos ?? []} features={state.features} onOpenFeature={select} />
-        ) : screen === "planning" ? (
-          <PlanningScreen
-            fresh={planningFresh}
-            onConfigure={() => {
-              localStorage.setItem("superconductor-config-tab", "features"); // Configure opens on its Jira settings
-              setScreen("configure");
-            }}
-            onMakeMusic={(p) => {
-              setPrefill(p);
-              setCreating(true);
-            }}
-          />
-        ) : screen === "wishlist" ? (
-          <WishlistView
-            repos={config.config.repos ?? []}
-            onOpenFeature={select}
-            onAdd={() => setWishing(true)}
-            reload={wishesAdded}
-            featureOf={(w) => runOfWish(state.wishRuns ?? [], w)?.featureId}
-            runOf={(w) => runOfWish(state.wishRuns ?? [], w)}
-            onLoaded={(v) => {
-              tallySeq.current++; // this answer is newer than any fetch still under way
-              tallyFrom(v);
-            }}
-          />
-        ) : screen === "repertoire" ? (
-          <RepertoireView
-            items={[
-              ...archived.map((f) => ({ key: f.id, name: f.name, ...(f.title ? { title: f.title } : {}), date: f.createdAt, created: f.createdAt, repos: f.repos.map((r) => r.name), open: () => select(f.id) })),
-              ...ended.map((a) => ({
-                key: a.folder,
-                name: a.name,
-                ...(a.title ? { title: a.title } : {}),
-                date: a.archivedAt,
-                created: a.createdAt,
-                repos: a.repos.map((r) => r.name),
-                open: () => showEnded(a.folder),
-                ...(notesOf[a.folder] ? { notes: () => showNotes(notesOf[a.folder]) } : {}),
-              })),
-            ]}
-            orphans={[
-              ...state.features.flatMap((f) =>
-                (f.dropped ?? []).map((d) => ({ key: `${f.id}:${d.name}:${d.branch}`, repo: d.name, branch: d.branch, date: d.droppedAt, ...(d.pr ? { pr: d.pr } : {}), feature: f.name, ...(f.title ? { title: f.title } : {}), featureArchived: f.archived, open: () => select(f.id) })),
-              ),
-              ...ended.flatMap((a) =>
-                (a.dropped ?? []).map((d) => ({ key: `${a.folder}:${d.name}:${d.branch}`, repo: d.name, branch: d.branch, date: d.droppedAt, ...(d.pr ? { pr: d.pr } : {}), feature: a.name, ...(a.title ? { title: a.title } : {}), featureArchived: true, open: () => showEnded(a.folder) })),
-              ),
-            ]}
-          />
-        ) : screen === "linernotes" ? (
-          <LinerNotesView path={notesPath} onPath={setNotesPath} />
-        ) : screen === "usage" ? (
-          <UsageView />
-        ) : screen === "playbill" ? (
-          <PlaybillView
-            repos={config.config.repos ?? []}
-            onOpenFeature={(f) => {
-              if (state.features.some((x) => x.id === f.id)) return select(f.id);
-              const a = ended.find((x) => x.id === f.id);
-              if (a) showEnded(a.folder);
-            }}
-          />
-        ) : screen === "timeline" ? (
-          <TimelineView
-            features={state.features}
-            visits={timelineVisits}
-            favourite={config.config.favouriteYear}
-            onFavourite={(y) => void api.setFavouriteYear(y).then(loadConfig)}
-            onOpen={select}
-            onOpenEnded={(id) => {
-              const a = ended.find((x) => x.id === id);
-              if (a) showEnded(a.folder);
-            }}
-          />
-        ) : screen === "archived" && ended.some((a) => a.folder === openEnded) ? (
-          <ArchivedView
-            key={openEnded}
-            a={ended.find((a) => a.folder === openEnded)!}
-            config={config.config}
-            continuedAs={state.features.find((f) => f.continuedFrom?.folder === openEnded)}
-            onNotes={notesOf[openEnded!] ? () => showNotes(notesOf[openEnded!]) : undefined}
-            onContinued={(f) => select(f.id)}
-          />
-        ) : screen === "board" ? (
-          <Board features={state.features.filter((f) => !isChat(f))} chats={state.chats} onOpen={select} onNew={() => setCreating(true)} />
-        ) : screen === "configure" ? (
-          <Configure
-            // A different instance's config: the form is loaded again from it.
-            key={peerId ?? "here"}
-            peer={Boolean(peerId) || inBrowser}
-            onSaved={() => void loadConfig()}
-            onDone={() => {
-              void loadConfig();
-              setScreen("feature");
-            }}
-          />
-        ) : feature && isChat(feature) && !feature.archived ? (
-          <StandaloneChatView
-            key={feature.id}
-            f={feature}
-            chats={state.chats.filter((c) => c.featureId === feature.id)}
-            terminals={terminals.filter((t) => t.featureId === feature.id)}
-            onPromote={async () => {
-              const pick = await askChoice({
-                title: "Promote to a feature",
-                body: "The chat becomes the feature's central chat, in the same folder; add musicians (repos) to it as to any feature. How big is it?",
-                input: { label: "Title", value: feature.title ?? "", placeholder: "What the feature is about (optional)" },
-                buttons: FEATURE_SIZES.map((s) => ({ id: s.value, label: s.label, primary: s.value === "piece" })),
-              });
-              if (!pick) return;
-              const f = await act("Promoting…", () => api.promoteChat(feature.id, { size: pick.id as FeatureSize, title: pick.value }));
-              if (f) select(f.id);
-            }}
-            onRetire={async (mode) => {
-              const label = nameLabel(feature.name);
-              if (!(await askConfirm(mode === "archive" ? `Archive the chat ${label}? Its folder and transcript go to the archive (the Repertoire).` : `Delete the chat ${label}? Its folder and transcript are thrown away.`, { danger: mode !== "archive" }))) return;
-              retireInBackground(feature, mode);
-            }}
-          />
-        ) : feature ? (
-          <FeatureView
-            key={feature.id}
-            feature={feature}
-            config={config}
-            chats={state.chats.filter((c) => c.featureId === feature.id && !c.lessons)}
-            lessonsChats={state.chats.filter((c) => c.featureId === feature.id && c.lessons)}
-            comments={state.comments.filter((c) => c.featureId === feature.id)}
-            terminals={terminals.filter((t) => t.featureId === feature.id)}
-            asking={pausedWish(feature.id)?.askingChatId}
-            remote={Boolean(peerId) || inBrowser}
-            onArchive={() => setRetiring(feature)}
-            onRestore={() => act(`Restoring ${nameLabel(feature.name)}…`, () => api.restoreFeature(feature.id))}
-          />
-        ) : (
-          <Empty hasRepos={(config.config.repos ?? []).length > 0} onNew={() => setCreating(true)} />
-        )}
+        <Router
+          screen={screen}
+          featureId={featureId}
+          config={config}
+          peerId={peerId}
+          terminals={terminals}
+          agentRows={agentRows}
+          todo={todo}
+          coda={coda}
+          auditions={auditions}
+          planningFresh={planningFresh}
+          wishesAdded={wishesAdded}
+          archivedVisits={archivedVisits}
+          ended={ended}
+          openEnded={openEnded}
+          notesOf={notesOf}
+          notesPath={notesPath}
+          actions={actions}
+        />
         </ErrorBoundary>
       </main>
       {retiring && (
@@ -1193,7 +814,7 @@ export function App() {
       {wishing && (
         <AddWish
           key={wishKey}
-          prefer={screen === "feature" ? feature?.repos.map((r) => r.name) : undefined}
+          prefer={screen === "feature" ? featureRepos?.map((r) => r.name) : undefined}
           repos={config.config.repos ?? []}
           initial={wishAgain?.form ?? (wishFrom ? { title: wishFrom.title } : undefined)}
           initialError={wishAgain?.error}
@@ -1205,7 +826,7 @@ export function App() {
         <NewFeature
           config={config.config}
           prefill={prefill}
-          folder={state.sidebar.folders.find((d) => d.id === creatingIn)?.name}
+          folder={creatingFolder}
           onCreated={(f) => {
             if (musicFrom) {
               const id = musicFrom;
@@ -1217,7 +838,7 @@ export function App() {
             setCreatingIn(null);
             if (creatingIn) {
               // The latest saved layout: the dialog may have been open a while.
-              void api.saveSidebar(placeInFolder(stateRef.current.sidebar, f.id, creatingIn));
+              void api.saveSidebar(placeInFolder(appState().sidebar, f.id, creatingIn));
             }
             select(f.id);
           }}
@@ -1240,29 +861,11 @@ function useRunSummary(terminals: Terminal[]): Record<string, RunSummary> {
   const [summary, setSummary] = useState<Record<string, RunSummary>>({});
   const key = terminals.map((t) => `${t.id}:${t.exitCode ?? ""}`).join();
   useEffect(() => {
-    const load = () => void api.runSummary().then(setSummary);
+    // Kept the same object per feature while it is the same (store.ts share), so the rows' memo holds.
+    const load = () => void api.runSummary().then((next) => setSummary((was) => share(was, next)));
     load();
     const t = setInterval(load, 15_000);
     return () => clearInterval(t);
   }, [key]);
   return summary;
-}
-
-function Empty({ hasRepos, onNew }: { hasRepos: boolean; onNew: () => void }) {
-  return (
-    <div className="empty">
-      <div className="empty-icon">🎼</div>
-      <h1>Take your seats</h1>
-      <p className="muted">
-        {hasRepos
-          ? "Start a feature: it is named after a song, and gets a folder and a worktree for each musician (repo) you pick."
-          : "Add your repositories in Configure first."}
-      </p>
-      {hasRepos && (
-        <button className="primary" onClick={onNew}>
-          + Make music
-        </button>
-      )}
-    </div>
-  );
 }

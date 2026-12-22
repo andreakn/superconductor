@@ -1,10 +1,11 @@
 // The left pane's rows: a feature (Music, Wishes) and a standalone chat (Chats), with their right-click menu.
-import { useState } from "react";
+import { memo, useState } from "react";
 import { AutopilotWaiting } from "./AutopilotWaiting.tsx";
 import { featureLine, WaitingLine } from "./attentionUi.tsx";
 import type { Chat } from "../../shared/chat.ts";
 import { copilotPending, type Feature, type FeatureOverview, type VisitRelease, type RepoOverview, type RunSummary, FEATURE_SIZES, sizeGlyph, featureTheme, sizeOf, type Hall, type HallsView, type WishRun } from "../../shared/types.ts";
-import { type Activity } from "./activity.ts";
+import { type Activity, activityOf, attentionOf, chatLine, useActivitySelect } from "./activity.ts";
+import { deepEqual, sameItems, shallowEqual, useAppState } from "./store.ts";
 import { dispatch } from "./commands.ts";
 import { type MenuAt, type MenuItem, MenuPopup } from "./Menu.tsx";
 import { allMerged, useOverview } from "./Overview.tsx";
@@ -23,7 +24,6 @@ import { lastMovementReleases, movementName, roman } from "../../shared/movement
 
 const api = window.superconductor;
 
-/** A standalone chat in the left pane's Chats tab: what it is about (or its song), and its song. */
 /** A sidebar tab's "agents working" mark: a pulsing dot and how many, in the per-row working dot's colour. */
 export function WorkingInd(props: { n: number; noun: "feature" | "chat" | "wish" }) {
   const title = workingTitle(props.n, props.noun);
@@ -136,7 +136,8 @@ function useRowMenu(f: Feature) {
   };
 }
 
-export function ChatRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; wants?: number; active: boolean; onClick: () => void; onClose: () => void }) {
+/** A standalone chat in the left pane's Chats tab: what it is about (or its song), and its song. */
+function ChatRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; wants?: number; active: boolean; onClick: () => void; onClose: () => void }) {
   const { f, activity: a } = props;
   const [cls, title] = a?.waiting ? ["act-waiting", "Needs you"] : a?.running ? ["act-running", "Working"] : a?.unread ? ["act-unread", "Done"] : ["setup-ok", "Idle"];
   const menu = useRowMenu(f);
@@ -182,7 +183,7 @@ export function prReposOf(f: Feature, ov: FeatureOverview | null | undefined): F
   });
 }
 
-export function FeatureRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; run?: RunSummary; wants?: number; paused?: WishRun; active: boolean; onClick: () => void; inStatusSection?: boolean }) {
+function FeatureRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; run?: RunSummary; wants?: number; paused?: WishRun; active: boolean; onClick: () => void; inStatusSection?: boolean }) {
   const { f, active, onClick, activity: a } = props;
   const { ov } = useOverview(f.archived ? undefined : f);
   // What it waits for (shared/attention.ts): the one-liner under the heading, the same for every view.
@@ -378,3 +379,35 @@ function DeployBars({ repos }: { repos: RepoOverview[] }) {
     </span>
   );
 }
+
+/**
+ * A feature's chats as its row shows them: the activity of all of them, how many want the user, and each one's line.
+ * The row renders again when one of these changes, not at every change of any chat's activity.
+ */
+function useRowSlices(id: string) {
+  const chats = useAppState((s) => s.chats.filter((c) => c.featureId === id), sameItems);
+  const activity = useActivitySelect(() => activityOf(chats.map((c) => c.id)), shallowEqual);
+  const wants = useActivitySelect(() => chats.filter((c) => attentionOf(c.id)).length);
+  useActivitySelect(() => chats.map((c) => chatLine(c.id)), deepEqual);
+  return { chats, activity, wants };
+}
+
+/**
+ * A feature's row in Music or Wishes, by its id: it reads its feature and chats from the store (store.ts), so a
+ * state push that leaves them as they were does not render it again. `showPaused`: a wish paused for the user is marked.
+ */
+export const FeatureRowOf = memo(function FeatureRowOf(props: { id: string; run?: RunSummary; showPaused?: boolean; active: boolean; onOpen: (f: Feature) => void; inStatusSection?: boolean }) {
+  const f = useAppState((s) => s.features.find((x) => x.id === props.id));
+  const { chats, activity, wants } = useRowSlices(props.id);
+  const paused = useAppState((s) => (props.showPaused ? s.wishRuns?.find((r) => r.featureId === props.id && r.stage === "needs-human" && !r.handedOff) : undefined));
+  if (!f) return null;
+  return <FeatureRow f={f} activity={activity} chats={chats} run={props.run} wants={wants} paused={paused} active={props.active} onClick={() => props.onOpen(f)} inStatusSection={props.inStatusSection} />;
+});
+
+/** A standalone chat's row in Chats, by its id (as FeatureRowOf). */
+export const ChatRowOf = memo(function ChatRowOf(props: { id: string; active: boolean; onOpen: (f: Feature) => void; onClose: (f: Feature) => void }) {
+  const f = useAppState((s) => s.features.find((x) => x.id === props.id));
+  const { chats, activity, wants } = useRowSlices(props.id);
+  if (!f) return null;
+  return <ChatRow f={f} activity={activity} chats={chats} wants={wants} active={props.active} onClick={() => props.onOpen(f)} onClose={() => props.onClose(f)} />;
+});
