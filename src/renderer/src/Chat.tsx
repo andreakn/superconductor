@@ -30,6 +30,7 @@ import { heldElsewhere, isSlashCommand, lastReply, WISH_CHAT_TITLE, type WishMod
 import { activityOf, setVisibleChat, useActivityVersion } from "./activity.ts";
 import { useReportPlace, useRestorePlace } from "./viewHistory.ts";
 import { sameItems, useRawState } from "./store.ts";
+import { cardDraftKey, drafts, useDraft } from "./drafts.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { dispatch, useCommand } from "./commands.ts";
 import { setChatShow, useChatShow } from "./prefs.ts";
@@ -764,8 +765,12 @@ export function Item(props: { item: ChatItem; chatId: string; agent: string; rel
 
 /** The agent's repo suggestions: tick, untick, add others, then add them (or none). */
 function ProposalCard({ item, chatId, agent }: { item: Extract<ChatItem, { kind: "proposal" }>; chatId: string; agent: string }) {
-  const [picked, setPicked] = useState<Set<string>>(() => new Set(item.repos.map((r) => r.name)));
-  const [extra, setExtra] = useState<string[]>([]);
+  // The ticks and additions so far, kept outside the card (drafts.ts): it unmounts when scrolled away or hidden.
+  const [picked, setPicked] = useDraft<Set<string>>(cardDraftKey(chatId, item.id, "picked"), () => new Set(item.repos.map((r) => r.name)));
+  const [extra, setExtra] = useDraft<string[]>(cardDraftKey(chatId, item.id, "extra"), () => []);
+  useEffect(() => {
+    if (item.answer) for (const f of ["picked", "extra"]) drafts.clear(cardDraftKey(chatId, item.id, f));
+  }, [Boolean(item.answer)]);
   const [all, setAll] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const chat = useChat(chatId);
@@ -907,9 +912,13 @@ function useChat(chatId: string): Chat | undefined {
 }
 
 function QuestionCard({ item, chatId, agent }: { item: Extract<ChatItem, { kind: "question" }>; chatId: string; agent: string }) {
-  // question text -> chosen labels, plus free text for "Other"
-  const [picked, setPicked] = useState<Record<string, string[]>>({});
-  const [other, setOther] = useState<Record<string, string>>({});
+  // question text -> chosen labels, plus free text for "Other"; kept outside the card (drafts.ts): it unmounts when
+  // scrolled away or when its chat's tab is hidden, and what was typed must still be there.
+  const [picked, setPicked] = useDraft<Record<string, string[]>>(cardDraftKey(chatId, item.id, "picked"), () => ({}));
+  const [other, setOther] = useDraft<Record<string, string>>(cardDraftKey(chatId, item.id, "other"), () => ({}));
+  useEffect(() => {
+    if (item.answered) for (const f of ["picked", "other"]) drafts.clear(cardDraftKey(chatId, item.id, f));
+  }, [item.answered]);
 
   const answerFor = (q: Question) => {
     const labels = picked[q.question] ?? [];
