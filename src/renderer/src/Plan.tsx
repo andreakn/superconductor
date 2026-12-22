@@ -6,13 +6,15 @@ import { dispatch } from "./commands.ts";
 import { repoLabel } from "./labels.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { tell } from "./Dialog.tsx";
+import { share } from "./store.ts";
 
 const api = window.superconductor;
 
 /** The feature's files, re-read every few seconds while shown (agents write them too). */
 export function useDocs(f: Feature, active = true) {
   const [docs, setDocs] = useState<FeatureDocs | null>(null);
-  const load = useCallback(() => api.docs(f.id).then(setDocs), [f.id]);
+  // Polled every 4 s: an unchanged answer keeps the docs the same object (store.ts share), so nothing renders again.
+  const load = useCallback(() => api.docs(f.id).then((next) => setDocs((was) => share(was, next))), [f.id]);
   useEffect(() => {
     setDocs(null);
     void load();

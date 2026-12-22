@@ -9,6 +9,7 @@ import { useActivityVersion } from "./activity.ts";
 import { useLocalLlms } from "./agents.ts";
 import { ModelOptions, useAgentModels } from "./Profiles.tsx";
 import { repoLabel } from "./labels.ts";
+import { share } from "./store.ts";
 
 const api = window.superconductor;
 
@@ -18,7 +19,8 @@ const CONCEPT: Record<AgentRow["concept"], string> = { music: "Music", wish: "Wi
 export function useAgentsOverview(): AgentRow[] | null {
   const [rows, setRows] = useState<AgentRow[] | null>(null);
   const version = useActivityVersion();
-  const load = () => void api.agentsOverview().then(setRows, () => {});
+  // The same rows stay the same objects (store.ts share): a poll that finds nothing new renders nothing.
+  const load = () => void api.agentsOverview().then((next) => setRows((was) => share(was, next)), () => {});
   useEffect(load, [version]);
   useEffect(() => {
     const t = setInterval(load, 5000);
