@@ -35,6 +35,12 @@ GitHub Copilot) in parallel git worktrees. Personal/team-internal, never commerc
 - **One chat engine, one adapter per agent** (`src/main/core/chats.ts`,
   `src/main/core/agents/`). Agent-specific code stays in its adapter; the
   transcript format (`src/shared/chat.ts`) is Superconductor's own.
+- **The window reads the state from a store** (`src/renderer/src/store.ts`): main's pushes go
+  through `setAppState`, components take slices with `useAppState` / `useRawState` (never the whole
+  state), callbacks read `appState()`. `App.tsx` is the shell, `AppSidebar.tsx` the left pane,
+  `Router.tsx` the screens (lazy-loaded off the first paint), `FeatureView.tsx` a feature. Rows and
+  FeatureView are memoised: hand them stable props (`useStable`, `stable.ts`). The chat transcript is
+  virtualised (Chat.tsx): only the rows in view are in the DOM, so find and anything else reads items.
 - **The vocabulary is music, in the window only** (README's table: ensembles,
   movements, conductor, musicians, repertoire, encore). Buttons that do something keep
   plain words (Merge, Create PR, Run, Archive). The code keeps its older names
