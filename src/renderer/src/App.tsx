@@ -22,7 +22,7 @@ import { RadioSwitcher } from "./Radio.tsx";
 import { instanceSwitched, useInstanceEpoch } from "./instance.ts";
 import { updateBlockedHint, updateCount, updateHintMode } from "../../shared/update.ts";
 import { runOfWish, TALLY_BUCKETS, tallyText, type WishTally, wishTally } from "../../shared/wishes.ts";
-import { anyAutoHandled, type Pane, paneOf, withoutCodaRuns } from "../../shared/panes.ts";
+import { anyAutoHandled, type Pane, paneOf } from "../../shared/panes.ts";
 import { attentionTitle, nextUnreadKey, waitingText } from "../../shared/attention.ts";
 import { featureLine, Inbox, WaitingLine } from "./attentionUi.tsx";
 import { UnsupervisedIndicator } from "./Unsupervised.tsx";
@@ -33,7 +33,6 @@ import {
   type ArchivedFeature,
   type ConfigInfo,
   copilotPending,
-  EMPTY_SIDEBAR,
   type Feature,
   type FeatureOverview,
   type FeatureRepo,
@@ -99,6 +98,7 @@ import { notifySound } from "./sounds.ts";
 import { RetireDialog } from "./Retire.tsx";
 import { hide, retireReport, unhide, withoutHidden } from "./hiding.ts";
 import { canQuickDrop } from "./quickDrop.ts";
+import { setAppState, useAppState, useRawState } from "./store.ts";
 import { expireFailure } from "./failureBanner.ts";
 import { AutoStepsMenu } from "./AutoStepsMenu.tsx";
 import { featureOrder, normalize, placeInFolder } from "../../shared/sidebar.ts";
@@ -144,9 +144,11 @@ type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "arc
 export function App() {
   const terminals = useTerminals();
   const runSummary = useRunSummary(terminals);
-  const [rawState, setState] = useState<State>({ features: [], chats: [], comments: [], visits: [], sidebar: EMPTY_SIDEBAR });
+  // The instance's state lives in the store (store.ts): pushes and fetches go there, the window reads it from there.
+  const rawState = useRawState((s) => s);
+  const setState = setAppState;
   // Coda runs work in the background: their hosts and chats are never listed (the Coda view shows the runs).
-  const state = useMemo(() => withoutCodaRuns(rawState), [rawState]);
+  const state = useAppState((s) => s);
   const codaRunsKey = rawState.features
     .filter((f) => f.codaFor)
     .map((f) => f.id)
