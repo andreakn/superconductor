@@ -1,4 +1,5 @@
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { agentNameNow, useAgentChoices } from "./agents.ts";
 import { isTouchOnly } from "./touch.ts";
 import Markdown from "react-markdown";
@@ -28,6 +29,7 @@ import { wishHome, wishName } from "../../shared/wishes.ts";
 import { heldElsewhere, isSlashCommand, lastReply, WISH_CHAT_TITLE, type WishMode, wishModeOf } from "../../shared/wishchat.ts";
 import { activityOf, setVisibleChat, useActivityVersion } from "./activity.ts";
 import { useReportPlace, useRestorePlace } from "./viewHistory.ts";
+import { sameItems, useRawState } from "./store.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { dispatch, useCommand } from "./commands.ts";
 import { setChatShow, useChatShow } from "./prefs.ts";
@@ -37,7 +39,7 @@ import { repoLabel } from "./labels.ts";
 import { QuotaBanner } from "./Quota.tsx";
 import { hasTurns, TurnsPanel } from "./Turns.tsx";
 import { ModelOptions } from "./Profiles.tsx";
-import { findKey, findMatches, locate, searchedKeys, step } from "./chatSearch.ts";
+import { findKey, findMatches, findText, type FindMatch, locate, searchedKeys, step } from "./chatSearch.ts";
 import { count, money, tokenSum, type TurnUsage, usageText } from "../../shared/linernotes.ts";
 
 const api = window.superconductor;
@@ -292,16 +294,71 @@ function ChatPanel({ chat, ws }: { chat: Chat; ws: Feature }) {
     return off;
   }, [chat.id, reloads]);
 
-  // Find in the chat (Cmd+F). While it shows a match, new output does not scroll away from it.
-  const find = useChatFind(scroller, shown, [view, show, openTurns], () => (pinned.current = false));
+  const rel = (p: string) => (p.startsWith(ws.folder) ? p.slice(ws.folder.length + 1) || "." : p);
 
-  // Follow new output while the user is at the bottom.
+  // Only the items in view (and a few around them) are rendered, each measured (@tanstack/react-virtual); the list
+  // sits below the transcript's top padding (`margin`), and its rows keep the transcript's 10px gap.
+  const list = useRef<HTMLDivElement>(null);
+  const [margin, setMargin] = useState(0);
+  const virtualizer = useVirtualizer({
+    count: shown.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: (i) => estimateRow(shown[i]),
+    getItemKey: (i) => rowKey(shown[i]),
+    overscan: 6,
+    gap: 10,
+    scrollMargin: margin,
+    // The exact height, not rounded: the rows then sit where the transcript's flex layout put them, to the subpixel.
+    measureElement: (el, _entry, v) => {
+      const key = (el as HTMLElement).dataset.row ?? "";
+      // A row in a hidden tab measures 0: it keeps the height it had.
+      if (!el.getClientRects().length) return v.itemSizeCache.get(key) ?? 80;
+      if (!measured.current.has(key)) firstMeasured.current.add(key);
+      measured.current.add(key);
+      return el.getBoundingClientRect().height;
+    },
+  });
+  // A row measured for the first time above the view (its estimate replaced) moves the scroll position by the
+  // difference, so what is on screen stays put; a row that really changed size moves what is below it, as without
+  // virtualising (the transcript has no scroll anchoring). Following the output, the panel keeps the bottom in view.
+  const measured = useRef(new Set<string>());
+  const firstMeasured = useRef(new Set<string>());
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, v) => firstMeasured.current.delete(String(item.key)) && item.start < (v.scrollOffset ?? 0);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && pinned.current && !find.holding) el.scrollTop = el.scrollHeight;
-  }, [view]);
+    const at = list.current && el ? list.current.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop : 0;
+    if (at !== margin) setMargin(at);
+  });
+  const rows = virtualizer.getVirtualItems();
+  const total = virtualizer.getTotalSize();
+  // What the transcript last grew by: new output (followed while the user is at the bottom), or the user's own change.
+  const growth = useRef<"output" | "user">("output");
+  // The <details> opened in a row (a tool call, a thought) stay open when it scrolls out of view and back.
+  const opened = useDetailsKept(scroller, () => (growth.current = "user"));
 
-  const rel = (p: string) => (p.startsWith(ws.folder) ? p.slice(ws.folder.length + 1) || "." : p);
+  // Find in the chat (Cmd+F). While it shows a match, new output does not scroll away from it.
+  const agent = agentName(chat);
+  const textOf = useItemText(chat.id, agent, rel);
+  const find = useChatFind(scroller, shown, textOf, [view, show, openTurns], `${rows[0]?.index ?? 0}-${rows.at(-1)?.index ?? 0}:${total}`, (key) => {
+    const i = shown.findIndex((x) => rowKey(x) === key);
+    if (i >= 0) virtualizer.scrollToIndex(i, { align: "center" });
+  }, () => (pinned.current = false));
+
+  // Follow new output while the user is at the bottom, and the rows there as they are measured (their estimated
+  // heights replaced). A change the user makes (opening a turn's steps or a tool call, Show while reading further up)
+  // leaves the scroll position as it is until new output comes or the user scrolls to the bottom, as before.
+  const lastView = useRef<ChatView | null>(null);
+  useLayoutEffect(() => void (growth.current = "user"), [openTurns]);
+  // Switching Show while following at the bottom stays at the bottom (decided with the user for #124: what lands at
+  // the old offset depends on estimated heights once the transcript is virtualised); further up, the offset is kept.
+  useLayoutEffect(() => void (pinned.current || (growth.current = "user")), [show]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const fresh = lastView.current !== view;
+    lastView.current = view;
+    if (fresh) growth.current = "output";
+    if (el && pinned.current && !find.holding && growth.current === "output") el.scrollTop = el.scrollHeight;
+  }, [view, total]);
   const wish = useWishMode(ws);
   const [turnsOpen, setTurnsOpen] = useState(false);
   const turns = hasTurns(chat, ws);
@@ -315,6 +372,8 @@ function ChatPanel({ chat, ws }: { chat: Chat; ws: Feature }) {
         onScroll={(e) => {
           const el = e.currentTarget;
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          // Scrolled to the bottom: following again, as its rows are measured too.
+          if (pinned.current) growth.current = "output";
           const away = el.scrollHeight - el.scrollTop - el.clientHeight > 300;
           if (away !== awayFromLatest) setAwayFromLatest(away);
         }}
@@ -336,14 +395,33 @@ function ChatPanel({ chat, ws }: { chat: Chat; ws: Feature }) {
             )}
           </div>
         )}
-        {shown.map((item) =>
-          item.kind === "hidden" ? (
-            <button key={`hidden:${item.id}`} className="hidden-steps link" onClick={() => setOpenTurns(new Set(openTurns).add(item.turn))} title="Show this turn's steps">
-              {hiddenSummary(item)}
-            </button>
-          ) : (
-            <Item key={`${item.kind}:${item.id}`} item={item} chatId={chat.id} agent={agentName(chat)} rel={rel} />
-          ),
+        {shown.length > 0 && (
+          <div ref={list} className="chat-rows" style={{ height: total }}>
+            {rows.map((r) => {
+              const item = shown[r.index];
+              return (
+                <div
+                  key={r.key}
+                  data-index={r.index}
+                  data-row={r.key}
+                  className="chat-row"
+                  ref={(el) => {
+                    virtualizer.measureElement(el);
+                    opened.restore(el);
+                  }}
+                  style={{ top: r.start - margin }}
+                >
+                  {item.kind === "hidden" ? (
+                    <button className="hidden-steps link" onClick={() => setOpenTurns(new Set(openTurns).add(item.turn))} title="Show this turn's steps">
+                      {hiddenSummary(item)}
+                    </button>
+                  ) : (
+                    <Item item={item} chatId={chat.id} agent={agent} rel={rel} />
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
         {draftShown &&
           view.draft &&
@@ -422,15 +500,10 @@ function ChatPanel({ chat, ws }: { chat: Chat; ws: Feature }) {
 
 /** Where the feature's wish stands (none: not a wish feature), kept live from the app state. */
 function useWishMode(ws: Feature): WishMode {
-  const [runs, setRuns] = useState<WishRun[]>([]);
-  useEffect(() => {
-    if (!ws.wish) return;
-    const pick = (s: { wishRuns?: WishRun[] }) => setRuns(s.wishRuns ?? []);
-    void api.getState().then(pick);
-    return api.onStateChanged(pick);
-  }, [ws.id, Boolean(ws.wish)]);
+  const runs = useRawState((s) => (ws.wish ? (s.wishRuns ?? NO_RUNS) : NO_RUNS));
   return wishModeOf(ws, runs);
 }
+const NO_RUNS: WishRun[] = [];
 
 
 /**
@@ -785,14 +858,8 @@ const scopeText = (scope: SiteScope) => (scope === "feature" ? "this feature" : 
  */
 function SiteAskCard({ item, chatId, agent }: { item: Extract<ChatItem, { kind: "site_ask" }>; chatId: string; agent: string }) {
   const chat = useChat(chatId);
-  const [repos, setRepos] = useState<string[]>([]);
+  const repos = useRawState((st) => (!chat ? [] : chat.repo ? [chat.repo] : (st.features.find((f) => f.id === chat.featureId)?.repos.map((r) => r.name) ?? [])), sameItems);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!chat) return;
-    const pick = (st: { features: Feature[] }) => setRepos(chat.repo ? [chat.repo] : (st.features.find((f) => f.id === chat.featureId)?.repos.map((r) => r.name) ?? []));
-    void api.getState().then(pick);
-    return api.onStateChanged(pick);
-  }, [chat?.featureId, chat?.repo]);
 
   if (item.answered) {
     return (
@@ -836,13 +903,7 @@ function SiteAskCard({ item, chatId, agent }: { item: Extract<ChatItem, { kind: 
 
 /** The chat (for its feature id), from the app state. */
 function useChat(chatId: string): Chat | undefined {
-  const [chat, setChat] = useState<Chat>();
-  useEffect(() => {
-    const pick = (s: { chats: Chat[] }) => setChat(s.chats.find((c) => c.id === chatId));
-    void api.getState().then(pick);
-    return api.onStateChanged(pick);
-  }, [chatId]);
-  return chat;
+  return useRawState((s) => s.chats.find((c) => c.id === chatId));
 }
 
 function QuestionCard({ item, chatId, agent }: { item: Extract<ChatItem, { kind: "question" }>; chatId: string; agent: string }) {
@@ -1431,11 +1492,11 @@ let findAsked = 0;
 let findPainter: object | null = null;
 const canHighlight = typeof CSS !== "undefined" && "highlights" in CSS;
 
-function paintFind(owner: object, ranges: Range[], current: number): void {
+function paintFind(owner: object, others: Range[], current: Range | undefined): void {
   if (!canHighlight) return;
   findPainter = owner;
-  CSS.highlights.set("chat-find", new Highlight(...ranges.filter((_, i) => i !== current)));
-  CSS.highlights.set("chat-find-current", new Highlight(...(ranges[current] ? [ranges[current]] : [])));
+  CSS.highlights.set("chat-find", new Highlight(...others));
+  CSS.highlights.set("chat-find-current", new Highlight(...(current ? [current] : [])));
 }
 
 function clearFind(owner: object): void {
@@ -1463,6 +1524,106 @@ function revealRange(root: HTMLElement, range: Range): void {
   root.scrollTop += box.top - frame.top - (root.clientHeight - box.height) / 2;
 }
 
+/**
+ * A row's height before it is measured, roughly (a folded tool or thought is one line; text by its lines): the
+ * closer, the less the scrollbar and a jump into unmeasured rows are off.
+ */
+function estimateRow(r: ChatItem | HiddenSteps | undefined): number {
+  const lines = (t: string) => t.split("\n").reduce((n, l) => n + (l.trim() ? Math.ceil(l.length / 110) * 22 : 12), 0);
+  switch (r?.kind) {
+    case "hidden":
+    case "tool":
+    case "thinking":
+      return 23;
+    case "result":
+      return 17;
+    case "user":
+      return 18 + lines(splitAttachments(r.text).text);
+    case "text":
+      return Math.max(22, lines(r.text) + (r.text.includes("```") ? 40 : 0));
+    case "error":
+      return 18 + lines(r.text);
+    default:
+      return 120;
+  }
+}
+
+/** A transcript row's key: an item's kind and id, or the line standing for a turn's hidden steps. */
+const rowKey = (r: ChatItem | HiddenSteps) => (r.kind === "hidden" ? `hidden:${r.id}` : `${r.kind}:${r.id}`);
+
+/**
+ * Each item's searchable text: what its marked element (`data-find`) renders, read from the element tree without
+ * mounting it (chatSearch.ts findText), so find sees the items the virtualised transcript has not rendered. Kept
+ * per item object (an item that changes is a new object).
+ */
+function useItemText(chatId: string, agent: string, rel: (p: string) => string): (item: ChatItem) => string {
+  const relNow = useRef(rel);
+  relNow.current = rel;
+  return useMemo(() => {
+    const texts = new WeakMap<ChatItem, string>();
+    return (item: ChatItem) => {
+      let t = texts.get(item);
+      if (t === undefined) {
+        try {
+          t = findText(<Item item={item} chatId={chatId} agent={agent} rel={relNow.current} />, findKey(item));
+        } catch {
+          t = "";
+        }
+        texts.set(item, t);
+      }
+      return t;
+    };
+  }, [chatId, agent]);
+}
+
+/**
+ * The <details> open in each transcript row (a tool call, a thought), by the row's key and their place in it: a row
+ * scrolled out of view is unmounted, and opens them again when it is back. Toggles are heard on the way down (they
+ * do not bubble).
+ */
+function useDetailsKept(scroller: { current: HTMLDivElement | null }, onUserToggle: () => void) {
+  const open = useRef(new Map<string, Set<number>>());
+  // The <details> opened again by `restore`: their toggle is not the user's.
+  const restoring = useRef(new WeakSet<HTMLDetailsElement>());
+  const userToggle = useRef(onUserToggle);
+  userToggle.current = onUserToggle;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onToggle = (e: Event) => {
+      const d = e.target;
+      if (!(d instanceof HTMLDetailsElement)) return;
+      if (restoring.current.has(d)) restoring.current.delete(d);
+      else userToggle.current();
+      const row = d.closest<HTMLElement>("[data-row]");
+      if (!row?.dataset.row) return;
+      const i = [...row.querySelectorAll("details")].indexOf(d);
+      const set = open.current.get(row.dataset.row) ?? new Set<number>();
+      if (d.open) set.add(i);
+      else set.delete(i);
+      if (set.size) open.current.set(row.dataset.row, set);
+      else open.current.delete(row.dataset.row);
+    };
+    el.addEventListener("toggle", onToggle, true);
+    return () => el.removeEventListener("toggle", onToggle, true);
+  }, []);
+  return useMemo(
+    () => ({
+      restore(row: HTMLElement | null) {
+        const set = row && open.current.get(row.dataset.row ?? "");
+        if (!row || !set) return;
+        const all = row.querySelectorAll("details");
+        for (const i of set)
+          if (all[i] && !all[i].open) {
+            restoring.current.add(all[i]);
+            all[i].open = true;
+          }
+      },
+    }),
+    [],
+  );
+}
+
 type ChatFind = {
   open: boolean;
   query: string;
@@ -1478,21 +1639,38 @@ type ChatFind = {
 };
 
 /**
- * Cmd+F in the chat on screen: matches in the rendered text of the shown items (searchedKeys), highlighted with
- * the CSS Custom Highlight API so React's DOM is left alone, and the current one scrolled into view.
- * `changed`: what changes the transcript on screen (the matches are found again then).
+ * Cmd+F in the chat on screen. The matches are found in the shown items' text (searchedKeys, `textOf`: what each
+ * renders, mounted or not); the current one's row is scrolled into view (`scrollTo`, the transcript is virtualised),
+ * then the match is centred. The matches in the rows mounted are highlighted with the CSS Custom Highlight API, so
+ * React's DOM is left alone. `changed`: what changes the transcript on screen (the matches are found again then);
+ * `mounted`: what changes the rows mounted (the highlights are painted again).
  */
-function useChatFind(scroller: { current: HTMLDivElement | null }, shown: (ChatItem | HiddenSteps)[], changed: unknown[], unpin: () => void): ChatFind {
+function useChatFind(
+  scroller: { current: HTMLDivElement | null },
+  shown: (ChatItem | HiddenSteps)[],
+  textOf: (item: ChatItem) => string,
+  changed: unknown[],
+  mounted: string,
+  scrollTo: (key: string) => void,
+  unpin: () => void,
+): ChatFind {
   const [open, setOpen] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
   const [query, setQueryState] = useState("");
   const [wanted, setWanted] = useState(0);
-  const [count, setCount] = useState(0);
   // Bumped by every query change and step, so the current match is scrolled to even when it stays the same.
   const [moves, setMoves] = useState(0);
-  const ranges = useRef<Range[]>([]);
   const reveal = useRef(false);
   const [me] = useState(() => ({}));
+  const matches = useMemo<FindMatch[]>(() => {
+    if (!open) return [];
+    const items = new Map(shown.flatMap((i) => (i.kind === "hidden" ? [] : [[findKey(i), i] as const])));
+    return findMatches(
+      searchedKeys(shown).map((id) => ({ id, text: textOf(items.get(id)!) })),
+      query,
+    );
+  }, [open, query, textOf, ...changed]);
+  const count = matches.length;
   const current = count ? Math.min(wanted, count - 1) : -1;
 
   // Only the chat on screen answers (other tabs, features and views keep theirs closed). From another view the
@@ -1523,12 +1701,10 @@ function useChatFind(scroller: { current: HTMLDivElement | null }, shown: (ChatI
     if (!open || !root) return;
     const byKey = new Map<string, Text[]>();
     for (const el of root.querySelectorAll("[data-find]")) byKey.set(el.getAttribute("data-find") ?? "", textNodes(el));
-    const sources = searchedKeys(shown).flatMap((id) => {
-      const nodes = byKey.get(id);
-      return nodes ? [{ id, text: nodes.map((n) => n.data).join("") }] : [];
-    });
-    ranges.current = findMatches(sources, query).map((m) => {
-      const nodes = byKey.get(m.itemId)!;
+    // A match in a row mounted now, as a DOM range (none for a row out of view).
+    const rangeOf = (m: FindMatch): Range | undefined => {
+      const nodes = byKey.get(m.itemId);
+      if (!nodes?.length) return undefined;
       const lengths = nodes.map((n) => n.data.length);
       const a = locate(lengths, m.start, false);
       const b = locate(lengths, m.end, true);
@@ -1536,21 +1712,26 @@ function useChatFind(scroller: { current: HTMLDivElement | null }, shown: (ChatI
       r.setStart(nodes[a.piece], a.at);
       r.setEnd(nodes[b.piece], b.at);
       return r;
-    });
-    const n = ranges.current.length;
-    setCount(n);
-    const i = n ? Math.min(wanted, n - 1) : -1;
-    paintFind(me, ranges.current, i);
-    if (reveal.current && i >= 0) revealRange(root, ranges.current[i]);
-    reveal.current = false;
-  }, [open, query, wanted, moves, ...changed]);
+    };
+    const ranges = matches.map(rangeOf);
+    const now = current >= 0 ? ranges[current] : undefined;
+    paintFind(
+      me,
+      ranges.filter((r, i): r is Range => Boolean(r) && i !== current),
+      now,
+    );
+    if (!reveal.current || current < 0) return;
+    // The current match's row: centre the match once it is mounted, else bring the row into view first.
+    if (now) {
+      reveal.current = false;
+      revealRange(root, now);
+    } else scrollTo(matches[current].itemId);
+  }, [open, matches, current, moves, mounted]);
 
   const close = () => {
     setOpen(false);
     setQueryState("");
     setWanted(0);
-    setCount(0);
-    ranges.current = [];
     clearFind(me);
   };
   useEffect(() => () => clearFind(me), []);
