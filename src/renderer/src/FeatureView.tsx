@@ -28,7 +28,7 @@ import { alignmentLines, JiraTab } from "./JiraTab.tsx";
 import { allCanCreatePr, allCanMerge, createPrsMessage, fixCiMessage, type MergeMethod, pickMergeMethod, prsToCreate } from "../../shared/github.ts";
 import { TodoView } from "./Todos.tsx";
 import { useReportPlace, useRestorePlace } from "./viewHistory.ts";
-import { repoLabel } from "./labels.ts";
+import { repoLabel, useRepoLabels } from "./labels.ts";
 import { canQuickDrop } from "./quickDrop.ts";
 import { AutoStepsMenu } from "./AutoStepsMenu.tsx";
 import { repoDeploy, stageEmoji } from "../../shared/stages.ts";
@@ -101,6 +101,8 @@ export const FeatureView = memo(function FeatureView(props: {
   onArchive: () => void;
   onRestore: () => void;
 }) {
+  // Its repos' friendly names (tabs, chips): a rename renders it again even when its props stay the same.
+  useRepoLabels();
   const { feature: f, config } = props;
   // Two levels: the feature (what every repo shares) or one repo (its files, changes, chat, programs).
   const [scopeRaw, setScopeRaw] = useState<string>(() =>

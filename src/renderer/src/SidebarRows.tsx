@@ -13,7 +13,7 @@ import { askChoice, askText } from "./Dialog.tsx";
 import { NoteToSelf } from "./NoteToSelf.tsx";
 import { liveState, shippedAll } from "./Timeline.tsx";
 import { type FeatureRepoPr, HUMAN_GLYPH, humanAtGlance, humanDecided, humanSummary } from "../../shared/github.ts";
-import { repoLabel } from "./labels.ts";
+import { repoLabel, useRepoLabels } from "./labels.ts";
 import { AutoStepsMenu } from "./AutoStepsMenu.tsx";
 import { workingTitle } from "../../shared/working.ts";
 import { deployProgress, reachedStages } from "../../shared/stages.ts";
@@ -397,6 +397,7 @@ function useRowSlices(id: string) {
  * state push that leaves them as they were does not render it again. `showPaused`: a wish paused for the user is marked.
  */
 export const FeatureRowOf = memo(function FeatureRowOf(props: { id: string; run?: RunSummary; showPaused?: boolean; active: boolean; onOpen: (f: Feature) => void; inStatusSection?: boolean }) {
+  useRepoLabels(); // its repos' friendly names: a rename in Configure renders it again
   const f = useAppState((s) => s.features.find((x) => x.id === props.id));
   const { chats, activity, wants } = useRowSlices(props.id);
   const paused = useAppState((s) => (props.showPaused ? s.wishRuns?.find((r) => r.featureId === props.id && r.stage === "needs-human" && !r.handedOff) : undefined));
@@ -406,6 +407,7 @@ export const FeatureRowOf = memo(function FeatureRowOf(props: { id: string; run?
 
 /** A standalone chat's row in Chats, by its id (as FeatureRowOf). */
 export const ChatRowOf = memo(function ChatRowOf(props: { id: string; active: boolean; onOpen: (f: Feature) => void; onClose: (f: Feature) => void }) {
+  useRepoLabels();
   const f = useAppState((s) => s.features.find((x) => x.id === props.id));
   const { chats, activity, wants } = useRowSlices(props.id);
   if (!f) return null;
