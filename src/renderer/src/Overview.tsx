@@ -10,6 +10,7 @@ import { nameLabel } from "../../shared/songs.ts";
 import { OverlapChips } from "./Overlaps.tsx";
 import { featureLine, StateTag, WaitingLine } from "./attentionUi.tsx";
 import { rememberOverview } from "./overviewCache.ts";
+import { share } from "./store.ts";
 
 const api = window.superconductor;
 
@@ -25,7 +26,8 @@ export function useOverview(f: Feature | undefined, active = true) {
       try {
         const loaded = await api.overview(id, fresh);
         rememberOverview(id, loaded);
-        setOv(loaded);
+        // An unchanged overview stays the same object (store.ts share): its views do not render again for nothing.
+        setOv((was) => share(was, loaded));
       } finally {
         setLoading(false);
       }

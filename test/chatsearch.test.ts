@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type ChatItem, SHOW_ALL, visibleItems } from "../src/shared/chat.ts";
-import { findInText, findMatches, locate, searchedKeys, step } from "../src/renderer/src/chatSearch.ts";
+import { findInText, findMatches, findText, locate, nodeText, searchedKeys, step } from "../src/renderer/src/chatSearch.ts";
+import { createElement, Fragment, memo } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 test("matching ignores case and keeps the text's own offsets", () => {
   assert.deepEqual(findInText("Deploy the DEPLOY script, deploy!", "deploy"), [
@@ -78,4 +81,32 @@ test("an offset into joined text nodes falls in the right node", () => {
   assert.deepEqual(locate(lengths, 9, true), { piece: 2, at: 3 });
   // Empty text nodes are passed over.
   assert.deepEqual(locate([2, 0, 2], 2, false), { piece: 2, at: 0 });
+});
+
+// Find reads the text of items the virtualised transcript has not mounted from their element tree (findText).
+test("findText: the marked element's text, through components and fragments", () => {
+  const Chip = ({ name }: { name: string }) => createElement("button", null, "📎 ", name);
+  const tree = createElement(
+    "div",
+    { className: "msg-user", "data-find": "user:1" },
+    "Look at ",
+    createElement(Fragment, null, createElement("b", null, "this"), " file"),
+    createElement("div", null, createElement(Chip, { name: "a.png" })),
+  );
+  const wrapped = createElement(() => createElement("section", null, tree));
+  assert.equal(findText(wrapped, "user:1"), "Look at this file📎 a.png");
+  assert.equal(findText(wrapped, "user:2"), "");
+});
+
+test("findText: Markdown's rendered text, not its source", () => {
+  const md = createElement("div", { "data-find": "text:1" }, createElement(Markdown, { remarkPlugins: [remarkGfm] }, "Looking at **turn 31**: `price` today.\n\n- read\n- edit"));
+  const text = findText(md, "text:1");
+  assert.ok(text.includes("Looking at turn 31: price today."), text);
+  assert.ok(!text.includes("**") && !text.includes("`"), text);
+  assert.deepEqual(findInText(text, "turn 31"), [{ start: 11, end: 18 }]);
+});
+
+test("nodeText: memo components, numbers, and nothing for booleans and null", () => {
+  const M = memo(({ n }: { n: number }) => createElement("span", null, n, false, null, "!"));
+  assert.equal(nodeText(createElement(M, { n: 7 })), "7!");
 });

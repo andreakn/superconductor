@@ -3,14 +3,12 @@
 // existing flow with the item's text, and the item is checked off and remembers what it became.
 // Items can be checked in on a day (you worked on it); the Log shows, per day, what was checked in and the music
 // worked on (shared/worklog.ts).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useInstanceEpoch } from "./instance.ts";
+import { useEffect, useMemo, useState } from "react";
 import {
   addNode,
   type BecameKind,
   checkedInOn,
   countOpen,
-  EMPTY_TODOLIST,
   folderChoices,
   isWithin,
   localDay,
@@ -29,37 +27,6 @@ import { type WorkedMusic, workLog } from "../../shared/worklog.ts";
 import { askConfirm } from "./Dialog.tsx";
 
 const api = window.superconductor;
-
-/** The list, loaded at first and again when a phone changed it, and saved whole after every change. `update` always works on the latest list. */
-export function useTodoList() {
-  const [list, setList] = useState<TodoList>(EMPTY_TODOLIST);
-  const latest = useRef(list);
-  // The list is the shown instance's (saved whole there): another instance shown loads its list before any change is saved.
-  const epoch = useInstanceEpoch();
-  useEffect(() => {
-    let alive = true;
-    const load = () =>
-      void api.todoList().then((l) => {
-        if (!alive) return;
-        latest.current = l;
-        setList(l);
-      });
-    load();
-    const off = api.onTodoListChanged(load);
-    return () => {
-      alive = false;
-      off();
-    };
-  }, [epoch]);
-  const update = useCallback((fn: (l: TodoList) => TodoList) => {
-    const next = fn(latest.current);
-    if (next === latest.current) return;
-    latest.current = next;
-    setList(next);
-    void api.saveTodoList(next);
-  }, []);
-  return { list, update };
-}
 
 export type TodoTransform = (kind: BecameKind, node: TodoNode) => void;
 

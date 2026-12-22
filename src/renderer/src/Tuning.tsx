@@ -2,7 +2,6 @@
 // (all its alerts, or the packages ticked) and a sketch fixes them on autopilot (or fights to ready for review where
 // autopilot is not allowed). Alerts a live feature is tuning show as such, with a link to it.
 import { useEffect, useRef, useState } from "react";
-import { useInstanceEpoch } from "./instance.ts";
 import { linesOf } from "../../shared/lines.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { type RepoTuning, type Severity, SEVERITIES, severityCounts, type TuningMute, type TuningOverview, urgentCount, type TuningPackage, packagesOf, worst } from "../../shared/tuning.ts";
@@ -85,26 +84,6 @@ function MuteControl({ repo, muted }: { repo: string; muted?: TuningMute }) {
       {error && <span className="del small">{error}</span>}
     </>
   );
-}
-
-/** The kept alerts of every repo (the sidebar's count), read again when they change and every 30 minutes. */
-export function useTuning(enabled: boolean) {
-  const [view, setView] = useState<TuningOverview | null>(null);
-  const epoch = useInstanceEpoch();
-  useEffect(() => {
-    if (!enabled) return setView(null);
-    let alive = true;
-    const load = () => void api.tuningOverview().then((r) => alive && r.ok && setView(r.value));
-    load();
-    const off = api.onTuningChanged(load);
-    const t = setInterval(load, 30 * 60_000);
-    return () => {
-      alive = false;
-      off();
-      clearInterval(t);
-    };
-  }, [enabled, epoch]);
-  return view;
 }
 
 export function TuningScreen({ repos, features, onOpenFeature }: { repos: RepoEntry[]; features: Feature[]; onOpenFeature: (id: string) => void }) {

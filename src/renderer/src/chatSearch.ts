@@ -1,6 +1,7 @@
 // Find in a chat (Cmd+F): the pure parts. Which shown items are searched, where the query matches
 // in their text, and stepping through the matches. The chat panel reads each item's rendered text
 // (what the user sees, not the markdown source) and highlights the matches it gets back.
+import { Fragment, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { ChatItem, HiddenSteps } from "../../shared/chat.ts";
 
 /**
@@ -51,4 +52,52 @@ export function locate(lengths: readonly number[], offset: number, isEnd: boolea
   }
   const last = lengths.length - 1;
   return { piece: last, at: last < 0 ? 0 : lengths[last] };
+}
+
+/**
+ * The text the element marked `data-find={key}` in `node` renders (its text nodes, joined), without rendering it: the
+ * components on the way are called as functions. Only for components without hooks (Item's searched kinds, Markdown).
+ * Lets find search the items a virtualised transcript has not mounted, with the same text as when they are.
+ */
+export function findText(node: ReactNode, key: string): string {
+  const el = findMarked(node, key);
+  return el === undefined ? "" : nodeText(el.props.children);
+}
+
+type Props = { children?: ReactNode; "data-find"?: string };
+
+/** A component element as what it renders (function, memo or forwardRef); undefined for anything else. */
+function expand(el: ReactElement<Props>): ReactNode | undefined {
+  const t = el.type as unknown;
+  if (typeof t === "function") return (t as (p: unknown) => ReactNode)(el.props);
+  if (t && typeof t === "object") {
+    const o = t as { type?: unknown; render?: unknown };
+    if (typeof o.type === "function") return expand({ ...el, type: o.type } as ReactElement<Props>);
+    if (typeof o.render === "function") return (o.render as (p: unknown, r: null) => ReactNode)(el.props, null);
+  }
+  return undefined;
+}
+
+function findMarked(node: ReactNode, key: string): ReactElement<Props> | undefined {
+  if (Array.isArray(node)) {
+    for (const n of node) {
+      const f = findMarked(n, key);
+      if (f) return f;
+    }
+    return undefined;
+  }
+  if (!isValidElement<Props>(node)) return undefined;
+  if (node.props["data-find"] === key) return node;
+  if (typeof node.type === "string" || node.type === Fragment) return findMarked(node.props.children, key);
+  return findMarked(expand(node), key);
+}
+
+/** The text a React node renders. */
+export function nodeText(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number" || typeof node === "bigint") return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join("");
+  if (!isValidElement<Props>(node)) return "";
+  if (typeof node.type === "string" || node.type === Fragment) return nodeText(node.props.children);
+  return nodeText(expand(node));
 }

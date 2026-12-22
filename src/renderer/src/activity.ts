@@ -5,6 +5,7 @@ import { addEntry, askLine, type AttentionLine, type ChatSignals, chatAttention,
 import { describeAsk } from "../../shared/asks.ts";
 import { applyEvent, emptyView, noticeBody } from "../../shared/chat.ts";
 import { onInstanceSwitched } from "./instance.ts";
+import { useStore } from "./store.ts";
 
 export type Activity = { running: boolean; waiting: number; unread: boolean };
 /** `body`: what it is about (the question, what approval is for, the answer's start). */
@@ -171,15 +172,22 @@ export function activityOf(chatIds: string[]): Activity {
   return { running, waiting, unread };
 }
 
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => void listeners.delete(l);
+};
+
 /** Re-renders the caller whenever any chat's activity changes. */
 export function useActivityVersion(): number {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => version,
-  );
+  return useSyncExternalStore(subscribe, () => version);
+}
+
+/**
+ * Something read from the chats' activity (`pick` calls activityOf, attentionOf, chatLine…): the caller renders again
+ * only when it changes (by `equal`), not at every change of any chat's activity.
+ */
+export function useActivitySelect<S>(pick: () => S, equal?: (a: S, b: S) => boolean): S {
+  return useStore({ get: () => version, subscribe }, pick, equal);
 }
 
 /** What a chat wants from the user: "needs" (waiting for an answer), "done" (finished unseen), or nothing. */

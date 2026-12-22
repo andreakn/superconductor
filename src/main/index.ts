@@ -668,6 +668,8 @@ function createWindow() {
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e, url) => {
+    // The window reloading itself (its error views' Reload, after a rebuild replaced a part of it): its own page again.
+    if (url === win?.webContents.getURL()) return;
     e.preventDefault();
     if (/^https?:/.test(url)) void shell.openExternal(url);
   });
