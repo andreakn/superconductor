@@ -1,7 +1,66 @@
 # Decisions
 
 Made while Andreas was away (2026-11-05). Each one is easy to reverse; the
-questions at the bottom are the ones that need an answer.
+questions that needed an answer are settled under "Answered (2026-11-05)".
+
+## Topic index
+
+Numbers are stable and never reused. The order in the file is not strictly
+numeric (355 and 356 were numbered before their neighbours), so search for the
+number. A new entry takes the next free number, as `## N. Title`, and is added
+to this index, under every area it is about.
+- **Store, state and logs**: 2, 3, 16, 29, 76, 243, 286, 310, 312, 317, 333, 364, 367,
+  368, 370, 371, 377
+- **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
+  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357
+- **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365
+- **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
+  340–342, 344, 346, 348, 353, 362, 365, 382, 389
+- **Wishes, Commissions and Slack**: 241–245, 253, 255, 259, 260, 269, 270a, 270b, 271b,
+  272a, 275, 280, 294, 309, 334, 337, 338, 344, 345, 347, 349–352, 357, 367, 375, 380,
+  383, 388, 391, 393
+- **Autopilot and revisions**: 222, 257, 271b, 279, 281, 284, 289, 314, 329, 343, 363,
+  366, 372, 378
+- **Jira, Planning, to-dos and notes**: 71–74, 78, 87, 90, 91, 95, 102, 169, 179–181,
+  195, 225, 231, 265, 266, 267a, 267b, 268, 286, 288, 290, 292, 296, 297, 305, 306, 315,
+  326, 355
+- **GitHub, PRs, checks and merging**: 40–44, 46, 68, 87, 100, 101, 103, 105, 122–124,
+  131, 165, 171, 173, 178, 179, 182, 185, 187, 189–193, 197, 199, 222, 226, 228, 234,
+  240, 242, 245, 270a, 270b, 284, 289, 292, 295, 297, 302, 313, 314, 323, 336, 339, 343,
+  354, 356, 372, 373, 376
+- **Releases and deploys**: 146, 147, 155, 160, 161, 174, 175, 186, 188, 200, 204, 295,
+  301, 304, 307, 328
+- **Features, repos, movements and branches**: 5, 7, 9, 66–69, 71, 89, 91, 106, 107,
+  114, 122, 130, 161, 196, 197, 204, 206, 214, 215, 220, 224, 226–228, 232, 259, 262,
+  276, 292, 295, 304, 316, 317, 319, 325, 327, 336, 369, 387
+- **Archive, repertoire and liner notes**: 8, 125–127, 132, 152, 166, 204, 221, 227,
+  282, 299, 308, 341
+- **Songs, names and the map**: 6, 141–144, 157, 203, 205, 210–212, 230, 264, 273a, 319,
+  336
+- **Repo config, local files, scripts, Run and terminals**: 4, 31–38, 69, 70, 79–86, 88,
+  117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393
+- **Changes, files and diffs**: 26–30, 129, 135, 136, 149, 172, 187, 224, 298, 369, 373,
+  374, 387
+- **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
+  170, 198, 214, 219, 256, 261, 262, 264, 271a, 272a, 276, 280, 293, 294, 316, 321, 358,
+  363, 366, 371, 377, 379, 387, 394
+- **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
+  110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
+  383
+- **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
+  195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393
+- **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386
+- **Notifications, sounds and attention**: 47, 48, 94, 98, 137, 155, 177, 184, 217, 218,
+  252, 254, 287, 322, 340, 385, 389
+- **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
+  134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
+  277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
+  360–362, 374, 384, 385, 394
+- **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
+  331, 333, 334, 353, 356, 365, 392
+- **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
+  77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
+  356, 378, 394
 
 1. **Run from a clone, no installers.** Every machine does `git clone`, `npm
    install`, `npm start`. Packaging/signing moves to "maybe later" in the plan.
@@ -46,6 +105,13 @@ questions at the bottom are the ones that need an answer.
     with plain `node --test` against real git repos.
 13. **Theme**: own light/dark palette with a caboose-red accent, following the
     OS. Not linked to the family theme.css.
+
+## Answered (2026-11-05)
+
+- Private GitHub repo `andreakn/caboose`: yes.
+- Branch prefix: `caboose`.
+- Names: railway stations from all the Nordic countries.
+- Linux: tested later. Flag any choice that affects Linux compatibility.
 
 ## Phase 3: chat (2026-11-05)
 
@@ -2130,7 +2196,7 @@ unless one below says otherwise.
      restart or a new setup announces nothing; a setup that cannot be read is
      left as it was seen. A failing setup is a line in the screen's errors,
      never a failure of the whole screen.
-267. **Planning shows an issue once, filters by status and folds its
+267a. **Planning shows an issue once, filters by status and folds its
      headings.** Wish #56. The general Jira's search has no project limit, so
      on a site an orchestra's Jira shares it also found that orchestra's
      issues and listed them again under General → Other. `loadPlanning` now
@@ -2144,7 +2210,7 @@ unless one below says otherwise.
      view preference of this window, so they live in `localStorage`
      (`planning.hiddenStatuses`, `planning.collapsed`), not in the state.
 
-267. **Planning: "Make music" on an assigned issue.** Wish #59. Each row
+267b. **Planning: "Make music" on an assigned issue.** Wish #59. Each row
      under "Assigned to me" has a Make music button that opens the dialog on
      that issue (`Prefill` in `shared/prefill.ts`, `prefillDraft`): the
      description "KEY Summary", the Jira task, and the issue's orchestra and
@@ -2179,7 +2245,7 @@ unless one below says otherwise.
      features and the Wishlist under Music); a remembered Wishes tab then
      shows Music.
 
-270. **A wish's conflicts count failed tries, and a BEHIND PR is brought up
+270a. **A wish's conflicts count failed tries, and a BEHIND PR is brought up
      to date.** Wish #73, amending #245. `WishRun.conflicts` was a lifetime
      counter, so a busy repo (parallel wishes merging) stopped a wish after
      its third conflict even when every resolution had worked. It now counts
@@ -2196,7 +2262,7 @@ unless one below says otherwise.
      issue comment names the base branch and what to do) or when the
      implementer asks.
 
-271. **Standalone chats get only Chat, Artifacts and Attachments tabs.** Wish
+271a. **Standalone chats get only Chat, Artifacts and Attachments tabs.** Wish
      #63. A standalone chat has no repos and no feature files (brief, plan,
      to-dos, log), so Plan, To do, Run, Musicians and Activity would always be
      empty there; it gets the two tabs that work on its folder alone.
@@ -2207,7 +2273,7 @@ unless one below says otherwise.
      stays mounted while another tab is open, as in a feature, so a draft and
      the scroll position survive. Features keep their tabs as they were.
 
-272. **A wish paused by a chat says which chat asks, and what, in full.**
+272a. **A wish paused by a chat says which chat asks, and what, in full.**
      Wish #74. When one of a wish's chats (triage, the implementer, the
      verifier) stops on a permission request or a question, the supervisor
      pauses the wish with the request described by `describeAsk`
@@ -2227,7 +2293,7 @@ unless one below says otherwise.
      removes `sc:needs-human` and resumes from triage. The paused wish's row
      in Wishes and the asking chat's tab are marked ⏸.
 
-273. **A Spotify playlist of the live songs, through the user's own Spotify
+273a. **A Spotify playlist of the live songs, through the user's own Spotify
      app.** Wish #79. One private playlist, "Superconductor — Now Playing",
      holds a track for each live (not archived) feature's and standalone
      chat's song (`playlistSongs` in `shared/spotify.ts`: oldest first, each
@@ -2257,14 +2323,7 @@ unless one below says otherwise.
      only, so the same on macOS, Windows and Linux. `docs/spotify.md` has
      the dashboard steps.
 
-## Answered (2026-11-05)
-
-- Private GitHub repo `andreakn/caboose`: yes.
-- Branch prefix: `caboose`.
-- Names: railway stations from all the Nordic countries.
-- Linux: tested later. Flag any choice that affects Linux compatibility.
-
-270. **Telling reviewers on Slack.** After **Request review** succeeds in the
+270b. **Telling reviewers on Slack.** After **Request review** succeeds in the
      reviewer dialog (`ReviewerWizard`, `SlackNotify.tsx`), and the feature's
      orchestra has a Slack token, a second step offers to tell each reviewer:
      a DM (once their GitHub login is linked to a Slack person), a recent or
@@ -2284,7 +2343,7 @@ unless one below says otherwise.
      channel and does not speak as the user. Plain HTTPS to slack.com, so
      nothing OS-specific.
 
-271. **Per-feature autopilot steps.** Clicking a feature's ✈️ (autopilot) or 🧞
+271b. **Per-feature autopilot steps.** Clicking a feature's ✈️ (autopilot) or 🧞
      (a wish worked unsupervised) opens a checkbox menu of six steps: Create PR,
      Handle merge conflicts, Handle CI, Handle PR feedback, Merge PR, Archive
      (`Feature.autoSteps`, absent = on, so existing features keep today's
@@ -2295,7 +2354,7 @@ unless one below says otherwise.
      says so) instead of handing control back. It is read afresh on every tick,
      so turning a step back on picks up where it waits.
 
-272. **Coda: lessons kept per repo, on this machine only.** Each repo's
+272b. **Coda: lessons kept per repo, on this machine only.** Each repo's
      lessons (`<Coda folder>/<repo>/lessons.json`, Configure → Coda folder,
      default `~/superconductor/coda`) and every review comment seen on its PRs
      (`feedback.jsonl`, once per thread URL, people told apart from bots) are
@@ -2312,7 +2371,7 @@ unless one below says otherwise.
      the list and a lessons chat (`Chat.lessons`: per feature and repo, only
      the lesson tools, kept out of `chats.latest` and the repo's Chat tab).
 
-273. **Coda runs in a standalone chat** (superseded by 278: the chat is hidden and only proposes). Once every repo of a feature is done
+273b. **Coda runs in a standalone chat** (superseded by 278: the chat is hidden and only proposes). Once every repo of a feature is done
      with and a merged PR has not been learnt from (`codaDue`; the "Coda" auto
      step, on unless the ✈️/🧞 menu turns it off; again after a later
      movement's merge), Superconductor gathers what the feature went through
@@ -3880,7 +3939,7 @@ unless one below says otherwise.
      place of an OK at Medium button in Slack; `/commission` and the other buttons are
      not needed for now.
 
-## Slack settings live on one Configure tab
+## 357. Slack settings live on one Configure tab
 
 The Slack settings were spread over Music & Jira (Commissions tokens and member ids), Orchestras (each orchestra's user token and nudge template) and the Unsupervised table (a repo's channel). They are now all on Configure → Slack (`SlackConfig.tsx`); the other places link to it. Renderer-only: the config schema and `save()` are unchanged, and the Commissions state stays in `Configure.tsx`.
 
@@ -3933,19 +3992,19 @@ The Slack settings were spread over Music & Jira (Commissions tokens and member 
      method, autopilot and unsupervised all follow. Rules that leave nothing:
      the settings, and GitHub says no. Nothing Linux-specific.
 
-## Touch devices do not auto-focus the composer
+## 358. Touch devices do not auto-focus the composer
 
 In the tablet browser layout (`(hover: none)`, see `renderer/src/touch.ts`), switching to another chat or opening the new-feature form no longer focuses the text box, since focusing raised the on-screen keyboard on every switch. The user taps the box. With a mouse and hover nothing changes. The `focusComposer` command and dialogs' `autoFocus` still focus, as they follow a user action.
 
-## One radio handshake per peer at a time
+## 359. One radio handshake per peer at a time
 
 "<peer> refuses for now after failed tries." showed while the peer was up and had refused nothing (its failure log was empty). The cause was in the caller. `RadioPeers.connect` dialed once for each request that found no session, so a burst (a window opening a peer, or every request at once after the peer closed the channel when it restarted, updated or the session idled out) started many handshakes together. The peer keeps four pending handshakes per caller (`MAX_PENDING_PER_PEER`). The confirmations of the ones it pushed out got 401, `dial` reads that as "other-station", and those failures put the caller's own `FailureLimiter` in its wait, which `lostWhy` words as the peer refusing. Now `probeOnce` runs one probe per peer at a time, and callers that come while it runs wait for that one: the poll's `tick` and `connect` both use it. The limiters on both sides are unchanged.
 
-## A peer shown in the window wears its own look
+## 360. A peer shown in the window wears its own look
 
 While the window shows a peer on the radio station, the page paints the peer's colour scheme and Light/Dark choice (`radio:peerLook`, from the peer's overview; re-read every 15 s), without saving anything or telling the native window/Offstage (`showLook` in `renderer/prefs.ts`). Back on this instance, or when the peer is lost or older (no `look` in its overview), the saved own look is painted again. Settings → Look keeps editing this machine's look and does not repaint while a peer is shown.
 
-## Settings → Look & sound is not offered while a peer is shown
+## 361. Settings → Look & sound is not offered while a peer is shown
 
 The look, notifications and sounds are kept in the window's own storage and never go to a peer, so with a peer shown the Look & sound tab edited this machine's settings while the screen showed the peer's (the window only wears the peer's look, see "A peer shown in the window wears its own look"). The tab now says so and offers no controls while `peer` is set (a peer on the radio station, or the browser layout); switch back to this instance to change them.
 
@@ -3953,7 +4012,7 @@ Same rule for the rest of Configure: what the window cannot do for a peer (`conf
 
 **Updating a peer from a paired device (Offstage).** On a peer's page (`peer/<slug>/`), "Update & restart" is answered by the instance the device is paired with: `peerRoute` in `core/remote.ts` handles `peer/<slug>/api/update` itself over the radio `invoke` channels (`app:updateStart`, `app:updateStatus`, `app:checkForUpdate`), the same path as the window's `updatePeer`, and returns the same JSON as the local `/api/update` (one shared `updateReport`). The peer's `page` op still refuses `/api/update` (and `invoke` still refuses `app:update`), so a peer never accepts update/restart through a forwarded page request. Needs pairing and the `x-superconductor` header like every other peer route.
 
-## Offstage changes the desktop's look
+## 362. Offstage changes the desktop's look
 
 There is one look per machine, and Offstage can now change it: 🎨 Look on Offstage's home offers every colour scheme (`COLOR_SCHEMES`) and System / Light / Dark, the current ones marked. A pick posts to `POST /api/look {scheme, theme}` (paired devices with the `x-superconductor` header, as every change). Unknown ids get 400 there rather than `cleanLook`'s ember / system, so a bad request never silently resets the look. Main's `setLookFromRemote` updates its `look` (so `remote.lookChanged()` repaints every open Offstage page through `api/stream`) and `nativeTheme`, then sends `app:look` to the native window only. The renderer saves it as Settings → Look does (`applyColorScheme` / `applyTheme`; localStorage stays the record across restarts), and an open Settings tab follows. It is never `toWindow`, so it does not go out on the radio or desk feed: a tablet's desktop layout and the radio's peers keep their own look.
 
@@ -3963,7 +4022,7 @@ The tablet's 🖥 Desktop layout (`renderer/webapi.ts`) sets the look too: its `
 
 Deferred: the psychedelic skin, sounds and notifications (still Settings on the machine), and changing a radio peer's look from here. Nothing Linux-specific.
 
-## The central chat is told what a repo chat did on Superconductor's own errand
+## 363. The central chat is told what a repo chat did on Superconductor's own errand
 
 A repo chat handed work by Superconductor itself (a revision: Copilot's comments, failing CI, a reviewer's comments; autopilot's merge-up, requested changes and verifier fixes) commits, pushes and replies on PR threads, and only `log.md` heard of it: the central chat that opened the PR found the commit on disk and did not know whose it was (eh-eh, PR #741, commit 4af4ac87).
 
@@ -3971,7 +4030,7 @@ A repo chat handed work by Superconductor itself (a revision: Copilot's comments
 
 `ListAgents` is the agent's own session list (Claude Code's), not ours, so repo chats stay anonymous there. The central chat's instructions (`repoChatsText` in `core/mcp.ts`) now say what those sessions are, point at `GetRepoChat` / `GetFeatureStatus` / `MessageRepoChat` (and, for Claude, that they are deferred tools to load with ToolSearch up front), and that repo chats act on their own, so an unknown commit in a worktree is most likely theirs. Nothing Linux-specific.
 
-## A corrupt state file is refused, never overwritten; three backups are kept
+## 364. A corrupt state file is refused, never overwritten; three backups are kept
 
 `Store` (`core/store.ts`) used to read any failure as an empty state, so a truncated or garbled `state.json` came up empty and the next `update()` wrote over it. Now a missing file (`ENOENT`) is still a fresh start, but a file that is there and does not parse as an object (empty, truncated, garbage, `null`, `[]`) throws `StateCorruptError` and nothing is written; other read errors (permissions) are rethrown. This holds for `<userData>/state.json` and every hall's `.hall/state.json` (one `Store` each, `core/hallstores.ts`).
 
@@ -3981,13 +4040,13 @@ A repo chat handed work by Superconductor itself (a revision: Copilot's comments
 
 Deferred: `halls.json` (`readHalls`) still reads a corrupt file as "the Home hall alone". Nothing Linux-specific beyond the folder fsync, which runs on Linux as on macOS.
 
-## Remote and radio calls: an allow-list with zod-checked arguments (#107)
+## 365. Remote and radio calls: an allow-list with zod-checked arguments (#107)
 
 What a radio peer or Offstage may invoke was a deny-list (`remoteDenied`): a new window channel was remote-callable until someone remembered to deny it. It is now an allow-list: `REMOTE_ALLOWED` in `shared/remote-api.ts` (`remoteDenied` is `!remoteAllowed`, so the three call sites keep their name), and each allowed channel has an args tuple in `shared/remote-schemas.ts`. `core/remote-guard.ts` checks both at every entry point (the radio `invoke` op, `POST /api/invoke`, and `dispatchRemote` in `index.ts`, the single door to the handlers: `handle()` stores each handler with its schema and `dispatchGuarded` checks it before the handler runs) and logs the reason for a refusal. The Changes view's edits (`files:write`, `diff:discardHunk`) are allowed: like `scratch:write` they stay inside the feature's worktree. Big inputs (the todo list, the sidebar, feature details) are checked as loose objects with their primary type and required fields. The window's own `ipcMain` calls are trusted and not checked. A test keeps the two lists in step and checks every allowed channel has a handler.
 
 **`config:save` is not remote-callable.** It sets the bash path and the repos' setup/run/archive scripts, so a paired phone (or a peer) could make this machine run any command. Also left out: `config:setJiraToken`, `localLlm:test` (sends a key to any URL), `config:checkRepo`/`scanRepos`/`previewLocalFiles`/`repoRules` and `conductor:import` (read this machine's disk), and everything that was already local (terminals, `shell:*`, `apps:*`, pickers, `radio:*`, `remote:*`, `spotify:*`, `halls:*`, `app:update`). Settings stay a thing done on the machine. If Offstage needs a settings subset later, give it a narrow channel of its own. Side effect: a window looking at a peer cannot edit that peer's settings either.
 
-## Automatic resumes after the usage limit
+## 366. Automatic resumes after the usage limit
 
 A chat stopped by the agent's usage limit (Claude's 5-hour window, a weekly limit) just sat there: the transcript said "You've hit your 5-hour limit · resets 3:30am (Europe/Oslo)" and nothing read it (lonely-day). Now each feature (and standalone chat) has a budget of automatic resumes, `Feature.quotaResumes`, absent = 0 as asked; the "auto-resume ≤ N×" chip by its settings (and in a standalone chat's header) sets it before or after a stop.
 
@@ -3999,13 +4058,13 @@ A chat stopped by the agent's usage limit (Claude's 5-hour window, a weekly limi
 
 Deferred: a default budget in Settings, the remote page (it shows the transcript's error but has no banner or chip), and resuming a subagent the limit cut off (the resume message asks the agent to). Nothing Linux-specific.
 
-## A wish's run is matched to its issue by key and date, not by key alone
+## 367. A wish's run is matched to its issue by key and date, not by key alone
 
 A run's key is `repo#number`. When a repo's issues are recreated (or its numbers restart), a new issue gets the number of an old one and met the old issue's run, long `merged`: `pickWishes` took it as already worked and never started it, and the Wishlist showed the old run's stage and feature on it (superconductor #103, #104, #109, #116 after the repo was recreated on 2026-12-20, their runs from November).
 
 `runIsOf` / `runOfWish` (`shared/wishes.ts`) say a run is a wish's when the key matches and the run did not start before the issue was created (60 s of clock skew allowed; unreadable dates leave the key to decide). `pickWishes` and the Wishlist (`App.tsx`'s `featureOf`/`runOf`, which also matched by repo and number without the carrier) use it. A run that started before the issue is no longer the issue's: the wish starts, and `start` replaces the stale run under the same key. Nothing Linux-specific.
 
-## Old history moves to state-archive.json; state.json is written compact (#104)
+## 368. Old history moves to state-archive.json; state.json is written compact (#104)
 
 `state.json` had grown to 1.2 MB, rewritten whole (indented) on every `update()`. Most of it was history: wish runs long done, each with the plan triage wrote, and every ended feature's visit.
 
@@ -4016,39 +4075,39 @@ A run's key is `repo#number`. When a repo's issues are recreated (or its numbers
 
 **Follow-up:** the window, Offstage and radio peers still get the whole `State` on every update (`state:changed`, `state:get`); sending the changed slices instead would cut far more traffic than the file's size. Nothing Linux-specific.
 
-## Overlapping live features: a pass of its own over every live feature's changed files (#116)
+## 369. Overlapping live features: a pass of its own over every live feature's changed files (#116)
 
 Two live features that change the same files in the same repo only find out when the second one rebases. `core/overlaps.ts` finds them earlier: a feature's file set in a repo is exactly what its Changes view shows (`changes(path, baseRef)` in `core/diff.ts`: committed since `mergeBase()`, staged, unstaged and untracked; a rename counts under both its old and its new path, paths as git prints them, forward slashes), and two features overlap in a repo when both have a worktree of the same main checkout (`FeatureRepo.source`, resolved, case-folded on macOS and Windows) and their sets meet. The window asks `diff:changes` only for the open feature, so `index.ts` runs its own pass over every live feature in every hall (`store`; archived features and standalone chats left out): 30 s after start, then every 90 s like revisions, one repo at a time, a repo that cannot be read keeping its last files. The result is cached in memory (`overlaps:get`, allowed remotely and read-only) and pushed as `overlaps:changed` when it differs. The Board row and the feature header show a chip; autopilot's resolve message (`resolveMessage`) names the other features and files before the merge instruction. Only `git` through the existing helpers: no new native modules, nothing Linux-specific.
 
-## App log: a rotating `app.log`, and the swallowed errors go through it (#145)
+## 370. App log: a rotating `app.log`, and the swallowed errors go through it (#145)
 
 Main had no log: about 134 empty catches (34 in `supervisor.ts`, 25 in `index.ts`, 15 in `features.ts`) and nine `console` calls, so a failed `setStage` or `unclaim` left an issue's labels out of step with its run and nothing said so. `core/log.ts` is a small logger (`initLog(dataDir)` at startup, levels, `<userData>/app.log`, 5 MB, three files kept) that never throws and falls back to the console when the path cannot be written. The empty catches in the three files log at debug with a scope naming the operation and keep their control flow: best effort stays best effort. The Supervisor takes an optional `logger` in its deps, so tests inject one. `app:logPath` and the sidebar's ⋯ → *Open log file* open it (`shell:openPath` allows that exact path). Pure Node (`fs`), nothing Linux-specific.
 
-## A torn transcript line is skipped, and a summary per chat is kept in memory (#102)
+## 371. A torn transcript line is skipped, and a summary per chat is kept in memory (#102)
 
 A transcript line cut off by a crash mid-write made `Chats.events()` throw on `JSON.parse`, and with it the chat's view, `state()`, usage and the overview, for good. `readSaved()` in `core/chats.ts` parses line by line and skips a line that does not parse, with one `log.warn` per read naming the chat, the line and its start; `record()` writes a newline first when the file ends mid-line, so the next event does not join the torn one. Separately, `state()` replayed the whole file on every call, and it is called from the overview, the pager, the archive checks, `hallsBusy`, `featureWorking` and the revision loop: a `ChatSummary` (turns, open permission and question ids, last text, usage) is now read once per chat and updated in `record()`; a file whose size changed outside `record()` (`importHistory`, a hall move, a hand-written edit) is re-read. `state()`, `usageOf()` and `usageSoFar()` read the summary; `view`, `openProposal` and `openAsk` still read the full file, as they need it. Nothing Linux-specific.
 
-## git and gh calls time out by default and never prompt; a hung feature is skipped in revisions (#103)
+## 372. git and gh calls time out by default and never prompt; a hung feature is skipped in revisions (#103)
 
 `run()` (`core/run.ts`) only timed out when a caller asked, and one `gh` call stuck on the network stalled the whole `revise()` round, autopilot included, until a restart. `run()` now kills a program after `DEFAULT_RUN_TIMEOUT_MS` (60 s; `runDefaults` lets tests lower it) unless the caller passes its own; fetch, push, pull, rebase, `worktree add` and `gh pr checkout` use `gitLong` (`LONG_RUN_TIMEOUT_MS`, 5 minutes). Every git or gh process, through `run()` or a direct `execFile`/`spawn`, gets `GIT_TERMINAL_PROMPT=0` and `GH_PROMPT_DISABLED=1` (`NO_PROMPT_ENV`, which a caller's env cannot override). The Supervisor's `withTimeout` moved to `core/timeout.ts` and clears its timer. `revise()` goes through `reviseEach` (`core/revise.ts`): each feature gets 2 minutes, one that takes longer is logged ("Revisions took more than 2 minutes; skipped until the next round") and skipped while its step still runs, and an error in one feature no longer ends the round. Timeouts are `execFile`'s own; the env is the same on every OS.
 
-## The PR's open review threads are shown at their lines in the Changes view (#109)
+## 373. The PR's open review threads are shown at their lines in the Changes view (#109)
 
 Review feedback lived in the GitHub tab, apart from the code it was about. `prdetails.ts` fetches each thread's `diffSide` and `originalLine`, and `threadsForFile` (`shared/prthreads.ts`) places a thread at its `side:line` in the unified and the split layout; a thread that is outdated, or on a line the local diff does not show, is listed under the file and marked *outdated*; a thread resolved on GitHub disappears at the overview's next poll (no poller of its own). The file list counts them (`PR💬n`). *Send to chat* and *Send N PR threads to the chat* go through `prthreads:send`, which reads the PR again through `PrDetailsCache` and never trusts the window's text; the trust rule (334) holds: only Copilot's, your own and blessed threads may be sent, someone else's unanswered one shows *bless first*, and an answered or outdated one cannot be blessed. Thread bodies are kept up to 4,000 characters for everyone (it was 500 for Copilot's and yours), a longer one marked. `prthreads:send` is on the remote allow-list with a schema. Nothing Linux-specific.
 
-## Changes view: side by side, discard a hunk, edit a file in place (#111)
+## 374. Changes view: side by side, discard a hunk, edit a file in place (#111)
 
 The Changes view was a unified diff with comments only. Three additions, each shippable alone: a *Unified | Split* toggle (`sideBySide` in `shared/diff.ts` pairs a run's removed and added lines; comments from the old side carry `side: "old"`; highlighting, N/P/J/K and double-click to VS Code work in both), remembered in `superconductor-diff-layout`. *Discard* on a hunk header, after a confirmation: `discardHunk` (`core/diff.ts`, `diff:discardHunk`) turns the hunk into a one-hunk patch and runs `git apply -R` on the worktree only, with the patch on stdin; a stale header is refused ("The diff has changed; look again"), a new file's only hunk deletes the file, binary and deleted files are not offered. *Edit*: a textarea over the highlighted text at the same scroll, saved with Cmd/Ctrl+S through `writeRepoFile` (`core/files.ts`, `files:write`, the same `insideRepo` guard as reading), refused when the file changed on disk since it was opened; CRLF files are written back with CRLF; Esc and Cancel ask first when there are edits. Both writes are allowed remotely, as `scratch:write` is: they stay inside the feature's worktree. Deferred: the 4,000-line cap stays; switching files while editing drops unsaved edits without a warning; the stale check compares the hunk header only. `git apply` and `fs` only, nothing Linux-specific.
 
-## The verifier's rubric gets a Recorded criterion, and it blocks
+## 375. The verifier's rubric gets a Recorded criterion, and it blocks
 
 Five of the first wave's nine wishes (#145, #102, #103, #109, #111) merged with no entry here, while four had one: the rule lived in `CLAUDE.md` alone and nothing checked it. `RUBRIC_CRITERIA` gains `recorded` (`shared/types.ts`, `shared/verdict.ts`): where the repo keeps a record of its changes (a decisions log, a changelog, docs or a site; its `CLAUDE.md` or `AGENTS.md` says which), the change is written into it in the same PR, n/a when the repo keeps none or nothing it describes changed. It is repo-neutral on purpose: the wish pipeline runs for every orchestra's repos, so the criterion names no file; for this repo `CLAUDE.md` names `docs/DECISIONS.md` and `site/`. It joins `BLOCKING`, so a missing entry is written in a fix round rather than after the merge. `rubricMarkdown` shows a criterion a saved rubric lacks (one graded before it existed) as n/a instead of throwing. The backlog itself moved to GitHub issues and `docs/ROADMAP.md` (one issue per item, four milestones), and the Dec 2026 audit and competitor analysis is `docs/analysis-2026-12.md`; deferred work is recorded as an issue, not here. Nothing Linux-specific.
 
-## Fix this on one failing check: the end of its failed log, quoted as data (#110)
+## 376. Fix this on one failing check: the end of its failed log, quoted as data (#110)
 
 **Fix this** beside a failing check (the Musicians tab's PR details, Offstage's phone page) sends the repo's chat (else the conductor's) one message (`fixCheckMessage`, `shared/github.ts`) with the check's name and link and the end of its failed log, so the agent starts from the error instead of fetching it. Main reads the PR again (`checks:fix`, `fixCheck` in `index.ts`) and refuses a check that no longer fails. The log comes from `gh run view --job <id> --log-failed -R <slug>` (or `gh run view <run> …` when the URL names no job) (`GitHub.failedCheckLog`, `execFile`), only for GitHub Actions URLs (`actionsRunOf`); any other check, or a gh failure, gets the instruction to read it instead. `logTail` keeps the last 80 lines and at most 6,000 characters, without gh's job/step/timestamp prefixes and ANSI codes. That is enough for a stack trace or a failing assertion and keeps the prompt small. The log is CI's output, and a PR's code can print anything into it, so it sits in a fence longer than any in it and is labelled as output to read, not instructions. **Fix this** beside a review thread reuses `prthreads:send` with that one URL, so the same trust rule holds (Copilot's, the user's own and blessed threads only). Neither turns autopilot on. Nothing Linux-specific.
 
-## Interrupted turns, queues and hand-overs survive a quit (#105)
+## 377. Interrupted turns, queues and hand-overs survive a quit (#105)
 
 Quitting used to close every session (`Chats.stopAll`) without a word: a turn under way ended mid-transcript, and queued messages (`Live.queue`) and open hand-overs (`Handovers`) were in memory only. Now `before-quit` calls `Chats.quitAll()`: each chat whose turn runs gets a failed `result` ("Turn cut short: Superconductor quit mid-turn.", the existing event, so the window and the remote page need nothing new), and the sessions close. Each hall's chats folder (the transcripts' `dirOf(chatId)`) keeps `pending.json`: `{ queued: { [chatId]: {text, by}[] }, handovers: Handover[] }`, one file for both (not a sibling `handovers.json`), written whole through a temporary file and a rename, and removed when nothing is pending. A chat's queue is written whenever it changes (every change passes `status()`, plus `ended` and `stop`; an unchanged queue is not written again); `stop()` from archive, close or forgetFeature drops the entry, `quitAll` leaves the file as it is. `Handovers` takes a `save` callback (`Chats.saveHandovers`) called on `track`, `finish` and `load`.
 
@@ -4056,11 +4115,11 @@ On start, 5 s in (beside the Coda and audition resumes, only when the state load
 
 A Copilot session that cannot be resumed (`resumeSession` rejects) used to fall back to a new session silently. `AgentHost.resumeFailed(reason)` is called first, and `Chats` records an `error` event: "Could not resume the earlier Copilot session (reason); this is a new session without the conversation so far." Claude's adapter is unchanged. Plain `fs` writes only; nothing Linux-specific.
 
-## Revisions' and autopilot's runners move out of index.ts (#106)
+## 378. Revisions' and autopilot's runners move out of index.ts (#106)
 
 The side effects around the pure deciders (`core/revise.ts` `revisionSteps`, `core/autopilot.ts` `autopilotStep`) lived in index.ts, untestable without Electron. They are now two classes built like `Supervisor`, with every outside thing passed in: `core/revise-run.ts` `Reviser` (`ReviserDeps`; `tick()` is the 90 s round, `one(f)` a feature's revisions and autopilot pass, `feature(f, ov, allowed)` its revision steps carried out) and `core/autopilot-run.ts` `AutopilotRun` (`AutopilotRunDeps`; `run(featureId, ov, fresh)` one pass, `verdict(...)` a verifier's verdict). Neither imports Electron or index.ts; `test/revise-run.test.ts` and `test/autopilot-run.test.ts` drive them on fakes. A pure move: the same log lines, notifications and order of GitHub calls. index.ts keeps the wiring and scheduling (`startAutopilot`, `stopAutopilot`, `greenlightAutopilot`, the timers) and `handOver` / `Handovers`, which it injects; the Supervisor's deps object is unchanged.
 
-## Usage: live cost in the composer, and a Usage view by model, orchestra, repo and week (#113)
+## 379. Usage: live cost in the composer, and a Usage view by model, orchestra, repo and week (#113)
 
 Each turn's usage was in the transcript (`result` events carry `TurnUsage`), and `ChatStore.usageOf` already summed a chat's, but only the feature header showed a total. The composer now shows the chat's own (`chat:usage` → `chats.usageOf`, `ChatUsage` in `Chat.tsx`), read again on each `result` event and when the turn stops; `usageText` decides cost or tokens, so a Copilot chat shows tokens and nothing is shown before a turn reports.
 
@@ -4070,7 +4129,7 @@ The **Usage** view (`Usage.tsx`, behind `usage:summary`) adds up the shown hall'
 - **Archived per-model costs are estimated.** A note keeps only each model's share percentage (`metrics.total.models`, on its `modelBasis`: cost, else tokens, else compute time), not each model's cost; the view gives each model that share of the note's cost and tokens. Keeping per-model amounts in the notes would be exact but means rewriting every note (Rebuild all); the shares are close enough for a trend, and exact for the live features. The caption says when an estimate is in the numbers.
 - Cost is the measure; a group with no cost (Copilot only) falls back to tokens, as `usageText` does.
 
-## Shadow mode when widening maxMergeRisk, and a verdict log (#119)
+## 380. Shadow mode when widening maxMergeRisk, and a verdict log (#119)
 
 Raising an orchestra's **Merges up to** used to take effect at once, with nothing to say whether the verifier's risk grades deserved it. Now a raise starts a **shadow trial** (`MergeShadow`, `shared/types.ts`; `nextShadow`, `core/verdictlog.ts`), started by the `config:save` handler (`updateShadows` in `index.ts`) when a line's `maxMergeRisk` goes up: `{ from, to, since, agreed }`, kept per orchestra in the app's state (`State.mergeShadows`, beside `wishRuns`, the Home hall's machine-wide rest), not in the config file, since it is what happened rather than what was set. Lowered to or below `from`, it is dropped; raised again during a trial, it keeps its `from` and counts afresh. `maxMergeRisk` is per orchestra (`UnsupervisedSettings`), so the trial is too. Its length is the new `shadowMerges` (**Trial merges**, default 3 in `UNSUPERVISED_DEFAULTS`; 0: no trial).
 
@@ -4078,7 +4137,7 @@ During a trial the Supervisor gates merges at `from`. A PR held only for a risk 
 
 Every wish end appends one `VerdictRecord` to `<dataDir>/verdicts.jsonl` (one file for every hall; `appendVerdict`, plain `fs.appendFile`, every OS): the last verdict, its risk and reason, the decision (`auto-merged`, `marked-ok`, `merged-by-you`, `would-not-merge`, `closed`, `issue-closed`, `abandoned`), who, the PR and its fate. `WishRun.verdictLogged` keeps it to one record per end (a later approval, after the wish was worked again, allows the next). `agreed` is set where the setting would have merged the verdict (its risk within the orchestra's `maxMergeRisk`) and a person decided; `verdictStats` turns that into the agreement rate the Unsupervised view shows under the risk row (`supervisor:verdictStats`), with the trial's progress. `readVerdicts` skips a line cut off by a crash. Deferred: a non-shadow PR closed by hand is not a wish end (the wish asks for a new PR or the user, as before), so it is logged only when the wish ends later; a record is not corrected if a "Would not merge" wish is later merged by hand without a new verification. Nothing Linux-specific.
 
-## Coda: a learnt lesson is on trial before it is in force, and every proposal and verifier fix cites its source (#121)
+## 381. Coda: a learnt lesson is on trial before it is in force, and every proposal and verifier fix cites its source (#121)
 
 A lesson learnt from a Coda proposal was in force at once, on the word of one run, and nothing showed whether it worked. `Lesson.trial` (`shared/coda.ts`) adds a stage: `Coda.learn` puts the proposal **on trial** (`{ since, passed: [] }`). It is told to the agents as before (`inForce` still means "told"; `stage()` tells *on trial* from *in force*, and `lessonLine` marks it "(on trial)"). `Coda.trialRunEnded(repo, song)`, called by `finishCoda` (index.ts) for each repo of a Coda run that ended without error, passes the feature for each lesson on trial that was told in it; at `TRIAL_FEATURES` passed it drops `trial` and sets `promotedAt`. `Coda.update` retires a lesson on trial in the same save when `recurred` brings new comments ("came back during its trial"). It is then never promoted, and `revive` puts it in force, since that is the user's call.
 
@@ -4086,7 +4145,7 @@ The choices the wish left open: only **Learn** puts a lesson on trial. A lesson 
 
 Citations. A Coda run's `RecordLesson` is refused without `evidence`: a review comment URL, or the feature and the input file (`"<song>: you.md"`, `"<song>: chats/02-<chat>.md"`), which the Coda view shows as text instead of "source n". A verifier's fixes must each start with what they cite (`fixCites`, `shared/verdict.ts`): a rubric criterion's label in brackets or `[Done: <item>]`. `VerificationVerdict` (mcp.ts) refuses the whole verdict otherwise and names the fixes that do not cite, so the verifier sends it again. The check sits in the tool, not in `Supervisor.verdict`, so wish and autopilot verifiers both get it. `enforceRubric`'s own fixes read `[Tests pass] Failed in your own rubric: …`.
 
-## A documented HTTP API and a CLI over Offstage (#122)
+## 382. A documented HTTP API and a CLI over Offstage (#122)
 
 Scripts and agents outside the app (your own Claude Code session, a CI job, another machine) drive Superconductor through Offstage's existing API, now written down in `docs/api.md`, with a small client, `scripts/sc.mjs`. There is no new server surface. A script pairs as a device does (`POST /api/pair` with the 6-digit code) and sends the device's token as `Authorization: Bearer`, which `token()` already accepted. It is revoked like any device. The allow-list is the API: `/api/invoke` runs the channels in `REMOTE_ALLOWED` with their `REMOTE_SCHEMAS` arguments, so what a script may do is what a radio peer or the desktop layout may do, and a channel stays local until it is listed. The doc's channel tables are taken from those files, and `test/sc-cli.test.ts` fails if the doc names a channel that is not on the list.
 
@@ -4094,7 +4153,7 @@ Scripts and agents outside the app (your own Claude Code session, a CI job, anot
 - **The CLI is one file of plain Node** (global `fetch`, no dependencies, `os.homedir()` paths, no shell), so it can be copied out of the clone. It keeps `{url, token}` in `~/.config/superconductor/sc.json` with mode 0600, which Windows ignores, so there the file is protected only by the user profile's ACL. `SC_URL` / `SC_TOKEN` override the file for a CI job or a sandbox. `feature new` uses `feature:create` rather than `/api/features/new`, because the channel also takes a title and an agent.
 - `chat send` accepts a feature's name or id and picks its central chat (the overview's chat without a repo), because the conductor is what an outside agent usually wants to talk to.
 
-## Unattended runs: stall timeout, attempts, a machine cap, Max turns and "Blocked by #N" (#120)
+## 383. Unattended runs: stall timeout, attempts, a machine cap, Max turns and "Blocked by #N" (#120)
 
 A wish's chat that hung (a stuck tool, a session that stopped talking) held its wish until **Hours** ran out; nothing said what had gone wrong, and a retry would not have known it was one. `Chats` now keeps `Live.lastEventAt`, set when a turn starts and on every callback from the adapter (drafts, text, tool use and results, subagents, asks, the turn's end), and `state()` returns it (live only: it is not in the transcript, and a chat without a live session has none). In triage, implementing and verifying, `Supervisor.stalled` finds a chat running, not waiting on the user or the usage limit, and quiet for over `STALL_MS` (5 min): it interrupts it, keeps `attempt`, `lastFailure` and `retryAt` on the `WishRun`, says so on the issue and in the log, and after `backoffMs` (30 s doubling, at most 5 min) sends the step's own prompt again (`WishRun.stepPrompt`, kept when triage, implement or verify sends it) behind `retryPrompt`'s header: "This is attempt N of 3. The previous attempt failed: …". The nudge for a chat that ended without its verdict goes through `retryPrompt` too and counts as an attempt. Past `MAX_ATTEMPTS` (3) the wish goes to the user. A chat the interrupt did not stop has its session ended (`chat.stop`) before the retry. Attempts count afresh when a step starts or the user lets the wish carry on.
 
@@ -4103,7 +4162,7 @@ A wish's chat that hung (a stuck tool, a session that stopped talking) held its 
 - **Max turns** (`UnsupervisedSettings.maxTurns`) beside **Budget $**: `ChatSummary.agentTurns` sums each `result`'s `turns` (Claude's `num_turns`; at least 1 per reply, so an agent that reports none counts one), never reset; a wish counts from `WishRun.turnsBase`, set where `budgetBase` is. A sum on the summary rather than a field on `TurnUsage`, so usage, its displays and the liner notes are untouched.
 - **Blocked by #N** (`blockersOf`, `shared/wishes.ts`): matched case-insensitively, lists allowed, code and quoted lines skipped, another repo's `owner/repo#N` ignored. `startNew` asks the wish's carrier whether each blocker is open, once per number per tick, and only for wishes it could start; one that cannot be looked up blocks (fail closed). The set goes into `pickWishes` as `blocked`, so the next oldest is taken. Only starting is gated. The Wishlist shows "blocked by #N" from the body alone (it does not look the issue up), and the app log says once per change why a wish waits.
 
-## Back and forward across the whole window (replaces 277's per-feature history)
+## 384. Back and forward across the whole window (replaces 277's per-feature history)
 
 277 kept a back/forward history per feature, so it started over at every feature switch and knew neither the chat on screen nor the screens (Board, Coda, Archived…). It also had no buttons. Now one history covers the window (`viewHistory.ts`). A place is the screen, its detail (the ended feature in Archived, the note in Liner notes), the feature, the level (`scope`) and its tab, the file in Changes, and the chat on screen. ‹ › buttons sit at the start of the sidebar's icon row (`BackForward.tsx`), and View › Back / Forward are in the menu. The keys and mouse buttons stay as they were.
 
@@ -4112,7 +4171,7 @@ A wish's chat that hung (a stuck tool, a session that stopped talking) held its 
 - **Forward is dropped by going somewhere new, as in a browser**, not by working where you are: sending a message does not navigate, so forward survives it. Places whose feature or ended feature is gone (archived, deleted, in another hall or instance) are stepped over but kept.
 - The menu items carry their accelerators with `registerAccelerator: false`, so the menu shows the keys but the window reads them and can ignore them while you type.
 
-## Attention as one state: five states, "waiting for", grouped sidebar, inbox (#108)
+## 385. Attention as one state: five states, "waiting for", grouped sidebar, inbox (#108)
 
 What wants the user was worked out in several places (`App.tsx`'s bell and dots, the Board's badges, the phone page's "Needs you") and said only *that* something waited, never *what for*. `shared/attention.ts` now decides it once: a chat or a feature is **needs you / failing / ready for review / working / done** (most urgent first), with a one-line "waiting for: …" taken from the transcript's open question (`askLine`, over `asks.ts`'s `openAsk`/`describeAsk`) or from the PR and what the agent reported (`repoAttention`, the rules of the Board's `repoHealth` made pure). A feature is the most urgent of its chats, its repos and the comments autopilot waits for the user to bless (`featureAttention`). The window feeds it from `activity.ts` (`chatLine`) and the loaded overviews (`overviewCache.ts`); the main process feeds the same function for Offstage's phone page (`RemoteOverview.chats[].waitingFor`, `features[].attention`), so the views agree.
 
@@ -4121,13 +4180,13 @@ What wants the user was worked out in several places (`App.tsx`'s bell and dots,
 - **"Next unread" is ⇧⌘U / Ctrl+Shift+U** (View › Next Unread; a browser page reads the key itself, as it has no menu). It opens the most urgent unread entry (asks, then stops, then finished; the oldest first) through `openChatAnywhere`, so it is a place in the back/forward history (#174) and Back returns. It clashes with nothing in the menu, ⌘[ / ⌘] or Alt+←/→. **Linux:** Ctrl+Shift+U starts Unicode input in GTK's input methods (IBus) while a text field has focus; Electron's menu accelerator is expected to win, but Linux is untested (see the Linux note in `CLAUDE.md`).
 - **The sidebar groups by attention** with a toggle under the tree (remembered per machine in localStorage). Grouped, folders and drag and drop are off (a feature sits where its state puts it); a closed group keeps its features' overviews loading so a failing PR still moves one up. By status stays the default.
 
-## Auditions tell lessons, and how their comments were received is tallied per lesson (#126)
+## 386. Auditions tell lessons, and how their comments were received is tallied per lesson (#126)
 
 An audition is told the PR repo's lessons in force with their ids (`auditionLessonsText`, `shared/coda.ts`; not the laws of the land, which are about the user's own work), and `AuditionComment` takes an optional `lesson` id, refused unless it is in force in that repo. The posted entry (`PostedAudition.lessonComments` in `auditions-posted.json`, still capped at 50) keeps each lesson-linked comment and its GitHub node id, read from the review's comments after posting, else matched later in the threads by path, line and body.
 
 The Auditions overview's poll (at most once per `AUDITIONS_FRESH_MS`, in the background) reads them in one GraphQL query (`postedSignalsQuery`/`parsePostedSignals`): 👍 and 👎 on the comment less the viewer's own (`viewerHasReacted`; `ReactionGroup.users` is gone, `reactors` has no logins to filter), replies by anyone but the viewer, and `isResolved`. Entries are read for 90 days after posting and 7 days after the PR was first seen merged or closed (`closedSeenAt`). The tally (`auditionTallies`) shows on the lesson's card in the Lessons tab and is kept apart from the lesson's verdict: it never touches `toldIn`, `since`, trial promotion or retirement, because a reaction on an audition's comment says something about the comment, not whether the repo's own work stopped repeating the mistake.
 
-## Checkpoint per turn, Rewind, and Fork… at a turn (#112)
+## 387. Checkpoint per turn, Rewind, and Fork… at a turn (#112)
 
 Every agent turn saves the worktrees it works in (`core/checkpoints.ts`), so a chat can go back to a turn (**Rewind**, in its **Turns** list) and a feature can be copied as it was at one (**Fork…** in its header). Plain git through `execFile`, no native modules: the same on macOS, Windows and Linux.
 
@@ -4140,7 +4199,7 @@ Every agent turn saves the worktrees it works in (`core/checkpoints.ts`), so a c
 - **Cleanup.** A chat's refs go when its tab is closed, and every chat's when the feature is archived or deleted (`checkpoints.dropTurns`, from `retire()` and `Features.archive`): `for-each-ref` then `update-ref -d`. The commits are then left to git's own garbage collection.
 - **Remote callers** (Offstage, radio peers) may call `chat:turns`, `chat:rewind` and `feature:fork`, as they may archive, restore and continue features.
 
-## The verifier grades against what done means, is calibrated by scored examples, and its blocking findings are reproduced first (#118)
+## 388. The verifier grades against what done means, is calibrated by scored examples, and its blocking findings are reproduced first (#118)
 
 A wish's verifier graded a generic rubric against a free-form plan, and every fix it asked for went straight back to the implementer, so one wrong finding (a test it ran from the wrong folder, code it misread) cost a whole round. Three changes, all in the wish pipeline (`core/supervisor.ts`); the autopilot PR verifier (`core/autopilot.ts` `verifyMessage`) is unchanged for now.
 
@@ -4148,7 +4207,7 @@ A wish's verifier graded a generic rubric against a free-form plan, and every fi
 - **Scored examples calibrate.** `<coda>/<repo>/verifier-examples.md` is plain markdown the user writes (`Coda.verifierExamples`, cut at 8000 characters with a note). When it has text, every wish verifier message for the repo carries it after the rubric lines. Superconductor never writes it: the format is the user's, and the site shows a sample of four verdicts. It lives in the Coda folder, not the repo, like the lessons: it is about how this user wants work judged, not about the repo.
 - **Blocking findings are reproduced first.** A not-approved verdict with fixes starts a "Reproduce N" chat (the verifier's agent and model, none of its context) with the wish, the plan and the fixes; it answers with `ReproductionVerdict` (`findings[]: fix, reproduced, note`), accepted only from that chat (`WishRun.reproducing`) and only with a finding for every fix. `applyReproduction` keeps the reproduced fixes and the ones it gave no finding for; if none is kept the verdict counts as approved, with a risk of at least medium (the two contexts disagreed, so a person looks), and the failed criteria and done items it cleared are named as overridden. A reproducer that ends twice without a verdict fails closed: all fixes count. One reproduction per round, never of the reproduction itself; it is not a round against **Rounds**, and its cost counts against the budget as usual. A verdict without fixes is not reproduced: there is nothing to check, and counting it approved would be fail-open.
 
-## Mute a feature in Offstage only (#178)
+## 389. Mute a feature in Offstage only (#178)
 
 A feature (or standalone chat) can be muted on the phone page: `Feature.offstageMuted`, set by `POST api/features/<id>/mute {on}` (`RemoteFeatureActions.mute`, `Features.setOffstageMuted`).
 
@@ -4157,7 +4216,7 @@ A feature (or standalone chat) can be muted on the phone page: `Feature.offstage
 - **Undo is one tap**, so there is no confirm: **Muted (n)** folded at the bottom of home (Music, Chats, Wishes), each row with Unmute.
 - `REMOTE_API_VERSION` is unchanged: the change only adds, and a peer's page always talks to its own instance's route, so no page meets a server without it.
 
-## A Preview tab, and Screenshot and ReadPage for agents (#115)
+## 390. A Preview tab, and Screenshot and ReadPage for agents (#115)
 
 A running program that declares a URL gets a **Preview** tab in its repo's tab row (`PagePreview.tsx`), and the agents get `Screenshot` and `ReadPage` in `core/mcp.ts`'s table: an image content block for Claude, `binaryResultsForLlm` for Copilot (`mcpContent`, `copilotResult`; a tool's `run` may now return `{ text, images }`, plain strings are unchanged).
 
@@ -4167,7 +4226,7 @@ A running program that declares a URL gets a **Preview** tab in its repo's tab r
 - **External sites are left out for now.** A per-site OK from the user is a follow-up issue, as is the wish verifier using these tools.
 - Nothing native: the webview and `BrowserWindow.capturePage` are Electron's own, so this works the same on macOS, Windows and Linux (Linux untested, as usual).
 
-## A repo tunes the wish pipeline with `.devtools/wish.md`, read from the base branch (#127)
+## 391. A repo tunes the wish pipeline with `.devtools/wish.md`, read from the base branch (#127)
 
 A repo can commit `.devtools/wish.md` to add to the unsupervised pipeline's prompts; the built-in prompts stay the default, and without the file (or a section) every message is byte for byte what it was.
 
@@ -4178,7 +4237,7 @@ A repo can commit `.devtools/wish.md` to add to the unsupervised pipeline's prom
 - **Done means is a template**, not a contract: triage is told to start its list from the items and adapt them to the wish. Only the plan's own list (and the rubric items) is enforced.
 - Autopilot's PR verifier (`core/autopilot.ts`) is not a wish step and does not read the file.
 
-## External sites for Screenshot and ReadPage, after a per-site OK (#180)
+## 392. External sites for Screenshot and ReadPage, after a per-site OK (#180)
 
 An agent's `Screenshot` or `ReadPage` of an external page asks the user first, the way `ProposeRepos` does: `knownPageUrl` returns `{ ask: origin, url }` for an http(s) page off this machine whose site is not allowed, `pageFor` (`core/mcp.ts`) puts a `site_ask` card in the calling chat (`Chats.askSite`, one per site while it is open) and answers the agent that the user was asked; the user's answer is a `site_answer` event, and `Coordinator.answerSiteAsk` stores the site and tells the chat in a message. The tool call never waits for the user.
 
@@ -4189,7 +4248,7 @@ An agent's `Screenshot` or `ReadPage` of an external page asks the user first, t
 - **Answering and revoking are the window's only** (`chat:answerSiteAsk`, `sites:revoke`): they decide what agents may open, so they are not on the remote allow-list; Offstage shows the ask as "🌐 Asks to open … (answer in Superconductor)". `sites:list` is (read-only).
 - A Coda run or any chat-less call cannot ask, so it is refused with the reason. An unsupervised wish's agent gets the "asked the user" answer like any chat; the supervisor does not count it as a pause yet (follow-up).
 
-## The wish verifier looks at declared localhost pages (#181)
+## 393. The wish verifier looks at declared localhost pages (#181)
 
 When the wish's repo has a run script that declares a URL, the verifier's message (and a merge check's) gets a block (`verifierPageLines`, `shared/verdict.ts`) naming each program and URL and asking it to `StartProgram`, look at the change with `Screenshot` and `ReadPage`, cite what it saw in the verdict's summary, and `StopProgram` afterwards. The reproduction chat is unchanged.
 
@@ -4215,7 +4274,7 @@ Tuning (323) only sees Dependabot *security alerts*, so an SDK that was merely b
 - **`site/` and GitHub Actions weekly.**
 - Tuning does not list stale packages itself yet (follow-up if wanted).
 
-## The renderer split: a selector store, memoised rows, a virtualised chat, lazy screens (#124)
+## 394. The renderer split: a selector store, memoised rows, a virtualised chat, lazy screens (#124)
 
 `App.tsx` (3,261 lines) held the whole state in `useState`, so every `state:changed` push rendered the sidebar, FeatureView and the chat again; the chat rendered every item; the build was one 3.5 MB chunk. Now:
 
