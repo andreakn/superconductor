@@ -1,0 +1,32 @@
+version: 2
+updates:
+  # The app. Daily, because the agent SDKs carry the model lists: a stale one
+  # hides new models in the picker (Opus 5.6 / Fable 5.2 were missing on 0.3.318).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: daily
+    groups:
+      agent-sdks:
+        patterns:
+          - "@anthropic-ai/*"
+          - "@github/copilot*"
+      everything-else:
+        patterns: ["*"]
+        update-types: [minor, patch]
+        exclude-patterns:
+          - "@anthropic-ai/*"
+          - "@github/copilot*"
+  # The product site.
+  - package-ecosystem: npm
+    directory: /site
+    schedule:
+      interval: weekly
+    groups:
+      site:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

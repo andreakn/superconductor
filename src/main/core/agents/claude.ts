@@ -23,7 +23,7 @@ import { SubagentTracker, type SubagentMessage } from "./subagents.ts";
 export type QueryLike = AsyncIterable<SDKMessage> & {
   interrupt(): Promise<unknown>;
   setModel(model?: string): Promise<void>;
-  setPermissionMode(mode: PermissionMode): Promise<void>;
+  setPermissionMode(mode: PermissionMode): Promise<unknown>;
   applyFlagSettings(settings: { effortLevel?: Effort | null }): Promise<void>;
   /** The session's slash commands (skills, project commands, Claude Code's own); known once it has started. */
   supportedCommands?(): Promise<SlashCommand[]>;
