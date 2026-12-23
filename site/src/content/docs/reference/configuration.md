@@ -14,6 +14,7 @@ Configure writes `superconductor.local.json` in the clone. It is gitignored and 
 | `archiveRoot` | `~/superconductor/archive` | Where archived features go |
 | `codaRoot` | `coda/` beside the features folder | Each repo's lessons and review feedback, and the scored example verdicts you write for its wish verifiers (`<repo>/verifier-examples.md`, see [Wishlist](../../guides/wishlist/#calibrating-the-verifier-scored-example-verdicts)) |
 | `linerNotesRoot` | `liner-notes/` beside the archive | The liner notes site |
+| `linerNotesSummary` | off | `true`: the main agent (`defaultAgent`) writes one paragraph for each feature's [liner note](../../guides/liner-notes/#a-summary-by-an-agent) when it is archived |
 
 ## Repos
 

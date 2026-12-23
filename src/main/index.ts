@@ -181,7 +181,7 @@ import { checkForUpdate, update } from "./core/updater.ts";
 import { installMenu } from "./menu.ts";
 import { addUsage, autoStatus, type NoteRecord, type TurnUsage, usageText } from "../shared/linernotes.ts";
 import { liveRows, noteRows, type UsageRow } from "../shared/usage.ts";
-import { ghNotes, type NoteSource, noteFile, noteOfArchive, notesForArchive, rebuildAll, writeIndexes, writeNote as writeLinerNote } from "./core/linernotes.ts";
+import { ghNotes, type NoteSource, noteFile, noteOfArchive, notesForArchive, rebuildAll, summarizeNote, writeIndexes, writeNote as writeLinerNote } from "./core/linernotes.ts";
 import { Watching } from "./core/watching.ts";
 import { SpeechModels } from "./core/speechmodels.ts";
 import { SPEECH_SCHEME } from "../shared/speech.ts";
@@ -2662,8 +2662,14 @@ const notesGitHub = ghNotes(
 const notesLog = (msg: string) => appLog.warn("main.linerNotes", msg);
 async function archiveNote(folder: string, root: string): Promise<void> {
   try {
-    await notesForArchive(root, folder, { github: notesGitHub, log: notesLog });
+    const note = await notesForArchive(root, folder, { github: notesGitHub, log: notesLog });
     toWindow("linernotes:changed");
+    // Opt-in: the plain note is there; the main agent adds a paragraph to it. The only place notes ask a model.
+    if (!note || !localConfig.linerNotesSummary) return;
+    const provider = providerOf(localConfig.defaultAgent);
+    if (!provider?.ask) return notesLog(`${note.song}: the summary: the main agent (${localConfig.defaultAgent}) cannot be asked for one`);
+    // Not in the archive folder: restoring the feature moves it, which Windows refuses while a process runs there.
+    if (await summarizeNote(root, note, folder, (prompt, onUsage) => provider.ask!(prompt, homedir(), onUsage), notesLog)) toWindow("linernotes:changed");
   } catch (e) {
     notesLog(`${folder}: ${(e as Error).message}`);
   }

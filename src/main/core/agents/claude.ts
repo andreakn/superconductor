@@ -140,7 +140,7 @@ export class ClaudeProvider implements AgentProvider {
   }
 
   /** A one-shot answer: no tools, no settings or hooks, nothing persisted; Haiku (a local source: its default model). */
-  async ask(prompt: string, cwd: string): Promise<string> {
+  async ask(prompt: string, cwd: string, onUsage?: (u: TurnUsage) => void): Promise<string> {
     const localModel = this.local?.defaultModel();
     if (this.local && !localModel) throw new Error("No model to run: set the source's default model in Configure → Agents.");
     const inbox = new Inbox<SDKUserMessage>();
@@ -162,6 +162,7 @@ export class ClaudeProvider implements AgentProvider {
     try {
       for await (const m of q) {
         if (m.type !== "result") continue;
+        onUsage?.(resultTotals(m));
         if (m.subtype === "success" && !m.is_error) return m.result;
         throw new Error("errors" in m && m.errors?.length ? m.errors.join("; ") : `Claude stopped (${m.subtype}).`);
       }

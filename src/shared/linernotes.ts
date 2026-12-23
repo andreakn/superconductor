@@ -3,9 +3,9 @@
 // static site under the liner-notes root (core/linernotes.ts writes it).
 // Everything here is pure: the feature's status following its work
 // (autoStatus), telling the user's prompts from Superconductor's cues
-// (isCue), the metrics (featureMetrics), and the HTML. No model call: the
-// content is built from what the feature holds. Decision: see DECISIONS.md
-// ("Liner notes").
+// (isCue), the metrics (featureMetrics), and the HTML. The content is built
+// from what the feature holds, with no model call, except the opt-in summary
+// (core/notesummary.ts). Decisions: see DECISIONS.md (308, 400).
 import type { LastingEvent } from "./chat.ts";
 import { roman } from "./movements.ts";
 import type { Feature, FeatureOverview, FeatureSize, FeatureStatus, StatusChange, WishCarrier, WishStage } from "./types.ts";
@@ -311,6 +311,9 @@ export function featureMetrics(input: MetricsInput): FeatureMetrics {
 /** A PR in a note: its title, link, opening paragraphs and the screenshots from its description. */
 export type NotePr = { repo: string; number: number; url: string; title: string; state?: string; body?: string; images: string[] };
 
+/** The opt-in paragraph an agent wrote when the feature was archived, and what that one call used. */
+export type NoteSummary = { text: string; at: string; usage?: TurnUsage };
+
 /** Everything a note page shows. Kept beside it as note.json, so a rebuild can render it again offline. */
 export type NoteData = {
   /** Its folder under the root: <yyyy>/<mm>/<yyyy-mm-dd>_<song>[-movement-<roman>]. */
@@ -332,13 +335,15 @@ export type NoteData = {
   /** Images from the feature's artifacts/ (paths relative to the note). */
   screenshots: string[];
   metrics: FeatureMetrics;
+  /** Absent: the setting was off, or the agent gave none. Its cost is not the feature's: never in the metrics. */
+  summary?: NoteSummary;
 };
 
 /** What notes.json keeps per note: enough for the indexes and for statistics. */
-export type NoteRecord = Omit<NoteData, "what" | "prs" | "screenshots"> & { prs: { repo: string; number: number; url: string; title: string }[] };
+export type NoteRecord = Omit<NoteData, "what" | "prs" | "screenshots" | "summary"> & { prs: { repo: string; number: number; url: string; title: string }[] };
 
 export const noteRecord = (n: NoteData): NoteRecord => {
-  const { what: _w, prs, screenshots: _s, ...rest } = n;
+  const { what: _w, prs, screenshots: _s, summary: _summary, ...rest } = n;
   return { ...rest, prs: prs.map(({ repo, number, url, title }) => ({ repo, number, url, title })) };
 };
 
@@ -526,6 +531,12 @@ ${row(`Models (by ${m.modelBasis === "compute" ? "compute time" : m.modelBasis})
 </tbody></table></div>${m.estimated ? `<p class="estimated">Estimated: ${m.phases ? "" : "no status history, so no phases; "}some prompts were told apart from cues by their words.</p>` : ""}`;
 }
 
+/** Who wrote a note's summary and what it cost: dollars, else tokens; less than a cent says so instead of "$0.00". */
+export function summaryMeta(u: TurnUsage | undefined): string {
+  const cost = u?.costUsd !== undefined && u.costUsd > 0 && u.costUsd < 0.01 ? "<$0.01" : usageText(u);
+  return `Written by ${Object.keys(u?.models ?? {}).join(", ") || "an agent"} · ${cost || "cost not reported"}`;
+}
+
 /** One note's page (it sits three folders below the root). */
 export function renderNote(n: NoteData): string {
   const root = "../../../";
@@ -539,6 +550,7 @@ export function renderNote(n: NoteData): string {
     n.wish ? `<a href="${esc(safeHref(n.wish.url))}" target="_blank" rel="noopener">${n.wish.carrier === "slack" ? "commission" : "wish"} ${esc(wishName(n.wish))}</a>` : "",
     n.jira ? esc(n.jira) : "",
   ].filter(Boolean);
+  const summary = n.summary ? `<h2>Summary</h2><div class="card">${miniMarkdown(n.summary.text)}<p class="meta">${esc(summaryMeta(n.summary.usage))}</p></div>\n` : "";
   const what = n.what ? `<h2>What and why</h2><div class="card">${miniMarkdown(n.what.text)}<p class="meta">From the ${n.what.from === "wish" ? "wish" : n.what.from === "brief" ? "brief" : "first message"}.</p></div>` : "";
   const prs = n.prs.length
     ? `<h2>Key changes</h2>${n.prs
@@ -556,7 +568,7 @@ ${p.images.map((src) => `<a href="${esc(safeHref(src))}"><img class="shot" loadi
     `${heading} · Liner notes`,
     root,
     `<h1>${esc(heading)}</h1><p class="meta">${meta.join(" · ")}</p>
-${what}
+${summary}${what}
 ${prs}
 ${shots}
 <h2>Metrics</h2>

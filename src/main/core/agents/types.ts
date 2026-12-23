@@ -72,9 +72,10 @@ export interface AgentProvider {
   commands?(cwd: string): Promise<ChatCommand[]>;
   /**
    * One question, one answer, outside any chat: no tools, nothing kept, on a small model where the
-   * agent has one. For short jobs Superconductor needs words for (a feature's blurb), under the user's own login.
+   * agent has one. For short jobs Superconductor needs words for (a feature's blurb, a liner note's summary),
+   * under the user's own login. `onUsage` hears what it used, when the agent reports it.
    */
-  ask?(prompt: string, cwd: string): Promise<string>;
+  ask?(prompt: string, cwd: string, onUsage?: (u: TurnUsage) => void): Promise<string>;
 }
 
 /** How long a one-shot `ask` may take. */
