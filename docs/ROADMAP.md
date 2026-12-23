@@ -47,7 +47,7 @@ Deferred items from the decisions log, each with its line reference in the issue
 
 ## Not planned
 
-Cloud sandboxes or hosted execution; a merge queue without a verifier; several agents on one task; voice; containers as a requirement; packaging and signing. Reasons in `docs/analysis-2026-12.md` §7.
+Cloud sandboxes or hosted execution; a merge queue without a verifier; several agents on one task; containers as a requirement; packaging and signing. Reasons in `docs/analysis-2026-12.md` §7.
 
 ## Cadence
 

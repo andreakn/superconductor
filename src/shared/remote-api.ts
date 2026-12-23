@@ -9,7 +9,7 @@ export const REMOTE_API_VERSION = 2;
  * Everything else is refused, so a channel added to the window later is local until it is listed here (and given a
  * schema in remote-schemas.ts). Left out on purpose: terminals (term:*), opening things on this machine (shell:*,
  * apps:*, artifacts:open, pickers, linernotes:openFolder), this instance's own controls (radio:*, remote:*,
- * spotify:*, halls:*, app:update, app:updateWhenIdle, azure:login), reading or probing this machine's disk
+ * spotify:*, halls:*, speech:* (its microphone and models), app:update, app:updateWhenIdle, azure:login), reading or probing this machine's disk
  * (config:checkRepo, config:scanRepos, config:previewLocalFiles, config:repoRules, conductor:import) and settings
  * (config:save sets the bash path and repo scripts: remote code execution; config:setJiraToken; localLlm:test sends
  * a key to any URL). See docs/DECISIONS.md.
@@ -63,9 +63,9 @@ export function remoteAllowed(channel: string): boolean {
   return !localChannel(channel) && REMOTE_ALLOWED.has(channel);
 }
 
-/** Local to this window: the radio station's own controls, the remote-access switch, this machine's halls and Spotify playlist, never sent. */
+/** Local to this window: the radio station's own controls, the remote-access switch, this machine's halls, Spotify playlist, microphone and speech models, never sent. */
 export function localChannel(channel: string): boolean {
-  return channel.startsWith("radio:") || channel.startsWith("remote:") || channel.startsWith("spotify:") || channel.startsWith("halls:");
+  return channel.startsWith("radio:") || channel.startsWith("remote:") || channel.startsWith("spotify:") || channel.startsWith("halls:") || channel.startsWith("speech:");
 }
 
 /**

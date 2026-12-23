@@ -806,6 +806,8 @@ function FileEditor(props: { path: string; text: string; onChange: (text: string
       <textarea
         ref={areaRef}
         value={text}
+        // Source code: long lines run under where the microphone would be, and are not dictated.
+        data-no-speech
         wrap="off"
         spellCheck={false}
         autoCapitalize="off"

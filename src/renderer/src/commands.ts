@@ -7,9 +7,10 @@ import type { MenuCommand } from "../../shared/types.ts";
  * openChat:<id> opens a chat wherever it is (its repo's tab, or the feature's); selectChat:<id> picks it among the tabs shown;
  * mainChat:<feature id> shows that feature's central chat (the conductor);
  * attached:<feature id> says files were just attached in one of its chats (its Attachments tab reads them again);
+ * speechSettings opens Configure at Speech to text;
  * moved:<feature id> says a feature or chat left for another hall (a chat on screen gives way to the newest other chat).
  */
-export type Command = MenuCommand | `selectChat:${string}` | `openChat:${string}` | `mainChat:${string}` | `breakOut:${string}` | `openFeature:${string}` | "openCoda" | `openEnded:${string}` | `attached:${string}` | `moved:${string}`;
+export type Command = MenuCommand | `selectChat:${string}` | `openChat:${string}` | `mainChat:${string}` | `breakOut:${string}` | `openFeature:${string}` | "openCoda" | "speechSettings" | `openEnded:${string}` | `attached:${string}` | `moved:${string}`;
 
 export function dispatch(command: Command): void {
   window.dispatchEvent(new CustomEvent<Command>("superconductor-command", { detail: command }));

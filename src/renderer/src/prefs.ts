@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { type ChatShow, SHOW_ALL } from "../../shared/chat.ts";
 import { lookDataset } from "../../shared/look.ts";
+import { parseSpeechPrefs, type SpeechPrefs } from "../../shared/speech.ts";
 import { COLOR_SCHEMES, type ColorScheme, type Theme } from "../../shared/types.ts";
 
 export function getTheme(): Theme {
@@ -96,4 +97,27 @@ export function applyPsychedelic(on: boolean): void {
   else localStorage.removeItem(SKIN_KEY);
   if (on) document.documentElement.dataset.skin = "psychedelic";
   else delete document.documentElement.dataset.skin;
+}
+
+const SPEECH_KEY = "superconductor-speech";
+
+/** Speech to text on this machine: off until turned on, the language spoken and the model chosen. */
+export function getSpeechPrefs(): SpeechPrefs {
+  return parseSpeechPrefs(localStorage.getItem(SPEECH_KEY), navigator.language);
+}
+
+export function setSpeechPrefs(change: Partial<SpeechPrefs>): void {
+  localStorage.setItem(SPEECH_KEY, JSON.stringify({ ...getSpeechPrefs(), ...change }));
+  window.dispatchEvent(new Event(SPEECH_KEY));
+}
+
+/** The choices, kept in step between Settings and the microphone buttons. */
+export function useSpeechPrefs(): SpeechPrefs {
+  const [prefs, setPrefs] = useState(getSpeechPrefs);
+  useEffect(() => {
+    const on = () => setPrefs(getSpeechPrefs());
+    window.addEventListener(SPEECH_KEY, on);
+    return () => window.removeEventListener(SPEECH_KEY, on);
+  }, []);
+  return prefs;
 }
