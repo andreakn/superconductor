@@ -3443,15 +3443,15 @@ handle("chat:activity", () =>
   chats
     .workingIds()
     .filter(({ chatId }) => store.hallOfChat(chatId) === store.active)
-    .map(({ chatId, queued }) => ({
-      chatId,
-      running: !queued,
-      waiting: chats
-        .events(chatId)
-        .reduce(applyEvent, emptyView())
-        .items.flatMap((i) => ((i.kind === "permission" && i.answer === undefined) || (i.kind === "question" && !i.answered) ? [i.id] : [])),
-    })),
+    .map(({ chatId, queued }) => ({ chatId, running: !queued, waiting: openAskIds(chatId) })),
 );
+/** The questions and permissions a chat's transcript leaves open. */
+function openAskIds(chatId: string): string[] {
+  return chats
+    .events(chatId)
+    .reduce(applyEvent, emptyView())
+    .items.flatMap((i) => ((i.kind === "permission" && i.answer === undefined) || (i.kind === "question" && !i.answered) || (i.kind === "site_ask" && !i.answered) ? [i.id] : []));
+}
 // The window's buttons that send a message they built (Fix CI, a to-do done, PR messages): cues, not the user's prompts.
 handle("chat:send", (_e, chatId: string, text: string) => chats.send(chatId, text));
 // The composer's own sends (never the programmatic ones above): in a wish feature whose wish waits for
@@ -4252,12 +4252,13 @@ const phoneFeatures: RemoteFeatureActions = {
 };
 // Remote access (see core/remote.ts): started and stopped with the config.
 const instanceLabel = `Superconductor on ${hostname().replace(/\.local$/, "")}`;
+const shownHalls = () => allHalls(readHalls(hallsPath), settings).filter((h) => store.has(h.id)).map((h) => ({ id: h.id, name: h.name }));
 const remote = new RemoteServer({
   dataDir,
   look: () => look,
   setLook: (l) => setLookFromRemote(l.scheme, l.theme),
   notesRoot: () => linerNotesRoot(),
-  // The window's own built UI, served to a tablet as Offstage's desktop layout (absent until built).
+  // The window's own built UI, served as Offstage's phone and desktop layouts (absent until built).
   deskRoot: () => {
     const dir = join(import.meta.dirname, "../renderer");
     return existsSync(join(dir, "index.html")) ? dir : undefined;
@@ -4318,9 +4319,28 @@ const remote = new RemoteServer({
         }),
       // Waiting for you: with a question, or to merge a PR the verifier called riskier than this orchestra merges by itself.
       wishes: (store.get().wishRuns ?? []).filter((r) => isHeld(r) && (r.stage === "needs-human" || (r.stage === "pr" && r.riskNoted))).map(waitingWishOf),
-      halls: allHalls(readHalls(hallsPath), settings).filter((h) => store.has(h.id)).map((h) => ({ id: h.id, name: h.name })),
+      halls: shownHalls(),
       hall,
     });
+  },
+  // The phone layout's hall, as the window would have it: its state, and its chats that work or wait (a chat left
+  // waiting by a restart too, as `overview` says).
+  state: (hallId) => {
+    const hall = hallId && store.has(hallId) ? hallId : store.active;
+    const own = store.of(hall);
+    // An audition's chat is shown beside its draft whichever hall it was started in (the lists never show it).
+    const hosts = auditionHosts().filter((f) => store.hallOf(f.id) !== hall);
+    const hostIds = new Set(hosts.map((f) => f.id));
+    const state = hosts.length ? { ...own, features: [...own.features, ...hosts], chats: [...own.chats, ...store.get().chats.filter((c) => hostIds.has(c.featureId))] } : own;
+    return {
+      hall,
+      halls: shownHalls(),
+      state,
+      activity: state.chats.flatMap((c) => {
+        const st = chats.state(c.id);
+        return st.running || st.waiting ? [{ chatId: c.id, running: st.running, waiting: st.waiting ? openAskIds(c.id) : [] }] : [];
+      }),
+    };
   },
   // The Auditions view on the phone: the desktop's own functions (and their checks), nothing of its own.
   auditions: {

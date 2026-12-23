@@ -1,11 +1,16 @@
-// The desktop UI in a browser: Offstage's desktop layout for a tablet (served by core/remote.ts under desk/). There
-// is no preload there, so this is window.superconductor: each method calls the same channel the preload would
+// The renderer in a browser: Offstage's desktop layout for a tablet and its phone layout (served by core/remote.ts
+// under desk/ and phone/; layout.ts reads which from the address). There is no preload there, so this is window.superconductor: each method calls the same channel the preload would
 // (shared/api-channels.ts), as POST ../api/invoke, which runs the window's own handler as a radio peer's call does
 // (and refuses the same channels: terminals, pickers, opening things on that machine, its own switches). Events
 // come from ../api/events, the radio's feed: state, chat events, the update's log and the window's notices.
+// The phone layout follows a hall of its own (phone/hall.ts): its state and what its chats do come from
+// ../api/state?hall=, and what it makes goes there.
 // Imported first by main.tsx: every module reads window.superconductor once, as it loads.
 import { INVOKE_CHANNELS } from "../../shared/api-channels.ts";
-import { COLOR_SCHEMES, type RadioStatus, type State, type SuperconductorApi } from "../../shared/types.ts";
+import { COLOR_SCHEMES, type Feature, type NewFeature, type RadioStatus, type Result, type State, type SuperconductorApi } from "../../shared/types.ts";
+import type { Agent } from "../../shared/chat.ts";
+import { instanceAddress, layoutAt, peerAt } from "./layout.ts";
+import { type HallState, noteOffstage, pickedHall, shownHall } from "./phone/hall.ts";
 
 if (!window.superconductor) installBrowserApi();
 
@@ -28,7 +33,10 @@ function installBrowserApi(): void {
       }
     }
   };
-  /** Not paired (any more): Offstage's own page pairs the device, then offers this layout again. */
+  const layout = layoutAt(location.pathname);
+  const phone = layout === "phone";
+  const onPeer = Boolean(peerAt(location.pathname));
+  /** Not paired (any more): the root pairs the device, then leads to Offstage again. */
   const toPairing = () => location.replace("../");
   const headers = { "content-type": "application/json", "x-superconductor": "1" };
 
@@ -49,7 +57,7 @@ function installBrowserApi(): void {
   let look: { scheme: string; theme: string } = deskLook();
   async function postLook(next: { scheme: string; theme: string }): Promise<void> {
     // A peer's look is that machine's own: never set from here.
-    if (location.pathname.includes("/peer/")) return;
+    if (onPeer) return;
     if (!COLOR_SCHEMES.some((s) => s.id === next.scheme) || !["system", "light", "dark"].includes(next.theme)) return;
     if (next.scheme === look.scheme && next.theme === look.theme) return;
     const was = look;
@@ -67,6 +75,51 @@ function installBrowserApi(): void {
     }
   }
 
+  /** A route of its own beside api/invoke: what it answered, or an error in its words. */
+  async function route<T>(path: string, body?: unknown): Promise<T> {
+    const r = await fetch(`../api/${path}`, body === undefined ? undefined : { method: "POST", headers, body: JSON.stringify(body) });
+    if (r.status === 401) {
+      toPairing();
+      throw new Error("Not paired.");
+    }
+    const j = (await r.json().catch(() => ({}))) as T & { error?: string };
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  }
+  // The phone's hall, whole. The state and the chats' activity are asked for at the same time as a page starts: one read.
+  let hallRead: Promise<HallState> | null = null;
+  const readHall = (): Promise<HallState> =>
+    (hallRead ??= route<HallState>(`state?hall=${encodeURIComponent(pickedHall())}`)
+      .then((h) => (noteOffstage(h), h))
+      .finally(() => (hallRead = null)));
+  /** Something made in the phone's hall, as the window's call answers it: the feature, once the state has it. */
+  async function madeInHall(make: () => Promise<(s: State) => Feature | undefined>): Promise<Result<Feature>> {
+    try {
+      const find = await make();
+      hallRead = null; // a read from before it was made does not have it
+      const { state } = await readHall();
+      const f = find(state);
+      emit("state", state);
+      return f ? { ok: true, value: f } : { ok: false, error: "It was made, but is not in this hall." };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  }
+  const inPhoneHall = {
+    getState: async () => (await readHall()).state,
+    chatActivity: async () => (await readHall()).activity,
+    createStandaloneChat: (_agent?: Agent) =>
+      madeInHall(async () => {
+        const { chatId } = await route<{ chatId: string }>("chats/new", { hall: shownHall() });
+        return (s) => s.features.find((f) => s.chats.some((c) => c.id === chatId && c.featureId === f.id));
+      }),
+    createFeature: ({ repos = [], text, size }: NewFeature) =>
+      madeInHall(async () => {
+        const { featureId } = await route<{ featureId: string }>("features/new", { repos, text, size, hall: shownHall() });
+        return (s) => s.features.find((f) => f.id === featureId);
+      }),
+  };
+
   // The state: read again once the feed says it changed (several changes in a row: one read after the last).
   let reading = false;
   let readAgain = false;
@@ -77,7 +130,7 @@ function installBrowserApi(): void {
     }
     reading = true;
     try {
-      emit("state", (await call("state:get", [])) as State);
+      emit("state", phone ? await inPhoneHall.getState() : ((await call("state:get", [])) as State));
     } catch {
       // The next change, or the next poll, tries again.
     }
@@ -99,8 +152,8 @@ function installBrowserApi(): void {
         const r = await fetch(`../api/events?since=${since}`);
         if (r.status === 401) return toPairing();
         // Another instance on the radio that is no longer on it (404 three times running): back to the paired one's
-        // desktop layout, whose switcher lists it with why.
-        if (r.status === 404 && location.pathname.includes("/peer/") && ++gone >= 3) return location.replace("../../../desk/");
+        // layout, whose switcher lists it with why.
+        if (r.status === 404 && onPeer && ++gone >= 3) return location.replace(`../../../${layout}/`);
         if (!r.ok) throw new Error(r.statusText);
         gone = 0;
         j = await r.json();
@@ -114,7 +167,7 @@ function installBrowserApi(): void {
       for (const ev of j.events) {
         if (ev.kind === "chat" && typeof ev.chatId === "string") emit("chat", ev.chatId, ev.event);
         else if (ev.kind === "state") state = true;
-        else if (ev.kind === "page" && !location.pathname.includes("/peer/") && (ev as { what?: { look?: { scheme: string; theme: string } } }).what?.look) {
+        else if (ev.kind === "page" && !onPeer && (ev as { what?: { look?: { scheme: string; theme: string } } }).what?.look) {
           // The desktop's look changed (here or elsewhere): worn at once. Known before main.tsx applies it, so it posts nothing back.
           look = (ev as { what: { look: { scheme: string; theme: string } } }).what.look;
           emit("app:look", look);
@@ -183,8 +236,8 @@ function installBrowserApi(): void {
     return { ok: true as const, value: undefined };
   }
 
-  // The instances on that machine's radio station: the switcher (top left) moves between their desktop layouts, each
-  // the peer's own, shown through the instance this device is paired with (peer/<id>/desk/; core/remote.ts).
+  // The instances on that machine's radio station: the switcher (top left) moves between them, each in its own
+  // layout's page, shown through the instance this device is paired with (peer/<id>/; core/remote.ts).
   let peerBase = "";
   async function radioStatus(): Promise<RadioStatus> {
     const r = await fetch("../api/peers");
@@ -204,15 +257,16 @@ function installBrowserApi(): void {
       connections: [],
     };
   }
-  /** Another instance's desktop layout (null: the one this device is paired with): a new page, so this never returns. */
+  /** Another instance, in the same layout (null: the one this device is paired with): a new page, so this never returns. */
   function radioSelect(id: string | null): Promise<RadioStatus> {
-    location.assign(`../${peerBase}${id ? `peer/${id}/` : ""}desk/`);
+    location.assign(instanceAddress(layout, peerBase, id));
     return new Promise(() => {});
   }
 
   const none = () => () => {};
   const api = {
     ...invokers,
+    ...(phone ? inPhoneHall : {}),
     radioStatus,
     radioSelect,
     radioPeerLook: () => Promise.resolve(null),
@@ -270,7 +324,7 @@ function installBrowserApi(): void {
     update,
   };
   window.superconductor = api as unknown as SuperconductorApi;
-  document.documentElement.classList.add("browser");
+  document.documentElement.classList.add("browser", ...(phone ? ["phone"] : []));
   longPressMenus();
   void follow();
 }

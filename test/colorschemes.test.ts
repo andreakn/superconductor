@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { COLOR_SCHEMES } from "../src/shared/types.ts";
-import { REMOTE_PAGE } from "../src/main/core/remote-page.ts";
+import { pairPage } from "../src/main/core/remote-pair.ts";
 
 const css = readFileSync(new URL("../src/renderer/src/styles.css", import.meta.url), "utf8");
 const VARS = ["--bg", "--sidebar", "--card", "--text", "--muted", "--border", "--accent", "--accent-soft"];
@@ -211,10 +211,10 @@ test("win311: the toolbar counters (chats bell, Agents, Tuning and their variant
   }
 });
 
-test("Offstage (the phone page) wears the same palettes: its surfaces and accent equal styles.css's, light and dark, every scheme", () => {
-  const page = /<style>([\s\S]*?)<\/style>/.exec(REMOTE_PAGE)![1];
+test("Offstage's pairing page wears the same palettes: its surfaces and accent equal styles.css's, light and dark, every scheme", () => {
+  const page = /<style>([\s\S]*?)<\/style>/.exec(pairPage({ host: "test", lookAttrs: "", colorScheme: "light dark" }))![1];
   const pageBlock = (selector: string, inDarkMedia = false) => block(selector, inDarkMedia, page);
-  const PAGE_VARS: [string, string][] = [["--bg", "--bg"], ["--card", "--card"], ["--text", "--text"], ["--muted", "--muted"], ["--border", "--border"], ["--accent", "--accent"], ["--soft", "--accent-soft"]];
+  const PAGE_VARS: [string, string][] = [["--bg", "--bg"], ["--card", "--card"], ["--text", "--text"], ["--muted", "--muted"], ["--border", "--border"], ["--accent", "--accent"]];
   for (const { id } of COLOR_SCHEMES) {
     const sel = id === "ember" ? ":root" : `:root[data-scheme="${id}"]`;
     const darkSel = id === "ember" ? ':root[data-theme="dark"]' : `:root[data-scheme="${id}"][data-theme="dark"]`;

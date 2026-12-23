@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ConcertsEditor, concertsReady } from "./Concerts.tsx";
 import {
   type ConfigInfo,
@@ -15,12 +15,12 @@ import {
   type RepoScripts,
   type Theme,
   type UpdateInfo,
-  COLOR_SCHEMES,
   type ColorScheme,
 } from "../../shared/types.ts";
 import { type Agent, MODES } from "../../shared/chat.ts";
 import { useApps } from "./Menu.tsx";
-import { applyColorScheme, applyPsychedelic, applyTheme, getColorScheme, getTheme, notificationsOn, psychedelicOn, setNotifications } from "./prefs.ts";
+import { applyPsychedelic, notificationsOn, psychedelicOn, setNotifications } from "./prefs.ts";
+import { LookPicker } from "./LookPicker.tsx";
 import { FIRST_YEAR, LAST_YEAR, SONGS, SPREAD_YEARS } from "../../shared/songs.ts";
 import { linesOf } from "../../shared/lines.ts";
 import { DEFAULT_REVIEW_INSTRUCTIONS, postingOf } from "../../shared/auditions.ts";
@@ -110,17 +110,6 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
   const [peopleText, setPeopleText] = useState("");
   const [commissionsCheck, setCommissionsCheck] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [theme, setTheme] = useState<Theme>(getTheme);
-  const [scheme, setScheme] = useState<ColorScheme>(getColorScheme);
-  // Offstage can change the look while Settings is open: show it here too.
-  useEffect(
-    () =>
-      api.onLook((l) => {
-        setTheme(l.theme);
-        setScheme(l.scheme);
-      }),
-    [],
-  );
   const [psychedelic, setPsychedelic] = useState(psychedelicOn);
   const [notify, setNotify] = useState(notificationsOn);
   const [scan, setScan] = useState<{ folder: string; found: RepoEntry[]; picked: Set<string> } | null>(null);
@@ -864,48 +853,7 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
         <>
           <section>
             <h2>Appearance</h2>
-            <div className="segmented">
-              {(["system", "light", "dark"] as Theme[]).map((t) => (
-                <button
-                  key={t}
-                  className={theme === t ? "active" : ""}
-                  onClick={() => {
-                    setTheme(t);
-                    applyTheme(t);
-                  }}
-                >
-                  {{ system: "Follow the system", light: "Light", dark: "Dark" }[t]}
-                </button>
-              ))}
-            </div>
-            <h3 className="scheme-title">Color scheme</h3>
-            <div className="scheme-picker" role="radiogroup" aria-label="Color scheme">
-              {COLOR_SCHEMES.map((s) => (
-                <button
-                  key={s.id}
-                  role="radio"
-                  aria-checked={scheme === s.id}
-                  className={scheme === s.id ? "active" : ""}
-                  onClick={() => {
-                    setScheme(s.id);
-                    applyColorScheme(s.id);
-                  }}
-                >
-                  <span
-                    className="scheme-swatch"
-                    style={
-                      {
-                        "--sw-surface": s.light.surface,
-                        "--sw-accent": s.light.accent,
-                        "--sw-surface-dark": s.dark.surface,
-                        "--sw-accent-dark": s.dark.accent,
-                      } as CSSProperties
-                    }
-                  />
-                  {s.label}
-                </button>
-              ))}
-            </div>
+            <LookPicker />
             <label className="check">
               <input
                 type="checkbox"

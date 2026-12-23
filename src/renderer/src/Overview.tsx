@@ -120,20 +120,16 @@ export function mergeMark(pr: PrDetails): { icon: string; text: string } | null 
   return null;
 }
 
-export function PrChip({ pr }: { pr: PrDetails }) {
+/** `still`: only shown, as part of a row that opens something else (the phone layout's). */
+export function PrChip({ pr, still }: { pr: PrDetails; still?: boolean }) {
   const icon = { passing: "✓", failing: "✗", pending: "●", none: "" }[pr.checks.state];
   const mark = mergeMark(pr);
-  return (
-    <a
-      className={`pr-chip pr-${pr.state.toLowerCase()} checks-${pr.checks.state}`}
-      href="#"
-      title={`${pr.title}\n${pr.state.toLowerCase()} · checks ${pr.checks.state}${mark ? ` · ${mark.text}` : ""}`}
-      onClick={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        void api.openUrl(pr.url);
-      }}
-    >
+  const look = {
+    className: `pr-chip pr-${pr.state.toLowerCase()} checks-${pr.checks.state}`,
+    title: `${pr.title}\n${pr.state.toLowerCase()} · checks ${pr.checks.state}${mark ? ` · ${mark.text}` : ""}`,
+  };
+  const words = (
+    <>
       #{pr.number}
       {pr.state === "DRAFT" && " draft"}
       {pr.state === "MERGED" && " merged"}
@@ -141,6 +137,20 @@ export function PrChip({ pr }: { pr: PrDetails }) {
       {icon && <span className="pr-checks">{icon}</span>}
       {mark && <span className="pr-merge-mark">{mark.icon}</span>}
       {pr.threads.length > 0 && <span className="pr-threads">💬{pr.threads.length}</span>}
+    </>
+  );
+  if (still) return <span {...look}>{words}</span>;
+  return (
+    <a
+      {...look}
+      href="#"
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void api.openUrl(pr.url);
+      }}
+    >
+      {words}
     </a>
   );
 }

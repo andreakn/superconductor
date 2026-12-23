@@ -12,9 +12,10 @@ import { allMerged, useOverview } from "./Overview.tsx";
 import { askChoice, askText } from "./Dialog.tsx";
 import { NoteToSelf } from "./NoteToSelf.tsx";
 import { liveState, shippedAll } from "./stationState.ts";
-import { type FeatureRepoPr, HUMAN_GLYPH, humanAtGlance, humanDecided, humanSummary } from "../../shared/github.ts";
+import { HUMAN_GLYPH, humanAtGlance, humanDecided, humanSummary } from "../../shared/github.ts";
 import { repoLabel, useRepoLabels } from "./labels.ts";
 import { AutoStepsMenu } from "./AutoStepsMenu.tsx";
+import { prReposOf } from "./featureActions.ts";
 import { workingTitle } from "../../shared/working.ts";
 import { deployProgress, reachedStages } from "../../shared/stages.ts";
 import { autoStepsPassed } from "../../shared/autopilot.ts";
@@ -173,14 +174,6 @@ function ChatRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; wants
       </button>
     </div>
   );
-}
-
-/** A feature's repos as the PR buttons and the ✈️ menu see them (shared/github.ts FeatureRepoPr), from its overview. */
-export function prReposOf(f: Feature, ov: FeatureOverview | null | undefined): FeatureRepoPr[] {
-  return f.repos.map((r) => {
-    const o = ov?.repos.find((x) => x.name === r.name);
-    return { name: r.name, pr: o?.pr, ...(o?.local ? { local: o.local } : {}) };
-  });
 }
 
 function FeatureRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; run?: RunSummary; wants?: number; paused?: WishRun; active: boolean; onClick: () => void; inStatusSection?: boolean }) {

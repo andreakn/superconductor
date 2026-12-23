@@ -1,5 +1,6 @@
-// Remote access: the running Superconductor on a phone or another computer, through a small web page
-// served from here. Off unless turned on (Configure → System). Whoever gets in can drive the agents,
+// Remote access: the running Superconductor on a phone or another computer. It serves the window's own built UI
+// (out/renderer) twice, phone/ (Offstage's phone layout, renderer/src/phone/) and desk/ (its desktop layout, for a
+// tablet), the API both use, and at its root only the pairing page (remote-pair.ts). Off unless turned on (Configure → System). Whoever gets in can drive the agents,
 // which run commands on this machine, so:
 // - only paired devices get in: a one-time code shown here (6 digits, 5 minutes, 5 tries) gives a
 //   device a long random token; only its sha256 is kept (in the data folder, never the config), and a
@@ -19,7 +20,7 @@ import { CLIENT_HEADER, EtherClient, type EtherIdentity, type EtherStatus, SECRE
 import { extname, join, relative, resolve, sep } from "node:path";
 import type { AttentionState } from "../../shared/attention.ts";
 import { type ChatShow, type ChatView, EFFORTS, visibleItems } from "../../shared/chat.ts";
-import { COLOR_SCHEMES, type ColorScheme, type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type Theme, type AuditionsOverview, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents, type WishCarrier } from "../../shared/types.ts";
+import { COLOR_SCHEMES, type ColorScheme, type Feature, type FeatureSize, FEATURE_SIZES, type FeatureStatus, isChat, type Result, type Sidebar, type State, type Theme, type AuditionsOverview, type UpdateInfo, type UpdateRun, type Wish, WISH_AGENT_ROLES, type WishAgents, type WishCarrier } from "../../shared/types.ts";
 import { cleanName, type InstanceIdentity } from "../../shared/claims.ts";
 import type { BlessItem } from "../../shared/github.ts";
 import { type AuditionDraft, auditionCount, type AuditionRun, type AuditionVerdict, type PostedAudition } from "../../shared/auditions.ts";
@@ -41,7 +42,7 @@ const updateReport = (info: UpdateInfo, run: ReturnType<typeof brief>) => {
     run,
   };
 };
-import { REMOTE_PAGE } from "./remote-page.ts";
+import { pairPage } from "./remote-pair.ts";
 import { noteFile } from "./linernotes.ts";
 import { type Channel, FailureLimiter, packBytes, RadioGate, unpackBytes } from "./radio.ts";
 import { PAGE_REQUEST_HEADERS, PAGE_RESPONSE_HEADERS, type PageRequest, type PageResponse, pickHeaders, REMOTE_API_VERSION } from "../../shared/remote-api.ts";
@@ -181,6 +182,17 @@ export function lookColorScheme(look: RemoteLook): string {
   return look.scheme === "win311" ? "light" : look.theme === "system" ? "light dark" : look.theme;
 }
 
+/** Offstage's two layouts: the same built renderer under two addresses (renderer/src/webapi.ts reads which from the path). */
+export type RemoteLayout = "phone" | "desk";
+/** One hall, whole, for the phone layout (GET api/state): the window's State, and what its chats are doing now. */
+export type RemoteHallState = {
+  hall: string;
+  halls: { id: string; name: string }[];
+  state: State;
+  /** Its chats that work or wait for an answer; `waiting`: the open questions' and permissions' ids. */
+  activity: { chatId: string; running: boolean; waiting: string[] }[];
+};
+
 /** Where the desktop layout may play song previews from (as the window's own CSP). */
 const DESK_MEDIA = "https://*.itunes.apple.com https://*.mzstatic.com https://*.dzcdn.net";
 const DESK_TYPES: Record<string, string> = {
@@ -221,13 +233,14 @@ export function deskFile(root: string, urlPath: string): { file: string; type: s
 }
 /**
  * The renderer's index.html for a browser: its own CSP meta goes (the server's header rules; the window's allows
- * linernotes: frames, which a browser has not), a viewport for a tablet, its name on the home screen, and the
- * desktop's look for the page to start in (renderer/src/webapi.ts), as Offstage wears it. Only known ids (cleanLook).
- * After the charset, which stays first.
+ * linernotes: frames, which a browser has not), a viewport for the layout, its name on the home screen, and the
+ * desktop's look for the page to start in (renderer/src/webapi.ts). Only known ids (cleanLook).
+ * After the charset, which stays first. The phone's viewport has maximum-scale=1: iOS never zooms in on a focused
+ * field, and pinching still works there (it ignores the cap for that).
  */
-export function deskIndex(html: string, look: RemoteLook): string {
+export function deskIndex(html: string, look: RemoteLook, layout: RemoteLayout = "desk"): string {
   const head = [
-    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+    `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover${layout === "phone" ? ", maximum-scale=1" : ""}">`,
     '<meta name="apple-mobile-web-app-capable" content="yes">',
     '<meta name="apple-mobile-web-app-title" content="Offstage">',
     `<meta name="superconductor-look" content="${look.scheme} ${look.theme}">`,
@@ -246,14 +259,16 @@ export type RemoteDeps = {
   /** The liner notes' root (core/linernotes.ts), served under /notes/ to paired devices. */
   notesRoot?(): string;
   /**
-   * The desktop's own UI (the built renderer, out/renderer), served under /desk/ to paired devices: Offstage's
-   * desktop layout, for a tablet. Its calls come back as /api/invoke (as a radio peer's), its events as /api/events.
+   * The window's own UI (the built renderer, out/renderer), served under /phone/ and /desk/ to paired devices:
+   * Offstage's two layouts. Their calls come back as /api/invoke (as a radio peer's), their events as /api/events.
    */
   deskRoot?(): string | undefined;
   /** This instance's name ("Superconductor on <host>"): the radio's and the pager's. The page calls itself Offstage, with the host under it. */
   label: string;
   /** The overview of one hall (unknown or none: the hall the desktop shows). */
   overview(hallId?: string): RemoteOverview;
+  /** One hall's state for the phone layout, which follows a hall of its own (unknown or none: the hall the desktop shows). */
+  state?(hallId?: string): RemoteHallState;
   view(chatId: string): ChatView | null;
   send(chatId: string, text: string): Result<void>;
   answerPermission(chatId: string, id: string, answer: "allow" | "always" | "deny"): void;
@@ -618,6 +633,13 @@ export class RemoteServer {
     res.end(JSON.stringify(body));
   }
 
+  /** An answer that may be large (a hall's whole state), gzipped where the caller takes it. */
+  private bigJson(req: IncomingMessage, res: ServerResponse, body: unknown): void {
+    if (!/\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) return this.json(res, 200, body);
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-encoding": "gzip", vary: "accept-encoding" });
+    res.end(gzipSync(JSON.stringify(body)));
+  }
+
   /** The JSON body, up to `max` bytes (200 KB; a radio call of an open session may carry attachments). */
   private async body(req: IncomingMessage, max = 200_000): Promise<Record<string, unknown>> {
     const raw = await this.rawBody(req, max);
@@ -668,21 +690,29 @@ export class RemoteServer {
     res.end(readFileSync(hit.file));
   }
 
+  /** To another of this server's pages: always a relative address, so it works under the ether's path and peer/<slug>/ too. */
+  private redirect(res: ServerResponse, location: string): void {
+    res.writeHead(302, { location, "cache-control": "no-store" });
+    res.end();
+  }
+
   /**
-   * The desktop layout: the built renderer's files, to paired devices only (an unpaired one is sent to Offstage to
-   * pair). Its index.html gets a viewport for a tablet and the desktop's look; scripts only from here.
+   * Offstage's layouts, phone/ and desk/: the built renderer's files, to paired devices only (an unpaired one is sent
+   * to the root to pair). index.html gets the layout's viewport and the desktop's look; scripts only from here.
    */
-  private desk(req: IncomingMessage, res: ServerResponse, rest: string): void {
+  private layout(layout: RemoteLayout, req: IncomingMessage, res: ServerResponse, rest: string): void {
     if (req.method !== "GET") return this.json(res, 405, { error: "Method not allowed." });
     const page = rest === "/" || rest === "/index.html";
     if (!this.paired(req)) {
-      if (!page) return this.json(res, 401, { error: "Not paired." });
-      res.writeHead(302, { location: "../", "cache-control": "no-store" });
-      return void res.end();
+      return page ? this.redirect(res, "../") : this.json(res, 401, { error: "Not paired." });
     }
     const root = this.d.deskRoot?.();
+    if (!root && page) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+      return void res.end("Offstage needs a built app: run `npm run build` in Superconductor's folder on that machine, then load this page again.");
+    }
     const hit = root ? deskFile(root, rest) : null;
-    if (!hit) return this.json(res, 404, { error: root ? "Not found." : "The desktop layout needs a built app (npm run build)." });
+    if (!hit) return this.json(res, 404, { error: root ? "Not found." : "Offstage needs a built app (npm run build)." });
     const index = hit.file.endsWith("index.html");
     const headers: Record<string, string> = {
       "content-type": hit.type,
@@ -693,7 +723,7 @@ export class RemoteServer {
     if (index) {
       headers["content-security-policy"] = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; media-src ${DESK_MEDIA}; frame-ancestors 'none'`;
       headers["x-frame-options"] = "DENY";
-      body = Buffer.from(deskIndex(body.toString("utf8"), this.look()));
+      body = Buffer.from(deskIndex(body.toString("utf8"), this.look(), layout));
     }
     if (/\bgzip\b/.test(String(req.headers["accept-encoding"] ?? "")) && body.length > 1024) {
       body = index ? gzipSync(body) : this.gzipped(hit.file, body);
@@ -873,17 +903,11 @@ export class RemoteServer {
     const m = /^\/peer\/([0-9a-f]{12})(\/.*)?$/.exec(url.pathname);
     if (!m || !this.d.peers) return this.json(res, 404, { error: "Not found." });
     const [, slug, rest] = m;
-    if (!rest) {
-      res.writeHead(302, { location: `${slug}/`, "cache-control": "no-store" });
-      return void res.end();
-    }
+    if (!rest) return this.redirect(res, `${slug}/`);
     // Back to this instance's Offstage: as many steps up as the path is deep (relative, so it works on ether too).
     const home = "../".repeat(url.pathname.split("/").length - 2);
     const wantsPage = req.method === "GET" && !rest.startsWith("/api/") && (rest.endsWith("/") || rest.endsWith(".html"));
-    const toHome = () => {
-      res.writeHead(302, { location: home, "cache-control": "no-store" });
-      res.end();
-    };
+    const toHome = () => this.redirect(res, home);
     if (!this.paired(req)) return wantsPage ? toHome() : this.json(res, 401, { error: "Not paired." });
     if (req.method !== "GET" && req.headers["x-superconductor"] !== "1") return this.json(res, 403, { error: "Forbidden." });
     if (req.method === "GET" && rest === "/api/peers") return this.json(res, 200, this.peerList(slug));
@@ -964,29 +988,22 @@ export class RemoteServer {
     // Another instance on the radio station, driven from here (never passed on again: one hop only).
     if (path === "/peer" || path.startsWith("/peer/")) return viaRadio ? this.json(res, 404, { error: "Not found." }) : this.peerRoute(req, res, url);
     if (req.method === "GET" && (path === "/" || path === "/index.html")) {
+      // A paired device goes to Offstage (the query with it: ?layout=phone), any other gets the page that pairs it.
+      if (this.paired(req)) return this.redirect(res, `phone/${url.search}`);
       res.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:",
+        "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
         "x-frame-options": "DENY",
       });
-      const clean = (v: string) => v.replace(/[<>&"]/g, "");
       const look = this.look();
-      res.end(
-        REMOTE_PAGE.replaceAll("{{LABEL}}", clean(this.d.label))
-          .replaceAll("{{HOST}}", clean(hostOf(this.d.label)))
-          .replace("{{LOOK}}", lookAttrs(look))
-          .replace("{{COLOR_SCHEME}}", lookColorScheme(look)),
-      );
-      return;
+      return void res.end(pairPage({ host: hostOf(this.d.label).replace(/[<>&"]/g, ""), lookAttrs: lookAttrs(look), colorScheme: lookColorScheme(look) }));
     }
     if (path === "/notes" || path.startsWith("/notes/")) return this.notes(req, res, url.pathname.slice("/notes".length));
-    // Relative, so it works under the ether's channel path too.
-    if (path === "/desk") {
-      res.writeHead(302, { location: "desk/", "cache-control": "no-store" });
-      return void res.end();
+    for (const layout of ["phone", "desk"] as const) {
+      if (path === `/${layout}`) return this.redirect(res, `${layout}/${url.search}`);
+      if (path.startsWith(`/${layout}/`)) return this.layout(layout, req, res, path.slice(layout.length + 1));
     }
-    if (path.startsWith("/desk/")) return this.desk(req, res, url.pathname.slice("/desk".length));
     if (!path.startsWith("/api/")) return this.json(res, 404, { error: "Not found." });
     // Changes need a header a plain cross-site form or image cannot send.
     if (req.method !== "GET" && req.headers["x-superconductor"] !== "1") return this.json(res, 403, { error: "Forbidden." });
@@ -1015,6 +1032,12 @@ export class RemoteServer {
     if (req.method === "GET" && path === "/api/overview") {
       const hall = url.searchParams.get("hall") || undefined;
       return this.json(res, 200, { label: this.d.label, host: hostOf(this.d.label), device: device.name, look: this.look(), ...this.d.overview(hall) });
+    }
+    // The phone layout's state: one hall whole, whichever the desktop shows (it follows a hall of its own).
+    if (req.method === "GET" && path === "/api/state") {
+      if (!this.d.state) return this.json(res, 404, { error: "Not found." });
+      const s = this.d.state(url.searchParams.get("hall") || undefined);
+      return this.bigJson(req, res, { label: this.d.label, host: hostOf(this.d.label), device: device.name, ...s });
     }
     if (req.method === "GET" && path === "/api/peers") return this.json(res, 200, this.peerList(null, this.radioCallers.has(req)));
     if (path === "/api/todos") return this.todoRoute(req, res);

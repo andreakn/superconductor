@@ -27,6 +27,7 @@ import { RunningChips } from "./Running.tsx";
 import { relevantVersions, stageEmoji, stageKind } from "../../shared/stages.ts";
 import { tagOfComponents } from "../../shared/components.ts";
 import { fightOffered } from "../../shared/autopilot.ts";
+import { requestCopilot, startFight } from "./featureActions.ts";
 import { TagReleaseDialog } from "./TagRelease.tsx";
 import { DropRepoDialog } from "./DropRepo.tsx";
 import { SlackNotify } from "./SlackNotify.tsx";
@@ -333,7 +334,7 @@ export function RepoRow(props: {
           className="fight-icon link"
           disabled={!!busy}
           title="Fight Copilot and CI until a human can review: conflicts, failing CI and Copilot's comments are handled; the PR is marked ready, never merged"
-          onClick={() => void act("Starting the fight…", () => api.startAutopilot(feature.id, undefined, { fight: true }))}
+          onClick={() => void act("Starting the fight…", () => startFight(feature.id))}
         >
           🥊
         </button>
@@ -622,16 +623,6 @@ function PrLink({ pr }: { pr: { number: number; url: string; title: string } }) 
       #{pr.number}
     </a>
   );
-}
-
-/** Asks Copilot to review; says why not when it did not. */
-export async function requestCopilot(featureId: string, repo?: string): Promise<{ ok: boolean; error?: string }> {
-  const r = await api.requestCopilotReview(featureId, repo);
-  if (!r.ok) return r;
-  const { requested, skipped, failed } = r.value;
-  if (failed.length) return { ok: false, error: failed.map((f) => `${f.repo}: ${f.error}`).join("\n") };
-  if (!requested.length && skipped.length && repo) return { ok: false, error: `Not asked: ${skipped.map((s) => s.why).join(", ")}.` };
-  return { ok: true };
 }
 
 async function renameBranch(feature: Feature, repo: FeatureRepo, done: () => void) {
