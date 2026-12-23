@@ -193,15 +193,14 @@ test("Jira: own subtasks per platform, or the old ones (and the task) back in pr
   writeFeatureJira(f.folder, readFeatureJira(f.folder));
 });
 
-test("manual Jira status: the same subtasks in a new movement are left as they are, without a warning", async () => {
-  const calls: string[] = [];
+test("manual Jira status: a new movement takes the task and the same subtasks back to in progress, except those the user holds", async () => {
+  const started: string[] = [];
   const fake = {
     issue: async (key: string) => ({ key, summary: "Gift receipts", status: "Done", type: "Task", url: "" }),
-    startProgress: async (key: string) => (calls.push(key), "In Progress"),
-    transition: async (key: string) => (calls.push(key), "In Progress"),
+    startProgress: async (key: string) => (started.push(key), "In Progress"),
   } as unknown as Jira;
-  for (const connected of [true, false]) {
-    const dir = join(tmp, `s2-manual-${connected}`);
+  const run = async (jira: "own" | "reuse", held: string[], connected = true) => {
+    const dir = join(tmp, `s2-manual-${jira}-${held.length}-${connected}`);
     const store = new Store(join(dir, "state.json"));
     // On the general Jira: the setting is the orchestra's, not its Jira's.
     const cfg = config({ jira: { level: "optional" }, lines: { Acme: { jiraStatus: "manual" } } });
@@ -210,13 +209,21 @@ test("manual Jira status: the same subtasks in a new movement are left as they a
     assert.ok(made.ok, !made.ok ? made.error : "");
     const f = made.value;
     writeFeatureJira(f.folder, { task: "ABC-1", subtasks: { api: "ABC-10" } });
-    const merge = mergeOnOrigin(f.repos[0].path, api.origin, `manual-${connected}.txt`);
-    const r = await features.nextPlatform(f.id, { repos: ["api"], jira: "reuse" }, overview(f, { api: { pr: pr(7, "MERGED", merge) } }), () => []);
+    const track = Object.fromEntries(["ABC-1", "ABC-10"].map((k) => [k, { stage: "done" as const, status: "Done", ...(held.includes(k) ? { held: true as const } : {}) }]));
+    store.update((s) => ({ ...s, features: s.features.map((x) => (x.id === f.id ? { ...x, jiraTrack: track } : x)) }));
+    const merge = mergeOnOrigin(f.repos[0].path, api.origin, `manual-${jira}-${held.length}-${connected}.txt`);
+    const r = await features.nextPlatform(f.id, { repos: ["api"], jira }, overview(f, { api: { pr: pr(7, "MERGED", merge) } }), () => []);
     assert.ok(r.ok, !r.ok ? r.error : "");
-    assert.deepEqual(r.value.warnings, []);
-    assert.deepEqual(calls, []);
-    assert.deepEqual(readFeatureJira(f.folder), { task: "ABC-1", subtasks: { api: "ABC-10" } }, "still linked to the same issues");
-  }
+    return { started: started.splice(0), warnings: r.value.warnings, track: features.get(f.id)!.jiraTrack };
+  };
+  const back = { status: "In Progress" };
+  const kept = { stage: "done", status: "Done", held: true };
+  assert.deepEqual(await run("reuse", []), { started: ["ABC-1", "ABC-10"], warnings: [], track: { "ABC-1": back, "ABC-10": back } }, "and they follow the new movement's work from there");
+  assert.deepEqual(await run("reuse", ["ABC-10"]), { started: ["ABC-1"], warnings: [], track: { "ABC-1": back, "ABC-10": kept } });
+  assert.deepEqual(await run("reuse", ["ABC-1", "ABC-10"], false), { started: [], warnings: [], track: { "ABC-1": kept, "ABC-10": kept } }, "all held: nothing to move, so nothing to warn of");
+  const own = await run("own", []);
+  assert.deepEqual(own.started, ["ABC-1"], "new subtasks: the task alone");
+  assert.match((await run("reuse", [], false)).warnings.join(), /Jira is not connected/);
 });
 
 test("movements are numbered as movements are", async () => {

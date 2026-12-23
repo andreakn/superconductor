@@ -22,7 +22,7 @@ const REMOTE_ALLOWED_LIST = [
   "worklog:get",
   "config:get", "config:setFavouriteYear",
   "song:trivia", "song:extract", "song:preview", "song:spotify",
-  "jira:test", "jira:issue", "jira:mine", "jira:feature", "jira:transitions", "jira:setStatus", "jira:setTask", "jira:planTaskChange", "jira:applyTaskChange", "jira:previewRekey", "jira:planning", "jira:planningCurrent", "jira:setSubtask", "jira:createStory", "jira:createTask", "jira:setConcert", "jira:align", "jira:subtasksForPrs", "jira:createSubtask",
+  "jira:test", "jira:issue", "jira:mine", "jira:feature", "jira:transitions", "jira:setStatus", "jira:giveBack", "jira:setTask", "jira:planTaskChange", "jira:applyTaskChange", "jira:previewRekey", "jira:planning", "jira:planningCurrent", "jira:setSubtask", "jira:createStory", "jira:createTask", "jira:setConcert", "jira:align", "jira:subtasksForPrs", "jira:createSubtask",
   "feature:details", "feature:updateBlurb", "feature:components", "feature:addable", "feature:scripts", "feature:create", "feature:link", "feature:unlink", "feature:setRepoModel", "feature:addRepo", "feature:dropRepo", "feature:setRevisions", "feature:setQuotaResumes", "feature:resumeQuotaNow", "feature:startAutopilot", "feature:bless", "feature:stopAutopilot", "feature:greenlightAutopilot", "feature:setAutoSteps", "feature:archive", "feature:retirePlan", "feature:retire", "feature:restore", "feature:fork", "feature:setupLog", "feature:overview", "feature:copyLocalFiles", "feature:syncLocalFiles", "feature:localFilePair",
   "overlaps:get",
   "standalone:create", "standalone:promote",

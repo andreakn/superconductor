@@ -39,6 +39,7 @@ test("issues are read with basic auth and get browse URLs", async () => {
   const j = new Jira(auth, f.fn);
   const i = await j.issue("ABC-1");
   assert.deepEqual(i, { key: "ABC-1", summary: "Big thing", status: "In Progress", type: "Story", url: "https://acme.atlassian.net/browse/ABC-1", subtasks: [{ key: "ABC-2", summary: "web" }] });
+  assert.match(f.calls[0].path, /fields=[^&]*description/);
   assert.equal(f.calls[0].auth, `Basic ${Buffer.from("me@acme.com:t0k").toString("base64")}`);
 });
 

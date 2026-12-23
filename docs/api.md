@@ -266,6 +266,7 @@ Deliberately not on the list, so `/api/invoke` refuses them:
 | `jira:feature` | `featureId: string` |
 | `jira:transitions` | `featureId: string, key: string` |
 | `jira:setStatus` | `featureId: string, key: string, moveId: string` |
+| `jira:giveBack` | `featureId: string, key: string` |
 | `jira:setTask` | `featureId: string, key: string\|null, opts?: object` |
 | `jira:planTaskChange` | `featureId: string, key: string` |
 | `jira:applyTaskChange` | `featureId: string, key: string, choices: {[k]: string}, opts?: object` |

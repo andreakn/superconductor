@@ -76,6 +76,7 @@ export const INVOKE_CHANNELS = {
   featureJira: "jira:feature",
   jiraMoves: "jira:transitions",
   setJiraStatus: "jira:setStatus",
+  giveBackJira: "jira:giveBack",
   setFeatureTask: "jira:setTask",
   setRepoSubtask: "jira:setSubtask",
   planTaskChange: "jira:planTaskChange",

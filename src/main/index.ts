@@ -154,7 +154,7 @@ import { archivedChatEvents, archivedDocs, listArchived } from "./core/archived.
 import { DEFAULT_LOCAL_FILES, scanLocalFiles } from "./core/localfiles.ts";
 import { LocalSync } from "./core/localsync.ts";
 import { auditionInstructionsFile, type LinkedContext, type StartFeatureInput, superconductorCopilotTools, superconductorInstructions, superconductorMcp, toolName } from "./core/mcp.ts";
-import { featureOverview } from "./core/overview.ts";
+import { featureOverview, jiraMoved } from "./core/overview.ts";
 import { Blessings } from "./core/blessings.ts";
 import { PrDetailsCache, slugOf } from "./core/prdetails.ts";
 import { HallStores } from "./core/hallstores.ts";
@@ -1095,7 +1095,13 @@ handle("jira:issue", (_e, key: string, line?: string) => attempt(() => needJira(
 handle("jira:mine", (_e, line?: string) => attempt(() => needJira(line).myIssues()));
 handle("jira:feature", (_e, featureId: string) => features.jiraOf(featureId));
 handle("jira:transitions", (_e, featureId: string, key: string) => features.jiraMoves(featureId, key));
-handle("jira:setStatus", (_e, featureId: string, key: string, moveId: string) => features.setJiraStatus(featureId, key, moveId));
+handle("jira:setStatus", (_e, featureId: string, key: string, moveId: string) => features.setJiraStatus(featureId, key, moveId).finally(jiraMoved));
+/** Given back: it catches up with the work right away. */
+handle("jira:giveBack", async (_e, featureId: string, key: string) => {
+  const r = await features.giveBackJira(featureId, key);
+  if (r.ok) await overviewOf(featureId).then((ov) => followJira(featureId, ov), (e) => appLog.debug("main.giveBackJira", "no overview (it follows with the next one)", e));
+  return r;
+});
 handle("jira:setTask", (_e, featureId: string, key: string | null, opts?: RekeyOptions) => features.setTask(featureId, key, opts));
 handle("jira:planTaskChange", (_e, featureId: string, key: string) => features.planTaskChange(featureId, key));
 handle("jira:applyTaskChange", (_e, featureId: string, key: string, choices: Record<string, string>, opts?: RekeyOptions) =>
@@ -2442,6 +2448,8 @@ async function retireFeature(id: string, mode: RetireMode) {
   const f = featureOrThrow(id);
   // Its merge commits, so its releases can still be followed after it ends (a sketch's are not followed).
   const ov = await overviewOf(f.id).catch(() => null);
+  // Its Jira issues reach where the work ended first: nobody follows them once it is gone.
+  if (ov) await followJira(f.id, ov);
   // Archived by hand before its Coda ran: run it now, while its chats and files are still here.
   if (mode === "archive" && ov && codaDue(f, ov, false)) await codaForFeature(f, ov, true);
   // Earlier platforms' (not superseded) too: they are still on their way.
@@ -2928,8 +2936,13 @@ const overviewOf = (featureId: string, fresh = false) =>
     const f = featureById(featureId);
     const to = f && !f.wish ? autoStatus(f, ov) : null;
     if (to) features.setStatus(featureId, to);
+    // And so do its Jira issues, in an orchestra with manual Jira status (in the background: an overview does not wait for Jira).
+    void followJira(featureId, ov);
     return ov;
   });
+const followJira = async (featureId: string, ov: FeatureOverview): Promise<void> => {
+  if (await features.followJira(featureId, ov)) jiraMoved();
+};
 const featureOverviewOnly = (featureId: string, fresh = false) =>
   featureOverview(
     featureOrThrow(featureId),

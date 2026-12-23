@@ -44,6 +44,7 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "jira:feature": one,
   "jira:transitions": t(s, s),
   "jira:setStatus": t(s, s, s),
+  "jira:giveBack": t(s, s),
   "jira:setTask": t(s, orNull(s), rekeyOpts),
   "jira:planTaskChange": t(s, s),
   "jira:applyTaskChange": t(s, s, z.record(s, s), rekeyOpts),

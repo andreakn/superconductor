@@ -78,7 +78,7 @@ Each feature, and each standalone chat, has a budget of such automatic resumes: 
 
 The feature's plan is plain files in the feature folder, which both you and the agents edit:
 
-- `brief.md`: the goal.
+- `brief.md`: the goal. A feature made from a [Jira task](../jira/) starts with the task's description here.
 - `plan.md`: a checklist, ticked as items are done (a section per movement in a symphony).
 - `briefs/<repo>.md`: each repo's part.
 - `log.md`: append-only; agents report their status and decisions there.

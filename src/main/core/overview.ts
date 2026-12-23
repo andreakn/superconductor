@@ -33,6 +33,13 @@ export type OverviewDeps = {
 };
 
 const jiraCache = new Map<string, { at: number; value: Promise<Record<string, JiraStatus>> }>();
+/** Until then no answer is kept: Jira's search can lag some seconds behind a move. */
+let jiraUnsettledUntil = 0;
+/** An issue was moved from here: what was read before it, and the next seconds' answers, are not shown for a minute. */
+export function jiraMoved(now = Date.now()): void {
+  jiraCache.clear();
+  jiraUnsettledUntil = now + 15_000;
+}
 
 function jiraStatuses(j: Jira, keys: string[], fresh: boolean, line = ""): Promise<Record<string, JiraStatus>> {
   // Per line too: two lines' Jira sites can have the same keys.
@@ -40,6 +47,7 @@ function jiraStatuses(j: Jira, keys: string[], fresh: boolean, line = ""): Promi
   const hit = jiraCache.get(key);
   if (hit && !fresh && Date.now() - hit.at < 60_000) return hit.value;
   const value = j.statuses(keys);
+  if (Date.now() < jiraUnsettledUntil) return value;
   jiraCache.set(key, { at: Date.now(), value });
   value.catch(() => jiraCache.delete(key));
   return value;

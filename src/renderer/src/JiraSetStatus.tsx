@@ -1,9 +1,13 @@
-// "Set status…" beside an issue on the Jira tab, in an orchestra with manual Jira status: the moves Jira offers for the
-// issue now (its own workflow, asked when opened), each by the status it leads to. Main checks it all again (core/features.ts).
+// Beside an issue on the Jira tab, in an orchestra with manual Jira status: who has its status, Superconductor (which moves it
+// as the work advances) or the user, who takes it over with "Set status…" and hands it over again with "Give back". The list
+// is the moves Jira offers for the issue now (its own workflow, asked when opened), each by the status it leads to. Main
+// checks it all again (core/features.ts).
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FeatureOverview, JiraMove, JiraStatus } from "../../shared/types.ts";
+import { jiraHeld } from "../../shared/jirakey.ts";
 import { tell } from "./Dialog.tsx";
+import { useRawState } from "./store.ts";
 
 const api = window.superconductor;
 type Issue = JiraStatus | { key: string };
@@ -42,8 +46,9 @@ export function useMovedIssues(ov: FeatureOverview | null): MovedIssues {
 
 const failed = (e: Error) => ({ ok: false as const, error: e.message });
 
-export function JiraSetStatus(props: { featureId: string; issue: string; disabled: boolean; onSet: (to: JiraMove) => void }) {
+export function JiraSetStatus(props: { featureId: string; issue: string; disabled: boolean; onSet: (to: JiraMove) => void; onGivenBack: () => void }) {
   const { featureId, issue } = props;
+  const held = useRawState((s) => jiraHeld(s.features, issue));
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   /** null: still asking Jira. */
   const [moves, setMoves] = useState<JiraMove[] | null>(null);
@@ -90,18 +95,44 @@ export function JiraSetStatus(props: { featureId: string; issue: string; disable
     if (r.ok) props.onSet(to);
     else void tell(r.error);
   };
+  const giveBack = async () => {
+    setSetting(true);
+    const r = await api.giveBackJira(featureId, issue).catch(failed);
+    setSetting(false);
+    if (r.ok) props.onGivenBack();
+    else void tell(r.error);
+  };
   return (
-    <>
+    <span className="jira-status-by">
+      {held ? (
+        <span className="small jira-held" title={`You set ${issue}'s status: Superconductor leaves it there until you give it back`}>
+          held by you
+        </span>
+      ) : (
+        <span className="muted small" title={`Superconductor moves ${issue} along as its work advances: in progress, in review with a PR, done once merged. Set a status to take it over`}>
+          follows the work
+        </span>
+      )}
       <button
         ref={button}
         className="link jira-set-status"
         disabled={props.disabled || setting}
         aria-expanded={Boolean(at)}
-        title={`Move ${issue} to another status in Jira`}
+        title={`Move ${issue} to another status in Jira, and hold it there`}
         onClick={() => (at ? close() : void open())}
       >
-        {setting ? "Setting…" : "Set status…"}
+        {setting ? "Asking Jira…" : "Set status…"}
       </button>
+      {held && (
+        <button
+          className="link jira-set-status"
+          disabled={props.disabled || setting}
+          title={`Give ${issue} back to Superconductor: it moves it on from its status now, as the work advances (never back)`}
+          onClick={() => void giveBack()}
+        >
+          Give back to Superconductor
+        </button>
+      )}
       {at &&
         createPortal(
           <div ref={ref} className="menu jira-moves" style={{ left: at.x, top: at.y }}>
@@ -116,6 +147,6 @@ export function JiraSetStatus(props: { featureId: string; issue: string; disable
           </div>,
           document.body,
         )}
-    </>
+    </span>
   );
 }

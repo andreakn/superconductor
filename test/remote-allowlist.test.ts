@@ -41,6 +41,7 @@ test("Fix this on a failing check works from Offstage's desktop layout, with its
 test("setting a Jira status works from Offstage's desktop layout, with its arguments checked", () => {
   assert.equal(checkRemoteCall("jira:transitions", ["f", "ABC-1"], "test"), null);
   assert.equal(checkRemoteCall("jira:setStatus", ["f", "ABC-1", "11"], "test"), null);
+  assert.equal(checkRemoteCall("jira:giveBack", ["f", "ABC-1"], "test"), null);
   assert.match(String(checkRemoteCall("jira:setStatus", ["f", "ABC-1"], "test")), /bad arguments/);
 });
 

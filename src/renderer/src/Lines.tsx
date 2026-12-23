@@ -282,7 +282,9 @@ function LineSection(props: {
             </button>
           </div>
           <small className="muted">
-            {line.jiraStatus === "manual" ? "You set each issue's status in the feature's Jira tab; Superconductor never moves it." : "Jira's own workflow follows GitHub."}
+            {line.jiraStatus === "manual"
+              ? "Superconductor moves each issue along as its work advances: in progress, in review with a PR, done once merged. You can take an issue over in the feature's Jira tab, and give it back."
+              : "Jira's own workflow follows GitHub."}
           </small>
         </div>
       )}

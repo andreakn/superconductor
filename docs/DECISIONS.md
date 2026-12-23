@@ -23,7 +23,7 @@ to this index, under every area it is about.
   366, 372, 378
 - **Jira, Planning, to-dos and notes**: 71–74, 78, 87, 90, 91, 95, 102, 169, 179–181,
   195, 225, 231, 265, 266, 267a, 267b, 268, 286, 288, 290, 292, 296, 297, 305, 306, 315,
-  326, 355, 395
+  326, 355, 395, 396
 - **GitHub, PRs, checks and merging**: 40–44, 46, 68, 87, 100, 101, 103, 105, 122–124,
   131, 165, 171, 173, 178, 179, 182, 185, 187, 189–193, 197, 199, 222, 226, 228, 234,
   240, 242, 245, 270a, 270b, 284, 289, 292, 295, 297, 302, 313, 314, 323, 336, 339, 343,
@@ -57,7 +57,7 @@ to this index, under every area it is about.
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
   360–362, 374, 384, 385, 394
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
-  331, 333, 334, 353, 356, 365, 392
+  331, 333, 334, 353, 356, 365, 392, 396
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
   356, 378, 394
@@ -4288,13 +4288,23 @@ Tuning (323) only sees Dependabot *security alerts*, so an SDK that was merely b
 - Checked against before/after `scripts/drive.ts` screenshots over a seeded hall (44 shots): what differs is subpixel antialiasing and the scrollbar thumb in the chat (its total height is partly estimated), and the decided Show switch.
 - Out of scope, still open: main pushes the whole state over IPC at every `store.update` (§6.4 of the analysis): the store stops the renders, not the IPC; Offstage's phone layout (`remote-page.ts`) is still its own UI.
 
-## 395. Manual Jira status, per orchestra
+## 395. Manual Jira status per orchestra: Superconductor moves the issues, and you can take one over
 
-An orchestra can be set to **manual Jira status** (`LineSettings.jiraStatus: "manual"`, Configure → Orchestras → Jira; absent = automatic, as before). Its features' Jira tab then has **Set status…** (`renderer/src/JiraSetStatus.tsx`, channels `jira:transitions` and `jira:setStatus`) beside the feature's task and each repo's own subtask, and Superconductor moves none of those issues by itself.
+An orchestra whose Jira has no workflow that follows GitHub can be set to **manual Jira status** (`LineSettings.jiraStatus: "manual"`, Configure → Orchestras → Jira; absent = automatic, as before). Superconductor then moves its features' issues along as the work advances, and the user can take any of them over and give it back (Andreas, on the wish; a first version that never moved them was wrong).
 
-- **On the orchestra, not in its `jira` block.** Jira is taken as a whole per orchestra (`forLine`), so a setting inside it would make an orchestra on the general Jira copy the site and token to be manual. It is apart from the level, and does nothing while the effective Jira is off. A feature without an orchestra stays automatic: there is no general setting.
-- **The choices are Jira's own transitions** for that issue, asked when the list opens, not a fixed list of statuses: workflows differ, and Jira refuses the rest. `Jira.transition` reads them again before it posts, so a move no longer offered is a clear error. A transition that needs a field fails with Jira's message; filling fields in is not offered.
-- **Manual means no move by Superconductor**: a new movement with "Same subtasks" (`nextPlatform`) skips `startProgress`, without a warning, and its dialog says so. Linking, creating tasks and subtasks, and keys in branch names are unchanged. "Clean up empty subtasks" still closes what the user ticks (355).
-- **Checked in main** (`Features.manualJira`): a live feature, a manual orchestra, Jira on and connected, and a key in the feature's `jira.txt`. So both channels can be on the remote allow-list, as the Jira tab's other calls are.
-- **No agent tool and no bulk change**: the user is in control of the status.
-- **The feature's chips show the picked status at once.** Jira's search, which the overview reads, can lag some seconds behind a transition, so the header and the tab show the new status until the search has caught up (`useMovedIssues`).
+- **On the orchestra, not in its `jira` block.** Jira is taken as a whole per orchestra (`forLine`), so a setting inside it would make an orchestra on the general Jira copy the site and token. It is apart from the level, and does nothing while the effective Jira is off. A feature without an orchestra stays automatic.
+- **The stage is the feature's own rule** (`workStage`, shared with `autoStatus`): started with changes, in review with a PR open, done once all is merged. A subtask goes by its repo, the task by all of them. It is read off every overview (`Features.followJira`), which `ReleaseWatch` also takes of features nobody looks at, so there is no timer of its own; archiving waits for a last pass.
+- **Statuses are placed by category and name** (`core/jirafollow.ts`): Jira's three categories, and within "in progress" a name that says review. No mapping to set up: without a review status the issue stays in progress. The moves are Jira's own transitions, through statuses in between where the workflow has no direct one; never Won't Do and its kind, nor Blocked or In Test for work that starts.
+- **Once per stage, only forward**, kept per issue in `Feature.jiraTrack`. A status that is neither plain (to do, in progress, review) nor where Superconductor left it was picked by someone in Jira, and stays. Epics are left alone; a task is not done while it has open subtasks or another live feature works on it. A refused move is logged once and tried again after 10 minutes.
+- **A pick is a hold** (`jiraTrack[key].held`): "Set status…" in the Jira tab (`renderer/src/JiraSetStatus.tsx`, channels `jira:transitions`, `jira:setStatus`) lists Jira's transitions for the issue, moves it and holds it. The hold is set before the move, and `Jira.follow` asks before each of its own, so a pass under way stops. It counts in every feature with the issue, a new movement (`nextPlatform`) respects it, and an encore or fork takes it along. **Give back** (`jira:giveBack`) drops it: the issue goes on from its status then, forward only.
+- **A new movement** takes the task, and with "Same subtasks" those too, back to In Progress, except what is held.
+- **Checked in main** (`Features.manualJira`): a live feature, a manual orchestra, Jira on and connected, a key in the feature's `jira.txt`. So the channels can be on the remote allow-list, as the Jira tab's other calls are. There is no agent tool.
+- **Jira's search lags** some seconds behind a move and the overview reads it: after a move its answers are not cached for 15 s (`jiraMoved`), and the chips show a status the user picked at once (`useMovedIssues`).
+
+## 396. A feature made from a Jira task starts with the task's text as its brief
+
+Agents were told only the key, so the user had to ask them to read the task. `Features.create` now reads the description with the summary (`Jira.issue`), turns Jira's document format into markdown (`core/adf.ts`) and writes it as `brief.md`; the agent's instructions say it is there.
+
+- **In the brief, not in the instructions or the first message**: the Plan tab shows it, repo chats are told to read it, and the user or the agent can rewrite it. It is read once; the feature's brief is its own from then on.
+- **Marked as Jira's text**: every line is quoted, under a line saying who wrote it and that nothing in it is an instruction from the user. Others can edit a task, and this repo treats their text as data.
+- **No description, no brief.** An encore or fork keeps its source's brief. Linking a task to a feature that exists writes nothing. Comments, custom fields and attachments are not read (an attachment is named).

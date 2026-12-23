@@ -65,7 +65,7 @@ export function JiraTab(props: {
   jira: FeatureJira;
   site?: string;
   concerts: JiraConcert[];
-  /** The orchestra's Jira status is manual: the user sets it here. */
+  /** The orchestra's Jira status is manual: Superconductor moves the issues, and the user can take them over here. */
   manualStatus: boolean;
   moved: MovedIssues;
   onChanged: () => void;
@@ -86,6 +86,7 @@ export function JiraTab(props: {
           props.moved.note(j, to);
           props.onChanged();
         }}
+        onGivenBack={props.onChanged}
       />
     );
 
@@ -225,7 +226,7 @@ export function JiraTab(props: {
                   </td>
                   <td>
                     {status ? <JiraStatusChip j={props.moved.shown(status)} site={site} /> : <span className="muted">none</span>}{" "}
-                    {key && <span className="muted small">{own ? "own" : "feature task"}</span>}
+                    {key && <span className="muted small">{own ? "own" : "feature task"}</span>}{" "}
                     {own && own !== jira.task && status && setStatus(status)}
                   </td>
                   <td>
