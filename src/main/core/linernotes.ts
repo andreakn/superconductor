@@ -2,7 +2,8 @@
 // note per archived feature (and per finished movement), built from what the
 // feature holds (feature.json, its chats, watch.jsonl, brief.md, artifacts/)
 // and its PRs and wish on GitHub (through gh; offline, the PR titles only).
-// No model call. Best effort: callers log failures and never wait on them to
+// No model call, except the opt-in summary of a feature that was just
+// archived (summarizeNote, after the plain note is there). Best effort: callers log failures and never wait on them to
 // archive. The pages and indexes are rendered in shared/linernotes.ts.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -20,15 +21,19 @@ import {
   notePath,
   type NoteRecord,
   noteRecord,
+  type NoteSummary,
   openingParagraphs,
   promptBy,
   renderNote,
   repoImage,
   safeSegment,
+  type TurnUsage,
   type WatchSpan,
 } from "../../shared/linernotes.ts";
 import { type Feature, type PastPlatform, type RetirePlan, sizeOf } from "../../shared/types.ts";
 import { listArchived } from "./archived.ts";
+import { docPath } from "./docs.ts";
+import { cleanSummary, logText, summaryPrompt } from "./notesummary.ts";
 import { noPromptEnv } from "./run.ts";
 import { readWatch } from "./watching.ts";
 
@@ -175,6 +180,12 @@ function previousNote(dir: string): NoteData | null {
   }
 }
 
+/** The paragraph an earlier build of the same archive's note has: it is paid for, so every rebuild keeps it. */
+function keptSummary(dir: string, archive: string | undefined): NoteSummary | undefined {
+  const n = previousNote(dir);
+  return n?.summary?.text && n.archive === archive ? n.summary : undefined;
+}
+
 export type WriteOptions = {
   github: NotesGitHub;
   /** A movement's note (its PRs and its time only). */
@@ -271,6 +282,8 @@ export async function writeNote(root: string, src: NoteSource, o: WriteOptions):
     watch: src.watch,
   });
   const repos = [...new Set([...(m ? m.repos.map((r) => r.name) : [...f.repos.map((r) => r.name), ...(f.platforms ?? []).flatMap((p) => p.repos.map((r) => r.name)), ...(src.plan?.repos ?? []).map((r) => r.repo)])])];
+  // Read only now, with nothing awaited before the note is written: a summary may have come meanwhile.
+  const summary = m ? undefined : keptSummary(dir, src.archive);
   const note: NoteData = {
     path,
     ...(src.archive ? { archive: src.archive } : {}),
@@ -288,6 +301,7 @@ export async function writeNote(root: string, src: NoteSource, o: WriteOptions):
     prs,
     screenshots,
     metrics,
+    ...(summary ? { summary } : {}),
   };
   writeFileSync(join(dir, "index.html"), renderNote(note));
   writeFileSync(join(dir, "metrics.json"), `${JSON.stringify(noteRecord(note), null, 1)}\n`);
@@ -339,6 +353,35 @@ export async function notesForArchive(root: string, folder: string, o: Omit<Writ
   const note = await writeNote(root, src, o);
   writeIndexes(root);
   return note;
+}
+
+/** One question to an agent, and what it used (AgentProvider.ask, bound to a provider and a folder). */
+export type AskSummary = (prompt: string, onUsage: (u: TurnUsage) => void) => Promise<string>;
+
+/**
+ * Adds an agent's paragraph to a note already written, from its PRs and the archive's log.md, and writes its page
+ * and note.json again (not metrics.json: the summary's cost is not the feature's). Whether it did: with nothing to
+ * tell from, nobody is asked; a failure or an empty answer is logged and leaves the note as it is.
+ */
+export async function summarizeNote(root: string, note: NoteData, folder: string, ask: AskSummary, log?: (msg: string) => void): Promise<boolean> {
+  try {
+    const said = logText(readText(docPath(folder, "log")));
+    if (!note.prs.length && !said) return false;
+    let usage: TurnUsage | undefined;
+    const text = cleanSummary(await ask(summaryPrompt(note, said), (u) => (usage = u)));
+    if (!text) throw new Error("the agent gave none");
+    // The note as it is now: a rebuild may have written it again while the agent was at it.
+    const dir = join(root, ...note.path.split("/"));
+    const now = previousNote(dir);
+    if (!now || now.archive !== note.archive) throw new Error("its note is no longer there");
+    const done: NoteData = { ...now, summary: { text, at: new Date().toISOString(), ...(usage ? { usage } : {}) } };
+    writeFileSync(join(dir, "index.html"), renderNote(done));
+    writeFileSync(join(dir, "note.json"), `${JSON.stringify(done, null, 1)}\n`);
+    return true;
+  } catch (e) {
+    log?.(`${note.song}: the summary: ${(e as Error).message?.split("\n")[0] ?? e}`);
+    return false;
+  }
 }
 
 /** Every archived feature's notes again (and the indexes), from all the archive roots. */

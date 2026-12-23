@@ -278,3 +278,32 @@ test("the adapter tells its host why a resume failed", async () => {
   assert.equal(rt.calls.configs.length, 1, "created instead");
   session.close();
 });
+
+test("Copilot's one-shot answer adds up what its model calls used: tokens only, no money", async () => {
+  const rt = fakeRuntime();
+  const create = rt.client.createSession;
+  const deleted: string[] = [];
+  let calls = 2;
+  Object.assign(rt.client, {
+    createSession: async (config: unknown) => {
+      const s = await create(config);
+      return Object.assign(s, {
+        sendAndWait: async () => {
+          for (let i = 0; i < calls; i++) s.emit("assistant.usage", { model: "gpt-x", inputTokens: 100, outputTokens: 10, cacheReadTokens: 5, cost: 3 });
+          return { data: { content: "Words." } };
+        },
+      });
+    },
+    deleteSession: async (id: string) => void deleted.push(id),
+  });
+  const provider = new CopilotProvider(() => rt.client as never);
+  const used: unknown[] = [];
+  assert.equal(await provider.ask("q", tmp, (u) => used.push(u)), "Words.");
+  const tokens = { input: 200, output: 20, cacheRead: 10, cacheWrite: 0 };
+  assert.deepEqual([...used], [{ tokens, models: { "gpt-x": { tokens } } }]);
+  assert.equal(await provider.ask("q", tmp), "Words.", "without a listener as before");
+  calls = 0;
+  assert.equal(await provider.ask("q", tmp, (u) => used.push(u)), "Words.");
+  assert.equal(used.length, 1, "nothing reported, nothing told");
+  assert.equal(deleted.length, 3);
+});

@@ -710,6 +710,18 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                 <small className="muted">The liner notes (a summary of each archived feature, its PRs and metrics) are written here as a static site: open its index.html in a browser.</small>
               </label>
               <label>
+                <span>Liner notes summary</span>
+                <span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.linerNotesSummary)}
+                    onChange={(e) => setForm({ ...form, linerNotesSummary: e.target.checked || undefined })}
+                  />{" "}
+                  Have the main agent write a paragraph on each archived feature
+                </span>
+                <small className="muted">What changed and why, from its PRs and log. Off: no model is called. On: one small model call per archived feature, under your own login; the note shows what it cost.</small>
+              </label>
+              <label>
                 <span>Coda folder</span>
                 <div className="row">
                   <input
