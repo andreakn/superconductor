@@ -21,7 +21,7 @@ Configure writes `superconductor.local.json` in the clone. It is gitignored and 
 | --- | --- |
 | `branchPrefix` | Branch prefix for features (default `feature`) |
 | `repos[]` | Each repo: `name`, `path`, `label`, `line` (its orchestra), `scripts` (`setup`, `archive`, `run[]`), `localFiles` (patterns), `releaseStages`, `releaseStrategy`, `ignoreTags`, `ignoreTagsFile`, `azure`, `autoCopilot`, `autoCi`, `autopilot`, `autopilotCustomers`, `wishes` (`off`, `parallel`, `on`, `channel`), `tuningMute`, `auditions` |
-| `lines` | Each orchestra's own settings, by name: Jira, folders, branch prefix, PR instructions, release stages, Azure tenants, Slack, unsupervised work, autopilot |
+| `lines` | Each orchestra's own settings, by name: Jira, who moves its issues, folders, branch prefix, PR instructions, release stages, Azure tenants, Slack, unsupervised work, autopilot |
 | `releaseStages[]` | For every repo: `{ name, pattern }`, e.g. test = `*_TEST_v*` |
 | `monikersFile` | A file with `moniker path description` per line |
 
@@ -48,6 +48,7 @@ Configure writes `superconductor.local.json` in the clone. It is gitignored and 
 | Key | What it is |
 | --- | --- |
 | `jira` | `level` (`off`, `optional`, `expected`, `required`), `site`, `email`, `token`, `project`, `concerts`, `testerField` |
+| `lines.<name>.jiraStatus` | `manual`: Superconductor moves the orchestra's Jira issues along as the work advances, and you can take one over in the feature's Jira tab. Absent: automatic, Jira's own workflow follows GitHub |
 | `commissions` | The Slack tokens and allowlist for Commissions |
 | `spotify` | The Spotify app's client id and the playlist |
 | `remote` | `enabled`, `bind` (`tailscale`, `lan`, `ether`), `port`, `etherUrl` |

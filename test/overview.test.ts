@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { appendLog, writeDoc } from "../src/main/core/docs.ts";
-import { featureOverview } from "../src/main/core/overview.ts";
+import { featureOverview, jiraMoved } from "../src/main/core/overview.ts";
 import type { Feature } from "../src/shared/types.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-ov-"));
@@ -46,6 +46,34 @@ test("the overview joins reports, git, PRs and Jira per repo", async () => {
   assert.equal(api.pr, undefined, "not on GitHub: unknown, not 'no PR'");
   assert.equal((web.jira as { status: string }).status, "Done");
   assert.deepEqual(api.jira, { key: "ABC-3" }, "unknown to Jira: just the key");
+});
+
+test("an issue just moved from here shows its own status, not the one Jira's search still has", async () => {
+  const f = { id: "lag", name: "lag", folder: join(tmp, "lag"), createdAt: "", archived: false, port: 41000, repos: [] } as Feature;
+  const read: string[] = [];
+  let direct = true;
+  const at = (key: string, status: string) => ({ key, status, category: "indeterminate" });
+  const jira = {
+    statuses: async () => (read.push("search"), { "LAG-1": at("LAG-1", "In Review"), "LAG-2": at("LAG-2", "To Do") }),
+    statusNow: async (key: string) => {
+      read.push(key);
+      if (!direct) throw new Error("no access");
+      return at(key, "In Test");
+    },
+  };
+  const shown = async () => {
+    const ov = await featureOverview(f, { github: {} as never, prs: { get: async () => ({ prs: {} }) } as never, jira: () => jira as never, jiraOf: () => ({ task: "LAG-1", subtasks: { web: "LAG-2" } }) });
+    return [(ov.task as { status: string }).status, read.splice(0)];
+  };
+  assert.deepEqual(await shown(), ["In Review", ["search"]]);
+  assert.deepEqual(await shown(), ["In Review", []], "kept for a minute");
+  jiraMoved("LAG-1");
+  assert.deepEqual(await shown(), ["In Test", ["LAG-1", "search"]], "what was kept is dropped, and only the moved issue is read by itself");
+  assert.deepEqual(await shown(), ["In Test", ["LAG-1", "search"]], "nothing is kept while the search can lag");
+  direct = false;
+  assert.deepEqual(await shown(), ["In Review", ["LAG-1", "search"]]);
+  jiraMoved("LAG-1", Date.now() - 60_000);
+  assert.deepEqual(await shown(), ["In Review", ["search"]], "the search has caught up after a minute");
 });
 
 test("PRs are looked up by the branch the worktree is on now, and the switch is recorded", async () => {

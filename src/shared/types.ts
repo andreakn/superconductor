@@ -280,6 +280,8 @@ export type Feature = {
    * source of the link) so the sidebar needs no Jira call.
    */
   jiraTask?: { key: string; summary?: string };
+  /** Per Jira issue (its task and its repos' own), where following it stands: only in an orchestra with manual Jira status. */
+  jiraTrack?: Record<string, JiraTrack>;
   /** The name of its orchestra's Jira concert its new tasks and subtasks are made to match (absent: none). */
   jiraConcert?: string;
   /** The wish it works unsupervised (see core/supervisor.ts). */
@@ -371,7 +373,7 @@ export type PastPlatform = CurrentPlatform & {
 /**
  * Starting a feature's next platform. `jira`: "own" gives each repo a new
  * subtask (the platform tracked on its own), "reuse" keeps the subtasks and
- * moves them and the task back to in progress.
+ * moves them and the task back to in progress (with manual Jira status, those the user does not hold).
  */
 export type NextPlatform = { goal?: string; repos: string[]; jira?: "own" | "reuse" };
 export type NextPlatformResult = { n: number; warnings: string[] };
@@ -392,6 +394,8 @@ export type ArchivedFeature = {
   repos: { name: string; branch: string; baseRef: string }[];
   /** `file`: its events, relative to the folder; `messages`: what was said in it (0: never used); `aside`: a lessons or Coda chat. */
   chats: { id: string; title: string; repo?: string; agent: Agent; file: string; messages: number; aside?: true }[];
+  /** The Jira issues the user held then (manual Jira status): an encore holds them on. */
+  jiraTrack?: Record<string, JiraTrack>;
   /** The PRs that were closed (unmerged) when it was archived. */
   closedPrs: number[];
   /** Repos it had dropped (archived) before it was archived itself: their branches are kept. */
@@ -787,6 +791,12 @@ export type JiraConcert = {
  */
 export type LineSettings = {
   jira?: JiraConfig;
+  /**
+   * "manual": Superconductor moves its features' Jira issues along as the work advances (Features.followJira), and the
+   * user can take an issue over in the feature's Jira tab and give it back. Absent: automatic, Jira's own workflow
+   * follows GitHub. Beside `jira`, so an orchestra on the general Jira can have it.
+   */
+  jiraStatus?: "manual";
   featuresRoot?: string;
   archiveRoot?: string;
   branchPrefix?: string;
@@ -1190,6 +1200,17 @@ export type ConfigInfo = {
 /** An issue's status for the overview. Category: new (to do), indeterminate (in progress), done. */
 export type JiraStatus = { key: string; summary: string; status: string; category: "new" | "indeterminate" | "done"; assignee?: string; url: string };
 
+/** Where an issue's work is: started, a PR open, all merged (as a feature's own status; shared/linernotes.ts workStage). */
+export type JiraStage = "active" | "review" | "done";
+/**
+ * Where Superconductor stands with a Jira issue it follows. `held`: the user picked its status, so nothing moves it until
+ * they give it back. `stage`: how far the work was when it was last moved. `status`: where that (or the user) left it.
+ */
+export type JiraTrack = { held?: true; stage?: JiraStage; status?: string };
+
+/** A move Jira offers for an issue now: the transition's id and name, and the status it leads to. */
+export type JiraMove = { id: string; name: string; status: string; category: JiraStatus["category"] };
+
 /**
  * A subtask Superconductor made (a "<repo>: <KEY>" line of a live or archived feature's jira.txt) that never
  * got a PR, for Configure → Jira → Clean up empty subtasks (core/subtaskcleanup.ts). `reason`: "no-pr" (GitHub
@@ -1254,6 +1275,8 @@ export type JiraIssue = {
   type: string;
   /** An epic (or above): a feature is better linked to a story under it than to it. */
   epic?: true;
+  /** Its description, as markdown (only when it has one, and it was read by itself). */
+  description?: string;
   url: string;
   subtasks?: { key: string; summary: string }[];
 };
@@ -1762,6 +1785,12 @@ export type SuperconductorApi = {
   /** Issues newly assigned to the user, found by the 5-minute check or by opening Planning. */
   onPlanningNew(listener: (news: PlanningNews) => void): () => void;
   featureJira(featureId: string): Promise<FeatureJira>;
+  /** The moves Jira offers now for the feature's task or a repo's subtask (only in an orchestra with manual Jira status). */
+  jiraMoves(featureId: string, key: string): Promise<Result<JiraMove[]>>;
+  /** Moves the feature's task or a repo's subtask by one of those (its id), and holds it there; the new status's name. */
+  setJiraStatus(featureId: string, key: string, moveId: string): Promise<Result<string>>;
+  /** Gives an issue the user holds back to Superconductor, which moves it on from where it is as the work advances. */
+  giveBackJira(featureId: string, key: string): Promise<Result<void>>;
   /** Links (or unlinks) the feature's task; linking adds subtasks and puts their keys in unpushed branches. */
   setFeatureTask(featureId: string, key: string | null, opts?: { movePr?: boolean }): Promise<Result<JiraAlignment>>;
   /** What changing the feature's task to this key would do, per repo (the task-change dialog). */

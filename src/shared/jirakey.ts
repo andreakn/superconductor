@@ -1,4 +1,8 @@
 // Telling a Jira key (or a link to an issue) from free text, where the user may type either.
+import type { Feature } from "./types.ts";
+
+/** Whether the user holds an issue's status (manual Jira status), in any live feature that has it: then nothing moves it. */
+export const jiraHeld = (features: readonly Pick<Feature, "archived" | "jiraTrack">[], key: string): boolean => features.some((f) => !f.archived && Boolean(f.jiraTrack?.[key]?.held));
 
 /** "ABC-123" or ".../browse/ABC-123" as the whole input: the key; anything else (a summary that mentions a key too): null. */
 export function parseKeyLike(text: string): string | null {

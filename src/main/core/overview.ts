@@ -33,12 +33,27 @@ export type OverviewDeps = {
 };
 
 const jiraCache = new Map<string, { at: number; value: Promise<Record<string, JiraStatus>> }>();
+/** Issues whose status was just changed from here, until when Jira's search (which lags behind a move) is not trusted on them. */
+const jiraJustMoved = new Map<string, number>();
+const SEARCH_LAG_MS = 60_000;
+/** An issue's status was changed from here: what was read before is dropped, and for a while it is read by itself. */
+export function jiraMoved(key: string, now = Date.now()): void {
+  jiraCache.clear();
+  for (const [k, until] of jiraJustMoved) if (until <= now) jiraJustMoved.delete(k);
+  jiraJustMoved.set(key, now + SEARCH_LAG_MS);
+}
 
 function jiraStatuses(j: Jira, keys: string[], fresh: boolean, line = ""): Promise<Record<string, JiraStatus>> {
   // Per line too: two lines' Jira sites can have the same keys.
   const key = `${line}:${[...keys].sort().join(",")}`;
   const hit = jiraCache.get(key);
   if (hit && !fresh && Date.now() - hit.at < 60_000) return hit.value;
+  const lagging = keys.filter((k) => (jiraJustMoved.get(k) ?? 0) > Date.now());
+  if (lagging.length) {
+    // Not kept. An issue that cannot be read by itself shows as the search has it.
+    const own = Promise.all(lagging.map((k) => j.statusNow(k).catch(() => null)));
+    return Promise.all([j.statuses(keys), own]).then(([all, now]) => ({ ...all, ...Object.fromEntries(now.flatMap((s) => (s ? [[s.key, s]] : []))) }));
+  }
   const value = j.statuses(keys);
   jiraCache.set(key, { at: Date.now(), value });
   value.catch(() => jiraCache.delete(key));

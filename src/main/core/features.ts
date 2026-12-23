@@ -18,6 +18,10 @@ import type {
   StatusChange,
   JiraAlignment,
   JiraConcert,
+  JiraMove,
+  JiraStage,
+  JiraTrack,
+  RepoOverview,
   RekeyPreview,
   TaskChangePlan,
   TaskChangeRepo,
@@ -41,12 +45,15 @@ import { type Effective, featureRoots, forLine, loadRepoConfig, type ResolvedLoc
 import type { Agent, ModelChoice } from "../../shared/chat.ts";
 import { movementName, roman } from "../../shared/movements.ts";
 import { MAX_QUOTA_RESUMES } from "../../shared/quota.ts";
-import { addPlatformToPlan, appendLog } from "./docs.ts";
+import { addPlatformToPlan, appendLog, writeDoc } from "./docs.ts";
+import { STAGE_RANK } from "./jirafollow.ts";
+import { jiraHeld } from "../../shared/jirakey.ts";
+import { workStage } from "../../shared/linernotes.ts";
 import * as g from "./git.ts";
 import * as checkpoints from "./checkpoints.ts";
 import { currentPlatform, endedPlatform, platformBlockers } from "./platforms.ts";
 import { branchFor, branchTag, namingRules } from "./naming.ts";
-import { addToConcertSprint, type IssueExtra, type Jira, leadingKey, parseKey, readFeatureJira, writeFeatureJira } from "./jira.ts";
+import { addToConcertSprint, type IssueExtra, type Jira, jiraBrief, leadingKey, parseKey, readFeatureJira, writeFeatureJira } from "./jira.ts";
 import { copyLocalFiles, DEFAULT_LOCAL_FILES, findLocalFiles } from "./localfiles.ts";
 import { servesLine } from "../../shared/lines.ts";
 import { prsGetSubtasks } from "../../shared/subtaskNeed.ts";
@@ -65,6 +72,11 @@ const fail = (e: unknown): Result<never> => ({ ok: false, error: e instanceof Er
 const PORTS_PER_FEATURE = 100;
 // Not Caboose's 41000: the two can run side by side without their programs taking each other's ports.
 const FIRST_PORT = 45000;
+
+/** Why an issue was moved on, for the log. */
+const STAGE_WHY: Record<JiraStage, string> = { active: "work on it has started", review: "a PR is open", done: "its work is merged" };
+/** A move that failed (a field Jira wants, no connection), or a task waiting for a subtask nobody here moves, is tried again after this. */
+const JIRA_RETRY_MS = 10 * 60_000;
 
 /** Whether custom models name any model at all (an empty custom choice is no choice). */
 const hasModels = (m: Feature["customModels"] | null | undefined): boolean =>
@@ -97,6 +109,8 @@ export class Features {
   private jira: (line?: string) => Jira | null;
   /** PRs, for moving one to a branch with a new Jira key. */
   private gh: GitHub;
+  /** Told of every issue whose status was changed from here, before the window hears of it (overview.ts jiraMoved). */
+  onJiraMoved: (key: string) => void = () => {};
 
   constructor(store: StateStore, config: ResolvedLocalConfig, logDir: string, jira: (line?: string) => Jira | null = () => null, gh: GitHub = new GitHub()) {
     this.store = store;
@@ -126,7 +140,7 @@ export class Features {
 
   /** `carry`: what a continued feature brings along (its Jira subtasks, where it came from). */
   /** `startAt`: per repo, the commit its branch starts from and a checkpoint laid over it as uncommitted changes (a fork). */
-  async create(input: NewFeature, carry: { subtasks?: Record<string, string>; continuedFrom?: Feature["continuedFrom"]; startAt?: Record<string, StartAt> } = {}): Promise<Result<Feature>> {
+  async create(input: NewFeature, carry: { subtasks?: Record<string, string>; continuedFrom?: Feature["continuedFrom"]; startAt?: Record<string, StartAt>; jiraTrack?: Feature["jiraTrack"]; hasBrief?: boolean } = {}): Promise<Result<Feature>> {
     try {
       const repos = (input.repos ?? []).map((name) => this.repoEntry(name));
       // No line chosen: the line of the first repo on one (so its folder and Jira are the line's from the start).
@@ -152,12 +166,18 @@ export class Features {
       // The task first: a failed Jira call should not leave a half-made feature.
       let task: string | undefined;
       let taskSummary = "";
+      let brief: string | null = null;
       if (input.jira && level !== "off") {
         if ("key" in input.jira) {
           task = parseKey(input.jira.key) ?? undefined;
           if (!task) return fail(`"${input.jira.key}" is not a Jira key.`);
           const j = this.jira(line);
-          if (j) taskSummary = (await j.issue(task)).summary;
+          if (j) {
+            const issue = await j.issue(task);
+            taskSummary = issue.summary;
+            // What the task says, read in here: no agent has to be asked to.
+            if (!carry.hasBrief) brief = jiraBrief(issue);
+          }
         } else {
           const j = this.requireJira(line);
           const project = concert?.project ?? eff.jira.project;
@@ -174,6 +194,7 @@ export class Features {
       const folder = join(eff.featuresRoot, name);
       mkdirSync(join(folder, ".context"), { recursive: true });
       if (task) writeFeatureJira(folder, { task, subtasks: carry.subtasks ?? {} });
+      if (brief) writeDoc(folder, "brief", brief);
       const feature: Feature = {
         id: randomUUID(),
         ...(hall ? { hall } : {}),
@@ -194,6 +215,7 @@ export class Features {
         ...(input.tuneUp ? { tuneUp: input.tuneUp } : {}),
         ...(carry.continuedFrom ? { continuedFrom: carry.continuedFrom } : {}),
         ...(task ? { jiraTask: { key: task, ...(taskSummary ? { summary: taskSummary } : {}) } } : {}),
+        ...(carry.jiraTrack ? { jiraTrack: carry.jiraTrack } : {}),
         ...(concert && level !== "off" ? { jiraConcert: concert.name } : {}),
       };
       this.store.update((s) => ({ ...s, features: [...s.features, feature] }));
@@ -659,6 +681,179 @@ export class Features {
   jiraOf(featureId: string): FeatureJira {
     const f = this.get(featureId);
     return f ? readFeatureJira(f.folder) : { subtasks: {} };
+  }
+
+  /** The moves Jira offers for the feature's task or a repo's subtask, for the user to pick from (manual Jira status). */
+  async jiraMoves(featureId: string, key: string): Promise<Result<JiraMove[]>> {
+    try {
+      return ok(await this.manualJira(featureId, key).transitions(key));
+    } catch (e) {
+      return fail(e);
+    }
+  }
+
+  /**
+   * Moves the feature's task or a repo's subtask as the user picked (manual Jira status), and holds it: Superconductor
+   * does not move it until the user gives it back. The new status's name.
+   */
+  async setJiraStatus(featureId: string, key: string, moveId: string): Promise<Result<string>> {
+    try {
+      const j = this.manualJira(featureId, key);
+      const before = this.get(featureId)?.jiraTrack?.[key];
+      // Held first, so a move under way stops before it (Jira.follow asks).
+      this.track(featureId, key, { ...before, held: true });
+      let status: string;
+      try {
+        status = await j.transition(key, moveId);
+      } catch (e) {
+        this.track(featureId, key, before);
+        throw e;
+      } finally {
+        this.jiraChanged(key);
+      }
+      this.track(featureId, key, { ...before, held: true, status });
+      this.logJira(featureId, `${key} set to ${status} by you: it stays there until you give it back.`);
+      return ok(status);
+    } catch (e) {
+      return fail(e);
+    }
+  }
+
+  /**
+   * Gives an issue the user holds back to Superconductor, in every feature that has it: from the status it has now it
+   * follows the work again (followJira), forward only.
+   */
+  async giveBackJira(featureId: string, key: string): Promise<Result<void>> {
+    try {
+      const { status } = await this.manualJira(featureId, key).issue(key);
+      this.jiraWaiting.clear();
+      for (const f of this.store.get().features) if (f.id === featureId || (!f.archived && f.jiraTrack?.[key]?.held)) this.track(f.id, key, { status });
+      this.logJira(featureId, `${key} (${status}) given back: Superconductor moves it as the work advances.`);
+      return ok(undefined);
+    } catch (e) {
+      return fail(e);
+    }
+  }
+
+  /** An issue's status was changed from here: a task that waited for it may be done now, in any feature. */
+  private jiraChanged(key: string): void {
+    this.jiraWaiting.clear();
+    this.onJiraMoved(key);
+  }
+
+  /** What following an issue stands at (undefined: nothing kept). */
+  private track(featureId: string, key: string, t: JiraTrack | undefined): void {
+    this.patch(featureId, (x) => {
+      const { [key]: _old, ...others } = x.jiraTrack ?? {};
+      const next = t && Object.keys(t).length ? { ...others, [key]: t } : others;
+      const { jiraTrack: _t, ...rest } = x;
+      return Object.keys(next).length ? { ...rest, jiraTrack: next } : rest;
+    });
+  }
+
+  private logJira(featureId: string, text: string): void {
+    const f = this.get(featureId);
+    if (f) appendLog(f.folder, { from: "superconductor", text });
+  }
+
+  /** The passes under way, by feature: one at a time, and archiving waits for it. */
+  private following = new Map<string, Promise<boolean>>();
+  /** Features whose next movement is starting: their issues go back to in progress, whatever an overview of the old one says. */
+  private turning = new Set<string>();
+  /** Issues Jira refused to move, until when they are left alone (by feature, key and stage). */
+  private jiraRetry = new Map<string, number>();
+  /** Tasks whose work is done but a subtask is not, until when Jira is not asked again: all dropped once an issue is moved or given back here. */
+  private jiraWaiting = new Map<string, number>();
+
+  /**
+   * Manual Jira status: moves the feature's task and its repos' own issues on as the work advances, as an overview shows
+   * it: in progress once there are changes, in review once a PR is open, done once all is merged. An issue is moved once
+   * per stage, only forward, through Jira's own transitions (Jira.follow), and never while the user holds it. Whether
+   * anything was moved. `now`: a pass of its own, after one under way, that also tries what is left alone for a while
+   * (the last one before archiving; an issue just given back).
+   */
+  followJira(featureId: string, ov: Pick<FeatureOverview, "repos">, now = false): Promise<boolean> {
+    const running = this.following.get(featureId);
+    if (running) return now ? running.then(() => this.followJira(featureId, ov, true)) : running;
+    const pass = this.followPass(featureId, ov, now)
+      .catch((e: Error) => {
+        appLog.warn("features.followJira", `could not follow ${this.get(featureId)?.name ?? featureId}'s issues: ${e.message}`);
+        return false;
+      })
+      .finally(() => this.following.delete(featureId));
+    this.following.set(featureId, pass);
+    return pass;
+  }
+
+  private async followPass(featureId: string, ov: Pick<FeatureOverview, "repos">, now: boolean): Promise<boolean> {
+    const f = this.get(featureId);
+    if (!f || f.archived || f.kind === "chat" || this.turning.has(featureId)) return false;
+    const eff = this.eff(f.line);
+    if (eff.jiraStatus !== "manual" || eff.jira.level === "off") return false;
+    // An overview from before a movement (or a renamed branch) is about other work.
+    const repos = f.repos.flatMap((r) => ov.repos.find((x) => x.name === r.name && x.branch === r.branch) ?? []);
+    if (repos.length !== f.repos.length) return false;
+    const links = readFeatureJira(f.folder);
+    const issues = new Map<string, RepoOverview[]>();
+    for (const r of repos) {
+      const own = links.subtasks[r.name];
+      if (own && own !== links.task) issues.set(own, [...(issues.get(own) ?? []), r]);
+    }
+    // The task last: it is done only once its subtasks are.
+    if (links.task) issues.set(links.task, repos);
+    let j: Jira | null = null;
+    let moved = false;
+    for (const [key, its] of issues) {
+      const stage = workStage(its);
+      const held = () => jiraHeld(this.store.get().features, key);
+      const track = this.get(featureId)?.jiraTrack?.[key];
+      const retry = `${featureId} ${key} ${stage}`;
+      if (!stage || held() || (track?.stage && STAGE_RANK[stage] <= STAGE_RANK[track.stage])) continue;
+      if (!now && Math.max(this.jiraRetry.get(retry) ?? 0, this.jiraWaiting.get(retry) ?? 0) > Date.now()) continue;
+      if (stage === "done" && this.unfinishedElsewhere(f, key)) continue;
+      j ??= this.jira(f.line);
+      if (!j) return moved;
+      try {
+        const r = await j.follow(key, stage, track?.status, held);
+        if (!r) continue;
+        if (r === "waiting") {
+          this.jiraWaiting.set(retry, Date.now() + JIRA_RETRY_MS);
+          continue;
+        }
+        if (r.moved) this.jiraChanged(key);
+        moved ||= r.moved;
+        if (held()) continue;
+        this.track(featureId, key, { stage, ...(r.ours ? { status: r.status } : track?.status ? { status: track.status } : {}) });
+        if (r.moved) this.logJira(featureId, `${key} moved to ${r.status} in Jira: ${STAGE_WHY[stage]}.`);
+      } catch (e) {
+        // Refused on the way, perhaps after a first move.
+        this.jiraChanged(key);
+        if (!this.jiraRetry.has(retry)) this.logJira(featureId, `Could not move ${key} on in Jira (${STAGE_WHY[stage]}): ${(e as Error).message}`);
+        this.jiraRetry.set(retry, Date.now() + JIRA_RETRY_MS);
+      }
+    }
+    return moved;
+  }
+
+  /** Whether another live feature with this issue still has work to do on it. */
+  private unfinishedElsewhere(f: Feature, key: string): boolean {
+    return this.store.get().features.some((x) => {
+      if (x.id === f.id || x.archived || x.kind === "chat" || x.status === "done") return false;
+      const l = readFeatureJira(x.folder);
+      return l.task === key || Object.values(l.subtasks).includes(key);
+    });
+  }
+
+  /** The Jira client to set `key`'s status with; throws unless the feature's orchestra is manual and the key is in its jira.txt. */
+  private manualJira(featureId: string, key: string): Jira {
+    const f = this.get(featureId);
+    if (!f || f.archived) throw new Error("Unknown or archived feature.");
+    const eff = this.eff(f.line);
+    if (eff.jiraStatus !== "manual") throw new Error(`Jira status is automatic${f.line ? ` in the ${f.line} orchestra` : " without an orchestra"}: set it to manual in Configure → Orchestras to change it here.`);
+    if (eff.jira.level === "off") throw new Error("Jira is off for this feature.");
+    const links = readFeatureJira(f.folder);
+    if (key !== links.task && !Object.values(links.subtasks).includes(key)) throw new Error(`${key} is not an issue of this feature.`);
+    return this.requireJira(f.line);
   }
 
   /**
@@ -1238,13 +1433,15 @@ export class Features {
    * briefs, and its log with a note at the end.
    */
   private async carryOn(
-    src: Pick<Feature, "name" | "folder" | "line">,
+    src: Pick<Feature, "name" | "folder" | "line" | "jiraTrack">,
     opts: { repos: string[]; title?: string },
     carry: { subtasks?: boolean; continuedFrom?: Feature["continuedFrom"]; startAt?: Record<string, StartAt>; note: string },
   ): Promise<Result<Feature>> {
     const known = opts.repos.filter((r) => this.config.repos.some((x) => x.name === r));
     const jira = readFeatureJira(src.folder);
     const level = this.eff(src.line).jira.level;
+    // What the user held stays held; how far the old work was says nothing about the new branches.
+    const held = Object.entries(src.jiraTrack ?? {}).flatMap(([key, t]) => (t.held ? [[key, { held: true, ...(t.status ? { status: t.status } : {}) }] as const] : []));
     const r = await this.create(
       {
         repos: known,
@@ -1256,6 +1453,8 @@ export class Features {
         ...(carry.subtasks ? { subtasks: Object.fromEntries(Object.entries(jira.subtasks).filter(([repo]) => known.includes(repo))) } : {}),
         ...(carry.continuedFrom ? { continuedFrom: carry.continuedFrom } : {}),
         ...(carry.startAt ? { startAt: carry.startAt } : {}),
+        ...(held.length ? { jiraTrack: Object.fromEntries(held) } : {}),
+        hasBrief: existsSync(join(src.folder, "brief.md")),
       },
     );
     if (!r.ok) return r;
@@ -1314,6 +1513,16 @@ export class Features {
    * repos that leave have their worktree removed; new ones are added.
    */
   async nextPlatform(featureId: string, input: NextPlatform, ov: FeatureOverview, stagesFor: (repo: string) => ReleaseStage[]): Promise<Result<NextPlatformResult>> {
+    await this.following.get(featureId);
+    this.turning.add(featureId);
+    try {
+      return await this.startMovement(featureId, input, ov, stagesFor);
+    } finally {
+      this.turning.delete(featureId);
+    }
+  }
+
+  private async startMovement(featureId: string, input: NextPlatform, ov: FeatureOverview, stagesFor: (repo: string) => ReleaseStage[]): Promise<Result<NextPlatformResult>> {
     const f = this.get(featureId);
     if (!f || f.archived) return fail("Unknown or archived feature.");
     const repos = [...new Set(input.repos)];
@@ -1330,7 +1539,7 @@ export class Features {
     const ended = endedPlatform(f, ov, jira, stagesFor);
     const n = ended.n + 1;
     const goal = input.goal?.trim() || undefined;
-    const level = this.eff(f.line).jira.level;
+    const { jira: { level }, jiraStatus } = this.eff(f.line);
     const ownSubtasks = Boolean(jira.task) && level !== "off" && input.jira !== "reuse";
     // A second movement makes it a symphony.
     this.patch(featureId, (x) => ({
@@ -1341,14 +1550,21 @@ export class Features {
     }));
 
     // Jira: new subtasks for the platform (with its PRs), or the old ones (and the task) back in progress.
-    const j = jira.task && level !== "off" ? this.jira(f.line) : null;
     if (jira.task && level !== "off") {
-      if (input.jira === "reuse") {
-        if (j) {
-          const keys = [jira.task, ...repos.map((r) => jira.subtasks[r]).filter((k): k is string => Boolean(k))];
-          for (const k of keys) await j.startProgress(k).catch((e: Error) => warnings.push(`${k}: ${e.message}`));
-        } else warnings.push("Jira is not connected: move the task and subtasks back to in progress yourself.");
-      } else {
+      const manual = jiraStatus === "manual";
+      const reuse = input.jira === "reuse";
+      const all = [jira.task, ...(reuse ? repos.map((r) => jira.subtasks[r]).filter((k): k is string => Boolean(k)) : [])];
+      // Manual: the task follows the new movement even when its subtasks are new; what the user holds stays put.
+      const keys = manual ? all.filter((k) => !jiraHeld(this.store.get().features, k)) : reuse ? all : [];
+      const j = keys.length ? this.jira(f.line) : null;
+      if (keys.length && !j) warnings.push("Jira is not connected: move the task and subtasks back to in progress yourself.");
+      for (const k of j ? keys : []) {
+        // The new movement's work moves it on from there (followJira).
+        const back = await j!.startProgress(k).catch((e: Error) => void warnings.push(`${k}: ${e.message}`));
+        this.jiraChanged(k);
+        if (manual) this.track(featureId, k, back ? { status: back } : {});
+      }
+      if (!reuse) {
         // New subtasks for the movement, made as each repo's PR is opened (named after its goal).
         for (const r of repos) delete jira.subtasks[r];
         writeFeatureJira(f.folder, jira);

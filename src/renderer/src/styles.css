@@ -2409,6 +2409,13 @@ button.planning-chip { font: inherit; background: var(--card); padding: 1px 2px;
 /* Jira tab */
 .jira-tab h3 { margin: 4px 0 6px; font-size: 13px; }
 .jira-tab .jira-summary { font-size: 13px; }
+.jira-tab .jira-set-status { font-size: 12px; }
+.jira-status-by { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.jira-repos .jira-status-by { display: flex; margin-top: 3px; }
+.jira-held { color: var(--accent); font-weight: 600; }
+.menu.jira-moves { z-index: 50; max-height: 60vh; overflow: auto; font-size: 12.5px; }
+.menu.jira-moves > .muted { padding: 6px 10px; max-width: 260px; }
+.jira-status-mode { margin: 10px 0; }
 .jira-repos { border-collapse: collapse; font-size: 12.5px; width: 100%; }
 .jira-repos th { text-align: left; font-weight: 600; color: var(--muted); padding: 4px 8px; }
 .jira-repos td { padding: 4px 8px; vertical-align: middle; }

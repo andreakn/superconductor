@@ -39,6 +39,7 @@ test("issues are read with basic auth and get browse URLs", async () => {
   const j = new Jira(auth, f.fn);
   const i = await j.issue("ABC-1");
   assert.deepEqual(i, { key: "ABC-1", summary: "Big thing", status: "In Progress", type: "Story", url: "https://acme.atlassian.net/browse/ABC-1", subtasks: [{ key: "ABC-2", summary: "web" }] });
+  assert.match(f.calls[0].path, /fields=[^&]*description/);
   assert.equal(f.calls[0].auth, `Basic ${Buffer.from("me@acme.com:t0k").toString("base64")}`);
 });
 
@@ -343,6 +344,39 @@ test("a new task is assigned to the user, unless the concert names an assignee o
   assert.equal(await new Jira(auth, refused.fn).createTask("ABC", "Do it"), "ABC-10");
 });
 
+test("the moves Jira offers for an issue are listed, and a picked one is made", async () => {
+  const offered = [
+    { id: "11", name: "Send to test", to: { name: "In Test", statusCategory: { key: "indeterminate" } } },
+    { id: "21", name: "Done", to: { name: "Done", statusCategory: { key: "done" } } },
+    { id: "31", name: "Reopen" },
+  ];
+  const f = fakeFetch({
+    "GET /rest/api/3/issue/ABC-1/transitions": () => [200, { transitions: offered }],
+    "POST /rest/api/3/issue/ABC-1/transitions": () => [200, {}],
+    "GET /rest/api/3/issue/ABC-2/transitions": () => [200, {}],
+  });
+  const j = new Jira(auth, f.fn);
+  assert.deepEqual(await j.transitions("ABC-1"), [
+    { id: "11", name: "Send to test", status: "In Test", category: "indeterminate" },
+    { id: "21", name: "Done", status: "Done", category: "done" },
+    { id: "31", name: "Reopen", status: "Reopen", category: "new" },
+  ]);
+  assert.deepEqual(await j.transitions("ABC-2"), []);
+  assert.equal(await j.transition("ABC-1", "11"), "In Test");
+  assert.deepEqual(f.calls.filter((c) => c.method === "POST").map((c) => c.body), [{ transition: { id: "11" } }]);
+});
+
+test("a move Jira no longer offers is refused without a call, and Jira's own refusal says why", async () => {
+  const f = fakeFetch({
+    "GET /rest/api/3/issue/ABC-1/transitions": () => [200, { transitions: [{ id: "21", name: "Done", to: { name: "Done", statusCategory: { key: "done" } } }] }],
+    "POST /rest/api/3/issue/ABC-1/transitions": () => [400, { errors: { resolution: "Resolution is required." } }],
+  });
+  const j = new Jira(auth, f.fn);
+  await assert.rejects(j.transition("ABC-1", "11"), /no longer offers that status for ABC-1/);
+  assert.equal(f.calls.some((c) => c.method === "POST"), false);
+  await assert.rejects(j.transition("ABC-1", "21"), /HTTP 400 \(resolution: Resolution is required\.\)/);
+});
+
 test("closing picks a Won't Do kind of done transition before Done, and never one out of done", () => {
   const t = (id: string, name: string, to: string, cat: string) => ({ id, name, to: { name: to, statusCategory: { key: cat } } });
   const start = t("1", "Start", "In Progress", "indeterminate");
@@ -372,4 +406,11 @@ test("close without a transition to a done status says so and moves nothing", as
   });
   await assert.rejects(new Jira(auth, f.fn).close("ABC-6"), /ABC-6 \(To Do\) has no transition to a done status/);
   assert.equal(f.calls.filter((c) => c.method === "POST").length, 0);
+});
+
+test("one issue's status is read from the issue itself, as the search gives it", async () => {
+  const issue = { key: "ABC-7", fields: { summary: "Gift receipts", status: { name: "In Test", statusCategory: { key: "indeterminate" } }, assignee: { displayName: "Kim" } } };
+  const f = fakeFetch({ "GET /rest/api/3/issue/ABC-7?fields=summary,status,assignee,issuetype": () => [200, issue] });
+  const s = await new Jira(auth, f.fn).statusNow("ABC-7");
+  assert.deepEqual([s.key, s.status, s.category, s.assignee, s.summary], ["ABC-7", "In Test", "indeterminate", "Kim", "Gift receipts"]);
 });

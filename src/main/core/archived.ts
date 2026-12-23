@@ -69,6 +69,7 @@ export function readArchived(folder: string): ArchivedFeature | null {
       messages: messagesIn(join(folder, file)),
       ...(chat.lessons || chat.coda ? { aside: true as const } : {}),
     })),
+    ...(f.jiraTrack ? { jiraTrack: f.jiraTrack } : {}),
     closedPrs: record.closedPrs ?? [],
     ...(f.dropped?.length ? { dropped: f.dropped } : {}),
   };

@@ -130,6 +130,10 @@ whole song. The agents work in the
 feature folder and see all of its repos. With Jira on, a feature can be
 tied to a task (`jira.txt` in its folder) and each repo to a subtask, made
 when the repo's PR is opened (a repo that never ships leaves none behind).
+Made from a task, a feature starts with the task's description as its
+`brief.md`. In an orchestra with manual Jira status, Superconductor moves the
+issues along as the work advances, and you can take one over in the feature's
+Jira tab and give it back.
 
 In a repo you add to Superconductor, an optional `.devtools/config.json` sets its
 scripts (`.devtools/` has a neutral name on purpose: it is committed to repos
@@ -169,7 +173,8 @@ deployed turns out wrong and needs a new revision. Once a feature's PRs are
 merged (or closed), **＋ movement** in its header (or "Next movement…" on the
 all-merged banner) starts its next movement: a title, the repos (others from
 the orchestra can join, and repos can leave), and for Jira either new
-subtasks for the movement or the same ones moved back to In Progress. Each
+subtasks for the movement or the same ones moved back to In Progress (where
+the orchestra's Jira status is manual, except those you hold). Each
 repo gets a new branch from its base (`…-p2`) in the same folder, so its chat
 carries on; the feature keeps its chats, log, to-dos and plan (`plan.md` gets
 a section per movement, `## II. Migrate the data`), and the agents are told

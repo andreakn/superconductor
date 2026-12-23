@@ -16,7 +16,7 @@ export const servesLine = (repo: { line?: string }, line?: string) => !line || !
 export const reposFor = <R extends { line?: string }>(repos: R[], line?: string): R[] => repos.filter((r) => servesLine(r, line));
 
 /** What the window needs of a line's settings: its own where it has them, else the general ones. */
-export function lineConfig(c: ConfigView, line?: string): { jira?: JiraView; prInstructions?: string } {
+export function lineConfig(c: ConfigView, line?: string): { jira?: JiraView; jiraStatus?: "manual"; prInstructions?: string } {
   const own = (line && c.lines?.[line]) || {};
-  return { jira: own.jira ?? c.jira, prInstructions: own.prInstructions ?? c.prInstructions };
+  return { jira: own.jira ?? c.jira, ...(own.jiraStatus === "manual" ? { jiraStatus: own.jiraStatus } : {}), prInstructions: own.prInstructions ?? c.prInstructions };
 }

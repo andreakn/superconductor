@@ -37,6 +37,17 @@ export const WISH_STATUS: Partial<Record<WishStage, FeatureStatus>> = {
 };
 
 /**
+ * How far the work in these repos is: started once one has changes, in review once a PR is open, done once every PR
+ * is merged or closed (one merged) and nothing is left over; null: not started.
+ */
+export function workStage(repos: FeatureOverview["repos"]): "active" | "review" | "done" | null {
+  const done = repos.every((r) => !r.local?.uncommitted && (r.pr ? r.pr.state === "MERGED" || r.pr.state === "CLOSED" : !r.local?.aheadBase)) && repos.some((r) => r.pr?.state === "MERGED");
+  if (done) return "done";
+  if (repos.some((r) => r.pr?.state === "OPEN" || r.pr?.state === "DRAFT")) return "review";
+  return repos.some((r) => (r.local?.uncommitted ?? 0) > 0 || (r.local?.aheadBase ?? 0) > 0) ? "active" : null;
+}
+
+/**
  * The status the feature's work says it has now, when that differs from its own (null: no change).
  * A wish follows its stage both ways; any other feature only moves forward: planning → active once a
  * repo has changes, → review once a PR is open, → done once every PR is merged or closed (one merged).
@@ -51,15 +62,7 @@ export function autoStatus(f: Pick<Feature, "status" | "kind" | "archived" | "wi
     return to && to !== cur ? to : null;
   }
   if (!ov?.repos.length) return null;
-  const done =
-    ov.repos.every((r) => !r.local?.uncommitted && (r.pr ? r.pr.state === "MERGED" || r.pr.state === "CLOSED" : !r.local?.aheadBase)) && ov.repos.some((r) => r.pr?.state === "MERGED");
-  const to: FeatureStatus = done
-    ? "done"
-    : ov.repos.some((r) => r.pr?.state === "OPEN" || r.pr?.state === "DRAFT")
-      ? "review"
-      : ov.repos.some((r) => (r.local?.uncommitted ?? 0) > 0 || (r.local?.aheadBase ?? 0) > 0)
-        ? "active"
-        : cur;
+  const to: FeatureStatus = workStage(ov.repos) ?? cur;
   return (RANK[to] ?? -1) > (RANK[cur] ?? -1) ? to : null;
 }
 

@@ -7,6 +7,7 @@ import { parseKeyLike } from "../../shared/jirakey.ts";
 import type { Feature, FeatureJira, FeatureOverview, JiraAlignment, JiraConcert, JiraStatus, RekeyPreview, Result, TaskChangePlan } from "../../shared/types.ts";
 import { askChoice, askConfirm, askText, DialogTitle, tell } from "./Dialog.tsx";
 import { repoLabel } from "./labels.ts";
+import { JiraSetStatus, type MovedIssues } from "./JiraSetStatus.tsx";
 import { JiraStatusChip } from "./Overview.tsx";
 import { taskKeyFor } from "./jiraCheck.ts";
 
@@ -64,6 +65,9 @@ export function JiraTab(props: {
   jira: FeatureJira;
   site?: string;
   concerts: JiraConcert[];
+  /** The orchestra's Jira status is manual: Superconductor moves the issues, and the user can take them over here. */
+  manualStatus: boolean;
+  moved: MovedIssues;
   onChanged: () => void;
 }) {
   const { f, ov, jira, site, concerts } = props;
@@ -71,6 +75,23 @@ export function JiraTab(props: {
   const [result, setResult] = useState<string[] | null>(null);
   const [plan, setPlan] = useState<TaskChangePlan | null>(null);
   const live = !f.archived;
+  const settable = live && props.manualStatus;
+  const setStatus = (j: JiraStatus | { key: string }) =>
+    settable && (
+      <JiraSetStatus
+        featureId={f.id}
+        issue={j.key}
+        disabled={!!busy}
+        onSet={(to) => {
+          props.moved.note(j.key, to);
+          props.onChanged();
+        }}
+        onGivenBack={() => {
+          props.moved.forget(j.key);
+          props.onChanged();
+        }}
+      />
+    );
 
   const run = async (what: string, fn: () => Promise<Result<JiraAlignment> | null>) => {
     setBusy(what);
@@ -114,7 +135,8 @@ export function JiraTab(props: {
         <div className="row wrap">
           {taskStatus ? (
             <>
-              <JiraStatusChip j={taskStatus} site={site} />
+              <JiraStatusChip j={props.moved.shown(taskStatus)} site={site} />
+              {setStatus(taskStatus)}
               {(taskStatus as Partial<JiraStatus>).summary && <span className="jira-summary">{(taskStatus as JiraStatus).summary}</span>}
             </>
           ) : (
@@ -206,8 +228,9 @@ export function JiraTab(props: {
                     <b>{repoLabel(r.name)}</b>
                   </td>
                   <td>
-                    {status ? <JiraStatusChip j={status} site={site} /> : <span className="muted">none</span>}{" "}
-                    {key && <span className="muted small">{own ? "own" : "feature task"}</span>}
+                    {status ? <JiraStatusChip j={props.moved.shown(status)} site={site} /> : <span className="muted">none</span>}{" "}
+                    {key && <span className="muted small">{own ? "own" : "feature task"}</span>}{" "}
+                    {own && own !== jira.task && status && setStatus(status)}
                   </td>
                   <td>
                     <code>{r.branch}</code>

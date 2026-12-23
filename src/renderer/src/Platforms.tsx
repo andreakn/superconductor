@@ -135,7 +135,7 @@ function PastChip({ f, p }: { f: Feature; p: PastPlatform }) {
 }
 
 /** The next movement: its title, its repos (the current ones, and others from the orchestra), and how Jira tracks it. */
-export function NextPlatformDialog(props: { f: Feature; ov: FeatureOverview | null; hasTask: boolean; onCancel: () => void; onDone: () => void }) {
+export function NextPlatformDialog(props: { f: Feature; ov: FeatureOverview | null; hasTask: boolean; /** The orchestra's Jira status is manual. */ manualStatus: boolean; onCancel: () => void; onDone: () => void }) {
   const { f } = props;
   const blockers = leftBehind(props.ov);
   const n = current(f).n + 1;
@@ -211,11 +211,11 @@ export function NextPlatformDialog(props: { f: Feature; ov: FeatureOverview | nu
           <div className="platform-jira">
             <label>
               <input type="radio" checked={jira === "own"} onChange={() => setJira("own")} /> <b>Tracked on its own</b>
-              <span className="muted"> — a new Jira subtask per repo for this movement</span>
+              <span className="muted"> — a new Jira subtask per repo for this movement{props.manualStatus && "; the task goes back to In Progress, unless you hold it"}</span>
             </label>
             <label>
               <input type="radio" checked={jira === "reuse"} onChange={() => setJira("reuse")} /> <b>Same subtasks</b>
-              <span className="muted"> — the task and the repos' subtasks go back to In Progress</span>
+              <span className="muted"> — the task and the repos' subtasks go back to In Progress{props.manualStatus && ", except those you hold"}</span>
             </label>
           </div>
         )}

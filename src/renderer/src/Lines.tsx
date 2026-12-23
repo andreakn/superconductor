@@ -270,6 +270,24 @@ function LineSection(props: {
         ))}
       </div>
       {jiraMode === "general" && <p className="muted small">Features on this line use {general}.</p>}
+      {jiraMode !== "off" && (
+        <div className="row jira-status-mode">
+          <span>Jira status</span>
+          <div className="segmented small">
+            <button className={line.jiraStatus === "manual" ? "" : "active"} onClick={() => props.onChange({ jiraStatus: undefined })}>
+              Automatic
+            </button>
+            <button className={line.jiraStatus === "manual" ? "active" : ""} onClick={() => props.onChange({ jiraStatus: "manual" })}>
+              Manual
+            </button>
+          </div>
+          <small className="muted">
+            {line.jiraStatus === "manual"
+              ? "Superconductor moves each issue along as its work advances: in progress, in review with a PR, done once merged. You can take an issue over in the feature's Jira tab, and give it back."
+              : "Jira's own workflow follows GitHub."}
+          </small>
+        </div>
+      )}
       {jiraMode === "own" && jira && (
         <>
           <div className="levels">

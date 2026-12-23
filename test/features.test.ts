@@ -17,6 +17,7 @@ import { archivePath, Store } from "../src/main/core/store.ts";
 import { SONGS } from "../src/shared/songs.ts";
 import { featureMetrics } from "../src/shared/linernotes.ts";
 import { branchTag } from "../src/main/core/naming.ts";
+import { superconductorInstructions } from "../src/main/core/mcp.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-feat-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -495,6 +496,86 @@ test("a description that starts with a key links that task, if Jira knows it", a
   assert.ok(b.ok, !b.ok ? b.error : "");
   assert.equal(features.jiraOf(b.value.id).task, undefined, "not an issue: no task, and no failure");
   await until(settled(store));
+});
+
+test("a feature made from a Jira task starts with what the task says as its brief; an encore keeps its own", async () => {
+  const issue = { key: "SHOP-1", summary: "Gift receipts", description: "Print them without prices.", status: "To Do", type: "Task", url: "https://j/browse/SHOP-1" };
+  const fake = { issue: async (key: string) => ({ ...issue, key, ...(key === "SHOP-2" ? { description: undefined } : {}) }) } as unknown as Jira;
+  const store = new Store(join(tmp, "s-brief", "state.json"));
+  const features = new Features(store, config({ jira: { level: "optional" } }), join(tmp, "s-brief", "logs"), () => fake, noPrs());
+  const make = async (input: Parameters<Features["create"]>[0]) => {
+    const r = await features.create(input);
+    assert.ok(r.ok, !r.ok ? r.error : "");
+    return r.value;
+  };
+  const f = await make({ repos: [], jira: { key: "SHOP-1" } });
+  const brief = readFileSync(join(f.folder, "brief.md"), "utf8");
+  assert.match(brief, /^# SHOP-1: Gift receipts\n\nRead from Jira .*\n\n> Print them without prices\.\n$/);
+  assert.match(superconductorInstructions(f), /The task's text, as Jira had it when the feature was made, is in brief\.md/);
+  assert.ok(existsSync(join((await make({ text: "SHOP-1 with a barcode", repos: [] })).folder, "brief.md")), "a description that starts with the key too");
+  const bare = await make({ repos: [], jira: { key: "SHOP-2" } });
+  assert.equal(existsSync(join(bare.folder, "brief.md")), false, "no description: no brief");
+  assert.doesNotMatch(superconductorInstructions(bare), /The task's text/);
+
+  // Carried on: the brief as it was worked out since, and what the user held.
+  writeFileSync(join(f.folder, "brief.md"), "# Our own brief\n");
+  const src = { id: f.id, name: f.name, folder: f.folder, archivedAt: "2026-12-01T00:00:00Z", createdAt: f.createdAt, repos: [], chats: [], closedPrs: [], jiraTrack: { "SHOP-1": { held: true as const, stage: "done" as const, status: "In Test" }, "SHOP-7": { stage: "done" as const } } };
+  const again = await features.continueFrom(src, { repos: [] });
+  assert.ok(again.ok, !again.ok ? again.error : "");
+  assert.equal(readFileSync(join(again.value.folder, "brief.md"), "utf8"), "# Our own brief\n");
+  assert.deepEqual(again.value.jiraTrack, { "SHOP-1": { held: true, status: "In Test" } });
+});
+
+test("manual Jira status: the user moves the feature's task and subtasks; anything else is refused", async () => {
+  const moved: string[] = [];
+  const jiraOfLine: (string | undefined)[] = [];
+  const offered = [{ id: "11", name: "Send to test", status: "In Test", category: "indeterminate" }];
+  const fake = {
+    issue: async (key: string) => ({ key, summary: "Gift receipts", status: "To Do", type: "Task", url: "" }),
+    transitions: async () => offered,
+    transition: async (key: string, id: string) => {
+      if (id !== "11") throw new Error("Jira no longer offers that status");
+      moved.push(key);
+      return "In Test";
+    },
+  } as unknown as Jira;
+  let connected = true;
+  const store = new Store(join(tmp, "s-manual", "state.json"));
+  const cfg = (over: Partial<ResolvedLocalConfig> = {}) => config({ jira: { level: "optional" }, lines: { Hand: { jiraStatus: "manual" }, Auto: {} }, ...over });
+  const features = new Features(store, cfg(), join(tmp, "s-manual", "logs"), (line) => (jiraOfLine.push(line), connected ? fake : null), noPrs());
+  const make = async (line?: string) => {
+    const r = await features.create({ repos: [], ...(line ? { line } : {}), jira: { key: "ABC-1" } });
+    assert.ok(r.ok, !r.ok ? r.error : "");
+    writeFileSync(join(r.value.folder, "jira.txt"), "ABC-1\nweb: ABC-2\n");
+    return r.value;
+  };
+  const refused = async (id: string, key: string, why: RegExp) => {
+    for (const r of [await features.jiraMoves(id, key), await features.setJiraStatus(id, key, "11"), await features.giveBackJira(id, key)]) assert.match(r.ok ? "not refused" : r.error, why);
+  };
+  const hand = await make("Hand");
+  jiraOfLine.length = 0;
+  assert.deepEqual(await features.jiraMoves(hand.id, "ABC-1"), { ok: true, value: offered });
+  assert.deepEqual(await features.setJiraStatus(hand.id, "ABC-1", "11"), { ok: true, value: "In Test" });
+  assert.deepEqual(await features.setJiraStatus(hand.id, "ABC-2", "11"), { ok: true, value: "In Test" });
+  assert.deepEqual(moved, ["ABC-1", "ABC-2"]);
+  assert.deepEqual(jiraOfLine, ["Hand", "Hand", "Hand"], "the Jira of the feature's orchestra");
+  const stale = await features.setJiraStatus(hand.id, "ABC-1", "99");
+  assert.match(stale.ok ? "" : stale.error, /no longer offers/);
+
+  moved.length = 0;
+  await refused("nope", "ABC-1", /Unknown or archived/);
+  await refused(hand.id, "ABC-3", /ABC-3 is not an issue of this feature/);
+  await refused((await make("Auto")).id, "ABC-1", /automatic in the Auto orchestra/);
+  await refused((await make()).id, "ABC-1", /automatic without an orchestra/);
+  connected = false;
+  await refused(hand.id, "ABC-1", /Jira is not set up/);
+  connected = true;
+  features.setConfig(cfg({ jira: { level: "off" } }));
+  await refused(hand.id, "ABC-1", /Jira is off/);
+  features.setConfig(cfg());
+  store.update((s) => ({ ...s, features: s.features.map((f) => (f.id === hand.id ? { ...f, archived: true } : f)) }));
+  await refused(hand.id, "ABC-1", /Unknown or archived/);
+  assert.deepEqual(moved, []);
 });
 
 test("a feature linked to a Jira task is known by it: key and summary kept for the sidebar", async () => {

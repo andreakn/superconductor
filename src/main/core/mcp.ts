@@ -19,7 +19,7 @@ import type { Coordinator } from "./coordination.ts";
 import { changes, fullPatch } from "./diff.ts";
 import { addTodo, appendLog, readDocs, removeTodo, setTodo } from "./docs.ts";
 import { findTodo, todoLabel } from "../../shared/todos.ts";
-import { readFeatureJira } from "./jira.ts";
+import { hasJiraBrief, readFeatureJira } from "./jira.ts";
 import { platformText } from "./platforms.ts";
 import { repoFile } from "./mainline.ts";
 import { RUNNING_SCRIPT } from "./running.ts";
@@ -1360,7 +1360,7 @@ export function superconductorInstructions(
   const naming = f.repos.map((r) => namingText(r.name, namingRules(r.source))).filter(Boolean);
   const mine = chat?.repo ? f.repos.find((r) => r.name === chat.repo) : undefined;
   const common = [
-    jira.task ? `The feature is Jira task ${jira.task} (see jira.txt in the feature folder); each repo's branch carries its own subtask key.` : "",
+    jira.task ? `The feature is Jira task ${jira.task} (see jira.txt in the feature folder); each repo's branch carries its own subtask key.${hasJiraBrief(f.folder) ? " The task's text, as Jira had it when the feature was made, is in brief.md: read it first." : ""}` : "",
     "To link a repo to its Jira issue, use the LinkJira tool; a repo is only linked once it succeeds.",
     `Put output that is not code to check in (reports, analyses, findings, diagrams, exports, screenshots, data you gathered) in ${join(f.folder, "artifacts")}/, with a clear file name (markdown for text): the user sees it in the feature's Artifacts tab, and it is kept with the feature. Code changes belong in the repos.`,
     `Files the user attaches to a message are listed after it under "${ATTACHED_MARK}", by path: read them.`,
