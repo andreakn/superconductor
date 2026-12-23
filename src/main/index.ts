@@ -181,6 +181,8 @@ import { addUsage, autoStatus, type NoteRecord, type TurnUsage, usageText } from
 import { liveRows, noteRows, type UsageRow } from "../shared/usage.ts";
 import { ghNotes, type NoteSource, noteFile, noteOfArchive, notesForArchive, rebuildAll, writeIndexes, writeNote as writeLinerNote } from "./core/linernotes.ts";
 import { Watching } from "./core/watching.ts";
+import { SpeechModels } from "./core/speechmodels.ts";
+import { SPEECH_SCHEME } from "../shared/speech.ts";
 
 app.setName("Superconductor");
 // After a crash macOS asks, at the next start, whether to reopen the app's
@@ -190,7 +192,11 @@ if (process.platform === "darwin") systemPreferences.setUserDefault("ApplePersis
 // SUPERCONDUCTOR_DATA points the app at another state folder (screenshots, experiments).
 if (process.env.SUPERCONDUCTOR_DATA) app.setPath("userData", process.env.SUPERCONDUCTOR_DATA);
 // The liner notes' site, shown in the window's Liner notes screen (linernotes://notes/…); registered before the app is ready.
-protocol.registerSchemesAsPrivileged([{ scheme: "linernotes", privileges: { standard: true, secure: true } }]);
+// Speech to text's models, read by its worker (speechmodel://models/<id>/…; core/speechmodels.ts). Both in the one call Electron allows.
+protocol.registerSchemesAsPrivileged([
+  { scheme: "linernotes", privileges: { standard: true, secure: true } },
+  { scheme: SPEECH_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
 /** A throwaway/test/agent start (core/background.ts): the window appears without taking focus from the frontmost app. */
 const inBackground = startsInBackground(process.env, process.argv);
 // One Superconductor per state folder: a second start (e.g. typing `superconductor` again) shows the open window instead,
@@ -209,6 +215,12 @@ initLog(dataDir);
 const runningCommit = git(app.getAppPath(), "rev-parse", "HEAD").catch(() => undefined);
 /** The personal Todo list (core/todolist.ts): this machine only, in the data folder. */
 const todoList = new TodoListStore(join(dataDir, "todolist.json"));
+/** Speech to text's Whisper models (core/speechmodels.ts): this machine only, downloaded when the user asks for one. */
+const speechModels = new SpeechModels({
+  dir: join(dataDir, "speech-models"),
+  fetch: (url, init) => fetch(url, init),
+  onProgress: (status) => win && !win.isDestroyed() && win.webContents.send("speech:progress", status),
+});
 // The Superconductor checkout itself holds this machine's gitignored superconductor.local.json.
 // SUPERCONDUCTOR_CONFIG_DIR points elsewhere (tests, screenshots).
 const configDir = process.env.SUPERCONDUCTOR_CONFIG_DIR ?? app.getAppPath();
@@ -727,6 +739,17 @@ function handle(channel: string, fn: Handler): void {
 }
 /** The peer the window is looking at (null: this instance). */
 let remoteTarget: string | null = null;
+
+// Speech to text is this machine's own (localChannel): its models and microphone, also while a peer is shown.
+handle("speech:status", () => speechModels.status());
+handle("speech:download", (_e, id: string) => attempt(() => speechModels.download(id)));
+handle("speech:cancel", (_e, id: string) => speechModels.cancel(id));
+handle("speech:delete", (_e, id: string) => attempt(() => speechModels.delete(id)));
+handle("speech:microphone", async () => {
+  // macOS asks once and remembers. A background start (an agent's, a throwaway one) never puts its question before the user.
+  if (process.platform !== "darwin" || inBackground) return true;
+  return systemPreferences.askForMediaAccess("microphone");
+});
 
 /** What the window sees of the state: the hall it shows. */
 const shownState = () => store.of(store.active);
@@ -4577,6 +4600,7 @@ app.whenReady().then(async () => {
       headers: { "content-type": hit.type, "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src linernotes: data:", "x-content-type-options": "nosniff" },
     });
   });
+  protocol.handle(SPEECH_SCHEME, (req) => speechModels.respond(req.url));
   // Run from a clone, Superconductor is Electron itself: give it its own icon in the Dock.
   if (process.platform === "darwin" && existsSync(APP_ICON)) app.dock?.setIcon(nativeImage.createFromPath(APP_ICON));
   // A corrupt state file: the user decides (restore and relaunch, or quit) before anything opens.

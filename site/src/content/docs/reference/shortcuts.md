@@ -18,7 +18,7 @@ Cmd on macOS, Ctrl on Windows and Linux.
 | Back / forward to where you were | Cmd+[ / Cmd+] on macOS, Alt+← / Alt+→ on Windows and Linux |
 | Next unread: open the chat that asked, stopped or finished while you were away | Shift+U |
 | Run every program of the feature (Run tab) | R |
-| Stop the agent | . (or Esc in the message box) |
+| Stop the agent | . (or Esc in the message box; while you [dictate](../../guides/chats/#speech-to-text), Esc cancels that instead) |
 | Add a wish | Shift+E |
 | Settings | , |
 

@@ -13,6 +13,7 @@ import type { WorkingChat } from "./working.ts";
 import type { AgentRow } from "./agentsview.ts";
 import type { WorkedMusic } from "./worklog.ts";
 import type { TurnUsage } from "./linernotes.ts";
+import type { SpeechModelId, SpeechModelStatus } from "./speech.ts";
 import type { UsageRow } from "./usage.ts";
 import type { AllowedSite, SiteScope } from "./pageurls.ts";
 
@@ -2168,6 +2169,15 @@ export type SuperconductorApi = {
   logRendererError(text: string): void;
   focusWindow(): void;
   setBadge(count: number): void;
+  /** Speech to text's models on this machine (core/speechmodels.ts), and one's download, cancelled or deleted. */
+  speechStatus(): Promise<SpeechModelStatus[]>;
+  speechDownload(id: SpeechModelId): Promise<Result<void>>;
+  speechCancel(id: SpeechModelId): Promise<void>;
+  speechDelete(id: SpeechModelId): Promise<Result<void>>;
+  /** Whether the system lets Superconductor use the microphone (macOS asks the first time). */
+  speechMicrophone(): Promise<boolean>;
+  /** A model's status, as its download goes on and ends. */
+  onSpeechProgress(listener: (status: SpeechModelStatus) => void): () => void;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
 
   terminalFont(): Promise<string | undefined>;

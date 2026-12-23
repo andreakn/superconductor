@@ -79,6 +79,7 @@ export function RadioStation() {
           <span className="muted small">Station name {status.hasStation ? "(set: type to change it)" : "(not set)"}</span>
           <input
             type="text"
+            data-no-speech
             autoComplete="off"
             spellCheck={false}
             placeholder={status.hasStation ? "••••••••" : "a short phrase"}
@@ -164,7 +165,7 @@ export function RadioStation() {
       <div className="row remote-settings">
         <label>
           <span className="muted small">Pager address</span>
-          <input type="text" style={{ width: "32em", maxWidth: "100%" }} autoComplete="off" spellCheck={false} placeholder="https://…" value={pagerText} onChange={(e) => setPagerUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && savePager()} />
+          <input type="text" data-no-speech style={{ width: "32em", maxWidth: "100%" }} autoComplete="off" spellCheck={false} placeholder="https://…" value={pagerText} onChange={(e) => setPagerUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && savePager()} />
         </label>
         <button onClick={savePager} disabled={pagerUrl === undefined}>
           Save

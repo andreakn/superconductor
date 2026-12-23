@@ -97,6 +97,29 @@ The terminal drawer has a **Scratchpad** on its right: tabs of plain notes that 
 
 Right-click a feature or chat in the sidebar for **Note to self…**: pick the hall, the feature or one of its repos, write, and it is added (dated) to that note-to-self note. The hall's note shows as the tab **⌂ note-to-self** in every feature of the hall.
 
+## Speech to text
+
+Dictate instead of typing, in the window's text fields: the message box, Make music, dialogs, Configure. It is off until you turn it on in **Configure → Look & sound → Speech to text**, on each machine for itself.
+
+![Speech to text in Configure: the switch, the language and the three models](../../../assets/screenshots/speech-dark.png)
+
+1. Tick **Show microphone buttons in text fields** and pick the language you speak, Norwegian or English.
+2. Download a model. Nothing is downloaded before you ask for it:
+
+   | Model | Size | What to expect |
+   | --- | --- | --- |
+   | Whisper base | 145 MB | Fast. Fine for English, poor in Norwegian. |
+   | Whisper small | 302 MB | Good in both. Runs on any machine. |
+   | Whisper large v3 turbo | 566 MB | The best in both. Needs a graphics card with 16-bit shaders (any Apple silicon Mac has one). |
+
+3. Click the microphone in a text field, speak, and click it again (it is a red stop button while it records). The text goes in at the cursor, after a moment; you read it and send it yourself. **Esc** cancels, and does not stop the agent. A dictation stops by itself after 10 minutes.
+
+Right-click a microphone to change the language or open the settings. If the field is gone when the text is ready (you switched chats), the text is shown with a **Copy** button instead of landing somewhere else.
+
+**The audio stays on your machine.** A Whisper model runs there, in the window; the recording is kept in memory only, and nothing is sent anywhere. The model itself is downloaded once from Hugging Face, and checked, into Superconductor's data folder; **Delete** removes it again.
+
+Password, number and date fields, fields that hold a secret, the terminal and the code editor have no microphone, and neither has [Offstage](../remote-access/). macOS asks once whether Superconductor may use the microphone; started with `npm start`, the question can name your terminal instead. Without a graphics card it can use, the model runs on the processor, which takes longer. Speech to text is tested on macOS only so far, not on Windows or Linux.
+
 ## Sounds and notifications
 
 A sound (Configure → Sounds) plays when an agent is done or needs you; a wish worked unsupervised only gets a very subtle tick as it moves between steps.
