@@ -33,6 +33,8 @@ import { RemoteAccess } from "./Remote.tsx";
 import { RadioStation } from "./Radio.tsx";
 import { ThisInstance } from "./Instance.tsx";
 import { SpotifyPlaylist } from "./Spotify.tsx";
+import { SpeechSettings } from "./SpeechSettings.tsx";
+import { useCommand } from "./commands.ts";
 import {
   playSound,
   setSoundFor,
@@ -94,6 +96,10 @@ const PEER_PICKS_REPOS = "Repositories are found with a folder picker on the mac
  *  `peer`: the window shows a peer on the radio station, so the form is the peer's config. */
 export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSaved?: () => void; peer?: boolean }) {
   const [tab, setTabRaw] = useState<ConfigTab>(() => (localStorage.getItem("superconductor-config-tab") as ConfigTab | null) ?? "agents");
+  // A microphone button's Speech settings… while this is open on another tab (App opens it when it is not).
+  useCommand((c) => {
+    if (c === "speechSettings") setTabRaw("look");
+  });
   const [info, setInfo] = useState<ConfigInfo | null>(null);
   const [form, setForm] = useState<ConfigInput>({});
   /** A new token typed in; undefined = keep the stored one. */
@@ -925,6 +931,8 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
           </section>
 
           <Sounds />
+
+          {!window.superconductor.browser && <SpeechSettings />}
         </>
       )}
 

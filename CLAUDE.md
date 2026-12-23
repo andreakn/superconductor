@@ -43,6 +43,9 @@ GitHub Copilot) in parallel git worktrees. Personal/team-internal, never commerc
   virtualised (Chat.tsx): only the rows in view are in the DOM, so find and anything else reads items,
   and a card's unsent input lives in `drafts.ts`, not in the row. Lazy parts are `chunks.ts` chunks
   (preloaded at idle: a rebuild replaces their files while the window runs).
+- **Speech to text** (`SpeechLayer.tsx`, `speech.ts`, `speech.worker.ts`, `core/speechmodels.ts`): one overlay puts a
+  microphone in every free-text field by itself; put `data-no-speech` on a plain-text input that holds a secret.
+  `@huggingface/transformers` is imported by the worker only, and its native parts are stubbed in `package.json` `overrides`.
 - **The vocabulary is music, in the window only** (README's table: ensembles,
   movements, conductor, musicians, repertoire, encore). Buttons that do something keep
   plain words (Merge, Create PR, Run, Archive). The code keeps its older names

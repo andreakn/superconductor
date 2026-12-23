@@ -55,12 +55,12 @@ to this index, under every area it is about.
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
-  360–362, 374, 384, 385, 394
+  360–362, 374, 384, 385, 394, 396
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
-  331, 333, 334, 353, 356, 365, 392
+  331, 333, 334, 353, 356, 365, 392, 396
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
-  356, 378, 394
+  356, 378, 394, 396
 
 1. **Run from a clone, no installers.** Every machine does `git clone`, `npm
    install`, `npm start`. Packaging/signing moves to "maybe later" in the plan.
@@ -4287,3 +4287,18 @@ Tuning (323) only sees Dependabot *security alerts*, so an SDK that was merely b
 - **A rebuild while the window runs** replaces the hashed chunk files. Every chunk is preloaded when the window is idle after its first paint (`chunks.ts`), a chunk that still fails to load offers Reload (React.lazy keeps its failure, so Try again cannot help), and the terminal has its own error boundary so it never takes the chat down. Main's `will-navigate` now lets the window reload its own URL: before, it blocked `location.reload()`, so the boundaries' Reload did nothing.
 - Checked against before/after `scripts/drive.ts` screenshots over a seeded hall (44 shots): what differs is subpixel antialiasing and the scrollbar thumb in the chat (its total height is partly estimated), and the decided Show switch.
 - Out of scope, still open: main pushes the whole state over IPC at every `store.update` (§6.4 of the analysis): the store stops the renders, not the IPC; Offstage's phone layout (`remote-page.ts`) is still its own UI.
+
+## 396. Speech to text in every text field, with a local Whisper model the user chooses
+
+Voice was under "Not planned" in the roadmap (the analysis found it praised nowhere); the user wished for it, with a local model and the choice of which. **Configure → Look & sound → Speech to text**, off by default, per machine (`localStorage`, `prefs.ts`): a switch, Norwegian or English, and one of three models.
+
+- **Local, so the audio has nowhere to go.** No cloud engine, no key, no cost per use, and it works offline once the model is there. The window's CSP allows no outside host in `connect-src`, the worker has `allowRemoteModels = false`, and the recording is kept in memory only.
+- **No native packages.** `@huggingface/transformers` runs Whisper on `onnxruntime-web` (WebAssembly and WebGPU, in a module worker). Its Node dependencies, `onnxruntime-node` and `sharp`, are replaced by an empty package through npm `overrides`, since only the worker imports it (`speech.worker.ts`): main and preload never do. whisper.cpp bindings would have been a native module per OS (see 2). The cost is 27 MB of WebAssembly in the build, loaded only when someone dictates. The CSP gained `script-src 'wasm-unsafe-eval'` for it.
+- **Three models**: base (145 MB, poor in Norwegian), small (302 MB, good) and large v3 turbo (566 MB, best). Turbo's weights are 16-bit floats, so it can only be picked where the graphics card has `shader-f16`; there it is preselected, elsewhere small is.
+- **The download** (`core/speechmodels.ts`) starts only from the Download button. Each file comes from Hugging Face at a pinned revision, is streamed to `.part`, checked against the size and SHA-256 in `shared/speech.ts`, and only then renamed, so a broken or cancelled download never counts as installed; a retry keeps the finished files. Models live in `<userData>/speech-models/`. The window reads them through `speechmodel://`, which serves only the table's files of installed models.
+- **One overlay instead of a button in each of the fields** (`SpeechLayer.tsx`): it finds the free-text fields, reserves room on their right (`data-dictate`), and draws a button over each one that is really visible at that point (`elementsFromPoint`), so none floats over a dialog or a sticky bar. A new field gets one without doing anything. `data-no-speech` opts out: the radio's station name and pager address, and the code editor (its long lines run under the button). While the setting is off there is no observer, button or worker.
+- **Never sent, never misplaced.** The text goes in at the cursor through `execCommand("insertText")` (React hears it, undo works). If the field is gone or hidden by then, the text is offered with Copy. Esc cancels in the capture phase, so the message box does not also stop the agent.
+- **This machine's own**: `speech:*` is a local channel (it runs here while a peer is shown and is refused for remote callers), and Offstage has no microphone.
+- `getUserMedia` never answered in an Electron started from an agent's shell, so it has a 10 s limit with a message, and the UI checks used a synthetic stream of spoken clips. A background start never puts macOS's microphone question in front of the user.
+- **OS note: Linux is untested.** WebGPU may be missing there, and then the model runs on the processor (WebAssembly), which is slower: about 10 s for a 6 s clip with small on an Apple silicon Mac. Windows is untested too. Only macOS has the permission question; elsewhere the system's own settings decide.
+- Not done: text while you speak, cloud engines, a keyboard shortcut, Offstage, Nynorsk, detecting the language.

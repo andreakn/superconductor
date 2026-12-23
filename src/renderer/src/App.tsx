@@ -37,6 +37,7 @@ import { type SidebarGroup } from "./Sidebar.tsx";
 import { useTerminals } from "./Terminals.tsx";
 import { nameLabel } from "../../shared/songs.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
+import { SpeechLayer } from "./SpeechLayer.tsx";
 
 
 const api = window.superconductor;
@@ -613,6 +614,10 @@ export function App() {
   };
   useCommand((c) => {
     if (c === "settings" || c === "addRepo") setScreen((s) => (s === "configure" ? "feature" : "configure"));
+    if (c === "speechSettings") {
+      localStorage.setItem("superconductor-config-tab", "look");
+      setScreen("configure");
+    }
     if (c === "newFeature") setCreating(true);
     if (c === "addWish" && (config?.config.repos ?? []).length) setWishing(true);
     if (c.startsWith("openFeature:")) select(c.slice("openFeature:".length));
@@ -853,6 +858,7 @@ export function App() {
         />
       )}
       <DialogHost />
+      <SpeechLayer peer={Boolean(peerId)} />
       <WinSelectPopup />
     </div>
   );
