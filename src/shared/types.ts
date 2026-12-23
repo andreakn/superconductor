@@ -1013,6 +1013,11 @@ export type LocalConfig = {
   defaultAgent?: Agent;
   /** The permission mode new chats start in. Default: bypass (like Conductor). */
   defaultMode?: Mode;
+  /**
+   * Agents get the tools Push and CreatePr (core/agentpush.ts): Superconductor pushes for them, outside their own
+   * sandbox, each time the user approves it. Default: off. Only `true` is saved.
+   */
+  agentPushes?: boolean;
   /** Agent profiles ("easy", "hard", "critical"…): which models a feature's chats start on. Absent: DEFAULT_PROFILES. */
   agentProfiles?: AgentProfile[];
   /** The profile Make music opens on every time (not the last one used), and wishes' features get. */

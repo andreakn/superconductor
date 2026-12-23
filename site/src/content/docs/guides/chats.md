@@ -42,6 +42,8 @@ Every chat has a mode, with a default in Configure → Agents:
 | Plan only | The agent plans and reads, and changes nothing. |
 | Bypass permissions | Never asks (as in Conductor). The worktree isolates git work, not your machine. |
 
+Superconductor's own `Push` and `CreatePr` ask in every mode ([Agents that cannot push](../pull-requests/#agents-that-cannot-push)).
+
 Permission prompts show in the chat and on the phone ([Offstage](../remote-access/)), with the reason when the agent gives one.
 
 ## What a chat shows
