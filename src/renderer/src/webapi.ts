@@ -233,6 +233,7 @@ function installBrowserApi(): void {
     onAutopilotNews: on("autopilot:news"),
     onTuningChanged: on("tuning:changed"),
     onAuditionsChanged: on("auditions:changed"),
+    onAutomationsChanged: on("automations:changed"),
     onCodaFinished: on("coda:finished"),
     onLessonsChanged: on("lessons:changed"),
     onOverlapsChanged: on("overlaps:changed"),

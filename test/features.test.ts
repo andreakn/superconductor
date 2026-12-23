@@ -1437,3 +1437,23 @@ test("fork at a turn: a new feature whose worktree matches that turn's checkpoin
   assert.deepEqual((await chats.turns(chatId)).map((t) => t.n), [0, 1, 2]);
   await until(settled(store));
 });
+
+test("an automation's run is a sketch that records what it is of; a feature made without one records nothing", async () => {
+  const store = new Store(join(tmp, "s-automation", "state.json"));
+  const features = new Features(store, config(), join(tmp, "s-automation", "logs"));
+  const automation = { id: "a1", name: "Changelog", startedAt: "2026-12-23T07:00:00.000Z" };
+  const r = await features.create({ repos: ["api"], title: "Changelog", size: "sketch", profile: "easy", automation });
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  await until(settled(store));
+  assert.deepEqual(r.value.automation, automation);
+  assert.equal(r.value.size, "sketch");
+  assert.equal(r.value.profile, "easy");
+  features.patchAutomation(r.value.id, { report: { outcome: "found", summary: "Three entries", at: "" } });
+  assert.deepEqual(features.get(r.value.id)?.automation, { ...automation, report: { outcome: "found", summary: "Three entries", at: "" } });
+  const plain = await features.create({ repos: ["api"] });
+  assert.ok(plain.ok);
+  assert.ok(!("automation" in plain.value));
+  features.patchAutomation(plain.value.id, { note: "x" });
+  assert.equal(features.get(plain.value.id)?.automation, undefined, "only a run records these");
+  await until(settled(store));
+});

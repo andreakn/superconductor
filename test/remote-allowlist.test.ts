@@ -38,6 +38,17 @@ test("Fix this on a failing check works from Offstage's desktop layout, with its
   assert.match(String(checkRemoteCall("checks:fix", ["f", "app", "c1", 3], "test")), /bad arguments/);
 });
 
+test("Automations works from Offstage's desktop layout, with its arguments checked", () => {
+  const automation = { name: "Changelog", prompt: "Update it", repo: "web", schedule: { every: "week", day: 1, at: "07:00" }, enabled: true };
+  assert.equal(checkRemoteCall("automations:overview", [], "test"), null);
+  assert.equal(checkRemoteCall("automations:save", [automation], "test"), null);
+  assert.equal(checkRemoteCall("automations:save", [{ ...automation, id: "a", profile: "easy", maxUsd: 2, schedule: { every: "hour", minute: 5 } }], "test"), null);
+  assert.match(String(checkRemoteCall("automations:save", [{ ...automation, schedule: { every: "cron", at: "* * * * *" } }], "test")), /bad arguments/);
+  assert.equal(checkRemoteCall("automations:revise", ["f", "Shorter"], "test"), null);
+  assert.match(String(checkRemoteCall("automations:revise", ["f"], "test")), /bad arguments/);
+  for (const c of ["run", "approve", "discard", "archive", "remove", "dismissError"]) assert.equal(checkRemoteCall(`automations:${c}`, ["x"], "test"), null, c);
+});
+
 test("setting a Jira status works from Offstage's desktop layout, with its arguments checked", () => {
   assert.equal(checkRemoteCall("jira:transitions", ["f", "ABC-1"], "test"), null);
   assert.equal(checkRemoteCall("jira:setStatus", ["f", "ABC-1", "11"], "test"), null);

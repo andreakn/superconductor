@@ -1,4 +1,5 @@
 // Shapes shared by the main process, the preload bridge and the renderer.
+import type { Automation, AutomationInput, AutomationRun, AutomationsOverview } from "./automations.ts";
 import type { CodaOverview, Lesson } from "./coda.ts";
 import type { TuningMute, TuningOverview } from "./tuning.ts";
 import type { PlaybillRepo } from "./playbill.ts";
@@ -288,6 +289,8 @@ export type Feature = {
   wish?: { repo: string; number: number; url: string; carrier?: WishCarrier };
   /** Tuning a repo up: the Dependabot alerts it fixes (the Tuning view, core/tuning.ts). */
   tuneUp?: { repo: string; alerts: number[] };
+  /** A run of an automation, and how the user took it on (the Automations screen, core/automations.ts). */
+  automation?: AutomationRun;
   /** On autopilot: its PRs taken to merge by Superconductor (see core/autopilot.ts). */
   autopilot?: AutopilotState;
   /**
@@ -584,6 +587,8 @@ export type State = {
   releaseNews?: string[];
   /** Wishes being worked unsupervised (see core/supervisor.ts). */
   wishRuns?: WishRun[];
+  /** The automations (core/automations.ts); machine-wide, whichever hall is shown. */
+  automations?: Automation[];
   /** Per orchestra: the shadow trial of a raised "Merges up to" (see core/verdictlog.ts), while it runs. */
   mergeShadows?: Record<string, MergeShadow>;
   /** Planning: the open issues assigned to the user last seen, per Jira setup (see core/planning.ts). */
@@ -1559,6 +1564,8 @@ export type NewFeature = {
   wish?: Feature["wish"];
   /** The alerts it tunes up. */
   tuneUp?: Feature["tuneUp"];
+  /** The automation it is a run of. */
+  automation?: AutomationRun;
   /** An existing task key, or the summary of a task to create in the configured project. */
   jira?: { key: string } | { create: string };
   /** The orchestra's Jira concert the feature's new tasks and subtasks match. */
@@ -2086,6 +2093,25 @@ export type SuperconductorApi = {
    */
   autopilotAudition(slug: string, number: number): Promise<Result<Feature>>;
   onAuditionsChanged(listener: () => void): () => void;
+  /** The automations, and their inbox: the runs, wishes, auditions and alerts that wait for the user. */
+  automations(): Promise<Result<AutomationsOverview>>;
+  /** Makes an automation, or (with `id`) changes one. */
+  saveAutomation(input: AutomationInput): Promise<Result<Automation>>;
+  /** Deletes an automation; its runs stay. */
+  removeAutomation(id: string): Promise<Result<void>>;
+  /** Starts a run now, whatever its schedule (also while it is off); the run's feature id. */
+  runAutomation(id: string): Promise<Result<string>>;
+  /** Takes the error of a run that could not start off the inbox. */
+  dismissAutomationError(id: string): Promise<Result<void>>;
+  /** Has a run's agent open the pull request for its changes. */
+  approveAutomationRun(featureId: string): Promise<Result<void>>;
+  /** Sends a run's agent back to work with the user's words. */
+  reviseAutomationRun(featureId: string, text: string): Promise<Result<void>>;
+  /** Deletes a run's feature, its changes included. */
+  discardAutomationRun(featureId: string): Promise<Result<void>>;
+  /** Archives a run without changes. */
+  archiveAutomationRun(featureId: string): Promise<Result<void>>;
+  onAutomationsChanged(listener: () => void): () => void;
   /** Learns a proposal: told to every new chat in the repo from now on. */
   learnLesson(repo: string, id: string): Promise<Result<void>>;
   /** Forgets a lesson: a proposal is dropped (and not proposed again), a lesson in force is retired. */

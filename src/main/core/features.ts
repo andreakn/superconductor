@@ -213,6 +213,7 @@ export class Features {
         ...(hasModels(input.customModels) ? { customModels: input.customModels } : input.profile?.trim() ? { profile: input.profile.trim() } : {}),
         ...(input.wish ? { wish: input.wish } : {}),
         ...(input.tuneUp ? { tuneUp: input.tuneUp } : {}),
+        ...(input.automation ? { automation: input.automation } : {}),
         ...(carry.continuedFrom ? { continuedFrom: carry.continuedFrom } : {}),
         ...(task ? { jiraTask: { key: task, ...(taskSummary ? { summary: taskSummary } : {}) } } : {}),
         ...(carry.jiraTrack ? { jiraTrack: carry.jiraTrack } : {}),
@@ -1710,6 +1711,11 @@ export class Features {
   /** Changes what an audition's host records (a failed post's error, cleared on the next try). */
   patchAudition(featureId: string, patch: Partial<NonNullable<Feature["auditionFor"]>>): void {
     this.patch(featureId, (x) => (x.auditionFor ? { ...x, auditionFor: { ...x.auditionFor, ...patch } } : x));
+  }
+
+  /** Changes what an automation's run records (its report, how the user took it on). */
+  patchAutomation(featureId: string, patch: Partial<NonNullable<Feature["automation"]>>): void {
+    this.patch(featureId, (x) => (x.automation ? { ...x, automation: { ...x.automation, ...patch } } : x));
   }
 
   setCoda(featureId: string, coda: NonNullable<Feature["coda"]>): void {

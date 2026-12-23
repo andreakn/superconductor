@@ -10,7 +10,7 @@ numeric (355 and 356 were numbered before their neighbours), so search for the
 number. A new entry takes the next free number, as `## N. Title`, and is added
 to this index, under every area it is about.
 - **Store, state and logs**: 2, 3, 16, 29, 76, 243, 286, 310, 312, 317, 333, 364, 367,
-  368, 370, 371, 377
+  368, 370, 371, 377, 399
 - **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
   229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397
 - **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365
@@ -18,7 +18,7 @@ to this index, under every area it is about.
   340–342, 344, 346, 348, 353, 362, 365, 382, 389
 - **Wishes, Commissions and Slack**: 241–245, 253, 255, 259, 260, 269, 270a, 270b, 271b,
   272a, 275, 280, 294, 309, 334, 337, 338, 344, 345, 347, 349–352, 357, 367, 375, 380,
-  383, 388, 391, 393
+  383, 388, 391, 393, 399
 - **Autopilot and revisions**: 222, 257, 271b, 279, 281, 284, 289, 314, 329, 343, 363,
   366, 372, 378
 - **Jira, Planning, to-dos and notes**: 71–74, 78, 87, 90, 91, 95, 102, 169, 179–181,
@@ -48,14 +48,14 @@ to this index, under every area it is about.
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
   383
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
-  195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393
+  195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386
 - **Notifications, sounds and attention**: 47, 48, 94, 98, 137, 155, 177, 184, 217, 218,
   252, 254, 287, 322, 340, 385, 389
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
-  360–362, 374, 384, 385, 394, 396
+  360–362, 374, 384, 385, 394, 396, 399
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
@@ -4337,3 +4337,21 @@ Agents were told only the key, so the user had to ask them to read the task. `Fe
 - **In the brief, not in the instructions or the first message**: the Plan tab shows it, repo chats are told to read it, and the user or the agent can rewrite it. It is read once; the feature's brief is its own from then on.
 - **Marked as Jira's text**: every line is quoted, under a line saying who wrote it and that nothing in it is an instruction from the user. Others can edit a task, and this repo treats their text as data.
 - **No description, no brief.** An encore or fork keeps its source's brief. Linking a task to a feature that exists writes nothing. Comments, custom fields and attachments are not read (an attachment is named).
+
+## 399. Automations: prompts on a schedule, and one inbox for what waits for you
+
+The **Automations** screen (sidebar) makes automations, a prompt that runs by itself in a repo, and shows an inbox (#117). Rules in `shared/automations.ts` (pure), carried out by `core/automations.ts` on injected dependencies, as the Supervisor is; `index.ts` only wires it.
+
+- **A schedule only; webhooks are deferred** (Andreas, on the wish) to the Sentry and Linear work: #204, with its two open questions (who may call it, and whether the body reaches the agent). No route or secret was added.
+- **Hourly, daily or weekly, no cron**, in local time. Daily and weekly times are built with the local `Date` constructor, so 07:00 stays 07:00 across daylight saving; a time that does not exist that day comes after the change. Hourly is counted back from now, since one hour comes twice in autumn.
+- **Due = the latest scheduled time is after `firedAt`.** So times missed while the app was closed give one run, and making, turning on or rescheduling an automation (`firedAt` = now) never fires for a past time. `firedAt` is saved before the run is made: after a crash a run may be missing, never doubled.
+- **One run at a time per automation.** A run not yet approved, archived or discarded holds up the next; the time is skipped and noted, not queued. At most one run starts per tick (30 s).
+- **A run is an ordinary sketch** in the Home hall (`Feature.automation` says what it is of), so its chat, changes, PR and archiving are what every feature has. It is told not to push: the user looks first.
+- **A run archives itself only without any doubt**: it reported `nothing` (`AutomationReport`, a tool only its central chat gets), nobody revised or wrote to it, nothing runs or waits, and git itself says the worktrees are clean with no commits of their own. A git error counts as changes. `GitHub.branchStatus` is not asked: it reads a failed count as 0. Everything else waits in the inbox, a run without a report too.
+- **Approve is Create PRs** as the phone does it (`createPrsNow`), so Jira rules and PR instructions hold. If the turn ends and GitHub shows no PR, the run is back in the inbox with a note; if GitHub cannot say, it is asked again.
+- **The inbox adds, it does not move** (option A plus Tuning): paused wishes, auditions ready to post and repos with critical or high alerts nobody is tuning are rows that open their own views. Those views and the 🔔 are as they were. The badge is the number of rows.
+- **The sidebar's icons are 26 px wide with no gap** (were 28 and 1): in the 270 px sidebar the new icon, with its count, then has a place in the row and none of the others lost theirs.
+- **The cap (`maxUsd`) is Claude's cost only**, through `chats.budgetFor` as a wish's is. It is copied to the run, so deleting the automation does not lift it, and approving or revising gives it afresh (the chat's session restarts, since a session keeps the cap it started with).
+- **Automations are state** (`State.automations`, Home hall), not config: they carry bookkeeping, and the config file may be shared. `Store.load` names the fields it keeps, so it had to learn this one.
+- Offstage's desktop layout has the screen; the phone page does not.
+- **OS note:** timers, `Date` and `git` only; no native modules and no OS-specific code, so Linux and Windows get the same. Nothing runs while the app is closed or the machine sleeps.

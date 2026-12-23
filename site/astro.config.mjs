@@ -40,6 +40,7 @@ export default defineConfig({
             { label: "Changes, PRs and merging", link: "/guides/pull-requests/" },
             { label: "Wishlist: unsupervised work", link: "/guides/wishlist/" },
             { label: "Autopilot", link: "/guides/autopilot/" },
+            { label: "Automations: prompts on a schedule", link: "/guides/automations/" },
             { label: "Auditions: reviewing PRs", link: "/guides/auditions/" },
             { label: "Coda: lessons that stick", link: "/guides/coda/" },
             { label: "Playbill and Tuning", link: "/guides/playbill/" },

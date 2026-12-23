@@ -77,6 +77,8 @@ export function AppSidebar(props: {
   coda: ReturnType<typeof useCoda>;
   tuningUrgent: number;
   auditionsWaiting: number;
+  /** The rows of the Automations inbox. */
+  automationsWaiting: number;
   agentRows: ReturnType<typeof useAgentsOverview>;
   heavyAgents: number;
   setCreating: (on: boolean) => void;
@@ -85,7 +87,7 @@ export function AppSidebar(props: {
   actions: SidebarActions;
 }) {
   const { config, screen, setScreen, peerId, switchingTo, wishesTab, shownPane, sidebarGroup, setSidebarGroup, featureId, hiding, runSummary, ended, tally, planningNew } = props;
-  const { coda, tuningUrgent, auditionsWaiting, agentRows, heavyAgents, setCreating, setCreatingIn, setWishing } = props;
+  const { coda, tuningUrgent, auditionsWaiting, automationsWaiting, agentRows, heavyAgents, setCreating, setCreatingIn, setWishing } = props;
   const { showInstance, setPane, select, openChatAnywhere, openNextUnread, openMainChat, openWishRow, newChat, closeChat, showNotes } = props.actions;
   // The parts of the state the pane counts and lists (the rows read their own); a push that changes none of them does not render it.
   const state = useAppState((s) => ({ features: s.features, chats: s.chats, sidebar: s.sidebar, wishRuns: s.wishRuns }), shallowEqual);
@@ -211,6 +213,19 @@ export function AppSidebar(props: {
                   </svg>
                 ),
                 ...(auditionsWaiting > 0 ? { badge: <span className="bell-count planning-count">{auditionsWaiting}</span>, badgeText: String(auditionsWaiting) } : {}),
+              },
+              {
+                key: "automations",
+                label: "Automations",
+                title: `Automations: prompts that run by themselves on a schedule, and the inbox of what waits for you${automationsWaiting ? ` (${automationsWaiting} waiting)` : ""}`,
+                active: screen === "automations",
+                onClick: () => setScreen((s) => (s === "automations" ? "feature" : "automations")),
+                icon: (
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 3h6l4 18H5Z M12 16l5-9.5 M6.3 15h11.4" />
+                  </svg>
+                ),
+                ...(automationsWaiting > 0 ? { badge: <span className="bell-count planning-count">{automationsWaiting}</span>, badgeText: String(automationsWaiting) } : {}),
               },
               {
                 key: "todolist",
