@@ -163,7 +163,7 @@ export type LastingEvent =
   | { t: "thinking"; id: string; text: string }
   | { t: "tool"; id: string; name: string; input: unknown }
   | { t: "tool_result"; id: string; content: string; isError: boolean }
-  | { t: "permission"; id: string; tool: string; input: unknown; /** Why it is asked (a hook's reason, a rule), when the agent says. */ reason?: string }
+  | { t: "permission"; id: string; tool: string; input: unknown; /** Why it is asked (a hook's reason, a rule), when the agent says. */ reason?: string; /** Asked every time: no "Always allow". */ once?: boolean }
   | { t: "permission_answer"; id: string; allowed: boolean }
   | { t: "question"; id: string; questions: Question[] }
   /** null: the user dismissed the questions or replied in the chat instead. */
@@ -221,7 +221,7 @@ export type ChatItem =
   | { kind: "text"; id: string; text: string }
   | { kind: "thinking"; id: string; text: string }
   | { kind: "tool"; id: string; name: string; input: unknown; result?: { content: string; isError: boolean } }
-  | { kind: "permission"; id: string; tool: string; input: unknown; reason?: string; answer?: boolean }
+  | { kind: "permission"; id: string; tool: string; input: unknown; reason?: string; once?: boolean; answer?: boolean }
   | { kind: "question"; id: string; questions: Question[]; answered: boolean; answers: Record<string, string> | null }
   | {
       kind: "proposal";
@@ -260,7 +260,7 @@ export function applyEvent(v: ChatView, e: ChatEvent): ChatView {
         ),
       };
     case "permission":
-      return { ...v, items: upsert(v.items, { kind: "permission", id: e.id, tool: e.tool, input: e.input, ...(e.reason ? { reason: e.reason } : {}) }) };
+      return { ...v, items: upsert(v.items, { kind: "permission", id: e.id, tool: e.tool, input: e.input, ...(e.reason ? { reason: e.reason } : {}), ...(e.once ? { once: true } : {}) }) };
     case "continued":
       return {
         ...v,

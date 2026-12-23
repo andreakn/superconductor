@@ -111,6 +111,8 @@ export type ResolvedLocalConfig = {
   openWith?: LocalConfig["openWith"];
   defaultAgent: Agent;
   defaultMode: NonNullable<LocalConfig["defaultMode"]>;
+  /** Agents may ask Superconductor to push and open PRs for them (core/agentpush.ts); absent: off. */
+  agentPushes?: true;
   /** The agent profiles (the defaults until the user sets their own) and the one New feature picks first. */
   agentProfiles?: AgentProfile[];
   defaultProfile?: string;
@@ -195,6 +197,7 @@ export function loadLocalConfig(superconductorDir: string): ResolvedLocalConfig 
     autopilotCustomers: c.autopilotCustomers,
     defaultAgent: c.defaultAgent ?? "claude",
     defaultMode: c.defaultMode ?? "bypassPermissions",
+    ...(c.agentPushes === true ? { agentPushes: true } : {}),
     agentProfiles: c.agentProfiles?.length ? c.agentProfiles : DEFAULT_PROFILES,
     defaultProfile: c.defaultProfile,
     openWith: c.openWith,
@@ -468,6 +471,7 @@ export function applyConfigInput(stored: LocalConfig, input: ConfigInput, codec:
   // Caboose's home area (a point on its station map) has no meaning here.
   delete (out as { home?: unknown }).home;
   if (out.linerNotesSummary !== true) delete out.linerNotesSummary;
+  if (out.agentPushes !== true) delete out.agentPushes;
   if ("unsupervisedParallel" in out) {
     const n = Math.floor(Number(out.unsupervisedParallel));
     if (n > 0) out.unsupervisedParallel = n;

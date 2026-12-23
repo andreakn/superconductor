@@ -32,6 +32,10 @@ export function codeBlock(text: string, lang = ""): string {
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v : undefined);
 const FILE_TOOLS = new Set(["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
+/** What Superconductor's own Push or CreatePr would do, in full; undefined for every other tool (whose input is shown as it is). */
+export const pushDetails = (tool: string, input: unknown): string | undefined =>
+  tool === "Push" || tool === "CreatePr" ? str((input as Record<string, unknown> | null | undefined)?.details) : undefined;
+
 /** What a tool would do with this input, in markdown (after "asks to "). */
 function toolDetail(tool: string, input: unknown): string {
   const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
@@ -42,6 +46,8 @@ function toolDetail(tool: string, input: unknown): string {
   }
   const file = str(o.file_path) ?? str(o.notebook_path);
   if (FILE_TOOLS.has(tool) && file) return `use ${tool} on \`${capText(file, 300)}\``;
+  const details = pushDetails(tool, input);
+  if (details) return `use ${tool}:\n\n${codeBlock(capText(details))}`;
   let json: string;
   try {
     json = JSON.stringify(input) ?? "";

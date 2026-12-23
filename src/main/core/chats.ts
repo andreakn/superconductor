@@ -82,6 +82,9 @@ export function turnsOf(events: ChatEvent[]): TurnRow[] {
   return [...byN.values()];
 }
 
+/** What an approval card says. `once`: it offers no "Always allow". */
+export type PermissionAsk = { tool: string; input: unknown; reason?: string; once?: boolean };
+
 export class Chats {
   private store: StateStore;
   /** The folder holding a chat's transcript (each hall keeps its own chats). */
@@ -560,6 +563,32 @@ export class Chats {
     await live.session.interrupt().catch(() => {});
   }
 
+  /**
+   * One of Superconductor's own tools asks the user before it acts (Push, CreatePr), whatever the chat's permission
+   * mode. "deny" without a running session, and in a chat nobody answers (a Coda run, an audition).
+   */
+  askPermission(chatId: string, ask: PermissionAsk, signal?: AbortSignal): Promise<PermissionAnswer> {
+    const live = this.live.get(chatId);
+    const c = this.chat(chatId);
+    if (!live || !c || c.coda || c.audition || signal?.aborted) return Promise.resolve("deny");
+    return this.permissionCard(chatId, live, ask, signal);
+  }
+
+  /** Shows an approval card; resolves when the user answers, "deny" if the call is aborted or the session ends. */
+  private permissionCard(chatId: string, live: Live, ask: PermissionAsk, signal?: AbortSignal): Promise<PermissionAnswer> {
+    const id = randomUUID();
+    return new Promise((resolve) => {
+      live.permissions.set(id, resolve);
+      this.record(chatId, { t: "permission", id, ...ask });
+      signal?.addEventListener("abort", () => {
+        if (live.permissions.delete(id)) {
+          this.record(chatId, { t: "permission_answer", id, allowed: false });
+          resolve("deny");
+        }
+      });
+    });
+  }
+
   answerPermission(chatId: string, id: string, answer: PermissionAnswer): void {
     const live = this.live.get(chatId);
     const resolve = live?.permissions.get(id);
@@ -898,17 +927,7 @@ export class Chats {
           const folder = this.store.get().features.find((f) => f.id === c.featureId)?.folder;
           return Promise.resolve(folder && codaAnswer(tool) === "allow" && !auditionReadRefusal(tool, input, folder) ? "allow" : "deny");
         }
-        const id = randomUUID();
-        return new Promise((resolve) => {
-          live.permissions.set(id, resolve);
-          this.record(chatId, { t: "permission", id, tool, input, ...(reason ? { reason } : {}) });
-          signal?.addEventListener("abort", () => {
-            if (live.permissions.delete(id)) {
-              this.record(chatId, { t: "permission_answer", id, allowed: false });
-              resolve("deny");
-            }
-          });
-        });
+        return this.permissionCard(chatId, live, { tool, input, ...(reason ? { reason } : {}) }, signal);
       },
       subagent: (s) => {
         alive();

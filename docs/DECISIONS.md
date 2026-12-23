@@ -12,7 +12,7 @@ to this index, under every area it is about.
 - **Store, state and logs**: 2, 3, 16, 29, 76, 243, 286, 310, 312, 317, 333, 364, 367,
   368, 370, 371, 377, 399
 - **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
-  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400
+  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400, 402
 - **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365
 - **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
   340–342, 344, 346, 348, 353, 362, 365, 382, 389
@@ -27,7 +27,7 @@ to this index, under every area it is about.
 - **GitHub, PRs, checks and merging**: 40–44, 46, 68, 87, 100, 101, 103, 105, 122–124,
   131, 165, 171, 173, 178, 179, 182, 185, 187, 189–193, 197, 199, 222, 226, 228, 234,
   240, 242, 245, 270a, 270b, 284, 289, 292, 295, 297, 302, 313, 314, 323, 336, 339, 343,
-  354, 356, 372, 373, 376
+  354, 356, 372, 373, 376, 402
 - **Releases and deploys**: 146, 147, 155, 160, 161, 174, 175, 186, 188, 200, 204, 295,
   301, 304, 307, 328
 - **Features, repos, movements and branches**: 5, 7, 9, 66–69, 71, 89, 91, 106, 107,
@@ -46,9 +46,9 @@ to this index, under every area it is about.
   363, 366, 371, 377, 379, 387, 394
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
-  383, 400
+  383, 400, 402
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
-  195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399
+  195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
 - **Notifications, sounds and attention**: 47, 48, 94, 98, 137, 155, 177, 184, 217, 218,
   252, 254, 287, 322, 340, 385, 389
@@ -57,7 +57,7 @@ to this index, under every area it is about.
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
   360–362, 374, 384, 385, 394, 396, 399
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
-  331, 333, 334, 353, 356, 365, 392, 396
+  331, 333, 334, 353, 356, 365, 392, 396, 402
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
   356, 378, 394, 396
@@ -4381,3 +4381,19 @@ A repo's audition settings get a second choice, `RepoAuditions.start: "requested
 - **The mark is saved before the start** (`auditions-auto.json`, beside the posted ones): after a crash an audition may be missing, never doubled. A start that throws takes its mark back and is tried again, 3 times in all (in memory); then it is logged and the Review button remains. The count is dropped only when a complete list no longer has the request: a failed read, a draft or a postpone in between gives no new attempts.
 - **A click and a start by itself cannot both make one**: `startAudition` holds `repo#number` while it prepares, before the run is live. Automatic ones live in the Home hall, a click's in the hall shown.
 - **OS note:** timers, `git` and `gh` only, the same on every OS.
+
+## 402. Push and CreatePr: Superconductor pushes for agents whose sandbox stops them
+
+Claude Code's sandbox (a user's own settings or a company's managed ones, both of which our sessions load) covers the shell and what it starts, so `git push` and `gh` can fail there while the window's Push button works. With `agentPushes: true` (Configure → Agents; machine-wide, only `true` is saved) agents get two tools that run in our process, outside that sandbox (`core/agentpush.ts`).
+
+- **It goes around a security control, so it is opt-in and asks.** Off by default, and the setting is read on every call. The user approves in the chat's normal permission card, in every mode, bypass included (`Chats.askPermission`); no session, an aborted call or a stopped turn is a no. So an unattended run waits, as on any permission.
+- **Narrow arguments.** A repo and `force`; for a PR its title, body, base and draft. No refspec, remote or option comes from the agent. The branch PRs go into, origin's default branch, `main` and `master` are refused, also when the worktree's branch only tracks one (then the push goes to the branch's own name).
+- **What was approved is what goes out.** The plan (commit, branch, destination, hook) is read again after the answer; if it moved, nothing is pushed.
+- **"Always allow" is per feature, repo, branch and push URL, in memory.** Not in a file, least of all `sites.json`'s place in the feature folder, which a sandboxed agent may write.
+- **A pre-push hook asks every time** (`once` on the permission event hides "Always allow"). It runs outside the sandbox, and hooks such as Husky's run scripts the agent can edit. `--no-verify` was rejected: it would skip the repo's own checks unseen.
+- **A force-push names its lease.** A bare `--force-with-lease` compares with the remote-tracking ref, which our fetch every 2 minutes renews; the lease is the commit whose dropped commits the card listed. It asks every time.
+- **CreatePr pushes too**, with one approval for both; it always asks.
+- The agents are told to use them only when their own push fails for the sandbox, and that when to push is unchanged.
+- **Checked with the real sandbox** (macOS, Claude Code 2.1.355, a scripted model, a local origin): `git push` in the shell fails, `Push` succeeds. A repo chat can commit there; the central chat cannot (`index.lock`: its folder is not a repo, and the main checkout's `.git` is outside what it may write), so the agents are told to commit and push from a repo chat.
+- Not done: replying on PR threads, `git fetch`, and letting a sandboxed central chat commit.
+- **OS note:** `git` and `gh` through `execFile`, the same on every OS.
