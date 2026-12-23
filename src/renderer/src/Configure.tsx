@@ -329,6 +329,15 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                 </label>
               ))}
             </div>
+            <label className="check">
+              <input type="checkbox" checked={Boolean(form.agentPushes)} onChange={(e) => setForm({ ...form, agentPushes: e.target.checked || undefined })} />{" "}
+              Let agents push through Superconductor
+            </label>
+            <p className="muted small">
+              For agents whose sandbox stops <code>git push</code> or <code>gh</code>. They get two tools, Push and CreatePr, which run with your
+              own logins outside that sandbox. They ask you in the chat first, in every permission mode, and never push to the branch PRs go
+              into. If the sandbox is your company's policy, check that this is allowed. Counts for sessions started after you save.
+            </p>
           </section>
 
           <section>

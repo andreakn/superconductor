@@ -2,6 +2,7 @@
 import { initLog, log as appLog, logPath } from "./core/log.ts";
 import { guardPreviewSession, PageWindow, PREVIEW_PARTITION } from "./pagebrowser.ts";
 import { type SiteScope, guardWebview, isAllowedPage } from "../shared/pageurls.ts";
+import { AgentPush } from "./core/agentpush.ts";
 import { Sites } from "./core/sites.ts";
 import { type HookCallback, query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { homedir, hostname } from "node:os";
@@ -460,6 +461,12 @@ const sites = new Sites({
   halls: () => store.ids(),
   stateDir: (hall) => dirname(store.paths(hall).stateFile),
 });
+/** Pushes and PRs for agents whose sandbox stops their own, each approved in the chat (off unless `agentPushes`). */
+const agentPush = new AgentPush({
+  enabled: () => localConfig.agentPushes === true,
+  github,
+  ask: (chatId, ask, signal) => chats.askPermission(chatId, ask, signal),
+});
 const toolContext = (chat: Chat, f: Feature) => ({
   feature: current(f),
   chat: () => store.get().chats.find((c) => c.id === chat.id) ?? chat,
@@ -469,6 +476,7 @@ const toolContext = (chat: Chat, f: Feature) => ({
   runner,
   browser: pageBrowser,
   sites,
+  pushes: agentPush,
   setComponents: (featureId: string, repo: string, components: string[] | null) => features.setComponents(featureId, repo, components, "agent", trackedNow(featureId, repo)),
   linkJira: (featureId: string, repo: string, key: string | null) => features.setSubtask(featureId, repo, key),
   linkedChats: (featureId: string, name: string) => linkedChats(featureId, name),
@@ -534,7 +542,7 @@ const claudeExtras: ExtraOptions = (chat, f) => {
           },
         }
       : {}),
-    systemPrompt: { type: "preset", preset: "claude_code", append: superconductorInstructions(f, "claude", chat, addable(f.id), linked, forLine(localConfig, f.line).prInstructions, lessonsFor(f, chat), lawsInForce()) },
+    systemPrompt: { type: "preset", preset: "claude_code", append: superconductorInstructions(f, "claude", chat, addable(f.id), linked, forLine(localConfig, f.line).prInstructions, lessonsFor(f, chat), lawsInForce(), agentPush.enabled()) },
     ...(linked.length ? { additionalDirectories: linked.map((l) => l.folder) } : {}),
   };
 };
@@ -560,7 +568,7 @@ const copilot = new CopilotProvider(
     const linked = linkedContext(f);
     return {
       tools: superconductorCopilotTools(toolContext(chat, f)),
-      instructions: superconductorInstructions(f, "copilot", chat, addable(f.id), linked, forLine(localConfig, f.line).prInstructions, lessonsFor(f, chat), lawsInForce()),
+      instructions: superconductorInstructions(f, "copilot", chat, addable(f.id), linked, forLine(localConfig, f.line).prInstructions, lessonsFor(f, chat), lawsInForce(), agentPush.enabled()),
       directories: linked.map((l) => l.folder),
     };
   },

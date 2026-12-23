@@ -40,6 +40,15 @@ An external site (http or https) needs your OK first. The first time an agent as
 | `StartFeature` | Starts a separate piece of work as its own feature, linked to this one |
 | `ProposeRepos`, `AddRepo` | Proposes repos for a feature, or adds one it is sure of |
 
+## Pushing
+
+Only where **Let agents push through Superconductor** is on (Configure → Agents; see [Agents that cannot push](../../guides/pull-requests/#agents-that-cannot-push)).
+
+| Tool | What it does |
+| --- | --- |
+| `Push` | Pushes a repo's branch to origin outside the agent's sandbox, once you approve; `force` after a rebase, with a lease |
+| `CreatePr` | Opens a pull request from the branch, pushing it first if needed, with one approval for both |
+
 ## Other chats
 
 | Tool | What it does |

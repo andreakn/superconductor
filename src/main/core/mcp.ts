@@ -14,6 +14,7 @@ import { type Agent, type Chat, ATTACHED_MARK } from "../../shared/chat.ts";
 import { type DoneGrade, FEATURE_SIZES, type ReproFinding, RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type Feature, type FeatureRepo, type FeatureSize, type JiraAlignment, REPO_STATUSES, type WishVerdict, type RepoEntry, type RepoStatus, type Result, type RunOverview, type RunRepo, type RunScript, type Terminal, isChat, sizeOf } from "../../shared/types.ts";
 import { activeLessons, auditionLessonsText, isProposal, type Lesson, type LessonSource, lawsText, lessonsText, stage, TRIAL_FEATURES } from "../../shared/coda.ts";
 import type { Coda } from "./coda.ts";
+import type { AgentPush, CreatePrArgs, PushArgs } from "./agentpush.ts";
 import type { Comments } from "./comments.ts";
 import type { Coordinator } from "./coordination.ts";
 import { changes, fullPatch } from "./diff.ts";
@@ -105,6 +106,8 @@ export type ToolContext = {
   configuredRepos?: () => string[];
   /** An audition's draft changed (its tools wrote it): the Auditions view reads it again. */
   auditionChanged?: (featureId: string) => void;
+  /** Pushes and opens PRs for the agent, once the user approves (core/agentpush.ts); its tools are there only when it is enabled. */
+  pushes?: Pick<AgentPush, "enabled" | "push" | "createPr">;
   /** Records what an automation's run came to (core/automations.ts): the answer to the agent. */
   automationReport?: (featureId: string, outcome: AutomationOutcome, summary: string) => string;
 };
@@ -194,7 +197,26 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
     }
   };
 
+  /** The repo Push or CreatePr is about (the repo chat's own, or the only one, by default), then what it came to. */
+  const pushing = async (repo: string | undefined, act: (p: NonNullable<typeof ctx.pushes>, r: FeatureRepo) => Promise<string>): Promise<string> => {
+    if (!ctx.pushes) return "Superconductor cannot push from here.";
+    const f = feature();
+    if (f.archived) return "This feature is archived.";
+    const name = programRepo(repo);
+    if (typeof name !== "string") return name.error;
+    const r = f.repos.find((x) => x.name === name);
+    if (!r) return `No repo "${name}" in this feature.`;
+    try {
+      return await act(ctx.pushes, r);
+    } catch (e) {
+      return `It failed: ${(e as Error).message}`;
+    }
+  };
+
   return {
+    push: (args: PushArgs & { repo?: string }, signal?: AbortSignal) => pushing(args.repo, (p, r) => p.push(feature(), r, chat(), args, signal)),
+    createPr: (args: CreatePrArgs & { repo?: string }, signal?: AbortSignal) => pushing(args.repo, (p, r) => p.createPr(feature(), r, chat(), args, signal)),
+
     async listPrograms(args: { repo?: string }): Promise<string> {
       if (!runner) return noRunner;
       const ov = await runner.overview(feature().id);
@@ -745,11 +767,14 @@ type ToolDef = {
   copilot: string;
   description: string;
   shape: z.ZodRawShape;
-  run: (h: Handlers, args: never) => ToolOutput | Promise<ToolOutput>;
+  /** `signal`: aborted when the agent gives up on the call (Claude; Copilot gives none). */
+  run: (h: Handlers, args: never, signal?: AbortSignal) => ToolOutput | Promise<ToolOutput>;
   /** Only offered to the central chat, only to repo chats, or only to standalone chats (which get nothing else but standaloneToo), or only to the central chat of an automation's run. */
   only?: "central" | "repo" | "standalone" | "automation";
   /** Offered to standalone chats as well (not to Coda's): adding repos, so a chat's code work gets a worktree. */
   standaloneToo?: boolean;
+  /** Offered only where the user turned it on (`agentPushes`). */
+  needs?: "pushes";
   /** Claude: in the prompt from the start, not deferred behind tool search (an agent skips a deferred tool it deems optional). */
   alwaysLoad?: boolean;
 };
@@ -1104,6 +1129,35 @@ const TOOLS: ToolDef[] = [
     standaloneToo: true,
   },
   {
+    claude: "Push",
+    copilot: "superconductor_push",
+    description:
+      "Pushes a repo's current branch to origin through Superconductor, with the user's own git login and outside your sandbox. For when a push is called for but `git push` fails in your shell because of the sandbox (no SSH key, a blocked host, a certificate error); where it works, push yourself. The user approves it in this chat, so the call may take a while; if they say no, do not look for another way. Commit first: only commits are pushed. It never pushes to the branch PRs go into.",
+    shape: {
+      repo: repoArg.optional(),
+      force: z.boolean().optional().describe("Only after you rewrote commits that are on origin already (a rebase): replaces the branch there, with a lease. The user sees which commits it drops"),
+    },
+    run: (h, a: PushArgs & { repo?: string }, signal) => h.push(a, signal),
+    standaloneToo: true,
+    needs: "pushes",
+  },
+  {
+    claude: "CreatePr",
+    copilot: "superconductor_create_pr",
+    description:
+      "Opens a pull request from a repo's current branch through Superconductor, with the user's own gh login and outside your sandbox; commits not on origin yet are pushed first. For when a pull request is called for but `git push` or `gh pr create` fails in your shell because of the sandbox; where they work, use them. The user approves it in this chat, so the call may take a while; if they say no, do not look for another way.",
+    shape: {
+      repo: repoArg.optional(),
+      title: z.string().describe("The pull request's title, on one line"),
+      body: z.string().describe("Its description (markdown), written as the user and the repo want them"),
+      base: z.string().optional().describe("The branch it goes into (default: the repo's base branch in this feature)"),
+      draft: z.boolean().optional(),
+    },
+    run: (h, a: CreatePrArgs & { repo?: string }, signal) => h.createPr(a, signal),
+    standaloneToo: true,
+    needs: "pushes",
+  },
+  {
     claude: "SetComponents",
     copilot: "superconductor_set_components",
     description:
@@ -1280,7 +1334,9 @@ const AUDITION_TOOLS = ["AuditionComment", "AuditionDraft", "AuditionDropComment
  * The tools offered to a chat. A standalone chat gets only its own ("standalone");
  * a feature's chats get everything else, minus the ones for the other kind of chat.
  */
-export const toolsFor = (f: Feature, chat?: Chat) =>
+export const toolsFor = (f: Feature, chat?: Chat, pushes = false) => forChat(f, chat).filter((t) => t.needs !== "pushes" || pushes);
+
+const forChat = (f: Feature, chat?: Chat): ToolDef[] =>
   isChat(f)
     ? f.codaFor
       ? TOOLS.filter((t) => CODA_TOOLS.includes(t.claude))
@@ -1292,15 +1348,15 @@ export const toolsFor = (f: Feature, chat?: Chat) =>
       : TOOLS.filter((t) => t.only !== "standalone" && (!t.only || (t.only === "automation" ? Boolean(f.automation && !chat?.repo) : (t.only === "repo") === Boolean(chat?.repo))));
 
 /** The Claude names of the tools a chat gets (for tests and diagnostics). */
-export const toolNamesFor = (f: Feature, chat?: Chat) => toolsFor(f, chat).map((t) => t.claude);
+export const toolNamesFor = (f: Feature, chat?: Chat, pushes = false) => toolsFor(f, chat, pushes).map((t) => t.claude);
 
 export function superconductorMcp(ctx: ToolContext) {
   const h = superconductorHandlers(ctx.feature, ctx.comments, ctx.terminals, ctx);
   return createSdkMcpServer({
     name: "superconductor",
     version: "1.0.0",
-    tools: toolsFor(ctx.feature(), ctx.chat?.()).map((t) =>
-      tool(t.claude, t.description, t.shape, async (args: unknown) => mcpContent(await t.run(h, args as never)), t.alwaysLoad ? { alwaysLoad: true } : undefined),
+    tools: toolsFor(ctx.feature(), ctx.chat?.(), ctx.pushes?.enabled()).map((t) =>
+      tool(t.claude, t.description, t.shape, async (args: unknown, extra: unknown) => mcpContent(await t.run(h, args as never, (extra as { signal?: AbortSignal } | undefined)?.signal)), t.alwaysLoad ? { alwaysLoad: true } : undefined),
     ),
   });
 }
@@ -1308,7 +1364,7 @@ export function superconductorMcp(ctx: ToolContext) {
 /** The same tools for Copilot, which runs them in this process too. */
 export function superconductorCopilotTools(ctx: ToolContext): Tool[] {
   const h = superconductorHandlers(ctx.feature, ctx.comments, ctx.terminals, ctx);
-  return toolsFor(ctx.feature(), ctx.chat?.()).map((t) => {
+  return toolsFor(ctx.feature(), ctx.chat?.(), ctx.pushes?.enabled()).map((t) => {
     const { $schema: _s, ...parameters } = z.toJSONSchema(z.object(t.shape)) as Record<string, unknown>;
     return defineTool(t.copilot, {
       description: t.description,
@@ -1356,6 +1412,10 @@ export const HAND_OVER_TEXT = [
   "Before pushing to a PR, look at its checks (gh pr checks): if a person signed off its latest commit (a tester-verification status, a QA approval) a push asks them to do it again, so ask the user first.",
 ].join(" ");
 
+/** What the agents are told about Push and CreatePr, where the user turned them on. When to push is still the user's (or HAND_OVER_TEXT's) call. */
+export const pushText = (push: string, createPr: string): string =>
+  `If git push or gh fails in your shell because your sandbox holds it back (Permission denied (publickey), CONNECT tunnel failed, a certificate error), do not work around it: ${push} pushes the branch and ${createPr} opens its pull request, through Superconductor and outside your sandbox, once the user approves. They change nothing about when to push: only where you would have pushed anyway. If the user says no, leave it. If git commit fails on index.lock (Operation not permitted, Read-only file system), your sandbox cannot write to the repo from the feature folder: a repo chat, which starts in the repo's worktree, can commit and push.`;
+
 export function superconductorInstructions(
   f: Feature,
   agent: "claude" | "copilot" = "claude",
@@ -1368,8 +1428,10 @@ export function superconductorInstructions(
   lessonsOf: (repo: string) => Lesson[] = () => [],
   /** The laws of the land (core/coda.ts makeLaw): told in every hall, whatever the repo. */
   laws: Lesson[] = [],
+  /** The user lets agents push through Superconductor (`agentPushes`): this chat has Push and CreatePr. */
+  pushes = false,
 ): string {
-  if (isChat(f)) return f.codaFor ? codaInstructions(f, agent, available) : f.auditionFor ? auditionInstructions(f, agent, lessonsOf) : standaloneInstructions(f, available, agent);
+  if (isChat(f)) return f.codaFor ? codaInstructions(f, agent, available) : f.auditionFor ? auditionInstructions(f, agent, lessonsOf) : standaloneInstructions(f, available, agent, pushes);
   const n = (claude: string) => name(agent, claude);
   if (chat?.lessons && chat.repo) return lessonsInstructions(f, chat.repo, agent, lessonsOf(chat.repo));
   const jira = readFeatureJira(f.folder);
@@ -1389,6 +1451,7 @@ export function superconductorInstructions(
       : []),
     ...naming,
     HAND_OVER_TEXT,
+    ...(pushes ? [pushText(n("Push"), n("CreatePr"))] : []),
     ...(sizeOf(f) === "sketch" ? ["This feature is a sketch: a small change, not followed into production. Keep it small; it archives itself once merged."] : []),
     ...(platformText(f) ? [platformText(f)] : []),
     ...(linked.length ? [linkedText(linked, n("LinkedFeatureChats"))] : []),
@@ -1543,7 +1606,7 @@ function auditionInstructions(f: Feature, agent: "claude" | "copilot", lessonsOf
 }
 
 /** A standalone chat's agent: no feature; its title, and repos added as worktrees once the talk turns into code; it may become a feature later. */
-function standaloneInstructions(f: Feature, available: RepoEntry[], agent: "claude" | "copilot"): string {
+function standaloneInstructions(f: Feature, available: RepoEntry[], agent: "claude" | "copilot", pushes = false): string {
   return [
     "You are running inside Superconductor, a desktop app where the user works on several features side by side.",
     `This is a standalone chat ("${f.title || f.name}"), not connected to a feature. You work in its own folder, ${f.folder}, which is not a git repository.`,
@@ -1551,6 +1614,7 @@ function standaloneInstructions(f: Feature, available: RepoEntry[], agent: "clau
       ? `Repos added to this chat, each a git worktree in its folder on its own branch (make code changes, builds and commits here):\n${f.repos.map((r) => `- ${r.name}: ${r.path} (branch ${r.branch})`).join("\n")}`
       : "",
     f.repos.length ? HAND_OVER_TEXT : "",
+    f.repos.length && pushes ? pushText(name(agent, "Push"), name(agent, "CreatePr")) : "",
     available.length
       ? `The user's repos (their main checkouts; read them to answer questions or explore, but never change them):\n${available.map((r) => `- ${r.name}: ${r.path}`).join("\n")}`
       : "",

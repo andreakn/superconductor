@@ -32,6 +32,7 @@ Configure writes `superconductor.local.json` in the clone. It is gitignored and 
 | --- | --- |
 | `defaultAgent` | Which agent new chats use: Claude Code or GitHub Copilot |
 | `defaultMode` | The permission mode new chats start in (default: bypass) |
+| `agentPushes` | `true`: agents may ask Superconductor to push and open PRs for them, each time with your approval ([Agents that cannot push](../../guides/pull-requests/#agents-that-cannot-push)). Default: off |
 | `agentProfiles[]` | Profiles ("easy", "hard", "critical"…): which models a feature's chats start on |
 | `defaultProfile` | The profile Make music opens on, and wishes' features get |
 | `localLlms[]` | Local LLM servers, each an agent of its own |

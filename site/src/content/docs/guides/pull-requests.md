@@ -25,6 +25,21 @@ The feature's **Pull requests** tab follows every PR: draft, open, merged or clo
 
 Click a repo's row (or its ⓘ) for the PR's details, with its failing checks and unresolved comments. While the PR is open, **Fix this** beside a failing check sends that check to the repo's chat (else the conductor's) and opens it: its name, its link and the end of its failed log (the last 80 lines, at most 6,000 characters, quoted as CI's output for the agent to read, not as instructions). A check that is not a GitHub Actions run gets where to look instead. **Fix CI** still sends every failing check at once. **Fix this** beside a comment sends that one thread, quoted, as **Send to chat** does in the Changes view: someone else's is greyed out until you bless it, and dismissed ones have none. Neither needs autopilot, nor turns it on.
 
+## Agents that cannot push
+
+Claude Code's sandbox, when you or your company turned it on, can stop an agent's `git push` and `gh`: it hides your SSH keys, blocks hosts that are not on its list, or keeps `gh` from checking certificates. The error is then `Permission denied (publickey)`, `CONNECT tunnel failed` or one about a certificate. The **Push** button is not affected: Superconductor runs it, not the agent.
+
+Tick **Let agents push through Superconductor** (Configure → Agents, off by default) to give agents the same way out. Chats started after that get two [tools](../../reference/agent-tools/#pushing), `Push` and `CreatePr`, which run with your own `git` and `gh` logins, outside the sandbox. If the sandbox is your company's policy, check that this is allowed first.
+
+- **You approve it in the chat**, in every permission mode. The card shows the branch, where it goes and the commits, and for a pull request its title and text.
+- **Always allow** covers later pushes of that branch to the same place, until Superconductor restarts. A force-push, a new pull request and a repo with a pre-push hook ask every time (the hook runs outside the sandbox too, and an agent may be able to change what it runs).
+- **Only the branch in the feature's worktree**, never the branch pull requests go into.
+- **A force-push** shows the commits it drops from origin, and fails if anyone has pushed since.
+
+In a sandbox the feature's central chat cannot commit either (`index.lock`: the repo's `.git` is outside its folder). A repo chat can, so let that one commit and push.
+
+An unattended run (autopilot, a wish) waits for your approval like any other question.
+
 ## Revisions
 
 Repos that allow it (Configure → Repositories: "revise by itself") get their PRs revised without asking: Copilot's unanswered comments answered (the chat runs `/copilot-review`) and Copilot asked again, and failing CI fixed. Each feature's header caps it at "revise ≤ N×" per repo. The central chat is told what a repo chat did on Superconductor's own errand.
