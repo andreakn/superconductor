@@ -15,7 +15,7 @@ to this index, under every area it is about.
   229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400
 - **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365
 - **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
-  340–342, 344, 346, 348, 353, 362, 365, 382, 389
+  340–342, 344, 346, 348, 353, 362, 365, 382, 389, 402
 - **Wishes, Commissions and Slack**: 241–245, 253, 255, 259, 260, 269, 270a, 270b, 271b,
   272a, 275, 280, 294, 309, 334, 337, 338, 344, 345, 347, 349–352, 357, 367, 375, 380,
   383, 388, 391, 393, 399
@@ -55,7 +55,7 @@ to this index, under every area it is about.
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
-  360–362, 374, 384, 385, 394, 396, 399
+  360–362, 374, 384, 385, 394, 396, 399, 402
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
@@ -4381,3 +4381,62 @@ A repo's audition settings get a second choice, `RepoAuditions.start: "requested
 - **The mark is saved before the start** (`auditions-auto.json`, beside the posted ones): after a crash an audition may be missing, never doubled. A start that throws takes its mark back and is tried again, 3 times in all (in memory); then it is logged and the Review button remains. The count is dropped only when a complete list no longer has the request: a failed read, a draft or a postpone in between gives no new attempts.
 - **A click and a start by itself cannot both make one**: `startAudition` holds `repo#number` while it prepares, before the run is live. Automatic ones live in the Home hall, a click's in the hall shown.
 - **OS note:** timers, `git` and `gh` only, the same on every OS.
+
+## 402. Offstage's phone layout is the window's own components; the hand-written page is gone
+
+The phone page was a second UI: 118 KB of HTML, CSS and script in one string (`core/remote-page.ts`), so each change to a chat, a wish or a PR button was made twice (#125). Its layout is now `renderer/src/phone/`, drawn with the desktop's components on the same store, and the string is deleted. The rule was parity: the phone does what the page did, no more.
+
+- **One build, two addresses.** The renderer is served under `phone/` as it was under `desk/`, so `webapi.ts`'s `../api/…` works in both, also under the ether's path and `peer/<slug>/`. `main.tsx` imports `App` or `PhoneApp`, never both. `GET /` sends a paired device to `phone/` (relative) and gives any other the pairing page; `phone/` unpaired goes to `../`, its assets answer 401. Without a built renderer it says to run `npm run build`.
+- **The pairing page only pairs** (`core/remote-pair.ts`): a code and a device name, `#pair=` from the QR code, `#chat=` kept for after. It wears the look and never writes markup.
+- **The layout is the device's choice** (`sc-remote-layout`, as before). `phone/` goes to `desk/` where that was chosen, except by a pager's `#chat=` link; `?layout=phone` takes it back. 🖥 Desktop layout is offered from 700 px.
+- **The phone keeps a hall of its own** (`sc-remote-hall`). `state:get` answers the hall the desktop shows, so there is one new route, `GET api/state?hall=`: that hall's state and what its chats are doing. What the phone makes goes to that hall (`chats/new`, `features/new`). It never calls `halls:*`, and `store.active` never changes. The tablet's hall switching is #135.
+- **Muted is the phone's filter** (`shared/offstage.ts`, pure): out of every tab, count, folder and Needs you, listed under Muted (n). The desktop layout still shows it, as the window does.
+- **The `api/…` routes stay** for scripts (`docs/api.md`, `scripts/sc.mjs`), with their tests. Only the page is retired.
+- **One screen at a time**, back is the browser's history (`phone/phoneNav.ts`). Tabs Music, Chats, Wishes, Todo and Auditions, Needs you on top.
+- **Feature actions have one implementation** (`featureActions.ts`), used by `FeatureView` and the phone; `WishNeedsYou`, `LookPicker` and `FeatureCost` moved out of the desktop's files for the same reason.
+- **CSS under `html.phone`** (`phone/phone.css`): targets at least 44 px, fields at least 16 px, `maximum-scale=1` in the served viewport and no `user-scalable`. The page is as high as the visual viewport, so the composer stays above the keyboard.
+- **The first load is about 512 kB gzipped** (the page was 33 kB): React, the shared components and the stylesheet, kept by the browser until the next build. No xterm, speech worker, Configure or desktop shell.
+- **Not here**: the psychedelic skin, sounds and push (#142); Jira, take-over, profile and orchestra in + New feature (#136); terminals and Run output (#135).
+- **OS note:** no OS-specific code, so Linux and Windows get the same. iOS Safari could not be driven from here: checked in Chromium with touch emulation.
+
+Parity with the old page. "Driven": tapped in Chromium at 390×844 against a throwaway app, with GitHub and the agents stubbed; every screen also at 375×667 and in dark. The tests are in `test/offstage-phone.test.ts` unless named.
+
+| What | Drawn by | Checked |
+| --- | --- | --- |
+| Needs you: wishes, comments to bless, chats, each with what it waits for | `PhoneHome`, `WishLine`, `ChatLine`, `attentionUi` `WaitingLine` | driven; test of `needsYou` |
+| Answer a question | `Chat` (`SingleChat`) | driven: `chat:answerQuestion` |
+| Answer a permission | `Chat` | driven: `chat:answerPermission` |
+| Triage questions, with Fully answered and what was said on the issue | `WishNeedsYou` | driven, ticked off: `supervisor:answer` |
+| OK at medium risk, with the risk and cost | `WishFacts` `AcceptRisk` | driven: `supervisor:acceptRisk` |
+| Send a message | `Chat`'s composer (attachments and Turns come with it) | driven: `chat:sendUser` |
+| Stop | `Chat`'s composer | driven: `chat:interrupt` |
+| Show filter | `Chat`'s Show picker | driven: Answers only |
+| + Wish: repo, agents, needs | `AddWish` | driven: `wishes:create` |
+| Wishlist: take over, let go | `WishlistView` | driven: `supervisor:takeOver`, `supervisor:release` |
+| + New feature: repos, text, size | `PhoneNewFeature` | driven; test that it lands in the phone's hall |
+| + New chat | `PhoneHome` | driven; same test |
+| Close a chat: archive or delete | `PhoneApp` `closeChat` | driven: the dialog; the route test in `remote.test.ts` |
+| Feature page: PRs with checks and threads | `PhoneFeature`, `PrDetailsPanel` | driven |
+| ✈ Autopilot, Manual control, 🥊 Fight | `featureActions.ts`, `AutopilotWaiting` | driven: `feature:startAutopilot`, `feature:stopAutopilot` |
+| Create PR(s), and as drafts | `featureActions.ts` (with the desktop's Jira question) | driven: `chat:send` |
+| Merge PRs | `featureActions.ts` | driven: `github:merge` per PR |
+| 🤖 Ask Copilot | `featureActions.ts` `requestCopilot` | driven: `github:copilotReview` |
+| Fix this: a check, a thread | `PrDetailsPanel` | driven: `checks:fix`, `prthreads:send` |
+| Bless / Dismiss | `BlessList` | driven: `feature:bless` |
+| Archive or delete, with its plan | `RetireDialog` | driven up to the plan |
+| The next step on home (Merge, Create PRs, ✈ Autopilot, Archive) | `NextStep`, read once in view | driven; test of the order |
+| Status, work and PR marks, with the legend | `FeatureHeading`, `PrChip`, `Legend` | driven; a status is its word, as in the sidebar, not an emoji |
+| Mute, Unmute, Muted (n) | `MuteButton`, `phoneLists` | driven; test |
+| Folders as on the desktop, toggled on the phone only | `Tree`, `useFolders` | driven; test of `folderClosed` |
+| Hall picker | `PhoneHome`, `phone/hall.ts` | driven with two halls: no `halls:*` call; test |
+| Todo: add, rename, check, delete | `TodoListScreen` | driven |
+| Auditions: read, edit, post, discard, postpone | `AuditionsScreen` | driven: `auditions:edit`, `:post`, `:discard`, `:postpone` |
+| 🎨 Look, both ways | `LookPicker`, `webapi.ts` | driven: the window changed; test in `remote.test.ts` |
+| Update button | `UpdateHint` | driven: `POST api/update`; the commits' list and another device's update log are no longer shown |
+| Liner notes link | `PhoneHome` | driven: the link; `/notes/` is as it was |
+| 🖥 Desktop layout and back | `layout.ts`, `main.tsx` | driven at 820 px; test |
+| Peers on the radio | `RadioSwitcher`, `webapi.ts` | driven: the list, a lost peer leads home; tests in `offstage-peers.test.ts` |
+| `#pair=` QR code | `remote-pair.ts` | driven; test in `desk.test.ts` |
+| `#chat=` pager link | `phoneNav.ts` | driven, also through pairing; test |
+| Unpaired or revoked device: to pairing | `remote.ts`, `webapi.ts` | driven; test in `desk.test.ts` |
+| The tab's title counts what needs you | `phoneTitle` | driven; test |

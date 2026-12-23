@@ -38,7 +38,7 @@ A change goes from rehearsal (🎧 a test environment) to the stage (🎭 prod),
 | **Playbill** | Per repo, what version is on each stage and the merged PRs that have not reached the next one. |
 | **Tuning** | Each orchestra's open Dependabot security alerts, and a sketch that fixes them. |
 | **Liner notes** | A static site of summaries of every archived feature: what it was about, its PRs, what it took. |
-| **Offstage** | The phone page: your running Superconductor from a phone or another computer. |
+| **Offstage** | Your running Superconductor from a phone or another computer. |
 | **Radio** | Instances on the same network finding each other, so one phone can drive all of them. |
 | **Ether** | A relay you deploy on Cloudflare for remote access from behind a VPN. |
 | **Artifacts** | What the agents make besides code to check in (reports, analyses, diagrams), in the feature's `artifacts/` folder. |

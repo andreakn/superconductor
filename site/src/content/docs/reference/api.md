@@ -22,6 +22,7 @@ A paired device is listed in the same panel, with **Revoke**.
 ## What it offers
 
 - `GET /api/overview`: the features (status, PRs) and their chats (running, waiting).
+- `GET /api/state`: one hall's whole state, as Offstage's phone layout reads it.
 - `POST /api/invoke` with `{"channel", "args"}`: the desktop's own channels, the ones on the remote allow-list only
   (`feature:create`, `chat:create`, `chat:send`, `chat:events`, `wishes:create`, `docs:get`…). Terminals, settings and
   anything that opens things on the machine stay local.
