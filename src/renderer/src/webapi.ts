@@ -240,6 +240,7 @@ function installBrowserApi(): void {
     // That machine's own: its halls, menu, terminals.
     onHallsChanged: none,
     onMenuCommand: none,
+    onSpeechProgress: none,
     onTermData: none,
     onTerminalsChanged: none,
     terminals: async () => [],

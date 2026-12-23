@@ -81,6 +81,8 @@ scripts, archive), and **local files** rules: the gitignored files a new
 feature copies from the repo's main checkout so it can run (defaults `.env*`
 and `*.local.*`; .gitignore-style patterns, with a live preview).
 
+**Speech to text** (Configure → Look & sound, off by default): a microphone button in every text field; a Whisper model on this machine, which you choose and download there, turns what you say (Norwegian or English) into text at the cursor. The audio never leaves the machine.
+
 A sound (Configure → Sounds) plays when an agent is done or needs you; a wish worked unsupervised only gets a very subtle tick as it moves between steps.
 
 Every chat and feature is **needs you / failing / ready for review / working / done**, with a

@@ -12,7 +12,7 @@ to this index, under every area it is about.
 - **Store, state and logs**: 2, 3, 16, 29, 76, 243, 286, 310, 312, 317, 333, 364, 367,
   368, 370, 371, 377
 - **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
-  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 395
+  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397
 - **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365
 - **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
   340–342, 344, 346, 348, 353, 362, 365, 382, 389
@@ -23,7 +23,7 @@ to this index, under every area it is about.
   366, 372, 378
 - **Jira, Planning, to-dos and notes**: 71–74, 78, 87, 90, 91, 95, 102, 169, 179–181,
   195, 225, 231, 265, 266, 267a, 267b, 268, 286, 288, 290, 292, 296, 297, 305, 306, 315,
-  326, 355, 395, 396
+  326, 355, 397, 398
 - **GitHub, PRs, checks and merging**: 40–44, 46, 68, 87, 100, 101, 103, 105, 122–124,
   131, 165, 171, 173, 178, 179, 182, 185, 187, 189–193, 197, 199, 222, 226, 228, 234,
   240, 242, 245, 270a, 270b, 284, 289, 292, 295, 297, 302, 313, 314, 323, 336, 339, 343,
@@ -38,7 +38,7 @@ to this index, under every area it is about.
 - **Songs, names and the map**: 6, 141–144, 157, 203, 205, 210–212, 230, 264, 273a, 319,
   336
 - **Repo config, local files, scripts, Run and terminals**: 4, 31–38, 69, 70, 79–86, 88,
-  117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393
+  117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393, 395
 - **Changes, files and diffs**: 26–30, 129, 135, 136, 149, 172, 187, 224, 298, 369, 373,
   374, 387
 - **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
@@ -55,12 +55,12 @@ to this index, under every area it is about.
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
-  360–362, 374, 384, 385, 394
+  360–362, 374, 384, 385, 394, 396
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
-  356, 378, 394
+  356, 378, 394, 396
 
 1. **Run from a clone, no installers.** Every machine does `git clone`, `npm
    install`, `npm start`. Packaging/signing moves to "maybe later" in the plan.
@@ -3289,7 +3289,8 @@ unless one below says otherwise.
      under the feature's header (`LocalFiles.tsx`); what is out of step is kept
      on the repo (`localDrift`, `localKept`) so it shows after a restart.
      Deletions on either side are not offered, nor are files made only in the
-     feature (finding them would mean walking every worktree each look). The
+     feature (finding them would mean walking every worktree each look; since
+     offered too, see 395). The
      scan for local files is now asynchronous (`fs/promises` readdir) so a
      big checkout never holds up the main process. Node `fs` and `crypto` only:
      the same on every OS.
@@ -4288,7 +4289,35 @@ Tuning (323) only sees Dependabot *security alerts*, so an SDK that was merely b
 - Checked against before/after `scripts/drive.ts` screenshots over a seeded hall (44 shots): what differs is subpixel antialiasing and the scrollbar thumb in the chat (its total height is partly estimated), and the decided Show switch.
 - Out of scope, still open: main pushes the whole state over IPC at every `store.update` (§6.4 of the analysis): the store stops the renders, not the IPC; Offstage's phone layout (`remote-page.ts`) is still its own UI.
 
-## 395. Manual Jira status per orchestra: Superconductor moves the issues, and you can take one over
+## 395. Local-file sync offers deletions and files made only in the feature (#131)
+
+324 kept local files in step only where the main checkout had the file. A file deleted there, a copy deleted in a feature and a file made in a feature were silently ignored. They are now offered in the same banner, with **Compare…** (against "(no file)") as the preview; nothing is copied or deleted without the user's click.
+
+- **Three more `LocalDrift` kinds**, with `take` / `send` / `keep` as before. `source-deleted` (a baseline, gone in the main checkout): **Delete here** or **Put back in main checkout**. `feature-deleted` (a baseline, gone in the feature): **Copy in again** or **Delete in main checkout**, which offers the deletion to the checkout's other features at once. `feature-only` (no baseline, not in the main checkout): **Send to main checkout**; `take` is refused, since it would delete the only copy. `edited` says the copy that is left changed since the last sync. Gone on both sides: the baseline is dropped.
+- **Every deletion asks first**, naming the files, the side and the changes that go with it; **Take all** never includes one. There is no trash, as there is none for overwriting. Only the file is deleted, never its folder.
+- **"Missing" is `lstat` saying ENOENT**, never "not in the scan" or "could not be read": a file that is there but tracked, unselected or unreadable now is not offered as deleted. A failed scan of either side skips the repo's look and keeps its drift and baselines (it used to count as an empty checkout). The main checkout must ignore the path too (`onlyInFeature`), so a send never leaves an untracked change there, and a file whose folder is a symlink there is left out (it would be written through the link, and `git check-ignore` fails the whole batch on such a path).
+- **`sync` looks at the disk again before acting**: if any of the files is no longer as it was offered, nothing is changed, the user is told and the offer is brought up to date.
+- **The cost 324 avoided**: worktrees are walked one at a time, in the periodic looks at most once per ten minutes each (a file made in a feature can take that long to show; a deletion shows at the next look), and afresh for a look after the user's choice. Files made while the setup script runs wait until it is done.
+- **What a setup script generates in every feature is offered once per feature**; **Leave as is** or a `!pattern` in the repo's rules silences it.
+- "Copy again" keeps the baselines and choices of files it did not copy, or a `source-deleted` file would turn into `feature-only`. Restoring an archived feature drops all of them: its copies went with the old worktree, so they are offered as new rather than as deleted there.
+- Not done: rescuing files made only in a feature when it is archived. Node `fs` and `git` with argument arrays only: the same on every OS.
+
+## 396. Speech to text in every text field, with a local Whisper model the user chooses
+
+Voice was under "Not planned" in the roadmap (the analysis found it praised nowhere); the user wished for it, with a local model and the choice of which. **Configure → Look & sound → Speech to text**, off by default, per machine (`localStorage`, `prefs.ts`): a switch, Norwegian or English, and one of three models.
+
+- **Local, so the audio has nowhere to go.** No cloud engine, no key, no cost per use, and it works offline once the model is there. The window's CSP allows no outside host in `connect-src`, the worker has `allowRemoteModels = false`, and the recording is kept in memory only.
+- **No native packages.** `@huggingface/transformers` runs Whisper on `onnxruntime-web` (WebAssembly and WebGPU, in a module worker). Its Node dependencies, `onnxruntime-node` and `sharp`, are replaced by an empty package through npm `overrides`, since only the worker imports it (`speech.worker.ts`): main and preload never do. whisper.cpp bindings would have been a native module per OS (see 2). The cost is 27 MB of WebAssembly in the build, loaded only when someone dictates. The CSP gained `script-src 'wasm-unsafe-eval'` for it.
+- **Three models**: base (145 MB, poor in Norwegian), small (302 MB, good) and large v3 turbo (566 MB, best). Turbo's weights are 16-bit floats, so it can only be picked where the graphics card has `shader-f16`; there it is preselected, elsewhere small is.
+- **The download** (`core/speechmodels.ts`) starts only from the Download button. Each file comes from Hugging Face at a pinned revision, is streamed to `.part`, checked against the size and SHA-256 in `shared/speech.ts`, and only then renamed, so a broken or cancelled download never counts as installed; a retry keeps the finished files. Models live in `<userData>/speech-models/`. The window reads them through `speechmodel://`, which serves only the table's files of installed models.
+- **One overlay instead of a button in each of the fields** (`SpeechLayer.tsx`): it finds the free-text fields, reserves room on their right (`data-dictate`), and draws a button over each one that is really visible at that point (`elementsFromPoint`), so none floats over a dialog or a sticky bar. A new field gets one without doing anything. `data-no-speech` opts out: the radio's station name and pager address, and the code editor (its long lines run under the button). While the setting is off there is no observer, button or worker.
+- **Never sent, never misplaced.** The text goes in at the cursor through `execCommand("insertText")` (React hears it, undo works). If the field is gone or hidden by then, the text is offered with Copy. Esc cancels in the capture phase, so the message box does not also stop the agent.
+- **This machine's own**: `speech:*` is a local channel (it runs here while a peer is shown and is refused for remote callers), and Offstage has no microphone.
+- `getUserMedia` never answered in an Electron started from an agent's shell, so it has a 10 s limit with a message, and the UI checks used a synthetic stream of spoken clips. A background start never puts macOS's microphone question in front of the user.
+- **OS note: Linux is untested.** WebGPU may be missing there, and then the model runs on the processor (WebAssembly), which is slower: about 10 s for a 6 s clip with small on an Apple silicon Mac. Windows is untested too. Only macOS has the permission question; elsewhere the system's own settings decide.
+- Not done: text while you speak, cloud engines, a keyboard shortcut, Offstage, Nynorsk, detecting the language.
+
+## 397. Manual Jira status per orchestra: Superconductor moves the issues, and you can take one over
 
 An orchestra whose Jira has no workflow that follows GitHub can be set to **manual Jira status** (`LineSettings.jiraStatus: "manual"`, Configure → Orchestras → Jira; absent = automatic, as before). Superconductor then moves its features' issues along as the work advances, and the user can take any of them over and give it back (Andreas, on the wish; a first version that never moved them was wrong).
 
@@ -4301,7 +4330,7 @@ An orchestra whose Jira has no workflow that follows GitHub can be set to **manu
 - **Checked in main** (`Features.manualJira`): a live feature, a manual orchestra, Jira on and connected, a key in the feature's `jira.txt`. So the channels can be on the remote allow-list, as the Jira tab's other calls are. There is no agent tool.
 - **Jira's search lags** some seconds behind a move and the overview reads it. So for a minute after a move from here (`Features.onJiraMoved` → `jiraMoved`) that issue is read by itself (`Jira.statusNow`), which is never behind, and nothing is cached. The window loads the overview again when `jiraTrack` says an issue was moved (`useOverview`), and a chip shows the user's pick until the overview has it, a minute at most (`pickedStatus.ts`).
 
-## 396. A feature made from a Jira task starts with the task's text as its brief
+## 398. A feature made from a Jira task starts with the task's text as its brief
 
 Agents were told only the key, so the user had to ask them to read the task. `Features.create` now reads the description with the summary (`Jira.issue`), turns Jira's document format into markdown (`core/adf.ts`) and writes it as `brief.md`; the agent's instructions say it is there.
 

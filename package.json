@@ -16,6 +16,7 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.355",
     "@github/copilot-sdk": "^1.0.34",
+    "@huggingface/transformers": "^4.3.2",
     "@lydell/node-pty": "^1.2.0-beta.19",
     "@noble/curves": "^2.5.1",
     "@tanstack/react-virtual": "^3.15.4",
@@ -43,10 +44,15 @@
     "vite": "^8.4.4",
     "ws": "^8.23.4"
   },
+  "overrides": {
+    "onnxruntime-node": "npm:empty-npm-package@1.0.0",
+    "sharp": "npm:empty-npm-package@1.0.0"
+  },
   "allowScripts": {
     "electron@45.2.3": true,
     "fsevents": false,
-    "koffi": false
+    "koffi": false,
+    "protobufjs": false
   },
   "productName": "Superconductor",
   "main": "out/main/index.js"

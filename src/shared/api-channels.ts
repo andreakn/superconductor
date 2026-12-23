@@ -271,6 +271,11 @@ export const INVOKE_CHANNELS = {
   stopTerminal: "term:stop",
   closeTerminal: "term:close",
   termBuffer: "term:buffer",
+  speechStatus: "speech:status",
+  speechDownload: "speech:download",
+  speechCancel: "speech:cancel",
+  speechDelete: "speech:delete",
+  speechMicrophone: "speech:microphone",
 } as const satisfies Partial<Record<keyof SuperconductorApi, string>>;
 
 export type InvokeMethod = keyof typeof INVOKE_CHANNELS;

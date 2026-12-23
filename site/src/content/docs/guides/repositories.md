@@ -15,6 +15,27 @@ Configure can import your repos from Conductor, with their copy rules, scripts a
 
 ![Configure → Repositories](../../../assets/screenshots/configure-repos-dark.png)
 
+## Local files in step
+
+A feature's copies are kept in step with the main checkout, both ways. Superconductor compares them every few minutes and when the window gets focus. What is out of step shows in a banner under the feature's header, file by file. Nothing is copied or deleted until you choose:
+
+| The file | You can |
+| --- | --- |
+| changed, or is new, in the main checkout | **Take update** or **Copy in** (**Take all** for several at once) |
+| changed here | **Send to main checkout**, or take the main checkout's copy |
+| changed on both sides | take the main checkout's or send this one |
+| was deleted in the main checkout | **Delete here**, or **Put back in main checkout** |
+| was deleted here | **Copy in again**, or **Delete in main checkout** |
+| is only in this feature | **Send to main checkout** |
+
+- **Compare…** shows the two copies side by side before you choose; a side without the file says "(no file)".
+- **Leave as is** stops the offer until either side changes again.
+- What you send or delete in the main checkout is offered to the other features on it right away.
+- A deletion always asks first and cannot be undone. It says so if the file changed since the last sync. **Take all** never deletes anything.
+- A file made in a feature can take up to ten minutes to show, and waits until the setup script is done. Like the copying, this covers only files your rules select and git ignores, in the main checkout too.
+- Files your setup script generates in every feature are offered once per feature. Choose **Leave as is**, or add a `!pattern` to the repo's **Local files** rules to silence them everywhere.
+- A file that exists only in a feature is not saved when the feature is archived: send it to the main checkout first if you want to keep it.
+
 ## Orchestras
 
 An **orchestra** is a group of repos that play together (a customer's, your own), with settings of its own: Jira, folders, branch prefix, PR style, release tags, Azure tenants, Slack, unsupervised work and autopilot. A feature only ever has repos from one orchestra. A repo without one serves every orchestra.

@@ -11,6 +11,7 @@ import { checkRepo, Features, hasKey, scanRepos } from "../src/main/core/feature
 import { GitHub } from "../src/main/core/github.ts";
 import { DEFAULT_HALL_ID, hallPaths } from "../src/main/core/halls.ts";
 import { HallStores } from "../src/main/core/hallstores.ts";
+import { LocalSync } from "../src/main/core/localsync.ts";
 import type { Jira } from "../src/main/core/jira.ts";
 import { archivePath, Store } from "../src/main/core/store.ts";
 import { SONGS } from "../src/shared/songs.ts";
@@ -286,6 +287,32 @@ test("local files: each repo's patterns pick the gitignored files to bring; copy
   assert.ok(again.ok && again.value.join() === ".env");
   assert.equal(readFileSync(join(a.path, ".env"), "utf8"), "API=2\n");
   await until(settled(store));
+
+  // Copying again leaves what is known of the files it did not copy: one deleted in the main checkout does not pass for one made here.
+  writeFileSync(join(web, "gone.local.txt"), "1");
+  writeFileSync(join(web, "left.local.txt"), "1");
+  assert.ok((await features.copyLocalFilesAgain(r.value.id, "web")).ok);
+  rmSync(join(web, "gone.local.txt"));
+  rmSync(join(web, "left.local.txt"));
+  const sync = new LocalSync({ store, patterns: (repo, root) => features.localFilePatterns(repo, root) });
+  const webRepo = () => features.get(r.value.id)!.repos[0];
+  const all = () => sync.check(() => true);
+  await all();
+  assert.ok((await sync.sync(r.value.id, "web", ["left.local.txt"], "keep")).ok);
+  const before = webRepo();
+  assert.deepEqual(before.localDrift, [{ path: "gone.local.txt", change: "source-deleted" }]);
+  assert.ok((await features.copyLocalFilesAgain(r.value.id, "web")).ok);
+  assert.deepEqual(webRepo().localBase, before.localBase);
+  assert.deepEqual(webRepo().localKept, before.localKept);
+  await all();
+  assert.deepEqual(webRepo().localDrift, [{ path: "gone.local.txt", change: "source-deleted" }]);
+
+  // Archived and restored: the copies went with the worktree, so they are offered as new, not as deleted here.
+  assert.ok((await features.archive(r.value.id)).ok);
+  assert.ok((await features.restore(r.value.id)).ok);
+  await until(settled(store));
+  await all();
+  assert.deepEqual(webRepo().localDrift?.map((d) => `${d.path} ${d.change}`), [".env new", ".env.local new", "app.local.yaml new"]);
 });
 
 test("a feature can start with no repos and get them later", async () => {

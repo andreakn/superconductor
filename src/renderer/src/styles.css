@@ -938,7 +938,9 @@ textarea.wide:focus { outline: none; border-color: var(--accent); }
 .local-files-head, .local-file-row { display: flex; align-items: center; gap: 10px; }
 .local-files-head { padding-bottom: 4px; }
 .local-file { padding: 3px 0; border-top: 1px solid color-mix(in srgb, var(--warn) 25%, transparent); }
-.local-file-row code { font-size: 12px; }
+.local-file-row code { font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+/* The buttons keep their width: a long name or text wraps instead. */
+.local-file-row button { flex: none; white-space: nowrap; }
 .local-file-row .local-both, .local-file-row .local-differs { color: var(--warn); }
 .local-compare { width: min(1100px, 94vw); max-height: 80vh; grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .local-compare-head, .local-compare-meta, .local-compare-actions { display: flex; align-items: center; gap: 10px; }
@@ -3183,3 +3185,40 @@ html.browser body { overscroll-behavior: none; }
 .empty-subtasks .link { padding: 0; font-family: var(--mono); }
 .empty-subtasks td { vertical-align: top; }
 .empty-subtasks td:nth-child(2) { white-space: nowrap; }
+
+/* Speech to text (SpeechLayer.tsx): one layer of microphone buttons over the window's text fields, above every dialog and
+   menu (a button whose field is covered is not drawn). The fields keep their text clear of theirs. */
+[data-dictate] { padding-right: 29px !important; }
+.speech-layer { position: fixed; inset: 0; z-index: 70; pointer-events: none; }
+.speech-layer > * { pointer-events: auto; }
+.speech-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+button.dictate { position: absolute; display: grid; place-items: center; padding: 0; border: none; border-radius: 50%; background: none; box-shadow: none; color: var(--muted); }
+button.dictate:hover { color: var(--accent); background: var(--accent-soft); }
+button.dictate:disabled { opacity: 0.35; cursor: default; color: var(--muted); background: none; }
+button.dictate .btn-icon { width: 70%; height: 70%; }
+/* Recording: a filled disc with a stop square and a ring that grows; transcribing: a turning, broken ring. */
+button.dictate.recording { color: #fff; background: var(--danger); animation: dictate-ring 1.4s ease-out infinite; }
+:root[data-theme="dark"] button.dictate.recording { color: #1c1b1a; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) button.dictate.recording { color: #1c1b1a; } }
+button.dictate.starting, button.dictate.transcribing { color: var(--accent); cursor: progress; }
+.dictate-wait { width: 65%; height: 65%; box-sizing: border-box; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: dictate-turn 0.9s linear infinite; }
+.starting .dictate-wait { border-style: dotted; border-color: currentColor; }
+@keyframes dictate-ring { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 55%, transparent); } to { box-shadow: 0 0 0 7px transparent; } }
+@keyframes dictate-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { button.dictate.recording, .dictate-wait { animation: none; } }
+.speech-notices { position: absolute; top: 14px; right: 14px; width: min(380px, calc(100vw - 28px)); display: grid; gap: 10px; }
+.speech-notice { padding: 12px 14px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3); }
+.speech-notice.error { border-left: 3px solid var(--danger); }
+.speech-notice p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.speech-lost { max-height: 30vh; overflow-y: auto; user-select: text; }
+
+/* Configure → Look & sound → Speech to text */
+.speech-settings h3 { margin: 18px 0 8px; font-size: 14px; }
+.speech-hint { margin: 8px 0 0; color: var(--accent); }
+.speech-models { display: grid; gap: 8px; max-width: 760px; }
+.speech-model { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.speech-model.active { border-color: var(--accent); }
+.speech-model > label { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.speech-model-actions { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.speech-model progress { width: 110px; accent-color: var(--accent); }
+.speech-error { display: block; }

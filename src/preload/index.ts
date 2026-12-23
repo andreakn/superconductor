@@ -153,6 +153,11 @@ const api: SuperconductorApi = {
   logRendererError: (text) => ipcRenderer.send("app:rendererError", text),
   focusWindow: () => ipcRenderer.send("window:focus"),
   setBadge: (count) => ipcRenderer.send("app:badge", count),
+  onSpeechProgress: (listener) => {
+    const handler = (_e: unknown, status: Parameters<typeof listener>[0]) => listener(status);
+    ipcRenderer.on("speech:progress", handler);
+    return () => ipcRenderer.removeListener("speech:progress", handler);
+  },
   onMenuCommand: (listener) => {
     const handler = (_e: unknown, command: MenuCommand) => listener(command);
     ipcRenderer.on("menu:command", handler);
