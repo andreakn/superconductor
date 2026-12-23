@@ -991,9 +991,63 @@ test("auto: a list read with an error starts nothing and forgets nothing", async
   w.ghFails = true;
   w.nodes = [];
   assert.deepEqual(await tick(), []);
-  w.ghFails = false;
-  w.nodes = [node(1, "acme/api", [ME])];
-  assert.deepEqual(await tick(), []);
+  // A new instance has no earlier list to fall back on: its first read fails, and its list is empty.
+  const next = autoApp(["api"], w.dir);
+  next.w.now = w.now;
+  next.w.ghFails = true;
+  assert.deepEqual(await next.tick(), []);
+  assert.deepEqual(JSON.parse(readFileSync(join(w.dir, "auditions-auto.json"), "utf8")), { api: ["acme/api#1"] });
+  next.w.ghFails = false;
+  next.w.nodes = [node(1, "acme/api", [ME])];
+  assert.deepEqual(await next.tick(), []);
+  // Nor does a failed read say that nothing waited when the repo was turned on.
+  const other = autoApp();
+  other.w.ghFails = true;
+  await other.tick();
+  other.w.ghFails = false;
+  other.w.nodes = [node(1, "acme/api", [ME])];
+  assert.deepEqual(await other.tick(), []);
+});
+
+test("auto: failed starts still count after a failed read, a draft, a postpone, an unknown origin or a cut-off list", async () => {
+  type App = ReturnType<typeof autoApp>;
+  const request = (extra = {}) => [node(1, "acme/api", [ME], extra)];
+  const between: Record<string, [(x: App) => void, (x: App) => void]> = {
+    "failed read": [({ w }) => void (w.ghFails = true), ({ w }) => void (w.ghFails = false)],
+    draft: [({ w }) => void (w.nodes = request({ isDraft: true })), ({ w }) => void (w.nodes = request())],
+    postpone: [({ a }) => void a.postpone("acme/api", 1, null), ({ a }) => void a.postpone("acme/api", 1, "off")],
+    // Read for the other repo, while this one's requests are not in the answer.
+    "unknown origin": [({ w }) => void ((w.found = ["web"]), (w.nodes = [])), ({ w }) => void ((w.found = undefined), (w.nodes = request()))],
+    "cut-off list": [({ w }) => void (w.nodes = Array.from({ length: 100 }, () => node(5, "acme/elsewhere", [ME]))), ({ w }) => void (w.nodes = request())],
+  };
+  for (const [what, [on, off]] of Object.entries(between)) {
+    const x = autoApp(["api", "web"]);
+    await x.tick();
+    x.w.nodes = request();
+    x.w.startFails = "no network";
+    let starts = 0;
+    for (let i = 0; i < 6; i++) {
+      starts += (await x.tick()).length;
+      on(x);
+      assert.deepEqual(await x.tick(), [], what);
+      off(x);
+    }
+    assert.equal(starts, 3, what);
+    assert.equal(x.w.warned.length, 1, what);
+  }
+});
+
+test("auto: a request that left the list and came anew has its three attempts again", async () => {
+  const { w, tick } = autoApp();
+  await tick();
+  w.startFails = "no network";
+  let starts = 0;
+  for (const nodes of [[node(1, "acme/api", [ME])], [node(1, "acme/api", [ME])], [], ...Array.from({ length: 5 }, () => [node(1, "acme/api", [ME])])]) {
+    w.nodes = nodes;
+    starts += (await tick()).length;
+  }
+  assert.equal(starts, 5, "two, then three");
+  assert.equal(w.warned.length, 1);
 });
 
 test("auto: a repo whose origin is not known, and a list cut off at its limit, forget nothing", async () => {

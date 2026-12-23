@@ -12,6 +12,7 @@ import {
   type AuditionList,
   type AuditionPostpone,
   type AuditionRequest,
+  cutOff,
   autoAuditions,
   auditionKey,
   postponedNow,
@@ -314,8 +315,8 @@ export class AutoAuditions {
   private ticking = false;
   /** When a repo without an entry was first found on: only a list asked for since then says what waited already. */
   private since = new Map<string, number>();
-  /** Failed starts, by auditionKey. */
-  private attempts = new Map<string, number>();
+  /** Failed starts, by auditionKey: kept until it starts, is given up, or its request is known to be gone. */
+  private attempts = new Map<string, { repo: string; n: number }>();
 
   constructor(file: string, d: AutoAuditionDeps) {
     this.file = file;
@@ -346,6 +347,7 @@ export class AutoAuditions {
     // Turned off (or gone): forgotten at once, so turning it on again starts nothing for the past.
     this.save(Object.fromEntries(Object.entries(this.seen()).filter(([repo]) => on.includes(repo))));
     for (const repo of this.since.keys()) if (!on.includes(repo)) this.since.delete(repo);
+    for (const [k, a] of this.attempts) if (!on.includes(a.repo)) this.attempts.delete(k);
     if (!on.length) return;
     const known = this.seen();
     for (const repo of on) if (!known[repo] && !this.since.has(repo)) this.since.set(repo, this.d.now());
@@ -368,8 +370,9 @@ export class AutoAuditions {
     });
     this.save(seen);
     for (const repo of Object.keys(seen)) this.since.delete(repo);
-    const waiting = new Set(start.map(auditionKey));
-    for (const k of this.attempts.keys()) if (!waiting.has(k)) this.attempts.delete(k);
+    // Not merely absent from `start`: a failed read, a postpone, a draft or an unknown origin must not give it new attempts.
+    const listed = new Set(list.requests.map(auditionKey));
+    if (!list.error && !cutOff(list)) for (const [k, a] of this.attempts) if (found.includes(a.repo) && !listed.has(k)) this.attempts.delete(k);
     if (start.length && this.d.working() < AUTO_PARALLEL) await this.start(start[0]);
   }
 
@@ -381,13 +384,13 @@ export class AutoAuditions {
       await this.d.start(r.repo, r.number);
       this.attempts.delete(k);
     } catch (e) {
-      const n = (this.attempts.get(k) ?? 0) + 1;
+      const n = (this.attempts.get(k)?.n ?? 0) + 1;
       if (n >= AUTO_ATTEMPTS) {
         this.attempts.delete(k);
         this.d.warn(`the audition of ${k} did not start by itself in ${n} attempts: it is left to the Review button`, e);
         return;
       }
-      this.attempts.set(k, n);
+      this.attempts.set(k, { repo: r.repo, n });
       const seen = this.seen();
       if (seen[r.repo]) this.save({ ...seen, [r.repo]: seen[r.repo].filter((x) => x !== k) });
     }

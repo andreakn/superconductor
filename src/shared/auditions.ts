@@ -416,6 +416,9 @@ export function auditionCount(list: AuditionList | null, runs: AuditionRun[], po
  */
 export type SeenRequests = Record<string, string[]>;
 
+/** Whether a list was cut off at the search's limit: it says nothing about what it leaves out. */
+export const cutOff = (list: AuditionList): boolean => list.requests.length + list.elsewhere >= REQUESTS_MAX;
+
 /**
  * Which review requests start by themselves now (the oldest first), and the seen record after this read of the list.
  * Only requests of the user by name count. A repo's first read starts nothing: what waits then is seen (drafts not).
@@ -438,8 +441,7 @@ export function autoAuditions(d: {
   const live = new Set(d.live.map(auditionKey));
   const posted = new Set(d.posted.map((p) => `${auditionKey(p)}@${p.headSha}`));
   const later = new Set(postponedNow(d.postponed, d.now).map(auditionKey));
-  // A search cut off at its limit says nothing about what it leaves out.
-  const whole = d.list.requests.length + d.list.elsewhere < REQUESTS_MAX;
+  const whole = !cutOff(d.list);
   const start: AuditionRequest[] = [];
   const seen: SeenRequests = {};
   for (const repo of d.on) {
