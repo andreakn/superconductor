@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useRef, useState } from "react";
-import { useAgentsOverview, useAuditions, useCoda, useTodoList, useTuning } from "./screenData.ts";
+import { useAgentsOverview, useAuditions, useAutomations, useCoda, useTodoList, useTuning } from "./screenData.ts";
 import { urgentCount } from "../../shared/tuning.ts";
 import { auditionCount } from "../../shared/auditions.ts";
 import { isHeavy } from "../../shared/agentsview.ts";
@@ -179,6 +179,17 @@ export function App() {
   const openChatAnywhere = (featureId: string, chatId: string) => {
     select(featureId);
     setTimeout(() => dispatch(`openChat:${chatId}`), 50);
+  };
+  /** Opens a feature on a repo's Changes view, or in a chat, switching to its hall first when another is shown (that loads the window again). */
+  const openInHall = (featureId: string, hall: string | undefined, at: { changes?: string; chat?: string }) => {
+    // Remembered before it mounts, so it opens there.
+    localStorage.setItem(`superconductor-scope-${featureId}`, at.changes ?? "feature");
+    if (at.changes) localStorage.setItem("superconductor-repo-tab", "changes");
+    if (appState().features.some((f) => f.id === featureId)) return at.chat ? openChatAnywhere(featureId, at.chat) : select(featureId);
+    if (!hall) return;
+    localStorage.setItem("superconductor-selected", featureId);
+    if (at.chat) rememberChat({ id: featureId }, at.chat);
+    void api.switchHall(hall);
   };
   /**
    * "Next unread" (the inbox): the most urgent unread attention event's chat, opened as the bell opens one (so Back
@@ -647,6 +658,7 @@ export function App() {
   // Auditions' count: PRs requested of you or your teams waiting for a review, and reviews ready to post.
   const auditions = useAuditions(repoCount > 0);
   const auditionsWaiting = auditionCount(auditions.view?.list ?? null, auditions.view?.runs ?? [], auditions.view?.posted ?? [], auditions.view?.postponed ?? []);
+  const automations = useAutomations();
   const stagesKey = useAppState((s) => (s.wishRuns ?? []).map((r) => `${r.repo}#${r.number}:${r.stage}`).join(","));
   const tallySeq = useRef(0);
   const tallyFrom = (v: { wishes: Wish[]; repos: string[] }) => setTally(v.repos.length ? wishTally(v.wishes) : null);
@@ -697,6 +709,7 @@ export function App() {
     setPane,
     select,
     openChatAnywhere,
+    openInHall,
     openNextUnread,
     openMainChat,
     openWishRow,
@@ -759,6 +772,7 @@ export function App() {
         coda={coda}
         tuningUrgent={tuningUrgent}
         auditionsWaiting={auditionsWaiting}
+        automationsWaiting={automations.view?.inbox.length ?? 0}
         agentRows={agentRows}
         heavyAgents={heavyAgents}
         setCreating={setCreating}
@@ -797,6 +811,7 @@ export function App() {
           todo={todo}
           coda={coda}
           auditions={auditions}
+          automations={automations}
           planningFresh={planningFresh}
           wishesAdded={wishesAdded}
           archivedVisits={archivedVisits}

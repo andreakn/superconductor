@@ -43,7 +43,7 @@ test("what reads as the usage limit, and what does not", () => {
   assert.ok(isQuotaText("Sorry, you have been rate-limited."));
   assert.ok(isQuotaText("Usage limit reached"));
   assert.equal(isQuotaText("API Error: 500"), false);
-  assert.equal(isQuotaText("Stopped: the wish's budget ran out."), false);
+  assert.equal(isQuotaText("Stopped: its budget ran out."), false);
   assert.equal(isQuotaText(undefined), false);
 });
 

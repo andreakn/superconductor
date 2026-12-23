@@ -390,6 +390,22 @@ Deliberately not on the list, so `/api/invoke` refuses them:
 | `auditions:post` | `id: string` |
 | `auditions:discard` | `id: string` |
 
+#### automations
+
+`featureId` is a run's feature. A schedule is `{every: "hour", minute}`, `{every: "day", at: "HH:MM"}` or `{every: "week", day: 0–6 (0 is Sunday), at: "HH:MM"}`, in the machine's local time.
+
+| Channel | Arguments |
+| --- | --- |
+| `automations:overview` | none |
+| `automations:save` | `input: {id?, name, prompt, repo, schedule, profile?, maxUsd?, enabled}` |
+| `automations:remove` | `id: string` |
+| `automations:run` | `id: string` |
+| `automations:dismissError` | `id: string` |
+| `automations:approve` | `featureId: string` |
+| `automations:revise` | `featureId: string, text: string` |
+| `automations:discard` | `featureId: string` |
+| `automations:archive` | `featureId: string` |
+
 #### commissions
 
 | Channel | Arguments |

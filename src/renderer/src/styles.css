@@ -2533,6 +2533,25 @@ button.planning-chip { font: inherit; background: var(--card); padding: 1px 2px;
 .tuning-view .tuning-mute:hover { color: var(--text); }
 .chip.tuning-muted-chip { margin: 0; background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--muted); }
 
+/* Automations: the inbox, and the list with its form */
+.settings.automations-view > * { max-width: 960px; }
+.automations-view .automation-row { border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; margin: 6px 0; background: var(--card); }
+.automations-view .automation-row.is-off b { color: var(--muted); }
+.automation-head { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
+.automation-head .spacer { flex: 1; }
+.automation-head .chip { margin: 0; white-space: nowrap; }
+.automations-view .check { margin-top: 0; }
+.automations-view button:disabled { opacity: 0.45; cursor: default; }
+.automations-view .automation-link { padding: 0; color: var(--accent); }
+.automation-title { min-width: 0; overflow-wrap: anywhere; }
+.automations-view .automation-text { margin: 4px 0 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.automation-note { color: color-mix(in srgb, var(--warn) 70%, var(--text)); }
+.automation-form { border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: var(--card); }
+.automation-form .automation-schedule { display: grid; grid-template-columns: 170px 1fr; column-gap: 12px; align-items: center; }
+.automation-form .automation-schedule select { min-width: 0; }
+.automation-form input[type="number"] { width: 70px; }
+.automation-form input[type="checkbox"] { justify-self: start; }
+
 /* Auditions: agent reviews of the PRs requested of you or your teams */
 .auditions-view h2 { margin-top: 18px; }
 .audition-team h3 { margin: 10px 0 2px; font-size: 13px; color: var(--muted); font-weight: 600; }
@@ -3071,8 +3090,9 @@ html.browser { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: tran
 html.browser body { overscroll-behavior: none; }
 
 /* The sidebar's view icons: as many as fit, the rest behind "…" (BrandIcons.tsx). */
-.brand-icons { flex: 1; min-width: 0; display: flex; justify-content: flex-end; align-items: center; gap: 1px; }
-.brand-icons .brand-icon { flex: 0 0 auto; }
+.brand-icons { flex: 1; min-width: 0; display: flex; justify-content: flex-end; align-items: center; gap: 0; }
+/* As wide as iconsFit.ts counts with: six and the … fit beside back and forward. */
+.brand-icons .brand-icon { flex: 0 0 auto; width: 26px; }
 /* Back and forward (BackForward.tsx): the start of the row, before the views. */
 .back-forward { display: flex; flex: 0 0 auto; gap: 1px; margin-right: 4px; }
 .back-forward .brand-icon { width: 22px; }

@@ -1,7 +1,8 @@
-// The data of the screens the sidebar counts for (Coda, Tuning, Auditions, Agents, Todo): App reads these hooks for
+// The data of the screens the sidebar counts for (Coda, Tuning, Auditions, Automations, Agents, Todo): App reads these hooks for
 // the counts and hands their data to the screens, which are loaded only when first opened (Router.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRow } from "../../shared/agentsview.ts";
+import type { AutomationsOverview } from "../../shared/automations.ts";
 import type { CodaOverview } from "../../shared/coda.ts";
 import { EMPTY_TODOLIST, type TodoList } from "../../shared/todolist.ts";
 import type { TuningOverview } from "../../shared/tuning.ts";
@@ -78,6 +79,34 @@ export function useAuditions(enabled: boolean): { view: AuditionsOverview | null
     };
   }, [enabled]);
   return { view, error, loading, reload };
+}
+
+/**
+ * The automations and their inbox (the sidebar's count and the screen), read again when something in it changes, and
+ * every minute for what changes outside the app (a file edited by hand in a run's worktree).
+ */
+export function useAutomations(): { view: AutomationsOverview | null; error: string | null; reload: () => Promise<void> } {
+  const [view, setView] = useState<AutomationsOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const seq = useRef(0);
+  const epoch = useInstanceEpoch();
+  const reload = useCallback(async () => {
+    const mine = ++seq.current;
+    const r = await api.automations().catch((e: Error) => ({ ok: false as const, error: e.message }));
+    if (mine !== seq.current) return; // a newer read answers instead
+    if (r.ok) setView((was) => share(was, r.value));
+    setError(r.ok ? null : r.error);
+  }, []);
+  useEffect(() => {
+    void reload();
+    const off = api.onAutomationsChanged(() => void reload());
+    const t = setInterval(() => void reload(), 60_000);
+    return () => {
+      off();
+      clearInterval(t);
+    };
+  }, [epoch]);
+  return { view, error, reload };
 }
 
 /** The working chats in every hall, kept fresh: on activity here, and every few seconds for the other halls. */

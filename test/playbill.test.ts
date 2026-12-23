@@ -96,10 +96,11 @@ test("gap labels say where a change is and where it is not yet", () => {
 });
 
 test("the sidebar shows the icons that fit, the rest behind …", () => {
-  assert.equal(iconsShown(8, 236), 8, "8 × 28 + 7 × 1 = 231 fits");
-  assert.equal(iconsShown(9, 236), 7, "one short: 7 and the … button");
-  assert.equal(iconsShown(7, 236, true), 7, "Board always behind …: 7 icons and the button fill the 8 places");
-  assert.equal(iconsShown(8, 236, true), 7, "the button takes a place even when the row alone would fit");
+  assert.equal(iconsShown(8, 210), 8, "8 × 26 = 208 fits");
+  assert.equal(iconsShown(9, 210), 7, "one short: 7 and the … button");
+  assert.equal(iconsShown(7, 210, true), 7, "Board always behind …: 7 icons and the button fill the 8 places");
+  assert.equal(iconsShown(8, 210, true), 7, "the button takes a place even when the row alone would fit");
+  assert.equal(iconsShown(9, 186, true), 6, "the default window: Playbill to Automations, and the … button");
   assert.equal(iconsShown(3, 0), 0);
 });
 

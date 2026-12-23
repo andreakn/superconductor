@@ -90,6 +90,11 @@ const api: SuperconductorApi = {
     ipcRenderer.on("auditions:changed", handler);
     return () => ipcRenderer.removeListener("auditions:changed", handler);
   },
+  onAutomationsChanged: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on("automations:changed", handler);
+    return () => ipcRenderer.removeListener("automations:changed", handler);
+  },
   onTuningChanged: (listener) => {
     const handler = () => listener();
     ipcRenderer.on("tuning:changed", handler);

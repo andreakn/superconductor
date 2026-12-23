@@ -405,3 +405,32 @@ test("an external site not allowed yet asks the user once in the calling chat an
   const noChat = superconductorHandlers(() => twoRepos, comments, undefined, { runner: fakeRunner(runs), browser, coord, sites: { allowedFor: () => [] } });
   assert.match(String(await noChat.screenshot({ url: "https://other.org/" })), /not a site agents may open in this feature, and nobody can be asked/);
 });
+
+test("AutomationReport is offered only in an automation run's central chat, to Claude and Copilot alike, and records the run's outcome", async () => {
+  const run: Feature = { ...feature, automation: { id: "a1", name: "Changelog", startedAt: "" } };
+  assert.ok(toolNamesFor(run, central).includes("AutomationReport"));
+  assert.ok(!toolNamesFor(run, repoChat).includes("AutomationReport"), "not in its repo chats");
+  assert.ok(!toolNamesFor(run, { id: "z", featureId: "w1", agent: "claude", repo: "app", lessons: true } as never).includes("AutomationReport"), "not in a lessons chat");
+  assert.ok(!toolNamesFor(feature, central).includes("AutomationReport"), "not in other features");
+  assert.ok(!toolNamesFor(standalone, central).includes("AutomationReport"), "not in standalone chats");
+  assert.deepEqual(toolNamesFor(run, central).filter((t) => t !== "AutomationReport"), toolNamesFor(feature, central), "the rest is the same");
+
+  const calls: unknown[] = [];
+  const ctx = {
+    feature: () => run,
+    chat: () => central,
+    comments,
+    automationReport: (id: string, outcome: string, summary: string) => (calls.push([id, outcome, summary]), "Noted."),
+  };
+  const copilot = superconductorCopilotTools(ctx);
+  const tool = copilot.find((t) => t.name === "superconductor_automation_report");
+  assert.ok(tool, "Copilot has it too");
+  assert.deepEqual((tool.parameters as { required: string[] }).required, ["outcome", "summary"]);
+  assert.equal(superconductorHandlers(() => run, comments, undefined, ctx).automationReport({ outcome: "nothing", summary: "All in order" }), "Noted.");
+  assert.deepEqual(calls, [["w1", "nothing", "All in order"]]);
+  assert.match(h.automationReport({ outcome: "found", summary: "x" }), /not a run/);
+
+  assert.match(superconductorInstructions(run, "claude", central), /run of the user's automation “Changelog”.*mcp__superconductor__AutomationReport/);
+  assert.match(superconductorInstructions(run, "copilot", central), /superconductor_automation_report/);
+  assert.doesNotMatch(superconductorInstructions(feature, "claude", central), /AutomationReport/);
+});

@@ -308,7 +308,7 @@ async function consume(q: QueryLike, host: AgentHost, usageBefore?: TurnUsage, s
         case "result": {
           draft = undefined;
           const ok = m.subtype === "success" && !m.is_error;
-          const error = ok ? undefined : m.subtype === "error_max_budget_usd" ? "Stopped: the wish's budget ran out." : m.subtype === "success" ? m.result : m.errors?.join("\n") || m.subtype;
+          const error = ok ? undefined : m.subtype === "error_max_budget_usd" ? "Stopped: its budget ran out." : m.subtype === "success" ? m.result : m.errors?.join("\n") || m.subtype;
           // A crash or startup error may carry zeroed totals: they count as nothing, and the totals stand.
           const now = resultTotals(m);
           const zeroed = !now.costUsd && !now.models;

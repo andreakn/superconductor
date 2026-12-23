@@ -27,6 +27,7 @@ import { runnables } from "./runscripts.ts";
 import { namingRules, namingText } from "./naming.ts";
 import { BLURB_MAX } from "./blurb.ts";
 import { type AuditionComment, type AuditionVerdict, placementError } from "../../shared/auditions.ts";
+import { type AutomationOutcome, automationRules } from "../../shared/automations.ts";
 import { readDraft, runDiffLines, writeDraft } from "./auditions.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -104,6 +105,8 @@ export type ToolContext = {
   configuredRepos?: () => string[];
   /** An audition's draft changed (its tools wrote it): the Auditions view reads it again. */
   auditionChanged?: (featureId: string) => void;
+  /** Records what an automation's run came to (core/automations.ts): the answer to the agent. */
+  automationReport?: (featureId: string, outcome: AutomationOutcome, summary: string) => string;
 };
 
 /** What an agent's StartFeature asks for: the new feature's first message, and optionally its repos, size, title and agent. */
@@ -715,6 +718,10 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
     },
 
     /** The audition's verdict and general comment: approve when nothing of note was found, else comment. */
+    automationReport(args: { outcome: AutomationOutcome; summary: string }): string {
+      return ctx.automationReport?.(feature().id, args.outcome, args.summary) ?? "This chat is not a run of an automation.";
+    },
+
     auditionVerdict(args: { verdict: AuditionVerdict; body?: string }): string {
       const f = feature();
       if (!f.auditionFor) return noAudition;
@@ -739,8 +746,8 @@ type ToolDef = {
   description: string;
   shape: z.ZodRawShape;
   run: (h: Handlers, args: never) => ToolOutput | Promise<ToolOutput>;
-  /** Only offered to the central chat, only to repo chats, or only to standalone chats (which get nothing else but standaloneToo). */
-  only?: "central" | "repo" | "standalone";
+  /** Only offered to the central chat, only to repo chats, or only to standalone chats (which get nothing else but standaloneToo), or only to the central chat of an automation's run. */
+  only?: "central" | "repo" | "standalone" | "automation";
   /** Offered to standalone chats as well (not to Coda's): adding repos, so a chat's code work gets a worktree. */
   standaloneToo?: boolean;
   /** Claude: in the prompt from the start, not deferred behind tool search (an agent skips a deferred tool it deems optional). */
@@ -1247,6 +1254,19 @@ const TOOLS: ToolDef[] = [
     run: (h, a: { verdict: AuditionVerdict; body?: string }) => h.auditionVerdict(a),
     alwaysLoad: true,
   },
+  {
+    claude: "AutomationReport",
+    copilot: "superconductor_automation_report",
+    description:
+      "Reports what this run of the user's automation came to, once the work asked for is done, as the last thing in the turn. nothing: there was nothing to do and nothing to tell (the run archives itself if its worktree is clean); found: you changed something, or found something the user should read (the run waits in their Automations inbox).",
+    shape: {
+      outcome: z.enum(["nothing", "found"]),
+      summary: z.string().describe("A sentence or a few, for the user: what you looked at, and what you found or changed"),
+    },
+    run: (h, a: { outcome: AutomationOutcome; summary: string }) => h.automationReport(a),
+    alwaysLoad: true,
+    only: "automation",
+  },
 ];
 
 /** All a repo's lessons chat (its Lessons tab) gets: it tweaks lessons, it does not work on the feature. */
@@ -1269,7 +1289,7 @@ export const toolsFor = (f: Feature, chat?: Chat) =>
         : TOOLS.filter((t) => t.only === "standalone" || t.standaloneToo === true)
     : chat?.lessons
       ? TOOLS.filter((t) => LESSON_TOOLS.includes(t.claude))
-      : TOOLS.filter((t) => t.only !== "standalone" && (!t.only || (t.only === "repo") === Boolean(chat?.repo)));
+      : TOOLS.filter((t) => t.only !== "standalone" && (!t.only || (t.only === "automation" ? Boolean(f.automation && !chat?.repo) : (t.only === "repo") === Boolean(chat?.repo))));
 
 /** The Claude names of the tools a chat gets (for tests and diagnostics). */
 export const toolNamesFor = (f: Feature, chat?: Chat) => toolsFor(f, chat).map((t) => t.claude);
@@ -1417,6 +1437,7 @@ export function superconductorInstructions(
     addable.length
       ? `Repos that can be added to the feature (their main checkouts; read them to find out what the work touches, but never change them):\n${addable.map((r) => `- ${r.name}: ${r.path}`).join("\n")}\nWhen the work needs a repo the feature does not have, add it with ${n("AddRepo")} if you are sure which one it is; if not, suggest them with ${n("ProposeRepos")} (one line of reason each) and let the user decide; the answer comes back as a message. Never create worktrees, branches or clones yourself.`
       : "",
+    f.automation ? automationRules(f.automation, n("AutomationReport")) : "",
     `When the work turns up a separate piece of work that is not this feature's, offer to start it as its own feature with ${n("StartFeature")} (a description that stands alone; it is linked to this one) instead of writing a description for the user to pass on; start it only when the user asks for it or agrees.`,
     !f.repos.length ? "If the user describes what they want, work out which repos it needs and propose them. If the request is unclear, ask first." : "",
     f.titleByUser

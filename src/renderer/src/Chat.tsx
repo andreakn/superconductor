@@ -64,11 +64,11 @@ function useModels(agent: Agent): ModelOption[] {
   return models;
 }
 
-const activeKey = (ws: Feature) => `superconductor-chat-${ws.id}`;
+const activeKey = (ws: Pick<Feature, "id">) => `superconductor-chat-${ws.id}`;
 
 /** The chat tab the user last had open in a feature. */
 /** Makes a chat the one shown next time the feature's (or a repo's) chats are opened. */
-export function rememberChat(ws: Feature, id: string, repo?: string): void {
+export function rememberChat(ws: Pick<Feature, "id">, id: string, repo?: string): void {
   localStorage.setItem(repo ? `${activeKey(ws)}-${repo}` : activeKey(ws), id);
 }
 

@@ -3,7 +3,7 @@
 // route component, so a state push renders only the screen that shows what changed.
 import { memo, Suspense, useCallback, useMemo } from "react";
 import { chunks, lazyFrom } from "./chunks.ts";
-import type { useAgentsOverview, useAuditions, useCoda, useTodoList } from "./screenData.ts";
+import type { useAgentsOverview, useAuditions, useAutomations, useCoda, useTodoList } from "./screenData.ts";
 import type { TodoNode } from "../../shared/todolist.ts";
 import { runOfWish } from "../../shared/wishes.ts";
 import { type ArchivedFeature, type ConfigInfo, type Feature, isChat, type StationVisit, type Terminal, type Wish } from "../../shared/types.ts";
@@ -29,6 +29,7 @@ const PlanningScreen = lazyFrom(chunks.chunk(() => import("./Planning.tsx")), (m
 const CodaScreen = lazyFrom(chunks.chunk(() => import("./Coda.tsx")), (m) => m.CodaScreen);
 const TuningScreen = lazyFrom(chunks.chunk(() => import("./Tuning.tsx")), (m) => m.TuningScreen);
 const AuditionsScreen = lazyFrom(chunks.chunk(() => import("./Auditions.tsx")), (m) => m.AuditionsScreen);
+const AutomationsScreen = lazyFrom(chunks.chunk(() => import("./Automations.tsx")), (m) => m.AutomationsScreen);
 const AgentsScreen = lazyFrom(chunks.chunk(() => import("./AgentsOverview.tsx")), (m) => m.AgentsScreen);
 const TodoListScreen = lazyFrom(chunks.chunk(() => import("./TodoList.tsx")), (m) => m.TodoListScreen);
 const UsageView = lazyFrom(chunks.chunk(() => import("./Usage.tsx")), (m) => m.UsageView);
@@ -40,12 +41,14 @@ const LinerNotesView = lazyFrom(chunks.chunk(() => import("./LinerNotes.tsx")), 
 /** Configure, loaded when first opened (App's first-run screen uses it too). */
 export const Configure = lazyFrom(chunks.chunk(() => import("./Configure.tsx")), (m) => m.Configure);
 
-export type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "todolist" | "agents" | "usage";
+export type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "automations" | "todolist" | "agents" | "usage";
 
 /** What the screens ask of the rest of the window (App's handlers, kept stable: see stable.ts). */
 export type RouterActions = {
   select(id: string): void;
   openChatAnywhere(featureId: string, chatId: string): void;
+  /** Opens a feature that may be in another hall: a repo's Changes view, or a chat (else its central one). */
+  openInHall(featureId: string, hall: string | undefined, at: { changes?: string; chat?: string }): void;
   showEnded(folder: string): void;
   showNotes(path: string | null): void;
   setNotesPath(path: string | null): void;
@@ -74,6 +77,7 @@ export function Router(props: {
   todo: ReturnType<typeof useTodoList>;
   coda: ReturnType<typeof useCoda>;
   auditions: ReturnType<typeof useAuditions>;
+  automations: ReturnType<typeof useAutomations>;
   planningFresh: string[];
   wishesAdded: number;
   archivedVisits: StationVisit[];
@@ -97,6 +101,8 @@ export function Router(props: {
         <CodaScreen view={coda} />
       ) : screen === "auditions" ? (
         <AuditionsRoute auditions={auditions} onOpenFeature={select} />
+      ) : screen === "automations" ? (
+        <AutomationsScreen {...props.automations} config={config.config} onOpenFeature={props.actions.openInHall} onScreen={setScreen} />
       ) : screen === "tuning" ? (
         <TuningRoute config={config} onOpenFeature={select} />
       ) : screen === "planning" ? (

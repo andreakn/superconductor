@@ -14,7 +14,7 @@ import { allCanMerge, awaitingBless, checksSummary, createPrsMessage, fixCheckMe
 import { commentsMessage } from "../shared/diff.ts";
 import { describeWorking } from "../shared/working.ts";
 import { describeAgents } from "../shared/agentsview.ts";
-import type { MergeMethod, ReviewerEntity, SyncWay } from "../shared/github.ts";
+import type { MergeMethod, PrDetails, ReviewerEntity, SyncWay } from "../shared/github.ts";
 import { bumpNudge, channelLabel, DEFAULT_NUDGE, loginKey, matchPeople, pruneNudges, pushRecentChannel, type SlackPerson, type SlackReviewInfo, type SlackSend } from "../shared/slack.ts";
 import { dockActivation, hidesBackgroundWindow, raisesForSecondStart, type SecondStart, startsInBackground } from "./core/background.ts";
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
@@ -73,6 +73,8 @@ import {
   signalsTracked,
   withPrStates,
 } from "../shared/auditions.ts";
+import { type AutomationInput, type AutomationOutcome, runAsk } from "../shared/automations.ts";
+import { Automations, type RunChats, worktreeChanges } from "./core/automations.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
 import { identity } from "../shared/claims.ts";
 import { agentsFor, FROM_CHAT, isHeld, Supervisor } from "./core/supervisor.ts";
@@ -475,6 +477,7 @@ const toolContext = (chat: Chat, f: Feature) => ({
   startFeature: (fromId: string, input: StartFeatureInput) => startFeatureFrom(fromId, input),
   configuredRepos: () => localConfig.repos.map((r) => r.name),
   auditionChanged: () => auditionsChanged(),
+  automationReport: (featureId: string, outcome: AutomationOutcome, summary: string) => automations.report(featureId, outcome, summary),
 });
 /** The features linked to this one for context, where they are now: live, or archived since (deleted ones are left out). */
 function linkedContext(f: Feature): LinkedContext[] {
@@ -578,9 +581,13 @@ const chats = new Chats(
       if (host?.codaFor) setImmediate(() => finishCoda(host.id));
       // An audition's turn ended: its review waits in the view, or is posted now where the repo says so.
       if (host?.auditionFor) setImmediate(() => void auditionTurnEnded(host.id));
+      // An automation's run stopped working: it archives itself, or waits in the inbox.
+      if (host?.automation) setImmediate(() => void automations.turnEnded(host.id));
       // A repo chat finished work Superconductor handed it on its own: the central chat is told what came of it.
       if (handovers.has(chatId)) setImmediate(() => void handoverFinished(chatId));
     } else if (e.t === "status" && featureById(store.get().chats.find((c) => c.id === chatId)?.featureId ?? "")?.auditionFor) auditionsChanged();
+    // A run that starts working, asks something or was answered leaves or enters the inbox.
+    if (/^(status|permission|question|proposal|site_ask)/.test(e.t) && featureById(store.get().chats.find((c) => c.id === chatId)?.featureId ?? "")?.automation) automationsChanged();
   },
   () => ({
     agent: localConfig.defaultAgent,
@@ -2147,6 +2154,19 @@ function updateShadows(stored: LocalConfig, lines: NonNullable<ConfigInput["line
 
 // Unsupervised work on the wishlists (core/supervisor.ts): every 30 s, for the orchestras that have it on.
 const wishChatTitle = WISH_CHAT_TITLE;
+/** A feature Superconductor starts by itself (a wish's, an automation's run): in the Home hall, on the default profile unless it names its own, never on whatever model the last chat anywhere used. */
+const createAtHome = (input: NewFeature) =>
+  features.create({ ...input, ...(input.profile || input.customModels ? {} : { profile: defaultProfileName(localConfig.agentProfiles ?? DEFAULT_PROFILES, localConfig.defaultProfile) }), hall: DEFAULT_HALL_ID });
+/** The PR of a feature's repo, looked up afresh; null when there is none. Throws when GitHub cannot say. */
+async function repoPr(r: FeatureRepo): Promise<PrDetails | null> {
+  const slug = await slugOf(r.source);
+  if (!slug) throw new Error(`${r.name} is not on GitHub.`);
+  const b = await github.branchStatus(r.path, r.baseRef, false);
+  const branch = remoteBranch(b.upstream) ?? b.head ?? r.branch;
+  const res = await prDetails.get([{ repo: r.name, slug, branch }], true);
+  if (res.error) throw new Error(`GitHub: ${res.error}`);
+  return res.prs[r.name] ?? null;
+}
 const supervisor = new Supervisor({
   now: () => Date.now(),
   me,
@@ -2194,9 +2214,7 @@ const supervisor = new Supervisor({
     addNeeds: (path, n, tags) => wishes.addNeeds(path, n, tags),
   },
   // Settings are machine-wide, so the wishlists' work has one home: the Home hall, whichever hall is on screen.
-  // A wish's feature works on the default profile, never on whatever model the last chat anywhere used.
-  createFeature: (input) =>
-    features.create({ ...input, ...(input.profile || input.customModels ? {} : { profile: defaultProfileName(localConfig.agentProfiles ?? DEFAULT_PROFILES, localConfig.defaultProfile) }), hall: DEFAULT_HALL_ID }),
+  createFeature: (input) => createAtHome(input),
   feature: (id) => featureById(id),
   chat: {
     create: (featureId, agent) => chats.create(featureId, agent),
@@ -2214,17 +2232,7 @@ const supervisor = new Supervisor({
     stop: (chatId) => chats.stop(chatId),
   },
   // Just the PR (not the whole feature status: that also fetches, reads tags and runs scripts).
-  pr: async (featureId) => {
-    const f = featureOrThrow(featureId);
-    const r = f.repos[0];
-    const slug = await slugOf(r.source);
-    if (!slug) throw new Error(`${r.name} is not on GitHub.`);
-    const b = await github.branchStatus(r.path, r.baseRef, false);
-    const branch = remoteBranch(b.upstream) ?? b.head ?? r.branch;
-    const res = await prDetails.get([{ repo: r.name, slug, branch }], true);
-    if (res.error) throw new Error(`GitHub: ${res.error}`);
-    return res.prs[r.name] ?? null;
-  },
+  pr: (featureId) => repoPr(featureOrThrow(featureId).repos[0]),
   head: (featureId) => git(featureOrThrow(featureId).repos[0].path, "rev-parse", "HEAD"),
   // An unknown ref rejects (git cannot tell), rather than reading as "not merged".
   isAncestor: async (featureId, ref) => {
@@ -2305,8 +2313,127 @@ handle("usage:summary", (): UsageRow[] => {
       ),
   ];
 });
-// A wish with a budget: its chats stop (the SDK's maxBudgetUsd) at what is left of it when a session starts.
+// Automations (core/automations.ts, shared/automations.ts): prompts run on a schedule, each run a sketch in the Home hall, and their inbox.
+/** What a run's chats say. A chat the usage limit stopped counts as working: it carries on once that resets. */
+function automationChats(featureId: string): RunChats {
+  const list = store.get().chats.filter((c) => c.featureId === featureId);
+  const busy = new Set(chats.busyIds().map((b) => b.chatId));
+  const working = list.some((c) => {
+    const st = chats.state(c.id);
+    return busy.has(c.id) || st.running || st.quota;
+  });
+  const asks = list.map((c) => runAsk(chats.events(c.id).reduce(applyEvent, emptyView()).items)).find(Boolean);
+  const main = centralChat(featureId);
+  const said = (c: Chat) => chats.events(c.id).filter((e) => e.t === "user");
+  let error: string | undefined;
+  if (!working)
+    for (const c of list) {
+      if (c.id !== main?.id && !said(c).length) continue;
+      const o = runOutcome(chats.events(c.id));
+      error ??= !o.ended ? "Its agent stopped before its turn was done." : o.error;
+    }
+  return {
+    chat: Boolean(main),
+    working,
+    ...(asks ? { asks } : {}),
+    ...(error ? { error } : {}),
+    talked: list.some((c) => said(c).some((e) => e.t === "user" && e.by === "you")),
+    program: terminals.list(featureId).some((t) => t.kind === "run" && t.exitCode === undefined),
+  };
+}
+let automationsTimer: NodeJS.Timeout | undefined;
+/** The Automations screen reads its overview again (many changes at once are one). */
+function automationsChanged(): void {
+  automationsTimer ??= setTimeout(() => {
+    automationsTimer = undefined;
+    toWindow("automations:changed");
+  }, 300);
+}
+const automations = new Automations({
+  now: () => Date.now(),
+  automations: () => store.get().automations ?? [],
+  setAutomations: (fn) => void store.update((s) => ({ ...s, automations: fn(s.automations ?? []) })),
+  known: () => ({ repos: localConfig.repos.map((r) => r.name), profiles: (localConfig.agentProfiles ?? DEFAULT_PROFILES).map((p) => p.name) }),
+  runs: () => store.get().features.filter((f) => f.automation && !f.archived),
+  patchRun: (id, patch) => features.patchAutomation(id, patch),
+  hallOf: (id) => store.hallOf(id),
+  create: (a, run) => {
+    const profile = (localConfig.agentProfiles ?? DEFAULT_PROFILES).find((p) => p.name === a.profile)?.name;
+    return createAtHome({ repos: [a.repo], title: a.name, size: "sketch", automation: run, ...(profile ? { profile } : {}) });
+  },
+  chat: {
+    create: (featureId) => {
+      const c = chats.create(featureId);
+      return c.ok ? { ok: true, value: { id: c.value.id, reportTool: toolName(toolFlavor(c.value.agent ?? "claude"), "AutomationReport") } } : c;
+    },
+    send: (chatId, text, by) => chats.send(chatId, text, by),
+    central: (featureId) => centralChat(featureId)?.id,
+    facts: automationChats,
+    endSession: (chatId) => chats.stop(chatId),
+  },
+  changes: worktreeChanges,
+  costUsd: (featureId) => featureUsage(featureId).costUsd ?? 0,
+  createPrs: (featureId) => createPrsNow(featureId, false),
+  pr: async (featureId) => {
+    for (const r of featureOrThrow(featureId).repos) {
+      const pr = await repoPr(r);
+      if (pr) return pr.url;
+    }
+    return null;
+  },
+  retire: (featureId, mode) => retireFeature(featureId, mode),
+  log: (featureId, text) => {
+    const f = featureById(featureId);
+    if (f) appendLog(f.folder, { from: "superconductor", text });
+  },
+  warn: (text, e) => appLog.warn("main.automations", text, e),
+  others: () => {
+    const { wishRuns = [], features: all } = store.get();
+    return {
+      wishes: wishRuns.map((r) => ({ ...r, ...(r.featureId && featureById(r.featureId) ? { hall: store.hallOf(r.featureId) } : { featureId: undefined }) })),
+      auditions: auditionHosts().map(auditionRun),
+      // The alerts as last read (the sidebar's Tuning count reads them): nothing is asked of GitHub here.
+      tuning: localConfig.repos.flatMap((r) => {
+        const t = tuning.kept(r.name);
+        return t ? [{ ...t, muted: muteInForce(r.tuningMute, Date.now()) }] : [];
+      }),
+      tuneUps: all.flatMap((f) => (f.tuneUp && !f.archived ? [f.tuneUp] : [])),
+    };
+  },
+  changed: automationsChanged,
+});
+if (stateOk) {
+  setTimeout(() => void automations.tick(), 15_000);
+  setInterval(() => void automations.tick(), 30_000);
+}
+/** What the inbox lists from the state: a wish that pauses, a run or a tune-up that comes or goes. */
+const inboxKey = () => {
+  const { wishRuns = [], features: all } = store.get();
+  return JSON.stringify([
+    wishRuns.map((r) => [r.key, r.stage, r.askingChatId, r.waitingFor, r.note, Boolean(r.handedOff)]),
+    all.filter((f) => f.automation || f.tuneUp || f.auditionFor).map((f) => [f.id, f.archived, f.automation]),
+  ]);
+};
+let inboxWas = inboxKey();
+store.subscribe(() => {
+  const key = inboxKey();
+  if (key === inboxWas) return;
+  inboxWas = key;
+  automationsChanged();
+});
+handle("automations:overview", () => attempt(() => automations.overview()));
+handle("automations:save", (_e, input: AutomationInput) => automations.save(input));
+handle("automations:remove", (_e, id: string) => automations.remove(id));
+handle("automations:run", (_e, id: string) => automations.runNow(id));
+handle("automations:dismissError", (_e, id: string) => automations.dismissError(id));
+handle("automations:approve", (_e, featureId: string) => automations.approve(featureId));
+handle("automations:revise", (_e, featureId: string, text: string) => automations.revise(featureId, text));
+handle("automations:discard", (_e, featureId: string) => automations.discard(featureId));
+handle("automations:archive", (_e, featureId: string) => automations.archive(featureId));
+// A wish or an automation's run with a budget: its chats stop (the SDK's maxBudgetUsd) at what is left of it when a session starts.
 chats.budgetFor = (featureId) => {
+  const mine = featureById(featureId)?.automation;
+  if (mine) return automations.budgetLeft(mine, featureUsage(featureId).costUsd ?? 0);
   const run = (store.get().wishRuns ?? []).find((r) => r.featureId === featureId && !r.handedOff && r.stage !== "merged");
   const cap = run && localConfig.lines[run.line]?.unsupervised?.maxUsd;
   return run && cap ? Math.max(0, cap - ((featureUsage(featureId).costUsd ?? 0) - (run.budgetBase ?? 0))) : undefined;
@@ -3975,6 +4102,17 @@ function phonePrsMessage(f: Feature, names: string[], draft: boolean): string {
     own.prInstructions,
   );
 }
+/** Create PRs without the window (the phone's button, an approved automation run): the feature's chat is asked to open them. */
+async function createPrsNow(id: string, draft: boolean): Promise<void> {
+  const f = liveFeature(id);
+  const names = prsToCreate(prReposOf(f, await overviewOf(id)));
+  if (!names) throw new Error("There are no PRs to create now.");
+  await subtasksBeforePrs(f, names);
+  const c = centralChat(f.id) ?? orCreate(() => chats.create(f.id));
+  if (!c) throw new Error("Could not start the feature's chat.");
+  const r = chats.send(c.id, phonePrsMessage(f, names, draft));
+  if (!r.ok) throw new Error(r.error);
+}
 /** A chat of the feature is at work. */
 const featureWorking = (featureId: string) => store.get().chats.some((c) => c.featureId === featureId && chats.state(c.id).running);
 /** The feature header's actions for the phone (core/remote.ts), decided as the desktop decides them. */
@@ -4042,17 +4180,7 @@ const phoneFeatures: RemoteFeatureActions = {
       const r = startAutopilot(id, names ? phonePrsMessage(f, names, false) : undefined);
       if (!r.ok) throw new Error(r.error);
     }),
-  createPrs: (id, draft) =>
-    attempt(async () => {
-      const f = liveFeature(id);
-      const names = prsToCreate(prReposOf(f, await overviewOf(id)));
-      if (!names) throw new Error("There are no PRs to create now.");
-      await subtasksBeforePrs(f, names);
-      const c = centralChat(f.id) ?? orCreate(() => chats.create(f.id));
-      if (!c) throw new Error("Could not start the feature's chat.");
-      const r = chats.send(c.id, phonePrsMessage(f, names, draft));
-      if (!r.ok) throw new Error(r.error);
-    }),
+  createPrs: (id, draft) => attempt(() => createPrsNow(id, draft)),
   merge: (id) =>
     attempt(async () => {
       const f = liveFeature(id);
@@ -4321,6 +4449,8 @@ function publishRemote(ev: unknown): void {
 function toWindow(channel: string, ...args: unknown[]): void {
   win?.webContents.send(channel, ...args);
   publishRemote({ kind: "window", channel, args });
+  // The Automations inbox lists the auditions that are ready and the repos out of tune too.
+  if (channel === "auditions:changed" || channel === "tuning:changed") automationsChanged();
 }
 // Ether (core/ether.ts): this instance's key, made the first time it is needed; the relay is the one set in
 // `remote.etherUrl` (your own deploy of ether/: https, or http on this machine under `wrangler dev`). There is no default.

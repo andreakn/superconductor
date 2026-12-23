@@ -32,6 +32,7 @@ const REMOTE_ALLOWED_LIST = [
   "wishes:list", "wishes:me", "wishes:repos", "wishes:create",
   "tuning:overview", "tuning:tuneUp", "tuning:mute",
   "auditions:overview", "auditions:autopilot", "auditions:postpone", "auditions:start", "auditions:edit", "auditions:post", "auditions:discard",
+  "automations:overview", "automations:save", "automations:remove", "automations:run", "automations:dismissError", "automations:approve", "automations:revise", "automations:discard", "automations:archive",
   "commissions:status",
   "supervisor:runs", "supervisor:takeOver", "supervisor:release", "supervisor:answer", "supervisor:answerFromChat", "supervisor:acceptRisk", "supervisor:rejectShadow", "supervisor:verdictStats", "supervisor:pauseAll", "supervisor:setEnabled",
   "features:usage", "usage:summary",
