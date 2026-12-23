@@ -127,9 +127,15 @@ export type RepoEntry = {
  * A local file out of step with the main checkout. `source`: changed there since the last sync;
  * `feature`: changed in the feature; `both`; `new`: in the main checkout only (added there after the
  * copy); `differs`: copies that differ, with no baseline to tell which side changed (features made
- * before baselines were kept).
+ * before baselines were kept). `source-deleted`: deleted there since the last sync, still in the
+ * feature; `feature-deleted`: deleted in the feature, still there; `feature-only`: made in the feature,
+ * never in the main checkout. `edited`: with a deletion, the copy that is left changed since the last sync.
  */
-export type LocalDrift = { path: string; change: "source" | "feature" | "both" | "new" | "differs" };
+export type LocalDrift = {
+  path: string;
+  change: "source" | "feature" | "both" | "new" | "differs" | "source-deleted" | "feature-deleted" | "feature-only";
+  edited?: true;
+};
 
 /** One repo's worktree inside a feature. */
 export type FeatureRepo = {
@@ -149,7 +155,7 @@ export type FeatureRepo = {
   localBase?: Record<string, string>;
   /** Local files out of step with the main checkout now, as last checked (core/localsync.ts). */
   localDrift?: LocalDrift[];
-  /** Local files the user chose to leave out of step: path → "<main checkout hash>:<feature hash>" then. */
+  /** Local files the user chose to leave out of step: path → "<main checkout hash>:<feature hash>" then (empty: no file). */
   localKept?: Record<string, string>;
   /**
    * Taken over: an existing branch (or PR) instead of a new one. Its branch is never renamed; someone
@@ -1847,7 +1853,9 @@ export type SuperconductorApi = {
   /**
    * Local files out of step with the main checkout: `take` copies the main checkout's into the feature,
    * `send` the feature's into the main checkout (the other features are then offered it), `keep` leaves
-   * them as they are until either changes again.
+   * them as they are until either changes again. A deletion goes the same way: `take` deletes the feature's
+   * copy of a `source-deleted` file, `send` the main checkout's of a `feature-deleted` one. `take` of a
+   * `feature-only` file is refused. Fails, changing nothing, when a file is no longer as it was offered.
    */
   syncLocalFiles(featureId: string, repo: string, paths: string[], how: "take" | "send" | "keep"): Promise<Result<void>>;
   /** Both copies of an out-of-step local file (null: missing on that side). */
