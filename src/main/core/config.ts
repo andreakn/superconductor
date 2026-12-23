@@ -125,12 +125,13 @@ export type ResolvedLocalConfig = {
 };
 
 /** The settings a feature on `line` works with: the line's own where it has them, else the general ones. */
-export type Effective = Pick<ResolvedLocalConfig, "jira" | "featuresRoot" | "archiveRoot" | "branchPrefix" | "prInstructions" | "releaseStages">;
+export type Effective = Pick<ResolvedLocalConfig, "jira" | "featuresRoot" | "archiveRoot" | "branchPrefix" | "prInstructions" | "releaseStages"> & Pick<LineSettings, "jiraStatus">;
 
 export function forLine(c: ResolvedLocalConfig, line?: string): Effective {
   const own = (line && c.lines[line]) || {};
   return {
     jira: own.jira ?? c.jira,
+    ...(own.jiraStatus === "manual" ? { jiraStatus: own.jiraStatus } : {}),
     featuresRoot: own.featuresRoot ?? c.featuresRoot,
     archiveRoot: own.archiveRoot ?? c.archiveRoot,
     branchPrefix: own.branchPrefix ?? c.branchPrefix,
@@ -434,7 +435,7 @@ export function applyConfigInput(stored: LocalConfig, input: ConfigInput, codec:
     for (const [rawName, l] of Object.entries(lines)) {
       const name = rawName.trim();
       if (!name) continue;
-      const { jira: lj, slack: ls, renamedFrom, releaseStages, azureTenants, ...plain } = l;
+      const { jira: lj, jiraStatus, slack: ls, renamedFrom, releaseStages, azureTenants, ...plain } = l;
       const tenants = azureTenantsOf(azureTenants);
       const slack = ls ? slackOf(ls, stored.lines?.[renamedFrom ?? rawName]?.slack, codec) : undefined;
       const settings: LineSettings = {
@@ -442,6 +443,7 @@ export function applyConfigInput(stored: LocalConfig, input: ConfigInput, codec:
         ...(releaseStages ? { releaseStages } : {}),
         ...(tenants.length ? { azureTenants: tenants } : {}),
         ...(lj ? { jira: jiraOf(lj, stored.lines?.[renamedFrom ?? rawName]?.jira, codec) } : {}),
+        ...(jiraStatus === "manual" ? { jiraStatus } : {}),
         ...(slack ? { slack } : {}),
       };
       if (Object.keys(settings).length) saved[name] = settings;

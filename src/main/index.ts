@@ -1094,6 +1094,8 @@ handle("jira:closeSubtasks", (_e, keys: string[]) => attempt(() => closeSubtasks
 handle("jira:issue", (_e, key: string, line?: string) => attempt(() => needJira(line).issue(key)));
 handle("jira:mine", (_e, line?: string) => attempt(() => needJira(line).myIssues()));
 handle("jira:feature", (_e, featureId: string) => features.jiraOf(featureId));
+handle("jira:transitions", (_e, featureId: string, key: string) => features.jiraMoves(featureId, key));
+handle("jira:setStatus", (_e, featureId: string, key: string, moveId: string) => features.setJiraStatus(featureId, key, moveId));
 handle("jira:setTask", (_e, featureId: string, key: string | null, opts?: RekeyOptions) => features.setTask(featureId, key, opts));
 handle("jira:planTaskChange", (_e, featureId: string, key: string) => features.planTaskChange(featureId, key));
 handle("jira:applyTaskChange", (_e, featureId: string, key: string, choices: Record<string, string>, opts?: RekeyOptions) =>

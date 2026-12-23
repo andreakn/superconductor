@@ -193,6 +193,32 @@ test("Jira: own subtasks per platform, or the old ones (and the task) back in pr
   writeFeatureJira(f.folder, readFeatureJira(f.folder));
 });
 
+test("manual Jira status: the same subtasks in a new movement are left as they are, without a warning", async () => {
+  const calls: string[] = [];
+  const fake = {
+    issue: async (key: string) => ({ key, summary: "Gift receipts", status: "Done", type: "Task", url: "" }),
+    startProgress: async (key: string) => (calls.push(key), "In Progress"),
+    transition: async (key: string) => (calls.push(key), "In Progress"),
+  } as unknown as Jira;
+  for (const connected of [true, false]) {
+    const dir = join(tmp, `s2-manual-${connected}`);
+    const store = new Store(join(dir, "state.json"));
+    // On the general Jira: the setting is the orchestra's, not its Jira's.
+    const cfg = config({ jira: { level: "optional" }, lines: { Acme: { jiraStatus: "manual" } } });
+    const features = new Features(store, cfg, join(dir, "logs"), () => (connected ? fake : null));
+    const made = await features.create({ repos: ["api"], line: "Acme", jira: { key: "ABC-1" } });
+    assert.ok(made.ok, !made.ok ? made.error : "");
+    const f = made.value;
+    writeFeatureJira(f.folder, { task: "ABC-1", subtasks: { api: "ABC-10" } });
+    const merge = mergeOnOrigin(f.repos[0].path, api.origin, `manual-${connected}.txt`);
+    const r = await features.nextPlatform(f.id, { repos: ["api"], jira: "reuse" }, overview(f, { api: { pr: pr(7, "MERGED", merge) } }), () => []);
+    assert.ok(r.ok, !r.ok ? r.error : "");
+    assert.deepEqual(r.value.warnings, []);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(readFeatureJira(f.folder), { task: "ABC-1", subtasks: { api: "ABC-10" } }, "still linked to the same issues");
+  }
+});
+
 test("movements are numbered as movements are", async () => {
   const { roman, movementName } = await import("../src/shared/movements.ts");
   assert.deepEqual([1, 2, 3, 4, 9, 14, 40].map(roman), ["I", "II", "III", "IV", "IX", "XIV", "XL"]);

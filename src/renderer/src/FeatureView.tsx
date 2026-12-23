@@ -24,6 +24,7 @@ import { askConfirm, tell } from "./Dialog.tsx";
 import { PlanView, useDocs } from "./Plan.tsx";
 import { FilesView } from "./Files.tsx";
 import { jiraBeforePrs, taskKeyFor } from "./jiraCheck.ts";
+import { useMovedIssues } from "./JiraSetStatus.tsx";
 import { alignmentLines, JiraTab } from "./JiraTab.tsx";
 import { allCanCreatePr, allCanMerge, createPrsMessage, fixCiMessage, type MergeMethod, pickMergeMethod, prsToCreate } from "../../shared/github.ts";
 import { TodoView } from "./Todos.tsx";
@@ -171,6 +172,7 @@ export const FeatureView = memo(function FeatureView(props: {
     } else setTab(p.tab as FeatureTab);
   });
   const overview = useOverview(f);
+  const movedIssues = useMovedIssues(overview.ov);
   // Which repo tabs show: all, or only those not yet merged / in test / in prod. Kept per feature.
   const [repoFilter, setRepoFilterRaw] = useState<RepoFilter>(() => {
     const v = localStorage.getItem(`superconductor-repo-filter-${f.id}`);
@@ -515,7 +517,7 @@ export const FeatureView = memo(function FeatureView(props: {
               {level !== "off" &&
                 (jira.task ? (
                   <span className="jira-chip">
-                    <JiraStatusChip j={overview.ov?.task ?? { key: jira.task }} site={site} />
+                    <JiraStatusChip j={movedIssues.shown(overview.ov?.task ?? { key: jira.task })} site={site} />
                     <button
                       className="link"
                       title="Unlink the Jira task"
@@ -697,6 +699,7 @@ export const FeatureView = memo(function FeatureView(props: {
           f={f}
           ov={overview.ov}
           hasTask={Boolean(jira.task) && level !== "off"}
+          manualStatus={own.jiraStatus === "manual"}
           onCancel={() => setNextPlatform(false)}
           onDone={() => {
             setNextPlatform(false);
@@ -1063,6 +1066,8 @@ export const FeatureView = memo(function FeatureView(props: {
                   jira={jira}
                   site={site}
                   concerts={concerts}
+                  manualStatus={own.jiraStatus === "manual"}
+                  moved={movedIssues}
                   onChanged={() => {
                     void loadJira();
                     void overview.refresh();

@@ -18,6 +18,7 @@ import type {
   StatusChange,
   JiraAlignment,
   JiraConcert,
+  JiraMove,
   RekeyPreview,
   TaskChangePlan,
   TaskChangeRepo,
@@ -646,6 +647,36 @@ export class Features {
   jiraOf(featureId: string): FeatureJira {
     const f = this.get(featureId);
     return f ? readFeatureJira(f.folder) : { subtasks: {} };
+  }
+
+  /** The moves Jira offers for the feature's task or a repo's subtask, for the user to pick from (manual Jira status). */
+  async jiraMoves(featureId: string, key: string): Promise<Result<JiraMove[]>> {
+    try {
+      return ok(await this.manualJira(featureId, key).transitions(key));
+    } catch (e) {
+      return fail(e);
+    }
+  }
+
+  /** Moves the feature's task or a repo's subtask as the user picked (manual Jira status); the new status's name. */
+  async setJiraStatus(featureId: string, key: string, moveId: string): Promise<Result<string>> {
+    try {
+      return ok(await this.manualJira(featureId, key).transition(key, moveId));
+    } catch (e) {
+      return fail(e);
+    }
+  }
+
+  /** The Jira client to set `key`'s status with; throws unless the feature's orchestra is manual and the key is in its jira.txt. */
+  private manualJira(featureId: string, key: string): Jira {
+    const f = this.get(featureId);
+    if (!f || f.archived) throw new Error("Unknown or archived feature.");
+    const eff = this.eff(f.line);
+    if (eff.jiraStatus !== "manual") throw new Error(`Jira status is automatic${f.line ? ` in the ${f.line} orchestra` : " without an orchestra"}: set it to manual in Configure → Orchestras to change it here.`);
+    if (eff.jira.level === "off") throw new Error("Jira is off for this feature.");
+    const links = readFeatureJira(f.folder);
+    if (key !== links.task && !Object.values(links.subtasks).includes(key)) throw new Error(`${key} is not an issue of this feature.`);
+    return this.requireJira(f.line);
   }
 
   /**
@@ -1317,7 +1348,7 @@ export class Features {
     const ended = endedPlatform(f, ov, jira, stagesFor);
     const n = ended.n + 1;
     const goal = input.goal?.trim() || undefined;
-    const level = this.eff(f.line).jira.level;
+    const { jira: { level }, jiraStatus } = this.eff(f.line);
     const ownSubtasks = Boolean(jira.task) && level !== "off" && input.jira !== "reuse";
     // A second movement makes it a symphony.
     this.patch(featureId, (x) => ({
@@ -1331,7 +1362,9 @@ export class Features {
     const j = jira.task && level !== "off" ? this.jira(f.line) : null;
     if (jira.task && level !== "off") {
       if (input.jira === "reuse") {
-        if (j) {
+        if (jiraStatus === "manual") {
+          // Only the user moves the issues: they stay as they are.
+        } else if (j) {
           const keys = [jira.task, ...repos.map((r) => jira.subtasks[r]).filter((k): k is string => Boolean(k))];
           for (const k of keys) await j.startProgress(k).catch((e: Error) => warnings.push(`${k}: ${e.message}`));
         } else warnings.push("Jira is not connected: move the task and subtasks back to in progress yourself.");

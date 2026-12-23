@@ -167,7 +167,8 @@ deployed turns out wrong and needs a new revision. Once a feature's PRs are
 merged (or closed), **＋ movement** in its header (or "Next movement…" on the
 all-merged banner) starts its next movement: a title, the repos (others from
 the orchestra can join, and repos can leave), and for Jira either new
-subtasks for the movement or the same ones moved back to In Progress. Each
+subtasks for the movement or the same ones moved back to In Progress (left as
+they are where the orchestra's Jira status is manual). Each
 repo gets a new branch from its base (`…-p2`) in the same folder, so its chat
 carries on; the feature keeps its chats, log, to-dos and plan (`plan.md` gets
 a section per movement, `## II. Migrate the data`), and the agents are told

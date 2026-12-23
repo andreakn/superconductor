@@ -470,6 +470,58 @@ test("a description that starts with a key links that task, if Jira knows it", a
   await until(settled(store));
 });
 
+test("manual Jira status: the user moves the feature's task and subtasks; anything else is refused", async () => {
+  const moved: string[] = [];
+  const jiraOfLine: (string | undefined)[] = [];
+  const offered = [{ id: "11", name: "Send to test", status: "In Test", category: "indeterminate" }];
+  const fake = {
+    issue: async (key: string) => ({ key, summary: "Gift receipts", status: "To Do", type: "Task", url: "" }),
+    transitions: async () => offered,
+    transition: async (key: string, id: string) => {
+      if (id !== "11") throw new Error("Jira no longer offers that status");
+      moved.push(key);
+      return "In Test";
+    },
+  } as unknown as Jira;
+  let connected = true;
+  const store = new Store(join(tmp, "s-manual", "state.json"));
+  const cfg = (over: Partial<ResolvedLocalConfig> = {}) => config({ jira: { level: "optional" }, lines: { Hand: { jiraStatus: "manual" }, Auto: {} }, ...over });
+  const features = new Features(store, cfg(), join(tmp, "s-manual", "logs"), (line) => (jiraOfLine.push(line), connected ? fake : null), noPrs());
+  const make = async (line?: string) => {
+    const r = await features.create({ repos: [], ...(line ? { line } : {}), jira: { key: "ABC-1" } });
+    assert.ok(r.ok, !r.ok ? r.error : "");
+    writeFileSync(join(r.value.folder, "jira.txt"), "ABC-1\nweb: ABC-2\n");
+    return r.value;
+  };
+  const refused = async (id: string, key: string, why: RegExp) => {
+    for (const r of [await features.jiraMoves(id, key), await features.setJiraStatus(id, key, "11")]) assert.match(r.ok ? "not refused" : r.error, why);
+  };
+  const hand = await make("Hand");
+  jiraOfLine.length = 0;
+  assert.deepEqual(await features.jiraMoves(hand.id, "ABC-1"), { ok: true, value: offered });
+  assert.deepEqual(await features.setJiraStatus(hand.id, "ABC-1", "11"), { ok: true, value: "In Test" });
+  assert.deepEqual(await features.setJiraStatus(hand.id, "ABC-2", "11"), { ok: true, value: "In Test" });
+  assert.deepEqual(moved, ["ABC-1", "ABC-2"]);
+  assert.deepEqual(jiraOfLine, ["Hand", "Hand", "Hand"], "the Jira of the feature's orchestra");
+  const stale = await features.setJiraStatus(hand.id, "ABC-1", "99");
+  assert.match(stale.ok ? "" : stale.error, /no longer offers/);
+
+  moved.length = 0;
+  await refused("nope", "ABC-1", /Unknown or archived/);
+  await refused(hand.id, "ABC-3", /ABC-3 is not an issue of this feature/);
+  await refused((await make("Auto")).id, "ABC-1", /automatic in the Auto orchestra/);
+  await refused((await make()).id, "ABC-1", /automatic without an orchestra/);
+  connected = false;
+  await refused(hand.id, "ABC-1", /Jira is not set up/);
+  connected = true;
+  features.setConfig(cfg({ jira: { level: "off" } }));
+  await refused(hand.id, "ABC-1", /Jira is off/);
+  features.setConfig(cfg());
+  store.update((s) => ({ ...s, features: s.features.map((f) => (f.id === hand.id ? { ...f, archived: true } : f)) }));
+  await refused(hand.id, "ABC-1", /Unknown or archived/);
+  assert.deepEqual(moved, []);
+});
+
 test("a feature linked to a Jira task is known by it: key and summary kept for the sidebar", async () => {
   const store = new Store(join(tmp, "s-task", "state.json"));
   const jira = { issue: async (key: string) => ({ key, summary: "Retry the cart lock", status: "To Do", type: "Task", url: "" }) } as unknown as Jira;

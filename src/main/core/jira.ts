@@ -2,7 +2,7 @@
 // jira.txt file in each feature folder that records the feature's links.
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FeatureJira, JiraConcert, JiraIssue, JiraStatus, PlanningIssue } from "../../shared/types.ts";
+import type { FeatureJira, JiraConcert, JiraIssue, JiraMove, JiraStatus, PlanningIssue } from "../../shared/types.ts";
 
 export type JiraAuth = { site: string; email: string; token: string };
 type Fetch = typeof fetch;
@@ -185,6 +185,20 @@ export class Jira {
     }
     await this.call("POST", `/rest/api/3/issue/${k}/transitions`, { transition: { id: pick.id } });
     return pick.to?.name ?? pick.name;
+  }
+
+  /** The moves Jira offers for an issue now, as its workflow has them. */
+  async transitions(key: string): Promise<JiraMove[]> {
+    const { transitions } = await this.call<{ transitions?: JiraTransition[] }>("GET", `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`);
+    return (transitions ?? []).map((t) => ({ id: t.id, name: t.name, status: t.to?.name ?? t.name, category: category(t.to?.statusCategory?.key) }));
+  }
+
+  /** Moves an issue by one of its transitions, looked up again first (it may have moved since they were listed); the new status's name. */
+  async transition(key: string, id: string): Promise<string> {
+    const pick = (await this.transitions(key)).find((t) => t.id === id);
+    if (!pick) throw new Error(`Jira no longer offers that status for ${key} (it may have been moved meanwhile): pick again.`);
+    await this.call("POST", `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`, { transition: { id: pick.id } });
+    return pick.status;
   }
 
   /** `extra`: a concert's labels and field values, set on the new task (and so not asked of requiredExtras). */

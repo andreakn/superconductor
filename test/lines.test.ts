@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyConfigInput, plainCodec } from "../src/main/core/config.ts";
-import { linesOf, reposFor, servesLine } from "../src/shared/lines.ts";
+import { lineConfig, linesOf, reposFor, servesLine } from "../src/shared/lines.ts";
 
 test("lines come from the repos on them; repos on no line serve every line", () => {
   const repos = [{ name: "web", line: "Acme" }, { name: "tools" }, { name: "blog", line: "Personal" }, { name: "reports", line: "Acme" }];
@@ -96,6 +96,45 @@ test("Jira concerts survive save, load and the window's view; nameless and repea
     assert.equal(JSON.stringify(view).includes("secret"), false);
     // Saved again from the window, they stay as they were.
     assert.deepEqual(apply(stored, view, plainCodec).lines?.Northwind.jira?.concerts, expected);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("manual Jira status is the orchestra's: on the general Jira or its own, kept by save and view, absent by default", async () => {
+  const { configView, loadLocalConfig, saveLocalConfig, forLine } = await import("../src/main/core/config.ts");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const own = { level: "optional" as const, site: "https://acme.atlassian.net" };
+  const stored = applyConfigInput(
+    {},
+    {
+      jira: { level: "expected", site: "https://ours.atlassian.net" },
+      lines: { General: { jiraStatus: "manual" }, Own: { jira: own, jiraStatus: "manual" }, Auto: { jira: own }, Unset: { jiraStatus: undefined }, Odd: { jiraStatus: "auto" as never, branchPrefix: "x" } },
+    },
+    plainCodec,
+  );
+  assert.deepEqual(stored.lines, { General: { jiraStatus: "manual" }, Own: { jira: own, jiraStatus: "manual" }, Auto: { jira: own }, Odd: { branchPrefix: "x" } });
+  const dir = mkdtempSync(join(tmpdir(), "superconductor-jirastatus-"));
+  try {
+    saveLocalConfig(dir, stored);
+    const loaded = loadLocalConfig(dir);
+    assert.equal(forLine(loaded, "General").jiraStatus, "manual");
+    assert.equal(forLine(loaded, "General").jira.site, "https://ours.atlassian.net", "still on the general Jira");
+    assert.equal(forLine(loaded, "Own").jiraStatus, "manual");
+    for (const line of ["Auto", "Odd", "Unknown", undefined]) assert.equal("jiraStatus" in forLine(loaded, line), false, String(line));
+    const view = configView(stored);
+    assert.equal(lineConfig(view, "General").jiraStatus, "manual");
+    assert.equal(lineConfig(view, "General").jira?.site, "https://ours.atlassian.net");
+    assert.equal(lineConfig(view, "Auto").jiraStatus, undefined);
+    assert.equal(lineConfig(view).jiraStatus, undefined);
+    // Saved again from the window it stays; set back to automatic it is gone.
+    assert.deepEqual(applyConfigInput(stored, view, plainCodec).lines, stored.lines);
+    assert.equal(applyConfigInput(stored, { ...view, lines: { General: { jiraStatus: undefined } } }, plainCodec).lines, undefined);
+    // Typed by hand in the file: anything but "manual" is automatic.
+    saveLocalConfig(dir, { lines: { Typed: { jiraStatus: "Manual?" as never } } });
+    assert.equal(forLine(loadLocalConfig(dir), "Typed").jiraStatus, undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

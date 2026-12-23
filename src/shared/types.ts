@@ -364,7 +364,7 @@ export type PastPlatform = CurrentPlatform & {
 /**
  * Starting a feature's next platform. `jira`: "own" gives each repo a new
  * subtask (the platform tracked on its own), "reuse" keeps the subtasks and
- * moves them and the task back to in progress.
+ * moves them and the task back to in progress (with manual Jira status they stay as they are).
  */
 export type NextPlatform = { goal?: string; repos: string[]; jira?: "own" | "reuse" };
 export type NextPlatformResult = { n: number; warnings: string[] };
@@ -780,6 +780,11 @@ export type JiraConcert = {
  */
 export type LineSettings = {
   jira?: JiraConfig;
+  /**
+   * "manual": the user sets the status of its features' Jira issues (the feature's Jira tab), and Superconductor
+   * never moves them by itself. Absent: automatic. Beside `jira`, so an orchestra on the general Jira can have it.
+   */
+  jiraStatus?: "manual";
   featuresRoot?: string;
   archiveRoot?: string;
   branchPrefix?: string;
@@ -1182,6 +1187,9 @@ export type ConfigInfo = {
 
 /** An issue's status for the overview. Category: new (to do), indeterminate (in progress), done. */
 export type JiraStatus = { key: string; summary: string; status: string; category: "new" | "indeterminate" | "done"; assignee?: string; url: string };
+
+/** A move Jira offers for an issue now: the transition's id and name, and the status it leads to. */
+export type JiraMove = { id: string; name: string; status: string; category: JiraStatus["category"] };
 
 /**
  * A subtask Superconductor made (a "<repo>: <KEY>" line of a live or archived feature's jira.txt) that never
@@ -1755,6 +1763,10 @@ export type SuperconductorApi = {
   /** Issues newly assigned to the user, found by the 5-minute check or by opening Planning. */
   onPlanningNew(listener: (news: PlanningNews) => void): () => void;
   featureJira(featureId: string): Promise<FeatureJira>;
+  /** The moves Jira offers now for the feature's task or a repo's subtask (only in an orchestra with manual Jira status). */
+  jiraMoves(featureId: string, key: string): Promise<Result<JiraMove[]>>;
+  /** Moves the feature's task or a repo's subtask by one of those (its id); the new status's name. */
+  setJiraStatus(featureId: string, key: string, moveId: string): Promise<Result<string>>;
   /** Links (or unlinks) the feature's task; linking adds subtasks and puts their keys in unpushed branches. */
   setFeatureTask(featureId: string, key: string | null, opts?: { movePr?: boolean }): Promise<Result<JiraAlignment>>;
   /** What changing the feature's task to this key would do, per repo (the task-change dialog). */

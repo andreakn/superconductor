@@ -38,6 +38,12 @@ test("Fix this on a failing check works from Offstage's desktop layout, with its
   assert.match(String(checkRemoteCall("checks:fix", ["f", "app", "c1", 3], "test")), /bad arguments/);
 });
 
+test("setting a Jira status works from Offstage's desktop layout, with its arguments checked", () => {
+  assert.equal(checkRemoteCall("jira:transitions", ["f", "ABC-1"], "test"), null);
+  assert.equal(checkRemoteCall("jira:setStatus", ["f", "ABC-1", "11"], "test"), null);
+  assert.match(String(checkRemoteCall("jira:setStatus", ["f", "ABC-1"], "test")), /bad arguments/);
+});
+
 test("a wrong argument shape is refused before the handler", () => {
   assert.match(String(checkRemoteCall("chat:send", [42, "hi"], "test")), /bad arguments/);
   assert.match(String(checkRemoteCall("chat:send", [], "test")), /bad arguments/);

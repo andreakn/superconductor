@@ -12,7 +12,7 @@ to this index, under every area it is about.
 - **Store, state and logs**: 2, 3, 16, 29, 76, 243, 286, 310, 312, 317, 333, 364, 367,
   368, 370, 371, 377
 - **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
-  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357
+  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 395
 - **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365
 - **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
   340–342, 344, 346, 348, 353, 362, 365, 382, 389
@@ -23,7 +23,7 @@ to this index, under every area it is about.
   366, 372, 378
 - **Jira, Planning, to-dos and notes**: 71–74, 78, 87, 90, 91, 95, 102, 169, 179–181,
   195, 225, 231, 265, 266, 267a, 267b, 268, 286, 288, 290, 292, 296, 297, 305, 306, 315,
-  326, 355
+  326, 355, 395
 - **GitHub, PRs, checks and merging**: 40–44, 46, 68, 87, 100, 101, 103, 105, 122–124,
   131, 165, 171, 173, 178, 179, 182, 185, 187, 189–193, 197, 199, 222, 226, 228, 234,
   240, 242, 245, 270a, 270b, 284, 289, 292, 295, 297, 302, 313, 314, 323, 336, 339, 343,
@@ -4287,3 +4287,14 @@ Tuning (323) only sees Dependabot *security alerts*, so an SDK that was merely b
 - **A rebuild while the window runs** replaces the hashed chunk files. Every chunk is preloaded when the window is idle after its first paint (`chunks.ts`), a chunk that still fails to load offers Reload (React.lazy keeps its failure, so Try again cannot help), and the terminal has its own error boundary so it never takes the chat down. Main's `will-navigate` now lets the window reload its own URL: before, it blocked `location.reload()`, so the boundaries' Reload did nothing.
 - Checked against before/after `scripts/drive.ts` screenshots over a seeded hall (44 shots): what differs is subpixel antialiasing and the scrollbar thumb in the chat (its total height is partly estimated), and the decided Show switch.
 - Out of scope, still open: main pushes the whole state over IPC at every `store.update` (§6.4 of the analysis): the store stops the renders, not the IPC; Offstage's phone layout (`remote-page.ts`) is still its own UI.
+
+## 395. Manual Jira status, per orchestra
+
+An orchestra can be set to **manual Jira status** (`LineSettings.jiraStatus: "manual"`, Configure → Orchestras → Jira; absent = automatic, as before). Its features' Jira tab then has **Set status…** (`renderer/src/JiraSetStatus.tsx`, channels `jira:transitions` and `jira:setStatus`) beside the feature's task and each repo's own subtask, and Superconductor moves none of those issues by itself.
+
+- **On the orchestra, not in its `jira` block.** Jira is taken as a whole per orchestra (`forLine`), so a setting inside it would make an orchestra on the general Jira copy the site and token to be manual. It is apart from the level, and does nothing while the effective Jira is off. A feature without an orchestra stays automatic: there is no general setting.
+- **The choices are Jira's own transitions** for that issue, asked when the list opens, not a fixed list of statuses: workflows differ, and Jira refuses the rest. `Jira.transition` reads them again before it posts, so a move no longer offered is a clear error. A transition that needs a field fails with Jira's message; filling fields in is not offered.
+- **Manual means no move by Superconductor**: a new movement with "Same subtasks" (`nextPlatform`) skips `startProgress`, without a warning, and its dialog says so. Linking, creating tasks and subtasks, and keys in branch names are unchanged. "Clean up empty subtasks" still closes what the user ticks (355).
+- **Checked in main** (`Features.manualJira`): a live feature, a manual orchestra, Jira on and connected, and a key in the feature's `jira.txt`. So both channels can be on the remote allow-list, as the Jira tab's other calls are.
+- **No agent tool and no bulk change**: the user is in control of the status.
+- **The feature's chips show the picked status at once.** Jira's search, which the overview reads, can lag some seconds behind a transition, so the header and the tab show the new status until the search has caught up (`useMovedIssues`).
