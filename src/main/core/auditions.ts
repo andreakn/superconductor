@@ -11,6 +11,9 @@ import {
   type AuditionDraft,
   type AuditionList,
   type AuditionPostpone,
+  type AuditionRequest,
+  cutOff,
+  autoAuditions,
   auditionKey,
   postponedNow,
   postponeFor,
@@ -28,6 +31,7 @@ import {
   REQUESTS_QUERY,
   REQUESTS_SEARCH,
   reviewPayload,
+  type SeenRequests,
   signalsTracked,
   withClosedSeen,
 } from "../../shared/auditions.ts";
@@ -78,12 +82,14 @@ export class Auditions {
     if (!force && this.kept && this.now() - Date.parse(this.kept.checkedAt) < AUDITIONS_FRESH_MS) return this.kept;
     if (this.reading) return this.reading;
     this.reading = (async () => {
+      // As of when it was asked: a repo set up while GitHub answers is not in this answer.
+      const at = new Date(this.now());
       try {
         const out = await this.run("gh", ["api", "graphql", "-f", `query=${REQUESTS_QUERY}`, "-f", `q=${REQUESTS_SEARCH}`], cwd);
-        this.kept = parseRequests(out, repoOf, new Date(this.now()));
+        this.kept = parseRequests(out, repoOf, at);
       } catch (e) {
         const msg = (e as { stderr?: string }).stderr?.trim() || (e as Error).message;
-        this.kept = { requests: this.kept?.requests ?? [], elsewhere: this.kept?.elsewhere ?? 0, checkedAt: new Date(this.now()).toISOString(), error: msg.split("\n")[0] };
+        this.kept = { requests: this.kept?.requests ?? [], elsewhere: this.kept?.elsewhere ?? 0, checkedAt: at.toISOString(), error: msg.split("\n")[0] };
       }
       return this.kept;
     })().finally(() => (this.reading = undefined));
@@ -274,6 +280,134 @@ export class Auditions {
     const list = days === "off" ? rest : [...rest, { slug, number, ...(title ? { title } : {}), ...postponeFor(days, this.now()) }];
     writeFileSync(this.postponedFile, JSON.stringify(list, null, 2));
     return list;
+  }
+}
+
+/** No audition starts by itself while this many are under way, whoever started them. */
+export const AUTO_PARALLEL = 2;
+/** How often a start by itself is tried before the request is left to the Review button. */
+export const AUTO_ATTEMPTS = 3;
+
+/** What AutoAuditions needs from the app (index.ts wires it), so tests run it on fakes. */
+export type AutoAuditionDeps = {
+  now(): number;
+  /** The repos whose auditions start by themselves, as configured now. */
+  on(): string[];
+  /** Those of the repos whose GitHub origin is known: the list can only speak for these. */
+  found(repos: string[]): Promise<string[]>;
+  /** The review requests, kept or read (Auditions.list). */
+  list(): Promise<AuditionList>;
+  /** The PRs being auditioned, or about to be. */
+  live(): { slug: string; number: number }[];
+  /** How many auditions are under way. */
+  working(): number;
+  posted(): PostedAudition[];
+  postponed(): AuditionPostpone[];
+  start(repo: string, number: number): Promise<unknown>;
+  warn(text: string, e?: unknown): void;
+};
+
+/** Starts auditions by themselves in the repos that say so: at most one per tick, each request once (autoAuditions). */
+export class AutoAuditions {
+  /** Where the seen requests are kept (a JSON file). */
+  private file: string;
+  private d: AutoAuditionDeps;
+  private ticking = false;
+  /** When a repo without an entry was first found on: only a list asked for since then says what waited already. */
+  private since = new Map<string, number>();
+  /** Failed starts, by auditionKey: kept until it starts, is given up, or its request is known to be gone. */
+  private attempts = new Map<string, { repo: string; n: number }>();
+
+  constructor(file: string, d: AutoAuditionDeps) {
+    this.file = file;
+    this.d = d;
+  }
+
+  /** A tick that comes while one is at work does nothing. */
+  async tick(): Promise<void> {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.look();
+    } catch (e) {
+      this.d.warn("the look for auditions to start failed", e);
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  /** An audition of a PR started, by the user or by itself: it does not start by itself (again). */
+  note(repo: string, pr: { slug: string; number: number }): void {
+    const seen = this.seen();
+    if (seen[repo]) this.save({ ...seen, [repo]: [...new Set([...seen[repo], auditionKey(pr)])] });
+  }
+
+  private async look(): Promise<void> {
+    const on = this.d.on();
+    // Turned off (or gone): forgotten at once, so turning it on again starts nothing for the past.
+    this.save(Object.fromEntries(Object.entries(this.seen()).filter(([repo]) => on.includes(repo))));
+    for (const repo of this.since.keys()) if (!on.includes(repo)) this.since.delete(repo);
+    for (const [k, a] of this.attempts) if (!on.includes(a.repo)) this.attempts.delete(k);
+    if (!on.length) return;
+    const known = this.seen();
+    for (const repo of on) if (!known[repo] && !this.since.has(repo)) this.since.set(repo, this.d.now());
+
+    const found = await this.d.found(on);
+    if (!found.length) return;
+    const list = await this.d.list();
+    // As configured now: a repo may have been turned off while GitHub was asked.
+    const still = this.d.on().filter((repo) => on.includes(repo));
+    const before = this.seen();
+    const { start, seen } = autoAuditions({
+      list,
+      on: still,
+      read: found.filter((repo) => before[repo] || Date.parse(list.checkedAt) >= (this.since.get(repo) ?? Infinity)),
+      live: this.d.live(),
+      posted: this.d.posted(),
+      postponed: this.d.postponed(),
+      seen: before,
+      now: this.d.now(),
+    });
+    this.save(seen);
+    for (const repo of Object.keys(seen)) this.since.delete(repo);
+    // Not merely absent from `start`: a failed read, a postpone, a draft or an unknown origin must not give it new attempts.
+    const listed = new Set(list.requests.map(auditionKey));
+    if (!list.error && !cutOff(list)) for (const [k, a] of this.attempts) if (found.includes(a.repo) && !listed.has(k)) this.attempts.delete(k);
+    if (start.length && this.d.working() < AUTO_PARALLEL) await this.start(start[0]);
+  }
+
+  private async start(r: AuditionRequest): Promise<void> {
+    const k = auditionKey(r);
+    // Saved first: a crash from here on cannot start it twice.
+    this.note(r.repo, r);
+    try {
+      await this.d.start(r.repo, r.number);
+      this.attempts.delete(k);
+    } catch (e) {
+      const n = (this.attempts.get(k)?.n ?? 0) + 1;
+      if (n >= AUTO_ATTEMPTS) {
+        this.attempts.delete(k);
+        this.d.warn(`the audition of ${k} did not start by itself in ${n} attempts: it is left to the Review button`, e);
+        return;
+      }
+      this.attempts.set(k, { repo: r.repo, n });
+      const seen = this.seen();
+      if (seen[r.repo]) this.save({ ...seen, [r.repo]: seen[r.repo].filter((x) => x !== k) });
+    }
+  }
+
+  private seen(): SeenRequests {
+    try {
+      const v = JSON.parse(readFileSync(this.file, "utf8")) as unknown;
+      if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+      return Object.fromEntries(Object.entries(v).flatMap(([repo, keys]) => (Array.isArray(keys) ? [[repo, keys.filter((k) => typeof k === "string")]] : [])));
+    } catch {
+      return {};
+    }
+  }
+
+  private save(seen: SeenRequests): void {
+    if (JSON.stringify(seen) !== JSON.stringify(this.seen())) writeFileSync(this.file, JSON.stringify(seen, null, 2));
   }
 }
 

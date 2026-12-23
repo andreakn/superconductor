@@ -994,6 +994,11 @@ export type LocalConfig = {
   archiveRoot?: string;
   /** Where the liner notes (a static site of summaries of archived features) are written. Default: liner-notes/ beside the archive folder. */
   linerNotesRoot?: string;
+  /**
+   * An archived feature's liner note gets a paragraph written by the main agent (defaultAgent): one small model
+   * call per feature. Default: off, no model is ever called for them. Only `true` is saved.
+   */
+  linerNotesSummary?: boolean;
   /** Branch prefix. Default: "feature". */
   branchPrefix?: string;
   repos?: RepoEntry[];

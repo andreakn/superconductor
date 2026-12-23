@@ -64,7 +64,7 @@ export class CopilotProvider implements AgentProvider {
   }
 
   /** A one-shot answer on the default model: a session with no tools, deleted afterwards. */
-  async ask(prompt: string, cwd: string): Promise<string> {
+  async ask(prompt: string, cwd: string, onUsage?: (u: TurnUsage) => void): Promise<string> {
     const client = await this.getClient();
     const s = await client.createSession({
       clientName: "Superconductor",
@@ -72,11 +72,16 @@ export class CopilotProvider implements AgentProvider {
       availableTools: [],
       onPermissionRequest: async () => ({ kind: "reject", feedback: "No tools here: answer in words." }),
     });
+    let used: TurnUsage | undefined;
+    s.on((e) => {
+      if (e.type === "assistant.usage") used = addUsage(used ?? {}, callUsage(e.data));
+    });
     try {
       const r = await s.sendAndWait({ prompt }, ASK_TIMEOUT_MS);
       if (!r?.data.content) throw new Error("Copilot gave no answer.");
       return r.data.content;
     } finally {
+      if (used) onUsage?.(used);
       await s.disconnect().catch(() => {});
       await client.deleteSession(s.sessionId).catch(() => {});
     }
@@ -143,11 +148,9 @@ export class CopilotProvider implements AgentProvider {
       if (mode === "plan") await s.rpc.mode.set({ mode: "plan" }).catch(() => {});
       s.on((e) => {
         const data = e.data as Record<string, unknown>;
-        // What each model call used (sub-agents' too): tokens per model; Copilot's "cost" is a billing multiplier, not money.
+        // What each model call used (sub-agents' too).
         if (e.type === "assistant.usage" && turn) {
-          const u = e.data;
-          const tokens = { input: u.inputTokens ?? 0, output: u.outputTokens ?? 0, cacheRead: u.cacheReadTokens ?? 0, cacheWrite: u.cacheWriteTokens ?? 0 };
-          turn.usage = addUsage(turn.usage ?? {}, { tokens, models: { [u.model || "unknown"]: { tokens } } });
+          turn.usage = addUsage(turn.usage ?? {}, callUsage(e.data));
           return;
         }
         if (data?.parentToolCallId) return; // sub-agents' own steps
@@ -254,6 +257,12 @@ export class CopilotProvider implements AgentProvider {
       },
     };
   }
+}
+
+/** One model call's usage: tokens per model; Copilot's "cost" is a billing multiplier, not money. */
+function callUsage(u: { model?: string; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number }): TurnUsage {
+  const tokens = { input: u.inputTokens ?? 0, output: u.outputTokens ?? 0, cacheRead: u.cacheReadTokens ?? 0, cacheWrite: u.cacheWriteTokens ?? 0 };
+  return { tokens, models: { [u.model || "unknown"]: { tokens } } };
 }
 
 /** Applies the chat's permission mode, asking the user where it says to. */

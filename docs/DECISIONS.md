@@ -12,7 +12,7 @@ to this index, under every area it is about.
 - **Store, state and logs**: 2, 3, 16, 29, 76, 243, 286, 310, 312, 317, 333, 364, 367,
   368, 370, 371, 377, 399
 - **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
-  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397
+  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400
 - **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365
 - **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
   340–342, 344, 346, 348, 353, 362, 365, 382, 389
@@ -34,7 +34,7 @@ to this index, under every area it is about.
   114, 122, 130, 161, 196, 197, 204, 206, 214, 215, 220, 224, 226–228, 232, 259, 262,
   276, 292, 295, 304, 316, 317, 319, 325, 327, 336, 369, 387
 - **Archive, repertoire and liner notes**: 8, 125–127, 132, 152, 166, 204, 221, 227,
-  282, 299, 308, 341
+  282, 299, 308, 341, 400
 - **Songs, names and the map**: 6, 141–144, 157, 203, 205, 210–212, 230, 264, 273a, 319,
   336
 - **Repo config, local files, scripts, Run and terminals**: 4, 31–38, 69, 70, 79–86, 88,
@@ -46,10 +46,10 @@ to this index, under every area it is about.
   363, 366, 371, 377, 379, 387, 394
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
-  383
+  383, 400
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399
-- **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386
+- **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
 - **Notifications, sounds and attention**: 47, 48, 94, 98, 137, 155, 177, 184, 217, 218,
   252, 254, 287, 322, 340, 385, 389
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
@@ -3663,7 +3663,8 @@ unless one below says otherwise.
        it can do nothing but draft a review. The residual risk is a misleading
        review; with `auto` posting that includes an approval in the user's name,
        which the setting says plainly.
-     - Started on click only, for now. Linux: nothing platform-specific (`git`
+     - Started on click only; since 401 also by itself, where a repo says so.
+       Linux: nothing platform-specific (`git`
        and `gh` with `execFile` and argument arrays).
 340. **Offstage shows status icons and next actions on its home list.** The
      phone's Music list showed only a feature's name, ✈, cost and ✋: to see
@@ -4355,3 +4356,28 @@ The **Automations** screen (sidebar) makes automations, a prompt that runs by it
 - **Automations are state** (`State.automations`, Home hall), not config: they carry bookkeeping, and the config file may be shared. `Store.load` names the fields it keeps, so it had to learn this one.
 - Offstage's desktop layout has the screen; the phone page does not.
 - **OS note:** timers, `Date` and `git` only; no native modules and no OS-specific code, so Linux and Windows get the same. Nothing runs while the app is closed or the machine sleeps.
+
+## 400. Liner notes: an opt-in paragraph by an agent, with its cost beside it
+
+308 built the notes without a model call. With `linerNotesSummary: true` (Configure → Liner notes summary; machine-wide, only `true` is saved) a feature's note gets one paragraph on what changed and why when it is archived (#139). Without the setting no model is ever called.
+
+- **The main agent, asked once.** `archiveNote` asks `defaultAgent`'s provider through `AgentProvider.ask` (as Update blurb does): no tools, nothing kept, the user's own login. Claude uses Haiku, a local source its default model, Copilot its default model (its `ask` has no choice of a small one). It runs in the home folder, not the archive folder: restoring a feature moves that folder, which Windows refuses while a process runs in it.
+- **After the plain note, never instead of it.** `summarizeNote` (`core/linernotes.ts`) works on a note already written and indexed, then writes `index.html` and `note.json` again. A failure, a timeout or an empty answer is logged and leaves the plain note; it is not tried again. No PRs and an empty log: nobody is asked.
+- **Only at archiving.** Movement notes have none. **Rebuild all** has no way to ask, and keeps a paragraph already written, also with `fresh` or the setting off: it is paid for. It is kept only for the same archive, so a feature restored and archived again the same day does not get its old one. The summary on disk is read just before the note is written, so an answer that comes during a rebuild is not lost.
+- **The material is not instructions** (`core/notesummary.ts`): title, wish or brief, PRs' opening paragraphs and the end of `log.md`, each cut and 14,000 characters in all. The prompt says so, and without tools the worst a PR text can do is a bad paragraph, which the page escapes as it does the rest.
+- **Its cost is not the feature's.** `ask` reports usage through an optional `onUsage`; the page shows it with the model ("<$0.01" below a cent, tokens for Copilot, "cost not reported" when neither). It stays out of `metrics.json`, `notes.json` and the Usage view, which measure the feature's own work.
+- Not done: summaries for features archived earlier, movements, a choice of model, a setting per orchestra, a budget.
+- **OS note:** no OS-specific code, so Linux and Windows get the same.
+
+## 401. Auditions start by themselves where a repo says so
+
+A repo's audition settings get a second choice, `RepoAuditions.start: "requested"` (absent: on click, as 339): Superconductor starts the read-only audition itself when the user's review is requested (#138). `post` is untouched, so the review still waits in Auditions unless the repo also says `auto`; Configure says plainly what the two together mean. The rules are pure (`autoAuditions`, `shared/auditions.ts`), carried out by `AutoAuditions` (`core/auditions.ts`) on injected dependencies, as Automations are (399); `index.ts` only wires it.
+
+- **"My review" is literal: requests by name only.** A team's queue can be long and every audition costs an agent run, so team requests still start on click. The view lists a request as the user's own when GitHub names neither the user nor a team (`direct`, a guess); such a request is marked `assumed` and does not start, since a team this login may not read looks the same.
+- **Nothing starts for the past** (as 399). The first read after a repo is turned on notes the non-draft requests by name already waiting, postponed ones too, as seen. That read must have been asked for after the repo was found on: the list kept for 5 minutes may be older than the setting, or than the repo. So `checkedAt` is now when GitHub was asked, not when it answered. Requests that arrive while the app is closed start at the next launch.
+- **Once per request.** Seen: started (by a click too), live, or posted at its head. Not again after Discard, nor on new commits. A request that left the list is forgotten, so being asked anew starts it again. Nothing is forgotten on a read with an error, for a repo whose origin could not be read, or when the search is cut off at 100.
+- **Drafts and postponed requests wait, unseen**, until ready for review or back.
+- **Bounded**: one start per tick (60 s), the oldest request first, and none while 2 auditions are under way, whoever started them. The list is read without force, so GitHub is asked at most every 5 minutes, and not at all when no repo has it on.
+- **The mark is saved before the start** (`auditions-auto.json`, beside the posted ones): after a crash an audition may be missing, never doubled. A start that throws takes its mark back and is tried again, 3 times in all (in memory); then it is logged and the Review button remains. The count is dropped only when a complete list no longer has the request: a failed read, a draft or a postpone in between gives no new attempts.
+- **A click and a start by itself cannot both make one**: `startAudition` holds `repo#number` while it prepares, before the run is live. Automatic ones live in the Home hall, a click's in the hall shown.
+- **OS note:** timers, `git` and `gh` only, the same on every OS.

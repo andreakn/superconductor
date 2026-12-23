@@ -7,8 +7,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { auditionReadRefusal, Auditions, AUDITIONS_FRESH_MS, prMarkdown, readDraft, writeDraft } from "../src/main/core/auditions.ts";
+import { auditionReadRefusal, Auditions, AUDITIONS_FRESH_MS, AutoAuditions, prMarkdown, readDraft, writeDraft } from "../src/main/core/auditions.ts";
 import { codaAnswer } from "../src/main/core/chats.ts";
+import { applyConfigInput } from "../src/main/core/config.ts";
 import { Coda } from "../src/main/core/coda.ts";
 import { Comments } from "../src/main/core/comments.ts";
 import { superconductorHandlers, superconductorInstructions, toolNamesFor } from "../src/main/core/mcp.ts";
@@ -45,6 +46,7 @@ import {
   postingOf,
   reviewInstructions,
   reviewPayload,
+  startsItself,
 } from "../src/shared/auditions.ts";
 import { withoutCodaRuns } from "../src/shared/panes.ts";
 import type { AuditionFor, Feature } from "../src/shared/types.ts";
@@ -789,4 +791,298 @@ test("the audition tally per lesson: summed over reviews, per repo", () => {
   assert.deepEqual(Object.keys(auditionTallies(posted, "web")), ["L1"]);
   assert.equal(tallyLine(auditionTally(posted, "L1", "api")), "auditions: 2 comments · 3 👍 · 1 👎 · 1 resolved · 1 replied");
   assert.equal(tallyLine(auditionTally(posted, "L2", "api")), "auditions: 1 comment");
+});
+
+// --- auditions that start by themselves
+
+const ME = { __typename: "User", login: "kari" };
+const TEAM = { __typename: "Team", slug: "core", organization: { login: "acme" } };
+let autoRuns = 0;
+
+/** AutoAuditions on a real Auditions (its cache and files) with a fake gh, clock and starter. */
+function autoApp(on: string[] = ["api"], dir: string = join(tmp, `auto-${++autoRuns}`)) {
+  mkdirSync(dir, { recursive: true });
+  const w = {
+    dir,
+    on,
+    now: Date.parse("2026-12-10T10:00:00Z"),
+    /** What GitHub answers. */
+    nodes: [] as unknown[],
+    ghFails: false,
+    calls: 0,
+    found: undefined as string[] | undefined,
+    live: [] as { slug: string; number: number }[],
+    working: 0,
+    /** Every start asked for, and why it fails (undefined: it works). */
+    started: [] as string[],
+    startFails: undefined as string | undefined,
+    warned: [] as string[],
+  };
+  const a = new Auditions(
+    join(dir, "auditions-posted.json"),
+    async () => {
+      w.calls++;
+      if (w.ghFails) throw new Error("HTTP 502");
+      return answer(w.nodes);
+    },
+    () => w.now,
+  );
+  const auto = new AutoAuditions(join(dir, "auditions-auto.json"), {
+    now: () => w.now,
+    on: () => w.on,
+    found: async (names) => w.found ?? names,
+    list: () => a.list(repoOf, dir),
+    live: () => w.live,
+    working: () => w.working,
+    posted: () => a.posted(),
+    postponed: () => a.postponed(),
+    start: async (repo, number) => {
+      w.started.push(`${repo}#${number}`);
+      if (w.startFails) throw new Error(w.startFails);
+    },
+    warn: (text) => void w.warned.push(text),
+  });
+  /** A tick a minute later; `fresh`: once the kept list has run out. */
+  const tick = async (fresh = true) => {
+    w.now += fresh ? AUDITIONS_FRESH_MS + 1 : 60_000;
+    await auto.tick();
+    return w.started.splice(0);
+  };
+  const posted = (number: number, headSha: string) =>
+    a.notePosted({ slug: "acme/api", number, title: "t", url: "u", headSha, verdict: "comment", comments: 0, postedAt: new Date(w.now).toISOString(), by: "you" });
+  return { w, a, auto, tick, posted };
+}
+
+test("start: requested, apart from posting; kept when the settings are saved", () => {
+  assert.equal(startsItself(undefined), false);
+  assert.equal(startsItself({}), false);
+  assert.equal(startsItself({ auditions: { post: "auto" } }), false, "absent: on click");
+  assert.equal(startsItself({ auditions: { start: "requested" } }), true);
+  assert.equal(postingOf({ auditions: { start: "requested" } }), "draft");
+  const codec = { encrypt: (s: string) => s, decrypt: (s: string) => s } as unknown as Parameters<typeof applyConfigInput>[2];
+  const saved = applyConfigInput({ repos: [] }, { repos: [{ name: "api", path: "/x/api", auditions: { start: "requested" } }] }, codec);
+  assert.deepEqual(saved.repos?.[0].auditions, { start: "requested" });
+});
+
+test("auto: a new request by name starts once; a team's, another repo's and an unreadable reviewer's do not", async () => {
+  const { w, tick } = autoApp();
+  assert.deepEqual(await tick(), []);
+  w.nodes = [node(1, "acme/api", [ME]), node(2, "acme/api", [TEAM]), node(3, "acme/web", [ME]), node(4, "acme/api", [null]), node(5, "acme/elsewhere", [ME])];
+  assert.deepEqual(await tick(), ["api#1"]);
+  assert.deepEqual(await tick(), []);
+});
+
+test("auto: what waits when a repo is turned on is not started, what comes later is, over a restart too", async () => {
+  const first = autoApp();
+  first.w.nodes = [node(1, "acme/api", [ME]), node(2, "acme/api", [ME])];
+  first.a.postpone("acme/api", 2, 1);
+  assert.deepEqual(await first.tick(), []);
+  // Closed; a request comes; started again two days later: the postponed one is back, but it waited then.
+  const second = autoApp(["api"], first.w.dir);
+  second.w.now = first.w.now + 2 * 86_400_000;
+  second.w.nodes = [...first.w.nodes, node(3, "acme/api", [ME])];
+  assert.deepEqual(await second.tick(), ["api#3"]);
+  const third = autoApp(["api"], first.w.dir);
+  third.w.now = second.w.now;
+  third.w.nodes = second.w.nodes;
+  assert.deepEqual(await third.tick(), [], "started ones stay started over a restart");
+});
+
+test("auto: a list kept from before the repo was turned on does not say what waited", async () => {
+  const { w, a, tick } = autoApp();
+  await a.list(repoOf, tmp);
+  w.nodes = [node(1, "acme/api", [ME])];
+  assert.deepEqual(await tick(false), []);
+  assert.equal(w.calls, 1, "the kept list is not read again for it");
+  assert.equal(existsSync(join(w.dir, "auditions-auto.json")), false, "nothing decided yet");
+  assert.deepEqual(await tick(), []);
+  assert.deepEqual(JSON.parse(readFileSync(join(w.dir, "auditions-auto.json"), "utf8")), { api: ["acme/api#1"] });
+});
+
+test("auto: turned off and on again, what waits then is the past", async () => {
+  const { w, tick } = autoApp();
+  await tick();
+  w.on = [];
+  await tick();
+  w.nodes = [node(1, "acme/api", [ME])];
+  w.on = ["api"];
+  assert.deepEqual(await tick(), []);
+  assert.deepEqual(await tick(), []);
+});
+
+test("auto: not again after a discard or new commits; again once requested anew, unless posted at that head", async () => {
+  const { w, tick, posted } = autoApp();
+  await tick();
+  w.nodes = [node(1, "acme/api", [ME])];
+  assert.deepEqual(await tick(), ["api#1"]);
+  w.live = [{ slug: "acme/api", number: 1 }];
+  assert.deepEqual(await tick(), []);
+  w.live = [];
+  assert.deepEqual(await tick(), [], "discarded");
+  w.nodes = [node(1, "acme/api", [ME], { headRefOid: "newer" })];
+  assert.deepEqual(await tick(), [], "new commits");
+  posted(1, "newer");
+  w.nodes = [];
+  assert.deepEqual(await tick(), []);
+  w.nodes = [node(1, "acme/api", [ME], { headRefOid: "newer" })];
+  assert.deepEqual(await tick(), [], "a review is posted at this head");
+  w.nodes = [];
+  await tick();
+  w.nodes = [node(1, "acme/api", [ME], { headRefOid: "newest" })];
+  assert.deepEqual(await tick(), ["api#1"], "requested anew at a new head");
+});
+
+test("auto: a request the user started is seen, though it is over before the next look", async () => {
+  const { w, auto, tick } = autoApp();
+  auto.note("api", { slug: "acme/api", number: 9 });
+  assert.equal(existsSync(join(w.dir, "auditions-auto.json")), false, "a repo not looked at yet stays so");
+  await tick();
+  auto.note("api", { slug: "acme/api", number: 1 });
+  w.nodes = [node(1, "acme/api", [ME])];
+  assert.deepEqual(await tick(), []);
+});
+
+test("auto: drafts and postponed requests start once ready for review or back", async () => {
+  const { w, a, tick } = autoApp();
+  w.nodes = [node(1, "acme/api", [ME], { isDraft: true })];
+  assert.deepEqual(await tick(), [], "a draft when turned on is not the past");
+  w.nodes = [node(1, "acme/api", [ME], { isDraft: true }), node(2, "acme/api", [ME]), node(3, "acme/api", [ME])];
+  a.postpone("acme/api", 2, 1);
+  a.postpone("acme/api", 3, null);
+  assert.deepEqual(await tick(), []);
+  w.nodes = [node(1, "acme/api", [ME]), node(2, "acme/api", [ME]), node(3, "acme/api", [ME])];
+  assert.deepEqual(await tick(), ["api#1"], "ready for review");
+  w.now += 86_400_000;
+  assert.deepEqual(await tick(), ["api#2"], "its postpone ran out");
+  assert.deepEqual(await tick(), []);
+  a.postpone("acme/api", 3, "off");
+  assert.deepEqual(await tick(), ["api#3"], "brought back");
+});
+
+test("auto: one per tick, the oldest first, and none while two are under way", async () => {
+  const { w, tick } = autoApp(["api", "web"]);
+  await tick();
+  w.nodes = [node(3, "acme/web", [ME]), node(2, "acme/api", [ME]), node(1, "acme/api", [ME])];
+  assert.deepEqual(await tick(), ["api#1"]);
+  w.working = 2;
+  assert.deepEqual(await tick(), []);
+  w.working = 1;
+  assert.deepEqual(await tick(false), ["api#2"]);
+  assert.deepEqual(await tick(false), ["web#3"]);
+  assert.deepEqual(await tick(false), []);
+});
+
+test("auto: a start that fails is tried three times, then left to the Review button", async () => {
+  const { w, tick } = autoApp();
+  await tick();
+  w.nodes = [node(1, "acme/api", [ME])];
+  w.startFails = "no network";
+  assert.deepEqual([await tick(), await tick(), await tick()], [["api#1"], ["api#1"], ["api#1"]]);
+  assert.equal(w.warned.length, 1);
+  assert.match(w.warned[0], /acme\/api#1 .* 3 attempts/);
+  w.startFails = undefined;
+  assert.deepEqual(await tick(), []);
+});
+
+test("auto: a list read with an error starts nothing and forgets nothing", async () => {
+  const { w, tick } = autoApp();
+  w.nodes = [node(1, "acme/api", [ME])];
+  await tick();
+  w.ghFails = true;
+  w.nodes = [];
+  assert.deepEqual(await tick(), []);
+  // A new instance has no earlier list to fall back on: its first read fails, and its list is empty.
+  const next = autoApp(["api"], w.dir);
+  next.w.now = w.now;
+  next.w.ghFails = true;
+  assert.deepEqual(await next.tick(), []);
+  assert.deepEqual(JSON.parse(readFileSync(join(w.dir, "auditions-auto.json"), "utf8")), { api: ["acme/api#1"] });
+  next.w.ghFails = false;
+  next.w.nodes = [node(1, "acme/api", [ME])];
+  assert.deepEqual(await next.tick(), []);
+  // Nor does a failed read say that nothing waited when the repo was turned on.
+  const other = autoApp();
+  other.w.ghFails = true;
+  await other.tick();
+  other.w.ghFails = false;
+  other.w.nodes = [node(1, "acme/api", [ME])];
+  assert.deepEqual(await other.tick(), []);
+});
+
+test("auto: failed starts still count after a failed read, a draft, a postpone, an unknown origin or a cut-off list", async () => {
+  type App = ReturnType<typeof autoApp>;
+  const request = (extra = {}) => [node(1, "acme/api", [ME], extra)];
+  const between: Record<string, [(x: App) => void, (x: App) => void]> = {
+    "failed read": [({ w }) => void (w.ghFails = true), ({ w }) => void (w.ghFails = false)],
+    draft: [({ w }) => void (w.nodes = request({ isDraft: true })), ({ w }) => void (w.nodes = request())],
+    postpone: [({ a }) => void a.postpone("acme/api", 1, null), ({ a }) => void a.postpone("acme/api", 1, "off")],
+    // Read for the other repo, while this one's requests are not in the answer.
+    "unknown origin": [({ w }) => void ((w.found = ["web"]), (w.nodes = [])), ({ w }) => void ((w.found = undefined), (w.nodes = request()))],
+    "cut-off list": [({ w }) => void (w.nodes = Array.from({ length: 100 }, () => node(5, "acme/elsewhere", [ME]))), ({ w }) => void (w.nodes = request())],
+  };
+  for (const [what, [on, off]] of Object.entries(between)) {
+    const x = autoApp(["api", "web"]);
+    await x.tick();
+    x.w.nodes = request();
+    x.w.startFails = "no network";
+    let starts = 0;
+    for (let i = 0; i < 6; i++) {
+      starts += (await x.tick()).length;
+      on(x);
+      assert.deepEqual(await x.tick(), [], what);
+      off(x);
+    }
+    assert.equal(starts, 3, what);
+    assert.equal(x.w.warned.length, 1, what);
+  }
+});
+
+test("auto: a request that left the list and came anew has its three attempts again", async () => {
+  const { w, tick } = autoApp();
+  await tick();
+  w.startFails = "no network";
+  let starts = 0;
+  for (const nodes of [[node(1, "acme/api", [ME])], [node(1, "acme/api", [ME])], [], ...Array.from({ length: 5 }, () => [node(1, "acme/api", [ME])])]) {
+    w.nodes = nodes;
+    starts += (await tick()).length;
+  }
+  assert.equal(starts, 5, "two, then three");
+  assert.equal(w.warned.length, 1);
+});
+
+test("auto: a repo whose origin is not known, and a list cut off at its limit, forget nothing", async () => {
+  const { w, tick } = autoApp();
+  w.nodes = [node(1, "acme/api", [ME])];
+  await tick();
+  w.found = [];
+  w.nodes = [];
+  const calls = w.calls;
+  await tick();
+  assert.equal(w.calls, calls, "no repo to ask for");
+  w.found = undefined;
+  w.nodes = Array.from({ length: 100 }, () => node(5, "acme/elsewhere", [ME]));
+  await tick();
+  w.nodes = [node(1, "acme/api", [ME])];
+  assert.deepEqual(await tick(), []);
+});
+
+test("auto: GitHub is not asked when no repo starts by itself, and at most once per five minutes when one does", async () => {
+  const { w, tick } = autoApp([]);
+  await tick();
+  await tick();
+  assert.equal(w.calls, 0);
+  w.on = ["api"];
+  await tick();
+  await tick(false);
+  await tick(false);
+  assert.equal(w.calls, 1);
+});
+
+test("auto: ticks do not overlap", async () => {
+  const { w, auto, tick } = autoApp();
+  await tick();
+  w.nodes = [node(1, "acme/api", [ME]), node(2, "acme/api", [ME])];
+  w.now += AUDITIONS_FRESH_MS + 1;
+  await Promise.all([auto.tick(), auto.tick()]);
+  assert.deepEqual(w.started, ["api#1"]);
 });

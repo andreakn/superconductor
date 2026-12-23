@@ -93,6 +93,8 @@ export type ResolvedLocalConfig = {
   archiveRoot: string;
   /** The liner notes' static site (core/linernotes.ts); absent: liner-notes/ beside the archive folder. */
   linerNotesRoot?: string;
+  /** Archived features' notes get a paragraph by the main agent (core/notesummary.ts); absent: off. */
+  linerNotesSummary?: true;
   /** Coda's lessons and feedback, per repo (core/coda.ts). */
   codaRoot?: string;
   branchPrefix: string;
@@ -178,6 +180,7 @@ export function loadLocalConfig(superconductorDir: string): ResolvedLocalConfig 
     archiveRoot: c.archiveRoot ? expandHome(c.archiveRoot) : defaultArchiveRoot(),
     // Beside the archive by default, so a throwaway config with its archive in tmp keeps its notes there too.
     linerNotesRoot: c.linerNotesRoot ? expandHome(c.linerNotesRoot) : join(dirname(c.archiveRoot ? expandHome(c.archiveRoot) : defaultArchiveRoot()), "liner-notes"),
+    ...(c.linerNotesSummary === true ? { linerNotesSummary: true } : {}),
     codaRoot: c.codaRoot ? expandHome(c.codaRoot) : defaultCodaRoot(),
     branchPrefix: c.branchPrefix ?? DEFAULT_BRANCH_PREFIX,
     repos: (c.repos ?? []).map((r) => ({ ...r, path: expandHome(r.path) })),
@@ -464,6 +467,7 @@ export function applyConfigInput(stored: LocalConfig, input: ConfigInput, codec:
   if (out.defaultProfile && !(out.agentProfiles ?? DEFAULT_PROFILES).some((p) => p.name === out.defaultProfile)) delete out.defaultProfile;
   // Caboose's home area (a point on its station map) has no meaning here.
   delete (out as { home?: unknown }).home;
+  if (out.linerNotesSummary !== true) delete out.linerNotesSummary;
   if ("unsupervisedParallel" in out) {
     const n = Math.floor(Number(out.unsupervisedParallel));
     if (n > 0) out.unsupervisedParallel = n;

@@ -52,7 +52,7 @@ import { dispatchGuarded, type HandlerEntry, handlerEntry, refuseRemote } from "
 import { TrustedLogin } from "./core/trust.ts";
 import { cleanWishAgents, listedWishRepos, Wishes, wishRepoChoices } from "./core/wishes.ts";
 import { Tuning } from "./core/tuning.ts";
-import { auditionReadRefusal, Auditions, readDraft, writeDraft } from "./core/auditions.ts";
+import { auditionReadRefusal, Auditions, AutoAuditions, readDraft, writeDraft } from "./core/auditions.ts";
 import {
   AUDITION_RESUME,
   type AuditionAutopilot,
@@ -71,6 +71,7 @@ import {
   prOver,
   reviewInstructions,
   signalsTracked,
+  startsItself,
   withPrStates,
 } from "../shared/auditions.ts";
 import { type AutomationInput, type AutomationOutcome, runAsk } from "../shared/automations.ts";
@@ -181,7 +182,7 @@ import { checkForUpdate, update } from "./core/updater.ts";
 import { installMenu } from "./menu.ts";
 import { addUsage, autoStatus, type NoteRecord, type TurnUsage, usageText } from "../shared/linernotes.ts";
 import { liveRows, noteRows, type UsageRow } from "../shared/usage.ts";
-import { ghNotes, type NoteSource, noteFile, noteOfArchive, notesForArchive, rebuildAll, writeIndexes, writeNote as writeLinerNote } from "./core/linernotes.ts";
+import { ghNotes, type NoteSource, noteFile, noteOfArchive, notesForArchive, rebuildAll, summarizeNote, writeIndexes, writeNote as writeLinerNote } from "./core/linernotes.ts";
 import { Watching } from "./core/watching.ts";
 import { SpeechModels } from "./core/speechmodels.ts";
 import { SPEECH_SCHEME } from "../shared/speech.ts";
@@ -815,6 +816,8 @@ handle("config:save", (_e, input: ConfigInput) =>
     applyCommissions();
     features.setConfig(localConfig);
     terminals.setPaths(localConfig.bashPath, localConfig.shellPath);
+    // A repo whose auditions start by themselves from now on: what waits already is noted.
+    if (stateOk) void auditionStarter.tick();
   }),
 );
 // A local LLM source, tried: its models, and whether it speaks Anthropic's Messages API (which Claude Code needs).
@@ -1772,12 +1775,17 @@ function auditionRun(f: Feature): AuditionRun {
     instructionsFrom: a.instructionsFrom,
   };
 }
+/** The review requests (kept 5 minutes unless `force`); the view reads itself again when they were read afresh here. */
+async function auditionRequests(force: boolean): Promise<AuditionList> {
+  const before = auditions.last();
+  const list = await auditions.list(await auditionRepoOf(), localConfig.repos[0]?.path ?? homedir(), force);
+  if (list !== before && !force) auditionsChanged();
+  return list;
+}
 /** The Auditions view's overview (the window's and the phone's): the requests (kept 5 minutes unless `force`), runs, posted and postponed. */
 async function auditionsOverview(force: boolean): Promise<AuditionsOverview> {
   const cwd = localConfig.repos[0]?.path ?? homedir();
-  const before = auditions.last();
-  const list = await auditions.list(await auditionRepoOf(), cwd, force);
-  if (list !== before && !force) auditionsChanged();
+  const list = await auditionRequests(force);
   // A PR merged or closed needs no review: the reviews waiting on it are discarded; posted ones stay, shown with the PR's state.
   let runs = auditionHosts().map(auditionRun);
   const stored = auditions.posted();
@@ -1883,8 +1891,27 @@ function postponeAudition(slug: string, number: number, days: number | null | "o
   auditionsChanged();
 }
 handle("auditions:postpone", (_e, slug: string, number: number, days: number | null | "off") => attempt(() => postponeAudition(slug, number, days)));
-/** Starts an audition of a PR: its run folder and checkout, its instructions, then its hidden chat on the first message. */
-async function startAudition(repoName: string, number: number): Promise<AuditionRun> {
+/** The PRs an audition is being made of now ("repo#number"): it is not live before its checkout is there. */
+const auditionsStarting = new Set<string>();
+/** Starts an audition of a PR, by a click or by itself (auditionStarter): one at a time per PR. `hall`: where its run lives. */
+async function startAudition(repoName: string, number: number, hall: string = store.active): Promise<AuditionRun> {
+  const k = `${repoName}#${number}`;
+  if (auditionsStarting.has(k)) throw new Error(`#${number} in ${repoName} is auditioning already.`);
+  auditionsStarting.add(k);
+  try {
+    const made = await makeAudition(repoName, number, hall);
+    try {
+      auditionStarter.note(repoName, made);
+    } catch (e) {
+      appLog.warn("main.autoAuditions", "a started audition could not be noted", e);
+    }
+    return made;
+  } finally {
+    auditionsStarting.delete(k);
+  }
+}
+/** Its run folder and checkout, its instructions, then its hidden chat on the first message. */
+async function makeAudition(repoName: string, number: number, hall: string): Promise<AuditionRun> {
   const repo = localConfig.repos.find((r) => r.name === repoName);
   if (!repo) throw new Error(`No repository called "${repoName}".`);
   if (!Number.isInteger(number) || number <= 0) throw new Error("Which PR? Give its number.");
@@ -1902,7 +1929,6 @@ async function startAudition(repoName: string, number: number): Promise<Audition
     state: string;
   };
   if (pr.state !== "OPEN") throw new Error(`#${number} in ${repoName} is ${pr.state.toLowerCase()}: nothing to review.`);
-  const hall = store.active;
   const startedAt = new Date();
   const folder = join(auditionsRoot(hall), `${repoName}-${number}-${startedAt.toISOString().slice(0, 19).replace(/[:T]/g, "-")}`);
   mkdirSync(folder, { recursive: true });
@@ -1953,6 +1979,27 @@ async function startAudition(repoName: string, number: number): Promise<Audition
   }
 }
 handle("auditions:start", (_e, repo: string, number: number) => attempt(() => startAudition(repo, Number(number))));
+/** Auditions that start by themselves where the repo says so (RepoAuditions.start), window or not. */
+const auditionStarter = new AutoAuditions(join(dataDir, "auditions-auto.json"), {
+  now: () => Date.now(),
+  on: () => localConfig.repos.filter(startsItself).map((r) => r.name),
+  found: async (names) => {
+    await auditionRepoOf();
+    return localConfig.repos.filter((r) => names.includes(r.name) && repoSlugs.get(r.path)).map((r) => r.name);
+  },
+  list: () => auditionRequests(false),
+  live: () => [...auditionHosts().map((f) => f.auditionFor!), ...(auditions.last()?.requests ?? []).filter((r) => auditionsStarting.has(`${r.repo}#${r.number}`))],
+  working: () => auditionsStarting.size + auditionHosts().filter((f) => auditionRun(f).stage === "auditioning").length,
+  posted: () => auditions.posted(),
+  postponed: () => auditions.postponed(),
+  start: (repo, number) => startAudition(repo, number, DEFAULT_HALL_ID),
+  warn: (text, e) => appLog.warn("main.autoAuditions", text, e),
+});
+if (stateOk) {
+  // After resumeAuditions, so those under way count.
+  setTimeout(() => void auditionStarter.tick(), 20_000);
+  setInterval(() => void auditionStarter.tick(), 60_000);
+}
 const auditionHost = (id: string): Feature => {
   const f = featureById(id);
   if (!f?.auditionFor) throw new Error("That audition is over.");
@@ -2662,8 +2709,14 @@ const notesGitHub = ghNotes(
 const notesLog = (msg: string) => appLog.warn("main.linerNotes", msg);
 async function archiveNote(folder: string, root: string): Promise<void> {
   try {
-    await notesForArchive(root, folder, { github: notesGitHub, log: notesLog });
+    const note = await notesForArchive(root, folder, { github: notesGitHub, log: notesLog });
     toWindow("linernotes:changed");
+    // Opt-in: the plain note is there; the main agent adds a paragraph to it. The only place notes ask a model.
+    if (!note || !localConfig.linerNotesSummary) return;
+    const provider = providerOf(localConfig.defaultAgent);
+    if (!provider?.ask) return notesLog(`${note.song}: the summary: the main agent (${localConfig.defaultAgent}) cannot be asked for one`);
+    // Not in the archive folder: restoring the feature moves it, which Windows refuses while a process runs there.
+    if (await summarizeNote(root, note, folder, (prompt, onUsage) => provider.ask!(prompt, homedir(), onUsage), notesLog)) toWindow("linernotes:changed");
   } catch (e) {
     notesLog(`${folder}: ${(e as Error).message}`);
   }

@@ -14,13 +14,14 @@ Configure writes `superconductor.local.json` in the clone. It is gitignored and 
 | `archiveRoot` | `~/superconductor/archive` | Where archived features go |
 | `codaRoot` | `coda/` beside the features folder | Each repo's lessons and review feedback, and the scored example verdicts you write for its wish verifiers (`<repo>/verifier-examples.md`, see [Wishlist](../../guides/wishlist/#calibrating-the-verifier-scored-example-verdicts)) |
 | `linerNotesRoot` | `liner-notes/` beside the archive | The liner notes site |
+| `linerNotesSummary` | off | `true`: the main agent (`defaultAgent`) writes one paragraph for each feature's [liner note](../../guides/liner-notes/#a-summary-by-an-agent) when it is archived |
 
 ## Repos
 
 | Key | What it is |
 | --- | --- |
 | `branchPrefix` | Branch prefix for features (default `feature`) |
-| `repos[]` | Each repo: `name`, `path`, `label`, `line` (its orchestra), `scripts` (`setup`, `archive`, `run[]`), `localFiles` (patterns), `releaseStages`, `releaseStrategy`, `ignoreTags`, `ignoreTagsFile`, `azure`, `autoCopilot`, `autoCi`, `autopilot`, `autopilotCustomers`, `wishes` (`off`, `parallel`, `on`, `channel`), `tuningMute`, `auditions` |
+| `repos[]` | Each repo: `name`, `path`, `label`, `line` (its orchestra), `scripts` (`setup`, `archive`, `run[]`), `localFiles` (patterns), `releaseStages`, `releaseStrategy`, `ignoreTags`, `ignoreTagsFile`, `azure`, `autoCopilot`, `autoCi`, `autopilot`, `autopilotCustomers`, `wishes` (`off`, `parallel`, `on`, `channel`), `tuningMute`, `auditions` (`start`: `requested` to [start by themselves](../../guides/auditions/#starting-by-themselves) when your review is requested by name, absent for on click; `post`: `draft` or `auto`; `instructions`; `keepDefault`) |
 | `lines` | Each orchestra's own settings, by name: Jira, who moves its issues, folders, branch prefix, PR instructions, release stages, Azure tenants, Slack, unsupervised work, autopilot |
 | `releaseStages[]` | For every repo: `{ name, pattern }`, e.g. test = `*_TEST_v*` |
 | `monikersFile` | A file with `moniker path description` per line |

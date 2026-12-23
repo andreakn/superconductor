@@ -26,4 +26,4 @@ How usage is attributed:
 - the **central chat** (the conductor), and an archived feature as a whole, is split evenly over the feature's repos;
 - an archived feature's cost **per model** is estimated: its liner note keeps each model's share of the total (by cost, else tokens, else compute time), and the view gives each model that share of the cost.
 
-Standalone chats and Coda runs are not counted, as the liner notes do not count them.
+Standalone chats and Coda runs are not counted, as the liner notes do not count them. Nor is what an agent used to write a [liner note's summary](../liner-notes/#a-summary-by-an-agent): the note itself shows that.

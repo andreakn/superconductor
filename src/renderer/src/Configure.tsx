@@ -23,7 +23,7 @@ import { applyPsychedelic, notificationsOn, psychedelicOn, setNotifications } fr
 import { LookPicker } from "./LookPicker.tsx";
 import { FIRST_YEAR, LAST_YEAR, SONGS, SPREAD_YEARS } from "../../shared/songs.ts";
 import { linesOf } from "../../shared/lines.ts";
-import { DEFAULT_REVIEW_INSTRUCTIONS, postingOf } from "../../shared/auditions.ts";
+import { DEFAULT_REVIEW_INSTRUCTIONS, postingOf, startsItself } from "../../shared/auditions.ts";
 import { autopilotCustomers } from "../../shared/autopilot.ts";
 import { LinesTab } from "./Lines.tsx";
 import { SlackTab } from "./SlackConfig.tsx";
@@ -699,6 +699,18 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                 <small className="muted">The liner notes (a summary of each archived feature, its PRs and metrics) are written here as a static site: open its index.html in a browser.</small>
               </label>
               <label>
+                <span>Liner notes summary</span>
+                <span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.linerNotesSummary)}
+                    onChange={(e) => setForm({ ...form, linerNotesSummary: e.target.checked || undefined })}
+                  />{" "}
+                  Have the main agent write a paragraph on each archived feature
+                </span>
+                <small className="muted">What changed and why, from its PRs and log. Off: no model is called. On: one small model call per archived feature, under your own login; the note shows what it cost.</small>
+              </label>
+              <label>
                 <span>Coda folder</span>
                 <div className="row">
                   <input
@@ -939,13 +951,14 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
 }
 
 /** A configured repo, with its local-file rules and a live preview of what they copy. */
-/** A repo's audition settings: whether its reviews post by themselves, and its own review instructions. */
+/** A repo's audition settings: whether they start and post by themselves, and its own review instructions. */
 function RepoAuditionsEditor({ repo, onChange }: { repo: RepoEntry; onChange: (r: RepoEntry) => void }) {
   const a = repo.auditions ?? {};
   const set = (patch: Partial<NonNullable<RepoEntry["auditions"]>>) => {
     const next = { ...a, ...patch };
     const clean = {
       ...(next.post === "auto" ? { post: "auto" as const } : {}),
+      ...(next.start === "requested" ? { start: "requested" as const } : {}),
       ...(next.instructions?.trim() ? { instructions: next.instructions } : {}),
       ...(next.keepDefault ? { keepDefault: true } : {}),
     };
@@ -953,6 +966,14 @@ function RepoAuditionsEditor({ repo, onChange }: { repo: RepoEntry; onChange: (r
   };
   return (
     <div className="repo-auditions">
+      <label className="check">
+        <input type="checkbox" checked={startsItself(repo)} onChange={(e) => set({ start: e.target.checked ? "requested" : undefined })} />
+        Draft automatically when my review is requested: by name, not of your teams, and not those waiting already (they keep their Review
+        button). Each one uses an agent run. Posting stays as chosen below.
+      </label>
+      {startsItself(repo) && postingOf(repo) === "auto" && (
+        <p className="warn-text small">Together with "Post by itself", nobody sees these reviews before they are on GitHub in your name.</p>
+      )}
       <label className="check">
         <input type="radio" name={`audition-post-${repo.name}`} checked={postingOf(repo) === "draft"} onChange={() => set({ post: "draft" })} />
         Draft first: the review waits in Auditions for you to read and post
@@ -1080,7 +1101,8 @@ function RepoItem(props: {
           {customers.length ? customers.join(", ") : "none"}
         </button>
         <button className="link" onClick={() => setAuditionsOpen(!auditionsOpen)} title="Auditions: agent reviews of this repo's PRs requested of you or your teams">
-          {auditionsOpen ? "▾" : "▸"} auditions: {postingOf(repo) === "auto" ? "post by themselves" : "draft first"}
+          {auditionsOpen ? "▾" : "▸"} auditions: {startsItself(repo) ? "start by themselves · " : ""}
+          {postingOf(repo) === "auto" ? "post by themselves" : "draft first"}
           {repo.auditions?.instructions?.trim() ? (repo.auditions.keepDefault ? " · own instructions + default" : " · own instructions") : ""}
         </button>
         <span className="spacer" />

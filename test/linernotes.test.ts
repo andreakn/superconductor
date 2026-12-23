@@ -2,7 +2,7 @@
 // indexes, the usage the agents report, and the notes served to the phone (paired, confined).
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,9 +11,10 @@ import type { ChatEvent, LastingEvent } from "../src/shared/chat.ts";
 import { changesMessage, resolveMessage } from "../src/main/core/autopilot.ts";
 import { ClaudeProvider, type QueryLike, resultTotals } from "../src/main/core/agents/claude.ts";
 import { Chats } from "../src/main/core/chats.ts";
+import { applyConfigInput, loadLocalConfig, plainCodec, saveLocalConfig } from "../src/main/core/config.ts";
 import { CODA_RESUME, codaMessage } from "../src/main/core/codarun.ts";
 import { kickoff } from "../src/main/core/coordination.ts";
-import { briefIntro, noteFile, readArchiveSource, sourcePrs, writeIndexes, writeNote, type NotesGitHub } from "../src/main/core/linernotes.ts";
+import { type AskSummary, briefIntro, noteFile, notesForArchive, readArchiveSource, rebuildAll, sourcePrs, summarizeNote, writeIndexes, writeNote, type NotesGitHub } from "../src/main/core/linernotes.ts";
 import { RemoteServer } from "../src/main/core/remote.ts";
 import { blessedCommentsMessage, copilotCommentsMessage } from "../src/main/core/revise.ts";
 import { Store } from "../src/main/core/store.ts";
@@ -28,6 +29,7 @@ import {
   isCue,
   miniMarkdown,
   type NoteData,
+  type TurnUsage,
   noteRecord,
   notePath,
   openingParagraphs,
@@ -340,6 +342,25 @@ test("a note page escapes the user's text, links relatively, and puts each PR's 
   assert.ok(old.includes("Estimated") && !old.includes('class="bar"'));
 });
 
+test("a note page shows the summary first, with who wrote it and what it cost; without one it is as before", () => {
+  const page = (usage?: TurnUsage) => renderNote(note({ summary: { text: "Adds a **dark** mode <script>alert(1)</script> & more.", at: at(5), ...(usage ? { usage } : {}) } }));
+  const paid = page({ costUsd: 0.0149, tokens: tok(900, 100), models: { haiku: { costUsd: 0.0149, tokens: tok(900, 100) } } });
+  assert.ok(paid.includes("<h2>Summary</h2>") && paid.indexOf("<h2>Summary</h2>") < paid.indexOf("<h2>What and why</h2>"), "the first section");
+  assert.ok(paid.includes("Adds a <strong>dark</strong> mode") && paid.includes("&amp; more") && !paid.includes("<script>"), "escaped, with a little markdown");
+  assert.ok(paid.includes('<p class="meta">Written by haiku · $0.01</p>'));
+  assert.ok(page({ costUsd: 0.004, models: { haiku: { costUsd: 0.004, tokens: tok(1, 1) } } }).includes("Written by haiku · &lt;$0.01<"), "less than a cent is not $0.00");
+  assert.ok(page({ tokens: tok(1200, 34), models: { "gpt-x": { tokens: tok(1200, 34) } } }).includes("Written by gpt-x · 1234 tokens<"));
+  assert.ok(page().includes("Written by an agent · cost not reported<"));
+  assert.ok(page({ models: { "<b>x</b>": { tokens: tok(0, 0) } } }).includes("Written by &lt;b&gt;x&lt;/b&gt; · cost not reported<"));
+  assert.ok(!renderNote(note()).includes("Summary"));
+});
+
+test("the summary and its cost stay out of the note's record and the indexes", () => {
+  const summary = { text: "A paragraph.", at: at(5), usage: { costUsd: 7.77 } };
+  assert.deepEqual(noteRecord(note({ summary })), noteRecord(note()));
+  for (const [path, text] of buildIndexes([noteRecord(note({ summary }))])) assert.ok(!text.includes("7.77") && !text.includes("A paragraph."), path);
+});
+
 test("PR descriptions: opening paragraphs, their images (GitHub's own files), a safe markdown subset", () => {
   const body = "Adds dark mode.\n\nIt follows the OS.\n\n![shot](https://github.com/o/app/blob/pr-screenshots/dark/one.png?raw=true)\n<img src=\"https://raw.githubusercontent.com/o/app/main/docs/a%20b.png\" width=400>\n\n## Tests\n\nAll green.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)";
   assert.equal(openingParagraphs(body), "Adds dark mode.\n\nIt follows the OS.");
@@ -430,6 +451,156 @@ test("a note from an archive folder: wish, PRs with their screenshots, artifacts
   assert.equal(records.length, 2);
   assert.ok(readFileSync(join(root, "index.html"), "utf8").includes("Dark mode"));
   assert.equal(JSON.parse(readFileSync(join(root, "notes.json"), "utf8")).length, 2);
+});
+
+// ---------------------------------------------------------------- the summary
+
+/** An archive folder with one PR (or none) and a log.md (or none), its note's root, and a GitHub that answers. */
+function archived(name: string, { pr = true, log = "# Log\n\n### 2026-11-02 10:00:00 · app · status: done\n\nChose CSS variables over two stylesheets.\n" as string | null } = {}) {
+  const roots = join(tmp, name);
+  const folder = join(roots, "archive", `2026-11-03_10-00_${name}`);
+  mkdirSync(join(folder, "chats"), { recursive: true });
+  const feature = { id: name, name, title: "Dark mode", folder: "/gone", createdAt: at(0), archived: false, port: 1, repos: [{ name: "app" }] };
+  const plan = { repos: pr ? [{ repo: "app", branch: "b", pr: { number: 12, state: "MERGED", url: "https://github.com/o/app/pull/12", title: "Polish" } }] : [] };
+  writeFileSync(join(folder, "feature.json"), JSON.stringify({ feature, archivedAt: at(5), chats: [], plan }));
+  if (log !== null) writeFileSync(join(folder, "log.md"), log);
+  const github: NotesGitHub = { prText: async () => ({ title: "Add dark mode", state: "MERGED", body: "It follows the OS." }), issueBody: async () => "", rawFile: async () => Buffer.from("") };
+  const root = join(roots, "notes");
+  const read = (n: NoteData, file: string) => readFileSync(join(root, ...n.path.split("/"), file), "utf8");
+  return { archive: join(roots, "archive"), folder, github, root, read };
+}
+const USED: TurnUsage = { costUsd: 0.02, tokens: tok(900, 80), models: { haiku: { costUsd: 0.02, tokens: tok(900, 80) } } };
+
+test("a summary is added to the plain note, from the PRs and the log; its cost is not the feature's", async () => {
+  const { folder, github, root, read } = archived("blue-in-green");
+  const n = (await notesForArchive(root, folder, { github }))!;
+  assert.ok(!read(n, "index.html").includes("Summary"), "the plain note first");
+  const metricsBefore = read(n, "metrics.json");
+  const indexBefore = readFileSync(join(root, "notes.json"), "utf8");
+  let prompt = "";
+  const ask: AskSummary = async (p, onUsage) => {
+    prompt = p;
+    assert.ok(read(n, "index.html").includes("Key changes"), "the note is there while the agent is asked");
+    onUsage(USED);
+    return "## Summary\n\nAdds dark mode, so the app follows the OS.\n";
+  };
+  assert.equal(await summarizeNote(root, n, folder, ask), true);
+  assert.ok(prompt.includes("app #12: Add dark mode") && prompt.includes("It follows the OS."), "the PR");
+  assert.ok(prompt.includes("Chose CSS variables over two stylesheets."), "the log");
+  const html = read(n, "index.html");
+  assert.ok(html.includes("<p>Adds dark mode, so the app follows the OS.</p>") && html.includes("Written by haiku · $0.02"));
+  const kept = JSON.parse(read(n, "note.json")) as NoteData;
+  assert.equal(kept.summary?.text, "Adds dark mode, so the app follows the OS.");
+  assert.deepEqual(kept.summary?.usage, USED);
+  assert.deepEqual({ ...kept, summary: undefined }, { ...(JSON.parse(JSON.stringify(n)) as NoteData), summary: undefined }, "the rest as it was");
+  assert.equal(read(n, "metrics.json"), metricsBefore);
+  writeIndexes(root);
+  assert.equal(readFileSync(join(root, "notes.json"), "utf8"), indexBefore);
+});
+
+test("a failing or empty answer leaves the plain note, and is logged", async () => {
+  const { folder, github, root, read } = archived("so-what");
+  const n = (await notesForArchive(root, folder, { github }))!;
+  const [html, json] = [read(n, "index.html"), read(n, "note.json")];
+  const logged: string[] = [];
+  assert.equal(await summarizeNote(root, n, folder, async () => Promise.reject(new Error("Claude gave no answer (timed out?).")), (m) => logged.push(m)), false);
+  assert.equal(await summarizeNote(root, n, folder, async () => " \n```\n```\n", (m) => logged.push(m)), false);
+  assert.deepEqual(logged, ["so-what: the summary: Claude gave no answer (timed out?).", "so-what: the summary: the agent gave none"]);
+  assert.equal(read(n, "index.html"), html);
+  assert.equal(read(n, "note.json"), json);
+});
+
+test("nobody is asked for a summary without PRs and a log; either one is enough", async () => {
+  const asked: string[] = [];
+  const ask: AskSummary = async (p) => (asked.push(p), "Something changed.");
+  for (const [name, o, calls] of [
+    ["nothing", { pr: false, log: null }, 0],
+    ["empty-log", { pr: false, log: "# Log\n" }, 0],
+    ["only-log", { pr: false }, 1],
+    ["only-pr", { log: null }, 1],
+  ] as const) {
+    asked.length = 0;
+    const { folder, github, root } = archived(name, o);
+    const n = (await notesForArchive(root, folder, { github }))!;
+    assert.equal(await summarizeNote(root, n, folder, ask, (m) => assert.fail(m)), calls === 1, name);
+    assert.equal(asked.length, calls, name);
+  }
+});
+
+test("a rebuild keeps a paragraph already written (also with fresh), and one that comes during it; another archive's is not kept", async () => {
+  const { archive, folder, github, root, read } = archived("round-midnight");
+  const n = (await notesForArchive(root, folder, { github }))!;
+  const text = () => (JSON.parse(read(n, "note.json")) as NoteData).summary?.text;
+  // The agent answers while a rebuild waits for GitHub: neither undoes the other.
+  let answered = false;
+  const slow: NotesGitHub = { ...github, prText: async (...a) => (await summarizeNote(root, n, folder, async () => "First words."), (answered = true), github.prText(...a)) };
+  assert.deepEqual(await rebuildAll(root, [archive], { github: slow, fresh: true }), { notes: 1, errors: [] });
+  assert.ok(answered);
+  assert.equal(text(), "First words.");
+  for (const fresh of [false, true]) {
+    await rebuildAll(root, [archive], { github, fresh });
+    assert.equal(text(), "First words.", `fresh: ${fresh}`);
+    assert.ok(read(n, "index.html").includes("<p>First words.</p>"));
+  }
+  // The feature restored and archived again the same day: its note is written anew, without the old paragraph.
+  const again = await writeNote(root, { ...readArchiveSource(folder)!, archive: "2026-11-03_12-00_round-midnight" }, { github });
+  assert.equal(again.path, n.path);
+  assert.equal(text(), undefined);
+  // The answer for the earlier archive comes too late: it is not put in this note.
+  const logged: string[] = [];
+  assert.equal(await summarizeNote(root, n, folder, async () => "Late.", (m) => logged.push(m)), false);
+  assert.equal(text(), undefined);
+  assert.equal(logged.length, 1);
+});
+
+test("a note.json from before summaries is still reused, and its page has none", async () => {
+  const { folder, github, root, read } = archived("freddie-freeloader");
+  const n = (await notesForArchive(root, folder, { github }))!;
+  assert.ok(!("summary" in JSON.parse(read(n, "note.json"))), "a plain note has no such field: the shape it always had");
+  const offline: NotesGitHub = { ...github, prText: async () => assert.fail("GitHub asked again") };
+  const m = await writeNote(root, readArchiveSource(folder)!, { github: offline });
+  assert.deepEqual(m.prs, n.prs);
+  assert.ok(!read(n, "index.html").includes("Summary"));
+});
+
+test("linerNotesSummary: off by default, true survives a save, anything else is not saved", () => {
+  const dir = mkdtempSync(join(tmp, "config-"));
+  assert.ok(!existsSync(join(dir, "superconductor.local.json")));
+  assert.equal(loadLocalConfig(dir).linerNotesSummary, undefined, "off without a config");
+  const on = applyConfigInput({}, { linerNotesSummary: true }, plainCodec);
+  assert.equal(on.linerNotesSummary, true);
+  saveLocalConfig(dir, on);
+  assert.equal(loadLocalConfig(dir).linerNotesSummary, true);
+  for (const off of [false, undefined]) {
+    const saved = applyConfigInput(on, { linerNotesSummary: off }, plainCodec);
+    assert.ok(!("linerNotesSummary" in saved), String(off));
+    saveLocalConfig(dir, saved);
+    assert.equal(loadLocalConfig(dir).linerNotesSummary, undefined);
+  }
+});
+
+test("Claude's one-shot answer reports what it used, also when it failed; without a listener it is as before", async () => {
+  const provider = (over: object) => {
+    const options: Options[] = [];
+    const p = new ClaudeProvider(((o: { options: Options }) => {
+      options.push(o.options);
+      async function* run(): AsyncGenerator<SDKMessage> {
+        yield { type: "result", subtype: "success", is_error: false, result: "Words.", total_cost_usd: 0.004, modelUsage: { haiku: { inputTokens: 700, outputTokens: 60, cacheReadInputTokens: 5, cacheCreationInputTokens: 0, costUSD: 0.004 } }, ...over } as unknown as SDKMessage;
+      }
+      return Object.assign(run(), { close: () => {} });
+    }) as never);
+    return { p, options };
+  };
+  const used: TurnUsage[] = [];
+  const { p, options } = provider({});
+  assert.equal(await p.ask("q", tmp, (u) => used.push(u)), "Words.");
+  const tokens = { input: 700, output: 60, cacheRead: 5, cacheWrite: 0 };
+  assert.deepEqual([...used], [{ costUsd: 0.004, tokens, models: { haiku: { costUsd: 0.004, tokens } } }]);
+  assert.equal(options[0].model, "haiku");
+  assert.deepEqual(options[0].tools, []);
+  assert.equal(await p.ask("q", tmp), "Words.");
+  await assert.rejects(provider({ subtype: "error_during_execution", is_error: true, errors: ["no"] }).p.ask("q", tmp, (u) => used.push(u)), /no/);
+  assert.equal(used.length, 2);
 });
 
 // ---------------------------------------------------------------- watching
