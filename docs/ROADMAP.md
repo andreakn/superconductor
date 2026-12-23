@@ -44,7 +44,7 @@ How work gets done: milestone A items are specified and testable, so they are la
 
 ## Later
 
-Deferred items from the decisions log, each with its line reference in the issue: #128 Linux testing · #129 Jira as a wish source · #130 per-hall repos and Jira · #132 shouldReEncrypt · #133 empty Jira subtasks · #134 Commissions slash command and buttons · #135 tablet layout terminals and halls · #136 Offstage new feature parity · #138 auditions start automatically · #140 stacked movements · #141 repo dependencies and waves · #142 Offstage skin, sounds, push · #143 peer folder browser · #144 Todo drag, due dates, search · #146 decisions log housekeeping.
+Deferred items from the decisions log, each with its line reference in the issue: #128 Linux testing · #129 Jira as a wish source · #130 per-hall repos and Jira · #132 shouldReEncrypt · #133 empty Jira subtasks · #134 Commissions slash command and buttons · #135 tablet layout terminals and halls · #136 Offstage new feature parity · #140 stacked movements · #141 repo dependencies and waves · #142 Offstage skin, sounds, push · #143 peer folder browser · #144 Todo drag, due dates, search · #146 decisions log housekeeping.
 
 ## Not planned
 

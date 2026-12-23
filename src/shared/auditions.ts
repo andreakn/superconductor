@@ -27,6 +27,8 @@ export type AuditionRequest = {
   base: string;
   /** Requested of the user by name. */
   direct: boolean;
+  /** `direct` is a guess: GitHub named neither the user nor a team (a team this login may not read, say). */
+  assumed?: true;
   /** The teams it is requested of ("org/slug"). */
   teams: string[];
 };
@@ -77,12 +79,16 @@ export type AuditionPosting = "draft" | "auto";
 /** A repo's own audition settings (Configure → repo → auditions). */
 export type RepoAuditions = {
   post?: AuditionPosting;
+  /** "requested": an audition starts by itself when the user's review is requested by name. Absent: on click only. */
+  start?: "requested";
   /** Its own review instructions; they replace the default unless `keepDefault`. */
   instructions?: string;
   keepDefault?: boolean;
 };
 
 export const postingOf = (r: Pick<RepoEntry, "auditions"> | undefined): AuditionPosting => r?.auditions?.post ?? "draft";
+/** Whether a repo's auditions start by themselves when the user's review is requested by name (whatever its posting). */
+export const startsItself = (r: Pick<RepoEntry, "auditions"> | undefined): boolean => r?.auditions?.start === "requested";
 
 /** How an audition stands, for the view. */
 export type AuditionStage = "auditioning" | "ready" | "failed" | "posting";
@@ -401,14 +407,78 @@ export function auditionCount(list: AuditionList | null, runs: AuditionRun[], po
   return waiting + runs.filter((r) => r.stage === "ready" || r.stage === "failed").length;
 }
 
+// --- auditions that start by themselves (RepoAuditions.start)
+
+/**
+ * The requests that will not start by themselves (again), by repo name (auditionKeys): started, live or posted ones,
+ * and those that waited already when the repo was turned on. A repo without an entry has not been looked at since.
+ * Kept in dataDir/auditions-auto.json.
+ */
+export type SeenRequests = Record<string, string[]>;
+
+/**
+ * Which review requests start by themselves now (the oldest first), and the seen record after this read of the list.
+ * Only requests of the user by name count. A repo's first read starts nothing: what waits then is seen (drafts not).
+ * Later a request is seen once it is live or posted at its head; drafts and postponed ones wait, unseen. A request
+ * that left the list is forgotten, so it starts again when requested anew. A list with an error changes nothing.
+ */
+export function autoAuditions(d: {
+  list: AuditionList;
+  /** The repos that start by themselves; the others' entries go. */
+  on: string[];
+  /** Those of them this list speaks for; the others' entries stay as they are, and nothing starts there. */
+  read: string[];
+  live: { slug: string; number: number }[];
+  posted: Pick<PostedAudition, "slug" | "number" | "headSha">[];
+  postponed: AuditionPostpone[];
+  seen: SeenRequests;
+  now: number;
+}): { start: AuditionRequest[]; seen: SeenRequests } {
+  if (d.list.error) return { start: [], seen: d.seen };
+  const live = new Set(d.live.map(auditionKey));
+  const posted = new Set(d.posted.map((p) => `${auditionKey(p)}@${p.headSha}`));
+  const later = new Set(postponedNow(d.postponed, d.now).map(auditionKey));
+  // A search cut off at its limit says nothing about what it leaves out.
+  const whole = d.list.requests.length + d.list.elsewhere < REQUESTS_MAX;
+  const start: AuditionRequest[] = [];
+  const seen: SeenRequests = {};
+  for (const repo of d.on) {
+    const before = d.seen[repo];
+    if (!d.read.includes(repo)) {
+      if (before) seen[repo] = before;
+      continue;
+    }
+    const listed = d.list.requests.filter((r) => r.repo === repo);
+    const named = listed.filter((r) => r.direct && !r.assumed);
+    if (!before) {
+      seen[repo] = named.filter((r) => !r.draft || live.has(auditionKey(r))).map(auditionKey);
+      continue;
+    }
+    const there = new Set(listed.map(auditionKey));
+    const kept = new Set(whole ? before.filter((k) => there.has(k)) : before);
+    for (const r of named) {
+      const k = auditionKey(r);
+      if (kept.has(k)) continue;
+      if (live.has(k) || posted.has(`${k}@${r.headSha}`)) kept.add(k);
+      else if (!r.draft && !later.has(k)) start.push(r);
+    }
+    seen[repo] = [...kept];
+  }
+  start.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return { start, seen };
+}
+
 // --- reading the requests
+
+/** How many PRs are read at most (GitHub's search gives no more at once). */
+export const REQUESTS_MAX = 100;
 
 /** What is searched for: open PRs whose review is requested of the user or a team of theirs. */
 export const REQUESTS_SEARCH = "is:pr is:open review-requested:@me archived:false";
 
 export const REQUESTS_QUERY = `query($q: String!) {
   viewer { login }
-  search(query: $q, type: ISSUE, first: 100) {
+  search(query: $q, type: ISSUE, first: ${REQUESTS_MAX}) {
     nodes {
       ... on PullRequest {
         number title url isDraft createdAt updatedAt additions deletions changedFiles
@@ -477,6 +547,7 @@ export function parseRequests(json: string, repoOf: (slug: string) => string | u
       base: n.baseRefName ?? "",
       // GitHub's search found it for the user: without a request by name, it is one of their teams'.
       direct: direct || !teams.length,
+      ...(!direct && !teams.length ? { assumed: true as const } : {}),
       teams,
     });
   }

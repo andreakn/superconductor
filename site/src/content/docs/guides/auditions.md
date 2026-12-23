@@ -11,6 +11,19 @@ The review waits in the Auditions view for you to read, drop comments, edit, ste
 
 ![The Auditions view](../../../assets/screenshots/auditions-dark.png)
 
+## Starting by themselves
+
+Turn on **Draft automatically when my review is requested** for a repo (Configure → Repositories → auditions), and an audition starts there without a click when someone asks for your review. It is off by default.
+
+- Only requests of you **by name** count. Those of your teams still start with **Review**.
+- Requests already waiting when you turn it on are left alone. Ones that arrive while Superconductor is closed start when it opens.
+- Each request starts once: not again after **Discard**, nor when the PR gets new commits. If your review is requested anew later, it starts again, unless you already posted one for the same commit.
+- Draft PRs wait until they are ready for review, and postponed ones until they are back.
+- One starts at a time, and none while two auditions are under way. GitHub is asked at most every 5 minutes, so it can take that long.
+- A start that fails is tried three times. After that the **Review** button is still there.
+
+Each audition uses an agent run. Posting is a separate choice: the review waits for you unless the repo also posts by itself, and then nobody sees it before it is on GitHub in your name.
+
 ## What it looks for
 
 In this order:

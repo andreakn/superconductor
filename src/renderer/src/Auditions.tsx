@@ -229,7 +229,8 @@ export function AuditionsScreen(props: {
       <p className="muted small">
         Open PRs whose review is requested of you or one of your teams, in the repos set up here. <b>Review</b> has an agent audition one in the background: it reads
         the change in a checkout of its own and drafts line comments and a general comment, or approves when nothing of note is found. It never changes code. Its
-        review waits here for you to read, trim and post, unless the repo posts by itself (Configure → Repositories → auditions).
+        review waits here for you to read, trim and post. In Configure → Repositories → auditions, a repo can have them start by themselves when your review is
+        requested by name, and post by themselves.
       </p>
       {(props.error || view?.list.error) && <p className="del">{props.error ?? view?.list.error}</p>}
       {newsLine}
