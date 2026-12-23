@@ -49,7 +49,7 @@ to this index, under every area it is about.
   383, 400
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399
-- **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386
+- **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
 - **Notifications, sounds and attention**: 47, 48, 94, 98, 137, 155, 177, 184, 217, 218,
   252, 254, 287, 322, 340, 385, 389
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
@@ -3663,7 +3663,8 @@ unless one below says otherwise.
        it can do nothing but draft a review. The residual risk is a misleading
        review; with `auto` posting that includes an approval in the user's name,
        which the setting says plainly.
-     - Started on click only, for now. Linux: nothing platform-specific (`git`
+     - Started on click only; since 401 also by itself, where a repo says so.
+       Linux: nothing platform-specific (`git`
        and `gh` with `execFile` and argument arrays).
 340. **Offstage shows status icons and next actions on its home list.** The
      phone's Music list showed only a feature's name, ✈, cost and ✋: to see
@@ -4367,3 +4368,16 @@ The **Automations** screen (sidebar) makes automations, a prompt that runs by it
 - **Its cost is not the feature's.** `ask` reports usage through an optional `onUsage`; the page shows it with the model ("<$0.01" below a cent, tokens for Copilot, "cost not reported" when neither). It stays out of `metrics.json`, `notes.json` and the Usage view, which measure the feature's own work.
 - Not done: summaries for features archived earlier, movements, a choice of model, a setting per orchestra, a budget.
 - **OS note:** no OS-specific code, so Linux and Windows get the same.
+
+## 401. Auditions start by themselves where a repo says so
+
+A repo's audition settings get a second choice, `RepoAuditions.start: "requested"` (absent: on click, as 339): Superconductor starts the read-only audition itself when the user's review is requested (#138). `post` is untouched, so the review still waits in Auditions unless the repo also says `auto`; Configure says plainly what the two together mean. The rules are pure (`autoAuditions`, `shared/auditions.ts`), carried out by `AutoAuditions` (`core/auditions.ts`) on injected dependencies, as Automations are (399); `index.ts` only wires it.
+
+- **"My review" is literal: requests by name only.** A team's queue can be long and every audition costs an agent run, so team requests still start on click. The view lists a request as the user's own when GitHub names neither the user nor a team (`direct`, a guess); such a request is marked `assumed` and does not start, since a team this login may not read looks the same.
+- **Nothing starts for the past** (as 399). The first read after a repo is turned on notes the non-draft requests by name already waiting, postponed ones too, as seen. That read must have been asked for after the repo was found on: the list kept for 5 minutes may be older than the setting, or than the repo. So `checkedAt` is now when GitHub was asked, not when it answered. Requests that arrive while the app is closed start at the next launch.
+- **Once per request.** Seen: started (by a click too), live, or posted at its head. Not again after Discard, nor on new commits. A request that left the list is forgotten, so being asked anew starts it again. Nothing is forgotten on a read with an error, for a repo whose origin could not be read, or when the search is cut off at 100.
+- **Drafts and postponed requests wait, unseen**, until ready for review or back.
+- **Bounded**: one start per tick (60 s), the oldest request first, and none while 2 auditions are under way, whoever started them. The list is read without force, so GitHub is asked at most every 5 minutes, and not at all when no repo has it on.
+- **The mark is saved before the start** (`auditions-auto.json`, beside the posted ones): after a crash an audition may be missing, never doubled. A start that throws takes its mark back and is tried again, 3 times in all (in memory); then it is logged and the Review button remains. The count is dropped only when a complete list no longer has the request: a failed read, a draft or a postpone in between gives no new attempts.
+- **A click and a start by itself cannot both make one**: `startAudition` holds `repo#number` while it prepares, before the run is live. Automatic ones live in the Home hall, a click's in the hall shown.
+- **OS note:** timers, `git` and `gh` only, the same on every OS.
