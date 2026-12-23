@@ -75,7 +75,7 @@ const FIRST_PORT = 45000;
 
 /** Why an issue was moved on, for the log. */
 const STAGE_WHY: Record<JiraStage, string> = { active: "work on it has started", review: "a PR is open", done: "its work is merged" };
-/** A move that failed (a field Jira wants, no connection) or has to wait is tried again after this. */
+/** A move that failed (a field Jira wants, no connection), or a task waiting for a subtask nobody here moves, is tried again after this. */
 const JIRA_RETRY_MS = 10 * 60_000;
 
 /** Whether custom models name any model at all (an empty custom choice is no choice). */
@@ -109,6 +109,8 @@ export class Features {
   private jira: (line?: string) => Jira | null;
   /** PRs, for moving one to a branch with a new Jira key. */
   private gh: GitHub;
+  /** Told of every issue whose status was changed from here, before the window hears of it (overview.ts jiraMoved). */
+  onJiraMoved: (key: string) => void = () => {};
 
   constructor(store: StateStore, config: ResolvedLocalConfig, logDir: string, jira: (line?: string) => Jira | null = () => null, gh: GitHub = new GitHub()) {
     this.store = store;
@@ -693,6 +695,8 @@ export class Features {
       } catch (e) {
         this.track(featureId, key, before);
         throw e;
+      } finally {
+        this.jiraChanged(key);
       }
       this.track(featureId, key, { ...before, held: true, status });
       this.logJira(featureId, `${key} set to ${status} by you: it stays there until you give it back.`);
@@ -709,12 +713,19 @@ export class Features {
   async giveBackJira(featureId: string, key: string): Promise<Result<void>> {
     try {
       const { status } = await this.manualJira(featureId, key).issue(key);
+      this.jiraWaiting.clear();
       for (const f of this.store.get().features) if (f.id === featureId || (!f.archived && f.jiraTrack?.[key]?.held)) this.track(f.id, key, { status });
       this.logJira(featureId, `${key} (${status}) given back: Superconductor moves it as the work advances.`);
       return ok(undefined);
     } catch (e) {
       return fail(e);
     }
+  }
+
+  /** An issue's status was changed from here: a task that waited for it may be done now, in any feature. */
+  private jiraChanged(key: string): void {
+    this.jiraWaiting.clear();
+    this.onJiraMoved(key);
   }
 
   /** What following an issue stands at (undefined: nothing kept). */
@@ -736,19 +747,22 @@ export class Features {
   private following = new Map<string, Promise<boolean>>();
   /** Features whose next movement is starting: their issues go back to in progress, whatever an overview of the old one says. */
   private turning = new Set<string>();
-  /** Issues Jira refused to move, until when they are left alone (by feature and key). */
+  /** Issues Jira refused to move, until when they are left alone (by feature, key and stage). */
   private jiraRetry = new Map<string, number>();
+  /** Tasks whose work is done but a subtask is not, until when Jira is not asked again: all dropped once an issue is moved or given back here. */
+  private jiraWaiting = new Map<string, number>();
 
   /**
    * Manual Jira status: moves the feature's task and its repos' own issues on as the work advances, as an overview shows
    * it: in progress once there are changes, in review once a PR is open, done once all is merged. An issue is moved once
    * per stage, only forward, through Jira's own transitions (Jira.follow), and never while the user holds it. Whether
-   * anything was moved.
+   * anything was moved. `now`: a pass of its own, after one under way, that also tries what is left alone for a while
+   * (the last one before archiving; an issue just given back).
    */
-  followJira(featureId: string, ov: Pick<FeatureOverview, "repos">): Promise<boolean> {
+  followJira(featureId: string, ov: Pick<FeatureOverview, "repos">, now = false): Promise<boolean> {
     const running = this.following.get(featureId);
-    if (running) return running;
-    const pass = this.followPass(featureId, ov)
+    if (running) return now ? running.then(() => this.followJira(featureId, ov, true)) : running;
+    const pass = this.followPass(featureId, ov, now)
       .catch((e: Error) => {
         appLog.warn("features.followJira", `could not follow ${this.get(featureId)?.name ?? featureId}'s issues: ${e.message}`);
         return false;
@@ -758,7 +772,7 @@ export class Features {
     return pass;
   }
 
-  private async followPass(featureId: string, ov: Pick<FeatureOverview, "repos">): Promise<boolean> {
+  private async followPass(featureId: string, ov: Pick<FeatureOverview, "repos">, now: boolean): Promise<boolean> {
     const f = this.get(featureId);
     if (!f || f.archived || f.kind === "chat" || this.turning.has(featureId)) return false;
     const eff = this.eff(f.line);
@@ -781,7 +795,8 @@ export class Features {
       const held = () => jiraHeld(this.store.get().features, key);
       const track = this.get(featureId)?.jiraTrack?.[key];
       const retry = `${featureId} ${key} ${stage}`;
-      if (!stage || held() || (track?.stage && STAGE_RANK[stage] <= STAGE_RANK[track.stage]) || (this.jiraRetry.get(retry) ?? 0) > Date.now()) continue;
+      if (!stage || held() || (track?.stage && STAGE_RANK[stage] <= STAGE_RANK[track.stage])) continue;
+      if (!now && Math.max(this.jiraRetry.get(retry) ?? 0, this.jiraWaiting.get(retry) ?? 0) > Date.now()) continue;
       if (stage === "done" && this.unfinishedElsewhere(f, key)) continue;
       j ??= this.jira(f.line);
       if (!j) return moved;
@@ -789,14 +804,17 @@ export class Features {
         const r = await j.follow(key, stage, track?.status, held);
         if (!r) continue;
         if (r === "waiting") {
-          this.jiraRetry.set(retry, Date.now() + JIRA_RETRY_MS);
+          this.jiraWaiting.set(retry, Date.now() + JIRA_RETRY_MS);
           continue;
         }
+        if (r.moved) this.jiraChanged(key);
         moved ||= r.moved;
         if (held()) continue;
         this.track(featureId, key, { stage, ...(r.ours ? { status: r.status } : track?.status ? { status: track.status } : {}) });
         if (r.moved) this.logJira(featureId, `${key} moved to ${r.status} in Jira: ${STAGE_WHY[stage]}.`);
       } catch (e) {
+        // Refused on the way, perhaps after a first move.
+        this.jiraChanged(key);
         if (!this.jiraRetry.has(retry)) this.logJira(featureId, `Could not move ${key} on in Jira (${STAGE_WHY[stage]}): ${(e as Error).message}`);
         this.jiraRetry.set(retry, Date.now() + JIRA_RETRY_MS);
       }
@@ -1530,6 +1548,7 @@ export class Features {
       for (const k of j ? keys : []) {
         // The new movement's work moves it on from there (followJira).
         const back = await j!.startProgress(k).catch((e: Error) => void warnings.push(`${k}: ${e.message}`));
+        this.jiraChanged(k);
         if (manual) this.track(featureId, k, back ? { status: back } : {});
       }
       if (!reuse) {

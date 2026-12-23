@@ -83,10 +83,13 @@ export function JiraTab(props: {
         issue={j.key}
         disabled={!!busy}
         onSet={(to) => {
-          props.moved.note(j, to);
+          props.moved.note(j.key, to);
           props.onChanged();
         }}
-        onGivenBack={props.onChanged}
+        onGivenBack={() => {
+          props.moved.forget(j.key);
+          props.onChanged();
+        }}
       />
     );
 

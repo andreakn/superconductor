@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { Chat } from "../../shared/chat.ts";
 import { type PrDetails, threadTrust } from "../../shared/github.ts";
 import { sendableThread } from "../../shared/prthreads.ts";
@@ -14,17 +14,26 @@ import { share } from "./store.ts";
 
 const api = window.superconductor;
 
-/** A feature's overview, refreshed every 30 s while shown (GitHub/Jira answers are cached 60 s in main). */
+/**
+ * A feature's overview, refreshed every 30 s while shown (GitHub/Jira answers are cached 60 s in main), and when
+ * Superconductor moved one of its Jira issues.
+ */
 export function useOverview(f: Feature | undefined, active = true) {
   const [ov, setOv] = useState<FeatureOverview | null>(null);
   const [loading, setLoading] = useState(false);
   const id = f?.id;
+  /** The loads begun, and the latest one shown: an answer that an earlier load gives after it is older, and dropped. */
+  const begun = useRef(0);
+  const shown = useRef(0);
   const load = useCallback(
     async (fresh = false) => {
       if (!id) return;
+      const mine = ++begun.current;
       setLoading(true);
       try {
         const loaded = await api.overview(id, fresh);
+        if (mine < shown.current) return;
+        shown.current = mine;
         rememberOverview(id, loaded);
         // An unchanged overview stays the same object (store.ts share): its views do not render again for nothing.
         setOv((was) => share(was, loaded));
@@ -48,6 +57,16 @@ export function useOverview(f: Feature | undefined, active = true) {
       window.removeEventListener("focus", onFocus);
     };
   }, [active, id, load]);
+  // Where Superconductor left its issues (Feature.jiraTrack): a move shows in the chips right away, not with the next poll.
+  const left = Object.entries(f?.jiraTrack ?? {})
+    .map(([key, t]) => `${key} ${t.status ?? ""}`)
+    .join("\n");
+  const seen = useRef({ id, left });
+  useEffect(() => {
+    const was = seen.current;
+    seen.current = { id, left };
+    if (active && was.id === id && was.left !== left) void load();
+  }, [active, id, left, load]);
   return { ov, loading, refresh: () => load(true), reload: () => load(false) };
 }
 

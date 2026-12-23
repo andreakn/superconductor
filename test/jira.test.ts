@@ -407,3 +407,10 @@ test("close without a transition to a done status says so and moves nothing", as
   await assert.rejects(new Jira(auth, f.fn).close("ABC-6"), /ABC-6 \(To Do\) has no transition to a done status/);
   assert.equal(f.calls.filter((c) => c.method === "POST").length, 0);
 });
+
+test("one issue's status is read from the issue itself, as the search gives it", async () => {
+  const issue = { key: "ABC-7", fields: { summary: "Gift receipts", status: { name: "In Test", statusCategory: { key: "indeterminate" } }, assignee: { displayName: "Kim" } } };
+  const f = fakeFetch({ "GET /rest/api/3/issue/ABC-7?fields=summary,status,assignee,issuetype": () => [200, issue] });
+  const s = await new Jira(auth, f.fn).statusNow("ABC-7");
+  assert.deepEqual([s.key, s.status, s.category, s.assignee, s.summary], ["ABC-7", "In Test", "indeterminate", "Kim", "Gift receipts"]);
+});

@@ -7,40 +7,30 @@ import { createPortal } from "react-dom";
 import type { FeatureOverview, JiraMove, JiraStatus } from "../../shared/types.ts";
 import { jiraHeld } from "../../shared/jirakey.ts";
 import { tell } from "./Dialog.tsx";
+import { PICK_SHOWN_MS, type Picked, stillPicked } from "./pickedStatus.ts";
 import { useRawState } from "./store.ts";
 
 const api = window.superconductor;
 type Issue = JiraStatus | { key: string };
-/** `shown`: an issue as its chip should show it; `note`: the user just moved it. */
-export type MovedIssues = { shown: (j: Issue) => Issue; note: (j: Issue, to: JiraMove) => void };
+/** `shown`: an issue as its chip should show it; `note`: the user just moved it; `forget`: and gave it back. */
+export type MovedIssues = { shown: (j: Issue) => Issue; note: (key: string, to: JiraMove) => void; forget: (key: string) => void };
 
-/**
- * The issues just moved here, for every chip of the feature: Jira's search (the overview) can answer with an old
- * status for some seconds after a move, so the new one is shown until the overview has it, or one it did not have before.
- */
+/** The issues just moved here, for every chip of the feature: a pick shows at once, before an overview has it (pickedStatus.ts). */
 export function useMovedIssues(ov: FeatureOverview | null): MovedIssues {
-  const [moved, setMoved] = useState<Record<string, { before: string[]; to: JiraMove }>>({});
+  const [picks, setPicks] = useState<Record<string, Picked>>({});
   useEffect(() => {
-    const now: (Issue | undefined)[] = [ov?.task, ...(ov?.repos.map((r) => r.jira) ?? [])];
-    setMoved((m) => {
-      const caughtUp = (key: string) => {
-        const j = now.find((x) => x?.key === key);
-        return j !== undefined && "status" in j && (j.status === m[key].to.status || !m[key].before.includes(j.status));
-      };
-      const left = Object.entries(m).filter(([key]) => !caughtUp(key));
-      return left.length === Object.keys(m).length ? m : Object.fromEntries(left);
-    });
+    setPicks((p) => stillPicked(p, [ov?.task, ...(ov?.repos.map((r) => r.jira) ?? [])], Date.now()));
   }, [ov]);
+  useEffect(() => {
+    const ends = Object.values(picks).map((p) => p.until);
+    if (!ends.length) return;
+    const t = setTimeout(() => setPicks((p) => stillPicked(p, [], Date.now())), Math.max(0, Math.min(...ends) - Date.now()));
+    return () => clearTimeout(t);
+  }, [picks]);
   return {
-    shown: (j) => {
-      const m = moved[j.key];
-      return m && "status" in j && m.before.includes(j.status) ? { ...j, status: m.to.status, category: m.to.category } : j;
-    },
-    note: (j, to) => {
-      if (!("status" in j)) return;
-      // Moved again before the overview caught up: the status in between is an old one too.
-      setMoved((m) => ({ ...m, [j.key]: { before: [j.status, ...(m[j.key] ? [...m[j.key].before, m[j.key].to.status] : [])], to } }));
-    },
+    shown: (j) => (picks[j.key] && "status" in j ? { ...j, status: picks[j.key].to.status, category: picks[j.key].to.category } : j),
+    note: (key, to) => setPicks((p) => ({ ...p, [key]: { to, until: Date.now() + PICK_SHOWN_MS } })),
+    forget: (key) => setPicks(({ [key]: _gone, ...left }) => left),
   };
 }
 

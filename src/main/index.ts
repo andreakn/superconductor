@@ -344,6 +344,7 @@ const needJira = (line?: string) => {
 
 const github = new GitHub();
 const features = new Features(store, localConfig, store.paths(store.active).logsDir, jira, github);
+features.onJiraMoved = jiraMoved;
 features.useHalls({ active: () => store.active, config: configOf, logDir: (hall) => store.paths(hall).logsDir, hallOf: (id) => store.hallOf(id), has: (id) => store.has(id), move: (id, hall) => store.move(id, hall) });
 // Worktrees and features thrown away while Superconductor was quitting (in any hall): finish deleting them.
 for (const root of new Set(store.ids().flatMap((h) => featureRoots(configOf(h))))) void rm(join(root, ".superconductor-trash"), { recursive: true, force: true }).catch((e) => appLog.debug("main.rm", "failed (ignored)", e));
@@ -1095,11 +1096,11 @@ handle("jira:issue", (_e, key: string, line?: string) => attempt(() => needJira(
 handle("jira:mine", (_e, line?: string) => attempt(() => needJira(line).myIssues()));
 handle("jira:feature", (_e, featureId: string) => features.jiraOf(featureId));
 handle("jira:transitions", (_e, featureId: string, key: string) => features.jiraMoves(featureId, key));
-handle("jira:setStatus", (_e, featureId: string, key: string, moveId: string) => features.setJiraStatus(featureId, key, moveId).finally(jiraMoved));
+handle("jira:setStatus", (_e, featureId: string, key: string, moveId: string) => features.setJiraStatus(featureId, key, moveId));
 /** Given back: it catches up with the work right away. */
 handle("jira:giveBack", async (_e, featureId: string, key: string) => {
   const r = await features.giveBackJira(featureId, key);
-  if (r.ok) await overviewOf(featureId).then((ov) => followJira(featureId, ov), (e) => appLog.debug("main.giveBackJira", "no overview (it follows with the next one)", e));
+  if (r.ok) await overviewOf(featureId).then((ov) => features.followJira(featureId, ov, true), (e) => appLog.debug("main.giveBackJira", "no overview (it follows with the next one)", e));
   return r;
 });
 handle("jira:setTask", (_e, featureId: string, key: string | null, opts?: RekeyOptions) => features.setTask(featureId, key, opts));
@@ -2449,7 +2450,7 @@ async function retireFeature(id: string, mode: RetireMode) {
   // Its merge commits, so its releases can still be followed after it ends (a sketch's are not followed).
   const ov = await overviewOf(f.id).catch(() => null);
   // Its Jira issues reach where the work ended first: nobody follows them once it is gone.
-  if (ov) await followJira(f.id, ov);
+  if (ov) await features.followJira(f.id, ov, true);
   // Archived by hand before its Coda ran: run it now, while its chats and files are still here.
   if (mode === "archive" && ov && codaDue(f, ov, false)) await codaForFeature(f, ov, true);
   // Earlier platforms' (not superseded) too: they are still on their way.
@@ -2937,12 +2938,9 @@ const overviewOf = (featureId: string, fresh = false) =>
     const to = f && !f.wish ? autoStatus(f, ov) : null;
     if (to) features.setStatus(featureId, to);
     // And so do its Jira issues, in an orchestra with manual Jira status (in the background: an overview does not wait for Jira).
-    void followJira(featureId, ov);
+    void features.followJira(featureId, ov);
     return ov;
   });
-const followJira = async (featureId: string, ov: FeatureOverview): Promise<void> => {
-  if (await features.followJira(featureId, ov)) jiraMoved();
-};
 const featureOverviewOnly = (featureId: string, fresh = false) =>
   featureOverview(
     featureOrThrow(featureId),

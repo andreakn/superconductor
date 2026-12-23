@@ -84,6 +84,7 @@ const local = (aheadBase = 0, uncommitted = 0) => ({ uncommitted, ahead: 0, ahea
 const IDLE = { local: local(), pr: null } as Partial<RepoOverview>;
 const STARTED = { local: local(1), pr: null } as Partial<RepoOverview>;
 const pr = (state: string) => ({ local: local(1), pr: { number: 1, state } }) as Partial<RepoOverview>;
+const MERGED = { local: local(), pr: { number: 1, state: "MERGED" } } as Partial<RepoOverview>;
 const ov = (repos: Record<string, Partial<RepoOverview>>, branch = "b1"): Pick<FeatureOverview, "repos"> => ({ repos: Object.entries(repos).map(([name, r]) => ({ name, branch, ...r }) as RepoOverview) });
 
 test("the task and the repos' subtasks move with the work: started, PR open, merged; each once per stage", async () => {
@@ -203,6 +204,77 @@ test("a task is done only when its subtasks are, and no other feature still work
   b.store.update((s) => ({ ...s, features: s.features.map((f) => (f.id === "g" ? { ...f, status: "done" as const } : f)) }));
   await b.features.followJira("f", merged);
   assert.deepEqual(k.moves, ["SH-1: Done"]);
+});
+
+test("a task that waited for a subtask is done as soon as the subtask is", async () => {
+  const j = fakeJira({ "SH-1": "To Do", "SH-2": "To Do", "SH-3": "To Do" }, { subtasks: { "SH-1": ["SH-2", "SH-3"] } });
+  const { features } = setup(j.jira, { task: "SH-1", subtasks: { web: "SH-2", api: "SH-3" } }, ["web", "api"]);
+  await features.followJira("f", ov({ web: pr("OPEN"), api: IDLE }));
+  await features.followJira("f", ov({ web: MERGED, api: IDLE }));
+  assert.equal(j.issues["SH-1"], "In Review", "all there is so far is merged, but SH-3 is open");
+  const asked = j.calls();
+  await features.followJira("f", ov({ web: MERGED, api: IDLE }));
+  assert.equal(j.calls(), asked, "waiting: Jira is not asked with every overview");
+  for (const api of [STARTED, pr("OPEN"), MERGED]) await features.followJira("f", ov({ web: MERGED, api }));
+  assert.deepEqual(j.issues, { "SH-1": "Done", "SH-2": "Done", "SH-3": "Done" });
+});
+
+test("a task that waited for a held subtask is done once that is given back, or set to done by the user", async () => {
+  const start = async () => {
+    const j = fakeJira({ "SH-1": "To Do", "SH-2": "To Do" }, { subtasks: { "SH-1": ["SH-2"] } });
+    const { features } = setup(j.jira, { task: "SH-1", subtasks: { web: "SH-2" } }, ["web"]);
+    const pick = async (status: string) => {
+      const r = await features.jiraMoves("f", "SH-2");
+      assert.ok(r.ok && (await features.setJiraStatus("f", "SH-2", r.value.find((m) => m.status === status)!.id)).ok);
+    };
+    await features.followJira("f", ov({ web: STARTED }));
+    await pick("In Test");
+    await features.followJira("f", ov({ web: MERGED }));
+    assert.deepEqual(j.issues, { "SH-1": "In Progress", "SH-2": "In Test" });
+    return { j, features, pick };
+  };
+  const back = await start();
+  await back.features.giveBackJira("f", "SH-2");
+  await back.features.followJira("f", ov({ web: MERGED }));
+  assert.deepEqual(back.j.issues, { "SH-1": "Done", "SH-2": "Done" });
+
+  const byHand = await start();
+  await byHand.pick("Done");
+  await byHand.features.followJira("f", ov({ web: MERGED }));
+  assert.deepEqual(byHand.j.issues, { "SH-1": "Done", "SH-2": "Done" });
+});
+
+test("the last pass before archiving also tries what is left alone for a while, after a pass under way", async () => {
+  // The subtask is finished in Jira itself, which nothing here hears of.
+  const j = fakeJira({ "SH-1": "In Review", "SH-9": "To Do" }, { subtasks: { "SH-1": ["SH-9"] } });
+  const waited = setup(j.jira, { task: "SH-1", subtasks: {} }, ["web"]);
+  await waited.features.followJira("f", ov({ web: MERGED }));
+  j.issues["SH-9"] = "Done";
+  await waited.features.followJira("f", ov({ web: MERGED }));
+  assert.equal(j.issues["SH-1"], "In Review", "left alone for now");
+  await waited.features.followJira("f", ov({ web: MERGED }), true);
+  assert.equal(j.issues["SH-1"], "Done");
+
+  let why: string | null = "Estimate is required.";
+  const k = fakeJira({ "SH-1": "To Do" }, { refuse: () => why });
+  const refused = setup(k.jira, { task: "SH-1", subtasks: {} }, ["web"]);
+  await refused.features.followJira("f", ov({ web: STARTED }));
+  why = null;
+  // An ordinary pass is under way (it leaves SH-1 alone): the last one still runs, and is waited for.
+  const [, last] = [refused.features.followJira("f", ov({ web: STARTED })), refused.features.followJira("f", ov({ web: STARTED }), true)];
+  assert.equal(await last, true);
+  assert.equal(k.issues["SH-1"], "In Progress");
+});
+
+test("every status changed from here is told of, before the window can hear of it", async () => {
+  const j = fakeJira({ "SH-1": "To Do" });
+  const { features, track } = setup(j.jira, { task: "SH-1", subtasks: {} }, ["web"]);
+  const told: unknown[] = [];
+  features.onJiraMoved = (key) => told.push([key, track()?.[key]?.status]);
+  await features.followJira("f", ov({ web: STARTED }));
+  const r = await features.jiraMoves("f", "SH-1");
+  await features.setJiraStatus("f", "SH-1", r.ok ? r.value.find((m) => m.status === "In Test")!.id : "");
+  assert.deepEqual(told, [["SH-1", undefined], ["SH-1", "In Progress"]]);
 });
 
 test("a move Jira refuses is said once in the log and left alone for a while", async () => {

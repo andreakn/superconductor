@@ -137,23 +137,24 @@ export class Jira {
     const valid = [...new Set(keys.filter((k) => /^[A-Z][A-Z0-9_]+-\d+$/.test(k)))].sort();
     if (!valid.length) return {};
     const jql = `key in (${valid.join(",")})`;
-    const r = await this.call<{ issues: (RawIssue & { fields?: { assignee?: { displayName?: string }; status?: { name?: string; statusCategory?: { key?: string } } } })[] }>(
-      "GET",
-      `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&maxResults=100&fields=summary,status,assignee,issuetype`,
-    );
-    return Object.fromEntries(
-      r.issues.map((i) => [
-        i.key,
-        {
-          key: i.key,
-          summary: i.fields?.summary ?? "",
-          status: i.fields?.status?.name ?? "",
-          category: (i.fields?.status?.statusCategory?.key ?? "new") as JiraStatus["category"],
-          assignee: i.fields?.assignee?.displayName,
-          url: this.url(i.key),
-        },
-      ]),
-    );
+    const r = await this.call<{ issues: RawStatus[] }>("GET", `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&maxResults=100&fields=summary,status,assignee,issuetype`);
+    return Object.fromEntries(r.issues.map((i) => [i.key, this.toStatus(i)]));
+  }
+
+  /** One issue's status read from the issue itself: right just after a move, when the search (`statuses`) still has the old one. */
+  async statusNow(key: string): Promise<JiraStatus> {
+    return this.toStatus(await this.call<RawStatus>("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary,status,assignee,issuetype`));
+  }
+
+  private toStatus(i: RawStatus): JiraStatus {
+    return {
+      key: i.key,
+      summary: i.fields?.summary ?? "",
+      status: i.fields?.status?.name ?? "",
+      category: (i.fields?.status?.statusCategory?.key ?? "new") as JiraStatus["category"],
+      assignee: i.fields?.assignee?.displayName,
+      url: this.url(i.key),
+    };
   }
 
   /**
@@ -480,6 +481,7 @@ function withoutCore(fields: Record<string, unknown> | undefined): Record<string
   const core = new Set(["project", "summary", "issuetype", "parent", "labels"]);
   return Object.fromEntries(Object.entries(fields ?? {}).filter(([k]) => !core.has(k)));
 }
+type RawStatus = RawIssue & { fields?: { assignee?: { displayName?: string }; status?: { name?: string; statusCategory?: { key?: string } } } };
 type RawIssue = {
   key: string;
   fields?: {
