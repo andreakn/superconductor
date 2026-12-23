@@ -1110,3 +1110,24 @@ test("rewind is refused while an agent in the feature is working", async () => {
   await until(() => events.filter((e) => e.t === "result").length === 2);
   assert.equal((await chats.rewind(chatId, 7)).ok, false, "no such turn");
 });
+
+test("one of Superconductor's own tools can ask in a chat, whatever its mode; without a session, or once stopped, it is a no", async () => {
+  const { chats, events, chatId } = setup();
+  const ask = { tool: "Push", input: { description: "d", details: "x" }, reason: "why", once: true };
+  assert.equal(await chats.askPermission(chatId, ask), "deny", "no session yet");
+  chats.send(chatId, "slow");
+  const cards = () => view(events).items.filter((i) => i.kind === "permission");
+  const first = chats.askPermission(chatId, ask);
+  assert.deepEqual(cards().map((i) => i.kind === "permission" && [i.tool, i.reason, i.once, i.answer]), [["Push", "why", true, undefined]]);
+  assert.equal(chats.state(chatId).waiting, true);
+  chats.answerPermission(chatId, cards()[0].id, "allow");
+  assert.equal(await first, "allow");
+  const gone = new AbortController();
+  const second = chats.askPermission(chatId, ask, gone.signal);
+  gone.abort();
+  assert.equal(await second, "deny", "the agent gave up on the call");
+  const third = chats.askPermission(chatId, ask);
+  await chats.interrupt(chatId);
+  assert.equal(await third, "deny", "the turn was stopped");
+  assert.equal(chats.state(chatId).waiting, false);
+});

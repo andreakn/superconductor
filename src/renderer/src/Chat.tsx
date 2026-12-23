@@ -25,6 +25,7 @@ import { localIdOf,
   type Question, splitAttachments } from "../../shared/chat.ts";
 import { type Feature, isChat, type WishRun } from "../../shared/types.ts";
 import type { SiteScope } from "../../shared/pageurls.ts";
+import { pushDetails } from "../../shared/asks.ts";
 import { wishHome, wishName } from "../../shared/wishes.ts";
 import { heldElsewhere, isSlashCommand, lastReply, WISH_CHAT_TITLE, type WishMode, wishModeOf } from "../../shared/wishchat.ts";
 import { activityOf, setVisibleChat, useActivityVersion } from "./activity.ts";
@@ -732,7 +733,7 @@ export function Item(props: { item: ChatItem; chatId: string; agent: string; rel
               <button className="primary" onClick={() => api.answerPermission(chatId, item.id, "allow")}>
                 Allow
               </button>
-              <button onClick={() => api.answerPermission(chatId, item.id, "always")}>Always allow</button>
+              {!item.once && <button onClick={() => api.answerPermission(chatId, item.id, "always")}>Always allow</button>}
               <button className="danger" onClick={() => api.answerPermission(chatId, item.id, "deny")}>
                 Deny
               </button>
@@ -1033,6 +1034,7 @@ function PermissionWhat({ item, agent, rel }: { item: Extract<ChatItem, { kind: 
   const input = (item.input ?? {}) as Record<string, unknown>;
   const command = typeof input.command === "string" ? input.command : undefined;
   const description = typeof input.description === "string" ? input.description : undefined;
+  const details = pushDetails(item.tool, item.input);
   const effects = command ? shellEffects(command) : [];
   const summary = toolSummary(item.input, rel);
   const open = item.answer === undefined;
@@ -1040,7 +1042,7 @@ function PermissionWhat({ item, agent, rel }: { item: Extract<ChatItem, { kind: 
     <>
       <div>
         {agent} wants to use <b>{toolName(item.tool)}</b>
-        {command && description ? <>: {description}</> : summary && <>: <code>{summary}</code></>}
+        {(command || details) && description ? <>: {description}</> : summary && <>: <code>{summary}</code></>}
         {effects.map((e) => (
           <span key={e} className="effect-chip">
             {e}
@@ -1056,6 +1058,12 @@ function PermissionWhat({ item, agent, rel }: { item: Extract<ChatItem, { kind: 
         <details className="permission-command" open={open}>
           <summary className="muted small">The command{command.includes("\n") ? ` (${command.split("\n").length} lines)` : ""}</summary>
           <pre>{command}</pre>
+        </details>
+      )}
+      {details && (
+        <details className="permission-command" open={open}>
+          <summary className="muted small">What it does</summary>
+          <pre>{details}</pre>
         </details>
       )}
     </>
