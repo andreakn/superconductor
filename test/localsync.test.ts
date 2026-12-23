@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -316,6 +316,46 @@ test("no false offers: tracked, unselected, unreadable and not-ignored files", a
   await t.look();
   assert.deepEqual(t.drift("a"), []);
   assert.ok(t.repoOf("a").localBase![".env"]);
+});
+
+test("a folder that is a symlink in the main checkout: its files are left out, the others still compared", async () => {
+  const t = duo("linked-folder");
+  const elsewhere = join(tmp, "linked-folder", "elsewhere");
+  mkdirSync(elsewhere);
+  symlinkSync(elsewhere, join(t.source, "conf"), "junction");
+  write(t.a, "conf/x.local.json", "1");
+  write(t.source, ".env", "A=2\n");
+  await t.look();
+  assert.deepEqual(await findLocalFiles(t.a, ["*.local.*"]), ["app.local.json", "conf/x.local.json"], "the scan did select it");
+  assert.deepEqual(t.drift("a"), [{ path: ".env", change: "source" }]);
+
+  // The folder becomes a link after its file was offered: nothing is written or deleted through it.
+  write(t.a, "certs/y.local.json", "1");
+  await t.look();
+  assert.deepEqual(t.drift("a").at(-1), { path: "certs/y.local.json", change: "feature-only" });
+  symlinkSync(elsewhere, join(t.source, "certs"), "junction");
+  const r = await t.act("a", "send", "certs/y.local.json");
+  assert.match(!r.ok ? r.error : "", /Changed since it was offered/);
+  assert.equal(read(elsewhere, "y.local.json"), null);
+  assert.deepEqual(t.drift("a"), [{ path: ".env", change: "source" }]);
+});
+
+// Windows says ENOENT here.
+test("an lstat error other than ENOENT is not a deletion", { skip: process.platform === "win32" }, async () => {
+  const t = duo("enotdir");
+  write(t.source, "conf/app.local.json", "1");
+  await t.look();
+  assert.ok((await t.act("a", "take", "conf/app.local.json")).ok);
+  const baseline = t.repoOf("a").localBase!["conf/app.local.json"];
+  assert.ok(baseline);
+
+  // conf is a plain file in the main checkout now: ENOTDIR for what was in it.
+  rmSync(join(t.source, "conf"), { recursive: true });
+  writeFileSync(join(t.source, "conf"), "x");
+  await t.look();
+  assert.deepEqual(t.drift("a"), []);
+  assert.equal(t.repoOf("a").localBase!["conf/app.local.json"], baseline);
+  assert.equal(read(t.a, "conf/app.local.json"), "1");
 });
 
 test("what changed after it was offered is not acted on", async () => {

@@ -12,7 +12,7 @@ import { constants, copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import type { Feature, FeatureRepo, LocalDrift, Result } from "../../shared/types.ts";
 import type { StateStore } from "./hallstores.ts";
-import { deleteLocalFile, findLocalFiles, gitIgnored, hashFile, keptPair, localDrift, localPair, onlyInFeature, selector } from "./localfiles.ts";
+import { behindLink, deleteLocalFile, findLocalFiles, gitIgnored, hashFile, keptPair, localDrift, localPair, onlyInFeature, selector } from "./localfiles.ts";
 
 export type LocalSyncDeps = {
   store: StateStore;
@@ -200,7 +200,7 @@ export class LocalSync {
   private async changedSince(repo: () => FeatureRepo | undefined, paths: string[], offered: Map<string, LocalDrift>): Promise<string[]> {
     const r = repo();
     if (!r) return paths;
-    const selected = paths.filter(selector(this.d.patterns(r.name, r.source)));
+    const selected = paths.filter(selector(this.d.patterns(r.name, r.source))).filter((p) => !behindLink(r.source, p));
     const inMain = await gitIgnored(r.source, selected);
     const here = await onlyInFeature(r.source, r.path, selected);
     const cur = repo(); // as it is after the waiting

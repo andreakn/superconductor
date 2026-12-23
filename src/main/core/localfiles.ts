@@ -191,12 +191,29 @@ function copyState(root: string, rel: string): string | null {
 }
 
 /**
+ * Whether one of the folders a path is in is a symlink in that checkout. What is behind it is not a local
+ * file of the checkout: the scan does not follow links, writing there would write somewhere else, and
+ * git check-ignore fails on such a path, for every path it was asked about.
+ */
+export function behindLink(root: string, rel: string): boolean {
+  const folders = rel.split("/").slice(0, -1);
+  return folders.some((_, i) => {
+    try {
+      return lstatSync(nativePath(root, folders.slice(0, i + 1).join("/"))).isSymbolicLink();
+    } catch {
+      return false; // nothing there, or not to be read: no link that we know of
+    }
+  });
+}
+
+/**
  * Of a worktree's local files (`files`, as scanned there), those that are missing in the main checkout and
  * that git ignores in both: the ones that may be offered as deleted there or as made in the feature. Where
  * the main checkout does not ignore the path (or tracks it), sending the file would leave a change there.
+ * A file whose folder is a symlink there is left out. Rejects when git cannot say: then nothing is known.
  */
 export async function onlyInFeature(source: string, worktree: string, files: string[]): Promise<string[]> {
-  const gone = files.filter((rel) => copyState(source, rel) === MISSING);
+  const gone = files.filter((rel) => copyState(source, rel) === MISSING && !behindLink(source, rel));
   const [there, here] = await Promise.all([gitIgnored(source, gone), gitIgnored(worktree, gone)]);
   return gone.filter((rel) => there.has(rel) && here.has(rel));
 }
