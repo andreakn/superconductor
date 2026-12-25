@@ -1,7 +1,7 @@
 // An update whose new dependencies are staged beside the running app and swapped in after it quit (Windows).
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -56,11 +56,11 @@ async function installed(name: string, v2 = "") {
   release(origin, "2.0.0", v2);
   sh(origin, "commit", "-q", "-am", "v2");
   await checkForUpdate(dir);
-  // A program started from node_modules cannot be replaced on Windows, as electron.exe cannot.
+  // On Windows a program that runs cannot be deleted, as electron.exe cannot, nor a folder moved that one works in.
   // (Elsewhere nothing is held, and a copied node may not find its libraries.)
   const exe = process.platform === "win32" ? join(dir, "node_modules", "held.exe") : process.execPath;
   if (exe !== process.execPath) copyFileSync(process.execPath, exe);
-  const app = spawn(exe, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const app = spawn(exe, ["-e", "setInterval(() => {}, 1000)"], { cwd: join(dir, "node_modules"), stdio: "ignore" });
   children.push(app);
   await new Promise((r) => app.once("spawn", r));
   return { dir, running, app, command: [process.execPath, built] };
@@ -122,7 +122,7 @@ test("an app that does not quit, and a program it left behind, do not stop the s
   const { dir, running, app, command } = await installed("stuck");
   assert.deepEqual(await update(dir, () => {}, running, true), { staged: true });
   // A second process from node_modules, as an agent that outlives the app.
-  const left = spawn(app.spawnfile, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const left = spawn(app.spawnfile, ["-e", "setInterval(() => {}, 1000)"], { cwd: join(dir, "node_modules"), stdio: "ignore" });
   children.push(left);
   await new Promise((r) => left.once("spawn", r));
   const job = join(dir, ".superconductor-update", "job.json");
@@ -133,7 +133,8 @@ test("an app that does not quit, and a program it left behind, do not stop the s
 });
 
 test("on Windows the running app's node_modules cannot be replaced, which is why updates are staged", { skip: process.platform !== "win32" }, async () => {
-  const { dir } = await installed("held");
+  const { dir, app } = await installed("held");
+  assert.throws(() => unlinkSync(app.spawnfile), /EPERM|EBUSY|EACCES/);
   assert.throws(() => renameSync(join(dir, "node_modules"), join(dir, "moved")), /EPERM|EBUSY|EACCES/);
 });
 

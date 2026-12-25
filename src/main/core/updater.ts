@@ -24,11 +24,15 @@ async function changedFiles(dir: string): Promise<string[]> {
   return (await git(dir, "diff", "--name-only", "HEAD")).split("\n").filter(Boolean);
 }
 
-/** Puts package-lock.json back as committed, when `npm install` (here or by hand) changed it. */
+/**
+ * Puts package-lock.json back as committed, when `npm install` (here or by hand) changed it. Also when git diff
+ * sees no change: where git converts line endings (Git for Windows) npm's differ, and a pull then refuses the file.
+ */
 async function restoreLockfile(dir: string, log?: (line: string) => void): Promise<void> {
-  if (!(await changedFiles(dir)).includes(LOCKFILE)) return;
+  const changed = (await changedFiles(dir)).includes(LOCKFILE);
+  if (!(await git(dir, "ls-tree", "--name-only", "HEAD", "--", LOCKFILE))) return;
   await git(dir, "checkout", "HEAD", "--", LOCKFILE);
-  log?.(`Put ${LOCKFILE} back as committed (npm install had rewritten it).`);
+  if (changed) log?.(`Put ${LOCKFILE} back as committed (npm install had rewritten it).`);
 }
 
 /** Commits in the checkout since `running` (the commit the app started from). */

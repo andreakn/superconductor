@@ -4407,6 +4407,7 @@ Claude Code's sandbox (a user's own settings or a company's managed ones, both o
 - **It always ends with the app started.** When a rename fails, the new version exits with an error within a minute, or it has not said it is up within 3 minutes (`startedAfterUpdate`; Electron shows a dialog and runs on when the app fails to load), the old folders go back and the old version starts.
 - **The old version says so.** `result.json` holds the error and the commit that build really is, since the checkout has moved on: so the update is still offered, and the failed run shows in the window, on the phone and on a peer. Any later build is newer than the file, which then counts for nothing.
 - **A window updating a peer waits until the peer is back** instead of calling "restarting" done.
+- **The lock file is put back before every pull**, not only when `git diff` lists it (332): Git for Windows checks it out with CRLF, npm writes LF, `git diff` calls that no change and `git pull` refuses it as one.
 - Without new dependencies nothing changes: the build runs in place, then the app relaunches.
 - Not done: undoing the `git pull`, or the data a new version wrote before it was undone. Needs about twice `node_modules` in disk space meanwhile.
 - **OS note:** Windows only (`stage` defaults to `win32`). The tests run it on every OS. Linux keeps the install in place, which works as it does on macOS.
