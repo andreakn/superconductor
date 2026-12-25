@@ -167,3 +167,6 @@ desktop.ini
 # macOS: the app-named copy of Electron that npm start launches (scripts/start.mjs)
 .caboose-app/
 .superconductor-app/
+
+# An update being prepared beside the running app (src/main/core/updater.ts)
+.superconductor-update/

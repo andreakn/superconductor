@@ -216,24 +216,26 @@ function installBrowserApi(): void {
   }
 
   // The app's own update: Offstage's (it waits until no agent works, then restarts the app), then this page
-  // reloads once the app is back, as a new version.
+  // reloads once the app is back, as a new version. It only returns when it failed, as the window's call does: also
+  // when that shows after the restart (Windows puts the old version back, see core/updater.ts).
   async function update() {
     const r = await fetch("../api/update", { method: "POST", headers, body: "{}" });
     if (!r.ok) return { ok: false as const, error: ((await r.json().catch(() => ({}))) as { error?: string }).error || r.statusText };
-    void (async () => {
-      let gone = false;
-      for (;;) {
-        await new Promise((res) => setTimeout(res, 2000));
-        let j: { run?: unknown } | null = null;
-        try {
-          const s = await fetch("../api/update");
-          if (s.ok) j = await s.json();
-        } catch {}
-        if (!j) gone = true;
-        else if (gone || !j.run) return location.reload();
+    let gone = false;
+    for (;;) {
+      await new Promise((res) => setTimeout(res, 2000));
+      let j: { run?: { state?: string; error?: string } | null } | null = null;
+      try {
+        const s = await fetch("../api/update");
+        if (s.ok) j = await s.json();
+      } catch {}
+      if (!j) gone = true;
+      else if (j.run?.state === "failed") return { ok: false as const, error: j.run.error ?? "The update failed." };
+      else if (gone || !j.run) {
+        location.reload();
+        return new Promise<never>(() => {}); // the button says it is updating until the new page is there
       }
-    })();
-    return { ok: true as const, value: undefined };
+    }
   }
 
   // The instances on that machine's radio station: the switcher (top left) moves between them, each in its own

@@ -179,7 +179,7 @@ import { playlistSongs, playlistUrl, SPOTIFY_REDIRECT_URI } from "../shared/spot
 import { songPreview } from "./core/preview.ts";
 import { autoArchiveReason } from "./core/autoarchive.ts";
 import { Terminals } from "./core/terminals.ts";
-import { checkForUpdate, update } from "./core/updater.ts";
+import { afterUpdate, checkForUpdate, startedAfterUpdate, swapAfterQuit, update } from "./core/updater.ts";
 import { installMenu } from "./menu.ts";
 import { addUsage, autoStatus, type NoteRecord, type TurnUsage, usageText } from "../shared/linernotes.ts";
 import { liveRows, noteRows, type UsageRow } from "../shared/usage.ts";
@@ -216,7 +216,8 @@ app.on("second-instance", (_e, _argv, _cwd, data) => {
 const dataDir = app.getPath("userData");
 initLog(dataDir);
 /** The commit this copy of Superconductor was started from (the checkout may move on while it runs). */
-const runningCommit = git(app.getAppPath(), "rev-parse", "HEAD").catch(() => undefined);
+const failedSwap = afterUpdate(app.getAppPath());
+const runningCommit: Promise<string | undefined> = failedSwap ? Promise.resolve(failedSwap.running) : git(app.getAppPath(), "rev-parse", "HEAD").catch(() => undefined);
 /** The personal Todo list (core/todolist.ts): this machine only, in the data folder. */
 const todoList = new TodoListStore(join(dataDir, "todolist.json"));
 /** Speech to text's Whisper models (core/speechmodels.ts): this machine only, downloaded when the user asks for one. */
@@ -3807,7 +3808,9 @@ handle("app:checkForUpdate", (_e, fetch = true) =>
 // to the peers following this instance, and the restart waits a moment so the answers get out first.
 // "When idle" (this window only) waits for no agent to be working before it pulls and builds, and again before
 // the restart: a turn started during the build finishes first. An update "now" takes over one that waits.
-let updateRun: UpdateRun | undefined;
+// On Windows an update with new dependencies ends in a helper that swaps them in once the app has quit; when that
+// failed, this process is the old version again and starts with the failed run, for whoever follows it.
+let updateRun: UpdateRun | undefined = failedSwap?.run;
 let updateDone: Promise<void> | undefined;
 /** How long no agent must have been working before an update "when idle" goes on (the next turn may follow one). */
 const IDLE_QUIET_MS = 10_000;
@@ -3854,22 +3857,22 @@ function startUpdate(whenIdle = false): Promise<void> {
     if (!(await untilIdle(run, IDLE_QUIET_MS))) return;
     run.state = "running";
     announceUpdate(run);
-    try {
-      await update(app.getAppPath(), line, await runningCommit);
-    } catch (e) {
+    const fail = (e: unknown): never => {
       run.state = "failed";
       run.error = (e as Error).message;
       announceUpdate(run);
       throw e;
-    }
+    };
+    const { staged } = await update(app.getAppPath(), line, await runningCommit).catch(fail);
     // Cancelled while it waits after the build: the checkout is built, "New version" restarts into it later.
     if (!(await untilIdle(run, 0))) return;
+    if (staged) await swapAfterQuit(app.getAppPath(), { pid: process.pid, command: [process.execPath, ...process.argv.slice(1)], running: await runningCommit }).catch(fail);
     run.state = "restarting";
     announceUpdate(run);
     setTimeout(() => {
       // Let the new copy take the single-instance lock while this one shuts down.
       app.releaseSingleInstanceLock();
-      app.relaunch();
+      if (!staged) app.relaunch(); // else the helper starts it
       app.quit();
       // Something holding the quit up must not leave the old version running.
       setTimeout(() => app.exit(0), 8000).unref();
@@ -3933,11 +3936,12 @@ async function updatePeer(peer: string): Promise<{ ok: true; value: undefined } 
       appLog.debug("main.updatePeer.poll", "failed (ignored)", e);
       continue; // restarting: not answering for a moment
     }
-    // A run that is gone means a new process: the peer restarted into the new version.
-    if (!run || run.state === "restarting") return { ok: true, value: undefined };
+    // A run that is gone means a new process: the peer restarted into the new version. "restarting" is not yet
+    // that: on Windows the last step runs while the peer is gone, and the old version comes back when it fails.
+    if (!run) return { ok: true, value: undefined };
     if (run.state === "failed") return { ok: false, error: run.error ?? "The update failed." };
   }
-  return { ok: false, error: "The peer's update has run for 20 minutes: look at the peer itself." };
+  return { ok: false, error: "The peer's update has not finished in 20 minutes: look at the peer itself." };
 }
 /** The window's look (Settings → Look), as the renderer reports it at start and on every change: Offstage wears it too. */
 let look = cleanLook("ember", "system");
@@ -4813,6 +4817,7 @@ handle("radio:select", async (_e, peer: string | null) => {
 });
 
 app.whenReady().then(async () => {
+  startedAfterUpdate(app.getAppPath());
   // The window waits for the saved secrets to be read (a moment), but not for a keychain that does not answer.
   await Promise.race([keychainReady, new Promise((r) => setTimeout(r, 3_000))]);
   void keychainReady.then(warmStation); // the name is decrypted now that the keychain is read

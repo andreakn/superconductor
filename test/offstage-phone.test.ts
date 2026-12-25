@@ -138,7 +138,7 @@ const server = new RemoteServer({
 });
 after(() => server.stop());
 
-test("the phone follows a hall of its own: its state is that hall's, what it makes lands there, and the desktop's hall never changes", async () => {
+test("the phone follows a hall of its own: its state is that hall's, what it makes lands there, and the desktop's hall never changes", async (t) => {
   const base = await server.start("lan", 0, "127.0.0.1");
   assert.equal((await fetch(base + "api/state")).status, 401, "not paired");
   const cookie = `sc_remote=${server.pair(server.newPairingCode().code, "My phone")!}`;
@@ -184,6 +184,17 @@ test("the phone follows a hall of its own: its state is that hall's, what it mak
 
   assert.equal(store.active, DEFAULT_HALL_ID);
   assert.deepEqual(invoked.filter((c) => c.startsWith("halls:") || c === "state:get"), [], "never the window's own hall or its state");
+
+  // An update that only fails once the app has restarted (Windows puts the old version back) is said, not reloaded over.
+  const polls = [{ run: { state: "running" } }, null, { run: { state: "failed", error: "A file was held." } }];
+  set("fetch", async (_path: string, init: RequestInit = {}) => {
+    const answer = init.method === "POST" ? { run: { state: "running" } } : polls.shift();
+    if (!answer) throw new TypeError("the app is restarting");
+    return Response.json(answer);
+  });
+  const clock = t.mock.method(globalThis, "setTimeout", ((done: () => void) => void queueMicrotask(done)) as unknown as typeof setTimeout);
+  assert.deepEqual(await api.update(), { ok: false, error: "A file was held." });
+  clock.mock.restore();
   set("fetch", realFetch);
 });
 

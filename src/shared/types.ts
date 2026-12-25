@@ -1605,10 +1605,7 @@ export type UpdateInfo = {
 };
 /**
  * An update of the app under way, wherever it was started (this window, a peer on the radio, a phone): pulling
- * and building, failed, or about to restart into the new version. Its log is the latest lines of git and npm.
- */
-/**
- * The app's own update. "waiting": it waits for no agent to be working (whenIdle), before pulling and building
+ * and building, failed, or about to restart into the new version. Its log is the latest lines of git and npm. "waiting": it waits for no agent to be working (whenIdle), before pulling and building
  * and again before the restart; working counts the chats at work meanwhile.
  */
 export type UpdateRun = {
@@ -1618,6 +1615,8 @@ export type UpdateRun = {
   error?: string;
   whenIdle?: boolean;
   working?: number;
+  /** It failed after the app had quit (Windows, core/updater.ts): this is the old version, started again. */
+  afterRestart?: boolean;
 };
 
 export type Theme = "system" | "light" | "dark";

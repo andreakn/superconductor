@@ -13,7 +13,7 @@ to this index, under every area it is about.
   368, 370, 371, 377, 399
 - **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
   229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400, 402
-- **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365
+- **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365, 404
 - **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
   340–342, 344, 346, 348, 353, 362, 365, 382, 389, 403
 - **Wishes, Commissions and Slack**: 241–245, 253, 255, 259, 260, 269, 270a, 270b, 271b,
@@ -60,7 +60,7 @@ to this index, under every area it is about.
   331, 333, 334, 353, 356, 365, 392, 396, 402
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
-  356, 378, 394, 396
+  356, 378, 394, 396, 404
 
 1. **Run from a clone, no installers.** Every machine does `git clone`, `npm
    install`, `npm start`. Packaging/signing moves to "maybe later" in the plan.
@@ -4456,3 +4456,17 @@ Parity with the old page. "Driven": tapped in Chromium at 390×844 against a thr
 | `#chat=` pager link | `phoneNav.ts` | driven, also through pairing; test |
 | Unpaired or revoked device: to pairing | `remote.ts`, `webapi.ts` | driven; test in `desk.test.ts` |
 | The tab's title counts what needs you | `phoneTitle` | driven; test |
+
+## 404. On Windows, new dependencies are staged beside the running app and swapped in after it quits
+
+258 ran `npm install` from inside the app and, when Windows held a file (EBUSY/EPERM), asked the user to quit and install by hand. Every Electron, node-pty or agent SDK bump ends that way, Dependabot makes them weekly, and a PC updated from a phone or a peer has nobody to do it. This replaces 258's last sentence; macOS and Linux still install in place.
+
+- **Everything that can fail does so while the app runs.** `stageUpdate` (`core/updater.ts`) copies the checkout's files to `.superconductor-update/next` (gitignored, on the same disk so a rename is enough), and installs and builds there. It downloads Electron, which otherwise waits for its first start, and starts it once to load node-pty. A failure is an ordinary failed update: the window, the peer and the phone show it, and the app's files are untouched.
+- **A helper does the rest** (`scripts/finish-update.mjs`, plain Node, detached): waits for the app to end (30 s, then ends it), renames `node_modules` and `out`, starts the app with its old arguments. Renames are tried again for 90 s; after 10 s it ends the programs still running from the app's own `node_modules` (an agent that outlived it).
+- **It always ends with the app started.** When a rename fails, the new version exits with an error within a minute, or it has not said it is up within 3 minutes (`startedAfterUpdate`; Electron shows a dialog and runs on when the app fails to load), the old folders go back and the old version starts.
+- **The old version says so.** `result.json` holds the error and the commit that build really is, since the checkout has moved on: so the update is still offered, and the failed run shows in the window, on the phone and on a peer. A phone or tablet page that started the update follows it through the restart and says why (`update` in `webapi.ts`); one reloaded meanwhile does not. Any later build is newer than the file, which then counts for nothing.
+- **A window updating a peer waits until the peer is back** instead of calling "restarting" done.
+- **The lock file is put back before every pull**, not only when `git diff` lists it (332): Git for Windows checks it out with CRLF, npm writes LF, `git diff` calls that no change and `git pull` refuses it as one.
+- Without new dependencies nothing changes: the build runs in place, then the app relaunches.
+- Not done: undoing the `git pull`, or the data a new version wrote before it was undone. Needs about twice `node_modules` in disk space meanwhile.
+- **OS note:** Windows only (`stage` defaults to `win32`). The tests run it on every OS. Linux keeps the install in place, which works as it does on macOS.

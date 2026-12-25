@@ -81,7 +81,7 @@ test("update pulls, reinstalls when package.json changed, and builds", async () 
 
   assert.equal((await checkForUpdate(clone)).behind, 1);
   const log: string[] = [];
-  await update(clone, (l) => log.push(l));
+  await update(clone, (l) => log.push(l), undefined, false);
   assert.equal((await checkForUpdate(clone, false)).behind, 0);
   assert.ok(log.includes("$ npm install"), log.join("\n"));
   assert.ok(log.includes("$ npm run build"));
@@ -109,17 +109,39 @@ test("a lock file rewritten by npm install never blocks an update, and is put ba
   assert.equal(info.behind, 1);
   assert.equal(info.dirty, false, "the lock file alone is not a local change");
   const log: string[] = [];
-  await update(clone, (l) => log.push(l));
+  await update(clone, (l) => log.push(l), undefined, false);
   assert.equal((await checkForUpdate(clone, false)).behind, 0, "pulled");
   assert.ok(log.includes("$ npm install"), log.join("\n"));
   assert.equal(sh(clone, "status", "--porcelain", "--untracked-files=no"), "", "npm's rewrite was put back after the install");
   const again: string[] = [];
-  await update(clone, (l) => again.push(l));
+  await update(clone, (l) => again.push(l), undefined, false);
   assert.ok(!again.includes("$ npm install"), "installed from the committed lock file: no reinstall");
 
   writeFileSync(join(clone, "package-lock.json"), "{}\n");
   writeFileSync(join(clone, "package.json"), pkg("9.9.9"));
   assert.equal((await checkForUpdate(clone, false)).dirty, true, "other local changes still count");
+});
+
+test("a lock file that differs only in its line endings does not stop the pull (Git for Windows converts them)", async () => {
+  const origin = join(tmp, "eol-origin");
+  sh(tmp, "init", "-q", "-b", "main", origin);
+  sh(origin, "config", "core.autocrlf", "false");
+  const write = (v: string) => {
+    writeFileSync(join(origin, "package.json"), JSON.stringify({ name: "fake", version: v, private: true, scripts: { build: "node -e 0" } }));
+    writeFileSync(join(origin, "package-lock.json"), lockOf(v));
+  };
+  const lockOf = (v: string) => `${JSON.stringify({ name: "fake", version: v, lockfileVersion: 3, requires: true, packages: { "": { name: "fake", version: v } } }, null, 2)}\n`;
+  write("1.0.0");
+  sh(origin, "add", ".");
+  sh(origin, "-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "-m", "v1");
+  const clone = join(tmp, "eol-clone");
+  sh(tmp, "clone", "-q", "-c", "core.autocrlf=true", origin, clone);
+  writeFileSync(join(clone, "package-lock.json"), lockOf("1.0.0")); // as npm writes it: LF, where git put CRLF
+  write("1.1.0");
+  sh(origin, "-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "-am", "v1.1");
+  assert.equal((await checkForUpdate(clone)).dirty, false);
+  await update(clone, () => {}, undefined, false);
+  assert.equal((await checkForUpdate(clone, false)).behind, 0);
 });
 
 test("a repo's friendly name is kept trimmed, and dropped when empty", () => {
@@ -139,7 +161,7 @@ test("a checkout that moved on since the app started: the commits are listed, an
   sh(origin, "-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "-m", "v1");
   const clone = join(tmp, "moved-clone");
   sh(tmp, "clone", "-q", origin, clone);
-  await update(clone, () => {}); // installed and built once, as a running app's checkout is
+  await update(clone, () => {}, undefined, false); // installed and built once, as a running app's checkout is
   const running = sh(clone, "rev-parse", "HEAD");
   // Committed in the checkout itself while the app runs (and pushed): nothing to pull.
   sh(clone, "-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "v2: the new thing");
@@ -152,7 +174,7 @@ test("a checkout that moved on since the app started: the commits are listed, an
   assert.equal(info.newer.length, 1);
   assert.match(info.newer[0], /v2: the new thing/);
   const log: string[] = [];
-  await update(clone, (l) => log.push(l), running);
+  await update(clone, (l) => log.push(l), running, false);
   assert.ok(!log.some((l) => l.includes("npm install")), "node_modules was installed from this package.json");
   assert.ok(log.includes("$ npm run build"));
   assert.equal((await checkForUpdate(clone, false, sh(clone, "rev-parse", "HEAD"))).newer.length, 0);
@@ -167,7 +189,7 @@ test("dependencies pulled by hand are installed, and a failed build makes the ne
   pkg("1.0.0");
   const run = async () => {
     const log: string[] = [];
-    const error = await update(dir, (l) => log.push(l)).then(() => undefined, (e: Error) => e.message);
+    const error = await update(dir, (l) => log.push(l), undefined, false).then(() => undefined, (e: Error) => e.message);
     return { installed: log.includes("$ npm install"), error };
   };
   assert.deepEqual(await run(), { installed: true, error: undefined }, "never installed by the updater");
