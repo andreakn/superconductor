@@ -5,7 +5,6 @@ import { StackedTabs } from "./StackedTabs.tsx";
 import { ArchiveIcon, CodaIcon, HandIcon, PlaneIcon, PullRequestIcon } from "./Icons.tsx";
 import { AutopilotHolds } from "./AutopilotHolds.tsx";
 import { AutopilotWaiting, autopilotWaitingTitle } from "./AutopilotWaiting.tsx";
-import { usageText } from "../../shared/linernotes.ts";
 import { attentionTitle, waitingText } from "../../shared/attention.ts";
 import type { Chat } from "../../shared/chat.ts";
 import type { DiffComment } from "../../shared/diff.ts";
@@ -23,10 +22,9 @@ import { allMerged, HealthDot, JiraStatusChip, PrTiles, useOverview } from "./Ov
 import { askConfirm, tell } from "./Dialog.tsx";
 import { PlanView, useDocs } from "./Plan.tsx";
 import { FilesView } from "./Files.tsx";
-import { jiraBeforePrs, taskKeyFor } from "./jiraCheck.ts";
+import { taskKeyFor } from "./jiraCheck.ts";
 import { useMovedIssues } from "./JiraSetStatus.tsx";
 import { alignmentLines, JiraTab } from "./JiraTab.tsx";
-import { allCanCreatePr, allCanMerge, createPrsMessage, fixCiMessage, type MergeMethod, pickMergeMethod, prsToCreate } from "../../shared/github.ts";
 import { TodoView } from "./Todos.tsx";
 import { useReportPlace, useRestorePlace } from "./viewHistory.ts";
 import { repoLabel, useRepoLabels } from "./labels.ts";
@@ -40,7 +38,7 @@ import { PagePreview } from "./PagePreview.tsx";
 import { previewUrlOf } from "../../shared/pageurls.ts";
 import { TerminalPanel, useTerminalDrawer } from "./Terminals.tsx";
 import { lineConfig, linesOf, reposFor } from "../../shared/lines.ts";
-import { autopilotStage, autoStepsPassed, featureAutopilotAllowed } from "../../shared/autopilot.ts";
+import { autoStepsPassed } from "../../shared/autopilot.ts";
 import { NextPlatformDialog, PlatformStrip } from "./Platforms.tsx";
 import { ForkDialog, hasTurns } from "./Turns.tsx";
 import { AddRepoDialog } from "./RepoPicker.tsx";
@@ -51,7 +49,9 @@ import { ProfileChip } from "./Profiles.tsx";
 import { DEFAULT_PROFILES } from "../../shared/chat.ts";
 import { SongName } from "./SongName.tsx";
 import { checkAgainMessage, defaultRepoChat, repoChatTabs } from "../../shared/repochat.ts";
-import { prReposOf, statusLabel } from "./SidebarRows.tsx";
+import { statusLabel } from "./SidebarRows.tsx";
+import { FeatureCost } from "./FeatureCost.tsx";
+import { useFeatureActions } from "./featureActions.ts";
 
 const api = window.superconductor;
 
@@ -303,107 +303,16 @@ export const FeatureView = memo(function FeatureView(props: {
 
   const lines = linesOf(config.config.repos ?? []);
   const missing = reposFor(config.config.repos ?? [], f.line).filter((r) => !f.repos.some((x) => x.name === r.name));
-  // Repos on GitHub with work and no PR yet (none, or only a closed one): what "Create PRs" covers.
-  const prReady = f.repos.filter((r) => {
-    const o = overview.ov?.repos.find((x) => x.name === r.name);
-    const changes = Boolean(o?.local && (o.local.uncommitted > 0 || o.local.aheadBase > 0));
-    // pr: null = on GitHub without a PR; undefined = not on GitHub (or not known yet).
-    return changes && (o?.pr === null || o?.pr?.state === "CLOSED");
+  const { prRepos, prReady, canCreateAll, toCreate, createPrs, canMergeAll, merging, mergeAll, failingCi, fixCi, canAutopilot, fighting, autoStart } = useFeatureActions({
+    feature: f,
+    chats: props.chats,
+    config: config.config,
+    ov: overview.ov,
+    reload: () => void overview.reload(),
+    reported: (repo) => reported[repo]?.status,
+    openChat,
+    onJiraChanged: () => void loadJira(),
   });
-  // Feature-level PR buttons: when every repo can create a PR (or every one without a PR reported ready),
-  // and when every PR still to merge is cleared (shared/github.ts; the phone page offers the same).
-  const prRepos = prReposOf(f, overview.ov);
-  const canCreateAll = allCanCreatePr(prRepos);
-  const toCreateNames = prsToCreate(prRepos.map((r) => ({ ...r, reported: reported[r.name]?.status })));
-  const toCreate = toCreateNames ? f.repos.filter((r) => toCreateNames.includes(r.name)) : null;
-  const canMergeAll = f.archived ? null : allCanMerge(prRepos);
-  const [merging, setMerging] = useState(false);
-  /** Merges every cleared PR, one after the other, each with its repo's merge method (the last one used, where allowed). */
-  const mergeAll = async (names: string[]) => {
-    const preferred = localStorage.getItem("superconductor-merge-method") as MergeMethod | null;
-    const plan = names.map((n) => {
-      const pr = prRepos.find((r) => r.name === n)!.pr!;
-      return { repo: n, pr: pr.number, method: pickMergeMethod(preferred, pr.mergeMethods) };
-    });
-    if (!(await askConfirm(`Merge ${plan.length} PRs?\n\n${plan.map((p) => `${repoLabel(p.repo)} #${p.pr} (${p.method})`).join("\n")}`))) return;
-    setMerging(true);
-    const failed: string[] = [];
-    for (const p of plan) {
-      const r = await api.merge(f.id, p.repo, p.method);
-      if (!r.ok) failed.push(`${repoLabel(p.repo)} #${p.pr}: ${r.error}`);
-    }
-    setMerging(false);
-    void overview.reload();
-    if (failed.length) void tell(`Merged ${plan.length - failed.length} of ${plan.length}. Not merged:\n${failed.join("\n")}`);
-  };
-  // Repos whose PR fails CI: what the header's "Fix CI" covers.
-  const failingCi = (overview.ov?.repos ?? []).filter((r) => r.pr && (r.pr.state === "OPEN" || r.pr.state === "DRAFT") && r.pr.checks.state === "failing");
-  /** One message to the feature's chat: find out why CI fails in each, fix it (or re-run what is flaky). */
-  const fixCi = async () => {
-    let chat = props.chats.filter((c) => !c.repo).at(-1);
-    if (!chat) {
-      const made = await api.createChat(f.id);
-      if (!made.ok) return void tell(made.error);
-      chat = made.value;
-    }
-    const r = await api.send(chat.id, fixCiMessage(failingCi.map((x) => ({ repo: x.name, pr: x.pr!.number, checks: x.pr!.checks.failed }))));
-    if (!r.ok) return void tell(r.error);
-    openChat(chat.id);
-  };
-  // Autopilot may be offered when every repo in the feature allows it (its own setting, else its orchestra's), or
-  // every repo took over a PR by one of its autopilot customers (✈ Autopilot from an approved audition).
-  const canAutopilot = featureAutopilotAllowed(f.repos, config.config.repos ?? [], config.config.lines, f.line, config.config.autopilotCustomers);
-  // Beside Create PRs it asks for them right away; at other stages it takes the feature on from where it stands.
-  // A fighting feature (🥊) may still go on full autopilot: its goal becomes merging.
-  const fighting = f.autopilot?.goal === "review";
-  const stage = !f.archived && (!f.autopilot || fighting) && canAutopilot && !toCreate && overview.ov ? autopilotStage(prRepos, Boolean(activityOf(props.chats.map((c) => c.id)).running)) : null;
-  const takeOff =
-    stage &&
-    ({
-      label: "✈ Autopilot",
-      title:
-        stage === "prs"
-          ? "Take the open PRs from here: resolve conflicts, answer Copilot's and reviewers' comments, fix CI, and merge once every PR is cleared. It hands control back only if it gets stuck"
-          : "Take the feature from here: once every chat is done with the work, ask the conductor to open the PRs, then see them through to merge. It hands control back only if it gets stuck",
-      onClick: () =>
-        void api.startAutopilot(f.id).then((r) => {
-          if (!r.ok) void tell(r.error);
-        }),
-    } as const);
-  /** One message to the feature's chat, which works across every repo; on autopilot, it takes the PRs on from there. */
-  const createPrs = async (draft: boolean, picked = prReady, autopilot: boolean | "fight" = false) => {
-    // No Jira issue for the branches: offer to create the task and subtasks first.
-    const connected = Boolean(own.jira?.site && own.jira?.email && own.jira?.hasToken && !own.jira?.tokenUnreadable);
-    const fresh = await jiraBeforePrs(f, picked, level, connected, concerts);
-    if (!fresh) return;
-    void loadJira();
-    const keyOf = (repo: string) => fresh.subtasks[repo] ?? fresh.task;
-    // Branches may have been renamed to carry their keys.
-    const now = (await api.getState()).features.find((x) => x.id === f.id) ?? f;
-    const repos = picked.map((r) => now.repos.find((x) => x.name === r.name) ?? r);
-    let chat = props.chats.filter((c) => !c.repo).at(-1);
-    if (!chat) {
-      const made = await api.createChat(f.id);
-      if (!made.ok) return void tell(made.error);
-      chat = made.value;
-    }
-    const message = createPrsMessage(
-      repos.map((r) => ({ repo: r.name, branch: r.branch, baseRef: r.baseRef, ...(keyOf(r.name) ? { jiraKey: keyOf(r.name) } : {}) })),
-      draft,
-      own.prInstructions,
-    );
-    if (autopilot) {
-      const on = await api.startAutopilot(f.id, message, autopilot === "fight" ? { fight: true } : undefined);
-      if (!on.ok) void tell(on.error);
-      return;
-    }
-    const r = await api.send(chat.id, message);
-    if (!r.ok) return void tell(r.error);
-    openChat(chat.id);
-  };
-  const autoStart = toCreate && !f.archived && !f.autopilot && canAutopilot
-    ? { label: "✈ Autopilot", title: "Create the PRs, then take them all the way: resolve conflicts, answer Copilot's and reviewers' comments, fix CI, and merge once every PR is cleared. It hands control back only if it gets stuck", onClick: () => void createPrs(false, toCreate, true) }
-    : takeOff || undefined;
   const repoRow = (r: FeatureRepo, inline = false) => (
     <RepoRow
       key={r.name}
@@ -1224,22 +1133,6 @@ function BlessDot({ f }: { f: Feature }) {
 function chatName(c: Chat): string {
   if (c.title && c.title !== "New chat") return c.title;
   return c.repo ? `${repoLabel(c.repo)}'s chat` : "feature chat";
-}
-
-/** What all the feature's chats used so far (Claude's cost, else tokens), by its title; fetched when shown and every 15 s. */
-function FeatureCost({ featureId }: { featureId: string }) {
-  const [text, setText] = useState("");
-  useEffect(() => {
-    let gone = false;
-    const load = () => void api.featureUsage(featureId).then((u) => !gone && setText(usageText(u)));
-    load();
-    const t = setInterval(load, 15_000);
-    return () => {
-      gone = true;
-      clearInterval(t);
-    };
-  }, [featureId]);
-  return text ? <span className="feature-cost" title="What this feature's chats used so far: Claude's cost, or Copilot's tokens (it reports no money)">{text}</span> : null;
 }
 
 /** The feature's title, edited in place (click it). */

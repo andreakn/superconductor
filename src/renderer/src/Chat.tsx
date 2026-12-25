@@ -1,6 +1,7 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { agentNameNow, useAgentChoices } from "./agents.ts";
+import { layoutAt } from "./layout.ts";
 import { isTouchOnly } from "./touch.ts";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -45,6 +46,8 @@ import { findKey, findMatches, findText, type FindMatch, locate, searchedKeys, s
 import { count, money, tokenSum, type TurnUsage, usageText } from "../../shared/linernotes.ts";
 
 const api = window.superconductor;
+/** Offstage's phone layout: its keyboard's Enter is a new line, and only the button sends. */
+const onPhone = Boolean(api.browser) && layoutAt(location.pathname) === "phone";
 
 const agentOf = (chat: Chat): Agent => chat.agent ?? "claude";
 export const agentName = (chat: Chat) => agentNameNow(agentOf(chat));
@@ -1372,7 +1375,7 @@ function Composer(props: { chat: Chat; running: boolean; asking: boolean; disabl
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (slash.onKey(e)) return;
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !onPhone) {
       e.preventDefault();
       void send();
     }
@@ -1411,12 +1414,12 @@ function Composer(props: { chat: Chat; running: boolean; asking: boolean; disabl
         rows={1}
         placeholder={
           answering
-            ? `Answer the wish: posted on ${props.wish.kind === "waiting" ? props.wish.run.key : "the issue"}, then added to this chat…  (Enter answers)`
+            ? `Answer the wish: posted on ${props.wish.kind === "waiting" ? props.wish.run.key : "the issue"}, then added to this chat…${onPhone ? "" : "  (Enter answers)"}`
             : props.asking
             ? `Answer ${agentName(chat)}'s question in your own words…`
             : running
               ? `Queue a message for when ${agentName(chat)} is done…`
-              : `Ask ${agentName(chat)}…  (Enter sends, Shift+Enter for a new line)`
+              : `Ask ${agentName(chat)}…${onPhone ? "" : "  (Enter sends, Shift+Enter for a new line)"}`
         }
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKey}

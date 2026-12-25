@@ -13,9 +13,9 @@ to this index, under every area it is about.
   368, 370, 371, 377, 399
 - **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
   229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400, 402
-- **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365
+- **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365, 404
 - **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
-  340–342, 344, 346, 348, 353, 362, 365, 382, 389
+  340–342, 344, 346, 348, 353, 362, 365, 382, 389, 403
 - **Wishes, Commissions and Slack**: 241–245, 253, 255, 259, 260, 269, 270a, 270b, 271b,
   272a, 275, 280, 294, 309, 334, 337, 338, 344, 345, 347, 349–352, 357, 367, 375, 380,
   383, 388, 391, 393, 399
@@ -55,12 +55,12 @@ to this index, under every area it is about.
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
-  360–362, 374, 384, 385, 394, 396, 399
+  360–362, 374, 384, 385, 394, 396, 399, 403
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396, 402
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
-  356, 378, 394, 396
+  356, 378, 394, 396, 404
 
 1. **Run from a clone, no installers.** Every machine does `git clone`, `npm
    install`, `npm start`. Packaging/signing moves to "maybe later" in the plan.
@@ -4398,14 +4398,73 @@ Claude Code's sandbox (a user's own settings or a company's managed ones, both o
 - Not done: replying on PR threads, `git fetch`, and letting a sandboxed central chat commit.
 - **OS note:** `git` and `gh` through `execFile`, the same on every OS.
 
-## 403. On Windows, new dependencies are staged beside the running app and swapped in after it quits
+## 403. Offstage's phone layout is the window's own components; the hand-written page is gone
+
+The phone page was a second UI: 118 KB of HTML, CSS and script in one string (`core/remote-page.ts`), so each change to a chat, a wish or a PR button was made twice (#125). Its layout is now `renderer/src/phone/`, drawn with the desktop's components on the same store, and the string is deleted. The rule was parity: the phone does what the page did, no more.
+
+- **One build, two addresses.** The renderer is served under `phone/` as it was under `desk/`, so `webapi.ts`'s `../api/…` works in both, also under the ether's path and `peer/<slug>/`. `main.tsx` imports `App` or `PhoneApp`, never both. `GET /` sends a paired device to `phone/` (relative) and gives any other the pairing page; `phone/` unpaired goes to `../`, its assets answer 401. Without a built renderer it says to run `npm run build`.
+- **The pairing page only pairs** (`core/remote-pair.ts`): a code and a device name, `#pair=` from the QR code, `#chat=` kept for after. It wears the look and never writes markup.
+- **The layout is the device's choice** (`sc-remote-layout`, as before). `phone/` goes to `desk/` where that was chosen, except by a pager's `#chat=` link; `?layout=phone` takes it back. 🖥 Desktop layout is offered from 700 px.
+- **The phone keeps a hall of its own** (`sc-remote-hall`). `state:get` answers the hall the desktop shows, so there is one new route, `GET api/state?hall=`: that hall's state and what its chats are doing. What the phone makes goes to that hall (`chats/new`, `features/new`). It never calls `halls:*`, and `store.active` never changes. The tablet's hall switching is #135.
+- **Muted is the phone's filter** (`shared/offstage.ts`, pure): out of every tab, count, folder and Needs you, listed under Muted (n). The desktop layout still shows it, as the window does.
+- **The `api/…` routes stay** for scripts (`docs/api.md`, `scripts/sc.mjs`), with their tests. Only the page is retired.
+- **One screen at a time**, back is the browser's history (`phone/phoneNav.ts`). Tabs Music, Chats, Wishes, Todo and Auditions, Needs you on top.
+- **Feature actions have one implementation** (`featureActions.ts`), used by `FeatureView` and the phone; `WishNeedsYou`, `LookPicker` and `FeatureCost` moved out of the desktop's files for the same reason.
+- **CSS under `html.phone`** (`phone/phone.css`): targets at least 44 px, fields at least 16 px, `maximum-scale=1` in the served viewport and no `user-scalable`. The page is as high as the visual viewport, so the composer stays above the keyboard.
+- **The first load is about 512 kB gzipped** (the page was 33 kB): React, the shared components and the stylesheet, kept by the browser until the next build. No xterm, speech worker, Configure or desktop shell.
+- **Not here**: the psychedelic skin, sounds and push (#142); Jira, take-over, profile and orchestra in + New feature (#136); terminals and Run output (#135).
+- **OS note:** no OS-specific code, so Linux and Windows get the same. iOS Safari could not be driven from here: checked in Chromium with touch emulation.
+
+Parity with the old page. "Driven": tapped in Chromium at 390×844 against a throwaway app, with GitHub and the agents stubbed; every screen also at 375×667 and in dark. The tests are in `test/offstage-phone.test.ts` unless named.
+
+| What | Drawn by | Checked |
+| --- | --- | --- |
+| Needs you: wishes, comments to bless, chats, each with what it waits for | `PhoneHome`, `WishLine`, `ChatLine`, `attentionUi` `WaitingLine` | driven; test of `needsYou` |
+| Answer a question | `Chat` (`SingleChat`) | driven: `chat:answerQuestion` |
+| Answer a permission (a push that asks every time has no Always allow, 402) | `Chat` | driven: `chat:answerPermission` |
+| Triage questions, with Fully answered and what was said on the issue | `WishNeedsYou` | driven, ticked off: `supervisor:answer` |
+| OK at medium risk, with the risk and cost | `WishFacts` `AcceptRisk` | driven: `supervisor:acceptRisk` |
+| Send a message | `Chat`'s composer (attachments and Turns come with it) | driven: `chat:sendUser` |
+| Stop | `Chat`'s composer | driven: `chat:interrupt` |
+| Show filter | `Chat`'s Show picker | driven: Answers only |
+| + Wish: repo, agents, needs | `AddWish` | driven: `wishes:create` |
+| Wishlist: take over, let go | `WishlistView` | driven: `supervisor:takeOver`, `supervisor:release` |
+| + New feature: repos, text, size | `PhoneNewFeature` | driven; test that it lands in the phone's hall |
+| + New chat | `PhoneHome` | driven; same test |
+| Close a chat: archive or delete | `PhoneApp` `closeChat` | driven: the dialog; the route test in `remote.test.ts` |
+| Feature page: PRs with checks and threads | `PhoneFeature`, `PrDetailsPanel` | driven |
+| ✈ Autopilot, Manual control, 🥊 Fight | `featureActions.ts`, `AutopilotWaiting` | driven: `feature:startAutopilot`, `feature:stopAutopilot` |
+| Create PR(s), and as drafts | `featureActions.ts` (with the desktop's Jira question) | driven: `chat:send` |
+| Merge PRs | `featureActions.ts` | driven: `github:merge` per PR |
+| 🤖 Ask Copilot | `featureActions.ts` `requestCopilot` | driven: `github:copilotReview` |
+| Fix this: a check, a thread | `PrDetailsPanel` | driven: `checks:fix`, `prthreads:send` |
+| Bless / Dismiss | `BlessList` | driven: `feature:bless` |
+| Archive or delete, with its plan | `RetireDialog` | driven up to the plan |
+| The next step on home (Merge, Create PRs, ✈ Autopilot, Archive) | `NextStep`, read once in view | driven; test of the order |
+| Status, work and PR marks, with the legend | `FeatureHeading`, `PrChip`, `Legend` | driven; a status is its word, as in the sidebar, not an emoji |
+| Mute, Unmute, Muted (n) | `MuteButton`, `phoneLists` | driven; test |
+| Folders as on the desktop, toggled on the phone only | `Tree`, `useFolders` | driven; test of `folderClosed` |
+| Hall picker | `PhoneHome`, `phone/hall.ts` | driven with two halls: no `halls:*` call; test |
+| Todo: add, rename, check, delete | `TodoListScreen` | driven |
+| Auditions: read, edit, post, discard, postpone | `AuditionsScreen` | driven: `auditions:edit`, `:post`, `:discard`, `:postpone` |
+| 🎨 Look, both ways | `LookPicker`, `webapi.ts` | driven: the window changed; test in `remote.test.ts` |
+| Update button | `UpdateHint` | driven: `POST api/update`; the commits' list and another device's update log are no longer shown |
+| Liner notes link | `PhoneHome` | driven: the link; `/notes/` is as it was |
+| 🖥 Desktop layout and back | `layout.ts`, `main.tsx` | driven at 820 px; test |
+| Peers on the radio | `RadioSwitcher`, `webapi.ts` | driven: the list, a lost peer leads home; tests in `offstage-peers.test.ts` |
+| `#pair=` QR code | `remote-pair.ts` | driven; test in `desk.test.ts` |
+| `#chat=` pager link | `phoneNav.ts` | driven, also through pairing; test |
+| Unpaired or revoked device: to pairing | `remote.ts`, `webapi.ts` | driven; test in `desk.test.ts` |
+| The tab's title counts what needs you | `phoneTitle` | driven; test |
+
+## 404. On Windows, new dependencies are staged beside the running app and swapped in after it quits
 
 258 ran `npm install` from inside the app and, when Windows held a file (EBUSY/EPERM), asked the user to quit and install by hand. Every Electron, node-pty or agent SDK bump ends that way, Dependabot makes them weekly, and a PC updated from a phone or a peer has nobody to do it. This replaces 258's last sentence; macOS and Linux still install in place.
 
 - **Everything that can fail does so while the app runs.** `stageUpdate` (`core/updater.ts`) copies the checkout's files to `.superconductor-update/next` (gitignored, on the same disk so a rename is enough), and installs and builds there. It downloads Electron, which otherwise waits for its first start, and starts it once to load node-pty. A failure is an ordinary failed update: the window, the peer and the phone show it, and the app's files are untouched.
 - **A helper does the rest** (`scripts/finish-update.mjs`, plain Node, detached): waits for the app to end (30 s, then ends it), renames `node_modules` and `out`, starts the app with its old arguments. Renames are tried again for 90 s; after 10 s it ends the programs still running from the app's own `node_modules` (an agent that outlived it).
 - **It always ends with the app started.** When a rename fails, the new version exits with an error within a minute, or it has not said it is up within 3 minutes (`startedAfterUpdate`; Electron shows a dialog and runs on when the app fails to load), the old folders go back and the old version starts.
-- **The old version says so.** `result.json` holds the error and the commit that build really is, since the checkout has moved on: so the update is still offered, and the failed run shows in the window, on the phone and on a peer. Any later build is newer than the file, which then counts for nothing.
+- **The old version says so.** `result.json` holds the error and the commit that build really is, since the checkout has moved on: so the update is still offered, and the failed run shows in the window, on the phone and on a peer. A phone or tablet page that started the update follows it through the restart and says why (`update` in `webapi.ts`); one reloaded meanwhile does not. Any later build is newer than the file, which then counts for nothing.
 - **A window updating a peer waits until the peer is back** instead of calling "restarting" done.
 - **The lock file is put back before every pull**, not only when `git diff` lists it (332): Git for Windows checks it out with CRLF, npm writes LF, `git diff` calls that no change and `git pull` refuses it as one.
 - Without new dependencies nothing changes: the build runs in place, then the app relaunches.

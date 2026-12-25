@@ -31,6 +31,7 @@ function deps(name: string, more: Partial<RemoteDeps> = {}): RemoteDeps {
     label: `Superconductor on ${name}`,
     station: () => STATION,
     overview: () => overviewOf(name),
+    state: (hall) => ({ hall: `hall-${hall}`, halls: [], state: { features: [], chats: [], comments: [], visits: [], sidebar: { folders: [], children: {}, collapsed: [] } }, activity: [] }),
     view: () => emptyView(),
     send: () => ({ ok: true, value: undefined }),
     answerPermission: () => {},
@@ -115,9 +116,17 @@ test("the instance picker lists the peers on the station, and says which one is 
 });
 
 test("a paired device gets the peer's own page and API through this instance", async () => {
-  const page = await get(`peer/${slug}/`);
+  const root = await get(`peer/${slug}/`);
+  assert.equal(root.status, 302);
+  assert.equal(root.headers.get("location"), "phone/", "the peer sends it to its phone layout, relative: still under peer/<slug>/");
+  const page = await get(`peer/${slug}/phone/`);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /<title>Offstage · bee<\/title>/, "the peer's page, with its name");
+  const html = await page.text();
+  assert.match(html, /src=".\/assets\/index-abc.js"/, "the peer's own build");
+  assert.match(html, /maximum-scale=1/, "for a phone");
+  assert.equal((await get(`peer/${slug}/phone/assets/index-abc.js`)).status, 200);
+  const st = (await (await get(`peer/${slug}/api/state?hall=x`)).json()) as { host: string; hall: string };
+  assert.deepEqual([st.host, st.hall], ["bee", "hall-x"], "the peer's state, of the hall asked for");
   const o = (await (await get(`peer/${slug}/api/overview`)).json()) as { host: string; device: string; features: { name: string }[] };
   assert.equal(o.host, "bee");
   assert.equal(o.features[0].name, "bee");
@@ -142,6 +151,7 @@ test("unpaired devices, missing headers, pairing and chains are refused", async 
   const gone = await get("peer/000000000000/");
   assert.equal(gone.status, 302, "an unknown peer's page goes back home");
   assert.equal(gone.headers.get("location"), "../../");
+  assert.equal((await get("peer/000000000000/phone/")).headers.get("location"), "../../../", "its phone layout too");
 });
 
 test("B's page op still refuses api/update, and app:update through invoke", async () => {
