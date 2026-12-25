@@ -7,7 +7,6 @@ import { after, test } from "node:test";
 import { type ChatItem, emptyView } from "../src/shared/chat.ts";
 import { cleanLook, hostOf, lookColorScheme, remotePane, type RemoteLook, type RemoteOverview, RemoteServer, withoutMuted } from "../src/main/core/remote.ts";
 import { findNode, type TodoList } from "../src/shared/todolist.ts";
-import { REMOTE_PAGE } from "../src/main/core/remote-page.ts";
 import { COLOR_SCHEMES, type UpdateInfo, type UpdateRun } from "../src/shared/types.ts";
 import { updateBlocked, updateBlockedHint, updateCount, updateHintMode } from "../src/shared/update.ts";
 
@@ -103,7 +102,7 @@ test("a device gets in only by pairing with the code shown here, once", async ()
   const post = (path: string, body: unknown, headers: Record<string, string> = { "x-superconductor": "1" }) =>
     fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   assert.equal((await fetch(base + "api/overview")).status, 401, "not paired");
-  assert.match(await (await fetch(base)).text(), /<title>Offstage · test<\/title>/, "the page itself is served, as Offstage on this host");
+  assert.match(await (await fetch(base)).text(), /<title>Offstage · test<\/title>/, "the page that pairs is served, as Offstage on this host");
   assert.equal((await post("api/pair", { code: "000000" })).status, 401, "no code made yet");
 
   const { code } = server.newPairingCode();
@@ -205,37 +204,6 @@ test("a pairing code stops working after 5 wrong tries", () => {
   const wrong = code === "123456" ? "654321" : "123456";
   for (let i = 0; i < 5; i++) assert.equal(server.pair(wrong, "x"), null);
   assert.equal(server.pair(code, "x"), null, "too many tries: a new code is needed");
-});
-
-test("the page says what a chat or feature waits for (the server decides it: shared/attention.ts)", () => {
-  assert.ok(REMOTE_PAGE.includes('"waiting for: " + c.waitingFor'), "chat rows carry the question it asks");
-  assert.ok(REMOTE_PAGE.includes('"waiting for: " + f.waitingFor'), "feature headings carry what it waits for");
-});
-test("the page's script parses (it lives in a template string, where escapes are easy to get wrong)", async () => {
-  const script = /<script>([\s\S]*)<\/script>/.exec(REMOTE_PAGE)![1];
-  assert.doesNotThrow(() => new Function(script));
-  // In the source, a lone backslash before d, w or s vanishes inside the template string (\\d becomes d).
-  const source = readFileSync(new URL("../src/main/core/remote-page.ts", import.meta.url), "utf8");
-  assert.ok(!/(^|[^\\])\\[dwsDWS*.]/m.test(source), "no single-backslash regex escapes in remote-page.ts");
-  assert.ok(!REMOTE_PAGE.includes("innerHTML"), "chat text never becomes markup");
-});
-
-test("the Music tab groups each feature with its next action, wishes and chats in one card", () => {
-  assert.ok(REMOTE_PAGE.includes('el("div", "featgroup")'), "walk wraps each feature in a featgroup");
-  assert.ok(REMOTE_PAGE.includes(".featgroup {"), "featgroup is styled");
-});
-
-test("the page never makes iOS zoom in on focus: form controls are at least 16px, and the viewport caps the scale", async () => {
-  const rule = /(?:^|\n)textarea, input, select \{([^}]*)\}/.exec(REMOTE_PAGE);
-  assert.ok(rule, "the shared form-control rule exists");
-  assert.ok(Number(/font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule[1])?.[1]) >= 16, "textarea, input, select use at least 16px");
-  const small = [...REMOTE_PAGE.matchAll(/\n([^\n{<]*\b(?:input|textarea|select)\b[^\n{<]*)\{([^}]*)\}/g)]
-    .filter((m) => Number(/font-size:\s*(\d+(?:\.\d+)?)px/.exec(m[2])?.[1] ?? 16) < 16)
-    .map((m) => m[1].trim());
-  assert.deepEqual(small, [], "no input/textarea/select rule sets a font size under 16px");
-  const viewport = /<meta name="viewport" content="([^"]*)"/.exec(REMOTE_PAGE)?.[1] ?? "";
-  assert.match(viewport, /maximum-scale=1(?![\d.])/);
-  assert.ok(!/user-scalable/.test(viewport), "pinch zoom stays available");
 });
 
 test("New version: the same count everywhere (local commits since the start always; upstream's only when it can fast-forward)", () => {
@@ -472,43 +440,6 @@ test("a feature muted in Offstage stays in features (marked) but leaves the tree
   assert.equal(withoutMuted({ ...o, features: o.features.map((f) => ({ ...f, muted: undefined })) }).chats.length, 3, "nothing muted: all listed");
 });
 
-test("the page lists muted features under Muted with Unmute, leaves them out of its lists and counts, and offers Mute in Offstage", () => {
-  assert.match(REMOTE_PAGE, /const inPane = \(p\) => unmuted\(\)/, "tabs and their counts skip muted features");
-  assert.match(REMOTE_PAGE, /const toBless = unmuted\(\)/, "Needs you skips muted features");
-  const box = /function mutedBox\(\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
-  assert.match(box, /el\("details"/, "a collapsed section");
-  assert.match(box, /"Muted"/);
-  assert.ok(box.includes('"Unmute"') && box.includes('"mute", { on: false }'), "Unmute per feature");
-  assert.match(box, /if \(!fs\.length\) return null/, "hidden when nothing is muted");
-  assert.ok(REMOTE_PAGE.includes('"🔇 Mute in Offstage"') && REMOTE_PAGE.includes('"mute", { on: !f.muted }'), "the feature page mutes and unmutes");
-  assert.ok(REMOTE_PAGE.includes('featureAct(f.id, mu, "mute", { on: true })'), "a standalone chat mutes from its row");
-  const mute = /function muteButton\(f\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
-  assert.ok(!/confirm\(/.test(mute), "muting is undone in a tap: no confirm");
-});
-
-test("the page offers Fix this beside each failing check and each open thread of a PR", () => {
-  assert.ok(REMOTE_PAGE.includes('"fix-check", { repo: p.repo, name: c.name }'), "Fix this per failing check");
-  assert.ok(REMOTE_PAGE.includes('"fix-thread", { repo: p.repo, url: t.url }'), "Fix this per thread");
-  assert.match(REMOTE_PAGE, /t\.sendable/, "others' threads wait for a blessing");
-});
-
-test("the page shows status, work and PR icons on home with a legend, a next action per feature loaded lazily, and Fight and Copilot on the feature page", () => {
-  for (const icon of ["💡", "🔨", "👀", "⏳", "✅", "⏸", "✎", "○", "✕"]) assert.ok(REMOTE_PAGE.includes(`"${icon}"`), icon);
-  assert.ok(REMOTE_PAGE.includes('"What the icons mean"'), "a legend explains them");
-  const heading = /function featureHeading\(f, label\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
-  assert.match(heading, /title = "Status: "/, "the status icon has a tooltip");
-  assert.match(heading, /A chat needs you/, "the work dot has a tooltip");
-  assert.match(heading, /prChip/, "each PR gets a chip");
-  assert.ok(!/api\(/.test(heading), "the heading never asks the server for more");
-  const next = /function nextAction\(f, s\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
-  const order = ["mergeButton", "createButton", "autopilotButton", "archiveNow"].map((x) => next.indexOf(x));
-  assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), "Merge, then Create PR, then ✈ Autopilot, then Archive");
-  assert.match(REMOTE_PAGE, /IntersectionObserver/, "home looks at a feature's state only once it scrolls into view");
-  assert.match(REMOTE_PAGE, /g\.append\(h, homeNext\(f, h\)\)/, "home shows the next action under each heading");
-  assert.ok(REMOTE_PAGE.includes('"🥊 Fight"') && REMOTE_PAGE.includes('"fight"'), "Fight on the feature page");
-  assert.ok(REMOTE_PAGE.includes('"🤖 Ask Copilot"') && REMOTE_PAGE.includes('"copilot", { repo: p.repo }'), "Ask Copilot per PR");
-});
-
 test("a paired phone's chat view is filtered like the desktop's Show picker, and a turn can be opened", async () => {
   const base = await server.start("lan", 0, "127.0.0.1");
   const { code } = server.newPairingCode();
@@ -590,28 +521,6 @@ test("a paired phone can start a feature with repos picked from the known ones",
   assert.deepEqual(startedFeatures, [{ repos: ["app", "lib"], text: "Add dark mode", size: "sketch", hall: "side" }]);
 });
 
-test("the page has + New feature, with the repos to pick", () => {
-  assert.ok(REMOTE_PAGE.includes('"+ New feature"') && REMOTE_PAGE.includes('api("features/repos")') && REMOTE_PAGE.includes('api("features/new"'));
-  assert.match(REMOTE_PAGE, /e\.state\.newFeature\) return showNewFeature\(\)/, "back and forward keep the form");
-});
-
-test("the page has the Music | Chats | Wishes tabs, a New chat button, and tap targets of 44px", () => {
-  assert.match(REMOTE_PAGE, /<nav id="tabs"/);
-  for (const w of ["Music", "Chats", "Wishes"]) assert.ok(REMOTE_PAGE.includes(`"${w}"`), w);
-  assert.ok(REMOTE_PAGE.includes('"+ New chat"') && REMOTE_PAGE.includes('api("chats/new"'), "a chat can be started from the phone");
-  assert.ok(REMOTE_PAGE.includes("sc-remote-tab"), "the tab is kept on the device");
-  // Without a Wishes tab the Wishlist and + Wish are still reachable: from Music, as on the desktop.
-  const home = /function showHome\(\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
-  assert.match(home, /if \(!overview\.wishesTab\) wishBar\(m\);/, "Music offers the Wishlist when there is no Wishes tab");
-  assert.match(home, /shown === "wishes"[\s\S]*wishBar\(m\)/, "the Wishes tab offers it too");
-  assert.match(REMOTE_PAGE, /function wishBar\(m\)[\s\S]*"\+ Wish"[\s\S]*showWishes\(\)/, "the bar has the Wishlist link and + Wish");
-  assert.ok(!REMOTE_PAGE.includes("wishBtn"), "the header keeps one primary action: + Wish lives in the Wishes tab");
-  assert.match(/\nbutton \{[^}]*min-height:44px/.exec(REMOTE_PAGE)?.[0] ?? "", /min-height:44px/, "buttons");
-  assert.match(/\n\.row \{[^}]*min-height:44px/.exec(REMOTE_PAGE)?.[0] ?? "", /min-height:44px/, "rows");
-  assert.match(/\n\.chip \{[^}]*min-height:44px/.exec(REMOTE_PAGE)?.[0] ?? "", /min-height:44px/, "chips");
-  assert.match(/\ntextarea, input, select \{[^}]*min-height:44px/.exec(REMOTE_PAGE)?.[0] ?? "", /min-height:44px/, "form controls");
-});
-
 // Offstage: the phone follows a hall of its own, and keeps the personal Todo list.
 const hallOverview = (id: string): RemoteOverview => ({
   features: [{ id: `f-${id}`, name: `Tune ${id}`, pane: "features" }],
@@ -651,11 +560,11 @@ after(() => offstage.stop());
 
 test("Offstage: the page is named Offstage, with the host under it; the instance keeps its own name", async () => {
   assert.equal(hostOf("Superconductor on studio"), "studio");
-  assert.match(REMOTE_PAGE, /<title>Offstage · \{\{HOST\}\}<\/title>/);
-  assert.match(REMOTE_PAGE, /<meta name="apple-mobile-web-app-title" content="Offstage">/);
-  assert.match(REMOTE_PAGE, /<h1 id="title">Offstage<\/h1>/);
   const base = await offstage.start("lan", 0, "127.0.0.1");
-  assert.match(await (await fetch(base)).text(), /<title>Offstage · studio<\/title>/);
+  const page = await (await fetch(base)).text();
+  assert.match(page, /<title>Offstage · studio<\/title>/);
+  assert.match(page, /<meta name="apple-mobile-web-app-title" content="Offstage">/);
+  assert.match(page, /<h1>Offstage<\/h1><span class="muted">studio<\/span>/);
   const auth = { cookie: `sc_remote=${offstage.pair(offstage.newPairingCode().code, "phone")!}` };
   const ov = (await (await fetch(base + "api/overview", { headers: auth })).json()) as { label: string; host: string };
   assert.equal(ov.label, "Superconductor on studio", "the instance's name is unchanged");
@@ -751,20 +660,6 @@ test("Offstage: the Todo list needs a paired device; changes need the header and
   assert.equal(todoSaves, saves);
 });
 
-test("Offstage: the page has a Todo tab and a hall picker kept on the device", () => {
-  assert.ok(REMOTE_PAGE.includes('todo: "Todo"'), "the Todo tab");
-  assert.ok(REMOTE_PAGE.includes('api("todos", body)'), "changes go to api/todos");
-  assert.ok(REMOTE_PAGE.includes('<select id="hall"'), "the hall picker is in the header");
-  assert.ok(REMOTE_PAGE.includes("sc-remote-hall"), "the hall is kept on the device");
-  assert.ok(!REMOTE_PAGE.includes("halls:"), "the halls:* channels stay local");
-});
-
-test("the phone page lists a wish that waits for you to merge its PR (risk above the orchestra's), with its risk and cost, and opens its issue instead of an answer form", () => {
-  assert.ok(REMOTE_PAGE.includes("w.holds") && REMOTE_PAGE.includes("waits for you to merge: "));
-  assert.ok(REMOTE_PAGE.includes("w.risk, w.cost"), "the verifier's risk line and what it cost");
-  assert.ok(REMOTE_PAGE.includes("f.cost"), "a feature's cost by its heading");
-});
-
 test("Offstage: a paired phone sees the auditions with the sidebar's count; unpaired and headerless requests are refused", async () => {
   const base = await server.start("lan", 0, "127.0.0.1");
   const post = (path: string, body: unknown, headers: Record<string, string>) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
@@ -852,28 +747,6 @@ test("Offstage: a live audition's chat opens and can be steered; its permissions
   assert.deepEqual(sent, ["be stricter"]);
 });
 
-test("Offstage: the page has an Auditions tab with Review, Postpone, Post, Discard and Open chat", () => {
-  assert.ok(REMOTE_PAGE.includes('auditions: "Auditions"'), "the Auditions tab");
-  assert.ok(/PANES = \[[^\]]*"todo", "auditions"\]/.test(REMOTE_PAGE), "after Todo");
-  for (const word of ['"Review"', '"Postpone…"', '"Indefinitely"', '"Bring back"', '"Post review"', '"Post approval"', '"Discard"', '"Open chat"', '"Drop"', '"Refresh"', '"Recently posted"', '"Under way / ready"', '"Requested of you"'])
-    assert.ok(REMOTE_PAGE.includes(word), word);
-  assert.ok(REMOTE_PAGE.includes('api("auditions" + (force ? "?force=1" : ""))'), "Refresh forces a fresh read");
-  assert.ok(REMOTE_PAGE.includes("if (d.auditions) audsStale = true"), "the stream says when auditions changed");
-  assert.ok(REMOTE_PAGE.includes("auds.count"), "the tab counts as the desktop's microphone");
-});
-
-test("Offstage's Chats tab archives or deletes a standalone chat from its row, without opening it", () => {
-  const row = /function standaloneRow\(f\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
-  assert.match(row, /"Archive or delete " \+ featureLabel\(f\)/, "each row has a labelled ✕");
-  assert.match(row, /e\.stopPropagation\(\); openCloseChat\(f\.id\)/, "tapping it never opens the chat");
-  const panel = /function closeChatPanel\(f\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
-  assert.ok(panel.includes('api("features/" + f.id + "/retire", { mode })'), "the desktop's retire, through the feature route");
-  assert.ok(panel.includes('go("archive")') && panel.includes('go("delete")'), "Archive and Delete");
-  assert.match(panel, /mode === "delete" && !confirm\(/, "Delete asks first");
-  assert.match(panel, /r\.error = e\.message/, "errors are shown, not swallowed");
-  assert.match(REMOTE_PAGE, /f\.pane === "chats"\) m\.append\(closingChat && closingChat\.id === f\.id \? closeChatPanel\(f\) : closeChatButton\(f\)\)/, "and from the chat itself");
-});
-
 test("a paired phone deletes a standalone chat through the feature retire route", async () => {
   const base = await server.start("lan", 0, "127.0.0.1");
   const { code } = server.newPairingCode();
@@ -938,12 +811,6 @@ test("cleanLook and lookColorScheme: only known ids, ember / system otherwise; W
   assert.equal(lookColorScheme({ scheme: "win311", theme: "dark" }), "light");
   assert.equal(lookColorScheme({ scheme: "ocean", theme: "system" }), "light dark");
   assert.equal(lookColorScheme({ scheme: "ocean", theme: "light" }), "light");
-});
-
-test("the page applies a look from the overview and from the stream, without a reload", () => {
-  assert.ok(REMOTE_PAGE.includes("applyLook(overview.look)"));
-  assert.ok(REMOTE_PAGE.includes("if (d.look) return applyLook(d.look)"));
-  assert.ok(REMOTE_PAGE.includes('<html lang="en"{{LOOK}}>'));
 });
 
 test("a paired device changes the desktop's look (POST api/look): known ids only, and every open page hears of it", async () => {
@@ -1012,12 +879,3 @@ test("api/look is not there without its dep", async () => {
   assert.equal((await fetch(base + "api/look", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ scheme: "ocean", theme: "dark" }) })).status, 404);
 });
 
-test("the page offers every colour scheme and System / Light / Dark, and posts the pick to api/look", () => {
-  assert.ok(REMOTE_PAGE.includes('"🎨 Look ▸"'), "a Look control on home");
-  assert.ok(REMOTE_PAGE.includes('api("look", next)'), "a pick goes to api/look");
-  for (const s of COLOR_SCHEMES) assert.ok(REMOTE_PAGE.includes(`"id":"${s.id}","label":"${s.label}"`), s.label);
-  assert.ok(REMOTE_PAGE.includes('[["system", "System"], ["light", "Light"], ["dark", "Dark"]]'));
-  const home = /function showHome\(\) \{([\s\S]*?)\n\}\n/.exec(REMOTE_PAGE)?.[1] ?? "";
-  assert.match(home, /lookBox\(m\)/, "drawn on home");
-  assert.match(REMOTE_PAGE, /if \(PEER\) \{ m\.append\(el\("p", "muted small", "🎨 Look: set on that instance itself\."\)\); return; \}/, "not for a peer");
-});

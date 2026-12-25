@@ -24,4 +24,4 @@ The **radio** (the antenna at the bottom of the sidebar) lets instances on the s
 With the radio on:
 
 - The **instance selector** at the top of the sidebar switches the window to another instance, shown through this one, and the window wears that instance's own look. One handshake per peer at a time.
-- [Offstage](../remote-access/) drives every instance on the station from one phone: tap the title (host ▾) and pick one. You pair once, with the instance the device is paired with.
+- [Offstage](../remote-access/) drives every instance on the station from one phone: tap the host's name (host ▾) at the top and pick one. You pair once, with the instance the device is paired with.

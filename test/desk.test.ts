@@ -1,4 +1,4 @@
-// Offstage's desktop layout: the desktop's own UI served to a paired tablet (desk/), its calls (api/invoke, as a
+// Offstage's layouts: the desktop's own UI served to a paired device (phone/ and desk/), its calls (api/invoke, as a
 // radio peer's: the same channels refused) and its events (api/events, the radio's feed).
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { emptyView } from "../src/shared/chat.ts";
-import { deskFile, deskIndex, RemoteServer } from "../src/main/core/remote.ts";
-import { REMOTE_PAGE } from "../src/main/core/remote-page.ts";
+import { deskFile, deskIndex, type RemoteDeps, RemoteServer } from "../src/main/core/remote.ts";
+import { pairPage } from "../src/main/core/remote-pair.ts";
 import { INVOKE_CHANNELS } from "../src/shared/api-channels.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "superconductor-desk-"));
@@ -29,11 +29,10 @@ writeFileSync(join(desk, "assets", "index-abc.js"), "console.log('the app');\n".
 writeFileSync(join(dir, "secret.txt"), "not for the tablet");
 
 const calls: [string, unknown[]][] = [];
-const server = new RemoteServer({
+const bareDeps: RemoteDeps = {
   dataDir: dir,
   label: "Superconductor on test",
   look: () => ({ scheme: "ocean", theme: "dark" }),
-  deskRoot: () => desk,
   overview: () => ({ features: [], tree: { folders: [], children: { root: [] }, collapsed: [] }, chats: [], wishesTab: false }),
   view: () => emptyView(),
   send: () => ({ ok: true, value: undefined }),
@@ -43,6 +42,10 @@ const server = new RemoteServer({
   wishRepos: async () => [],
   wishAgents: async () => ({ agents: [] }),
   addWish: async () => ({ ok: false, error: "no" }),
+};
+const server = new RemoteServer({
+  ...bareDeps,
+  deskRoot: () => desk,
   invoke: async (channel, args) => {
     calls.push([channel, args]);
     if (channel === "run:summary") throw new Error("It broke.");
@@ -93,6 +96,88 @@ test("desk/ serves the desktop's UI to a paired device only, with a tablet's vie
   for (const bad of ["desk/../secret.txt", "desk/%2e%2e/secret.txt", "desk/..%2fsecret.txt", "desk/assets/missing.js"]) {
     assert.equal((await fetch(base + bad, { headers: auth })).status, 404, bad);
   }
+});
+
+test("phone/ is the same build for a phone: the root leads a paired device there, an unpaired one gets only the page that pairs", async () => {
+  const { base, auth } = await paired();
+  const go = async (path: string, headers: Record<string, string> = auth) => {
+    const r = await fetch(base + path, { redirect: "manual", headers });
+    return [r.status, r.headers.get("location")];
+  };
+  assert.deepEqual(await go(""), [302, "phone/"], "relative, so it works under the ether's path and peer/<slug>/");
+  assert.deepEqual(await go("?layout=phone"), [302, "phone/?layout=phone"], "the query goes with it");
+  assert.deepEqual(await go("phone"), [302, "phone/"]);
+  const page = await fetch(base, { headers: auth });
+  assert.equal(new URL(page.url).pathname, "/phone/");
+  assert.match(page.headers.get("content-security-policy")!, /script-src 'self'(;|$)/, "no inline scripts");
+  const html = await page.text();
+  assert.match(html, /src=".\/assets\/index-abc.js"/);
+  assert.match(html, /name="superconductor-look" content="ocean dark"/);
+  const viewport = /<meta name="viewport" content="([^"]*)"/.exec(html)![1];
+  assert.match(viewport, /maximum-scale=1(?![\d.])/, "iOS never zooms in on a focused field");
+  assert.doesNotMatch(viewport, /user-scalable/, "pinch zoom stays available");
+  assert.equal((await fetch(base + "phone/assets/index-abc.js", { headers: auth })).status, 200);
+  assert.doesNotMatch(await (await fetch(base + "desk/", { headers: auth })).text(), /maximum-scale/, "the tablet's viewport is as it was");
+
+  assert.deepEqual(await go("phone/", {}), [302, "../"], "unpaired: to the root, which pairs");
+  assert.deepEqual(await go("phone/index.html", {}), [302, "../"]);
+  assert.equal((await go("phone/assets/index-abc.js", {}))[0], 401);
+  assert.equal((await go("api/state", {}))[0], 401);
+  const root = await fetch(base, { redirect: "manual" });
+  assert.equal(root.status, 200);
+  assert.match(await root.text(), /<b>Pair this device<\/b>/);
+
+  // A device revoked while its page is open: its calls answer 401, and its page leads back to pairing.
+  server.revoke(server.devices().at(-1)!.id);
+  assert.equal((await go("api/state"))[0], 401);
+  assert.equal((await go("api/events?since=-1"))[0], 401);
+  assert.equal((await go("phone/assets/index-abc.js"))[0], 401);
+  assert.deepEqual(await go("phone/"), [302, "../"]);
+  assert.equal((await go(""))[0], 200, "the page that pairs");
+});
+
+test("without a built renderer, phone/ says in words what to run", async () => {
+  const bare = new RemoteServer({ ...bareDeps, dataDir: mkdtempSync(join(dir, "bare-")) });
+  after(() => bare.stop());
+  const base = await bare.start("lan", 0, "127.0.0.1");
+  const auth = { cookie: `sc_remote=${bare.pair(bare.newPairingCode().code, "phone")!}` };
+  const r = await fetch(base, { headers: auth });
+  assert.equal(r.status, 404);
+  assert.match(r.headers.get("content-type")!, /text\/plain/);
+  assert.match(await r.text(), /npm run build/);
+});
+
+test("the pairing page pairs, and nothing else: no feature, chat or wish in it, no way to make markup; it takes #pair= and keeps #chat=", () => {
+  const page = pairPage({ host: "test", lookAttrs: "", colorScheme: "light dark" });
+  const script = /<script>([\s\S]*)<\/script>/.exec(page)![1];
+  assert.doesNotThrow(() => new Function(script), "it lives in a template string: it still parses");
+  assert.doesNotMatch(page, /innerHTML|insertAdjacentHTML|document\.write/);
+  assert.deepEqual([...script.matchAll(/"(api\/[^"]*)"/g)].map((m) => m[1]), ["api/pair"], "the one route it calls");
+  assert.doesNotMatch(page, /wish|feature|audition/i);
+
+  // Run it: a QR code's link pairs at once, drops the code from the address, and goes on to the chat it names.
+  const run = (hash: string, search = "") => {
+    const seen = { posts: [] as unknown[], went: "", kept: "" };
+    const els: Record<string, Record<string, unknown>> = {};
+    const doc = { getElementById: (id: string) => (els[id] ??= { value: "", textContent: "" }) };
+    const location = { hash, search, pathname: "/x/", replace: (to: string) => void (seen.went = to) };
+    const history = { replaceState: (_s: unknown, _t: string, to: string) => void (seen.kept = to) };
+    const fetch = async (_url: string, init: { body: string }) => (seen.posts.push(JSON.parse(init.body)), { ok: true, json: async () => ({}) });
+    new Function("document", "location", "history", "navigator", "fetch", script)(doc, location, history, { userAgent: "iPhone" }, fetch);
+    return { seen, els };
+  };
+  return (async () => {
+    const qr = run("#pair=123456&chat=c-1", "?layout=phone");
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(qr.seen, { posts: [{ code: "123456", name: "iPhone" }], went: "phone/?layout=phone#chat=c-1", kept: "/x/?layout=phone#chat=c-1" });
+    const typed = run("#chat=c-1");
+    assert.deepEqual(typed.seen.posts, [], "without a code it waits for one");
+    typed.els.code = Object.assign(typed.els.code ?? {}, { value: " 654321 " });
+    (typed.els.pair.onsubmit as (e: unknown) => void)({ preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(typed.seen.posts, [{ code: "654321", name: "" }]);
+    assert.equal(typed.seen.went, "phone/#chat=c-1");
+  })();
 });
 
 test("deskFile: files under the root only, of known types; deskIndex keeps the bundle and adds what a tablet needs", () => {
@@ -148,14 +233,6 @@ test("api/events is the radio's feed for a paired device: reset at first, then w
   const got = await later;
   assert.deepEqual(got.events, [{ kind: "window", channel: "todolist:changed", args: [] }]);
   assert.equal(got.seq, first.seq + 1);
-});
-
-test("Offstage offers the desktop layout on a wide screen, remembers it on the device, and comes back with ?layout=phone", () => {
-  assert.match(REMOTE_PAGE, /id="desk"[^>]*>🖥 Desktop layout</);
-  assert.match(REMOTE_PAGE, /matchMedia\("\(min-width: 700px\)"\)/);
-  assert.match(REMOTE_PAGE, /localStorage.setItem\(LAYOUT, "desk"\)/);
-  assert.match(REMOTE_PAGE, /layout=phone/);
-  assert.match(REMOTE_PAGE, /wantsDesk\(\) && !fromLink \? location.replace\("desk\/"\)/, "a link to one chat stays on Offstage");
 });
 
 /** The members of the window's API (shared/types.ts), by name. */

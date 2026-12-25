@@ -66,6 +66,7 @@ export function TodoListScreen({
   onOpenFeature,
   onOpenArchived,
   orchestras,
+  phone,
 }: {
   list: TodoList;
   update: (fn: (l: TodoList) => TodoList) => void;
@@ -76,14 +77,21 @@ export function TodoListScreen({
   onOpenArchived: (folder: string) => void;
   /** The orchestras (lines) configured: the log's filter. */
   orchestras: string[];
+  /**
+   * Offstage's phone layout: the list alone (add, rename, check, delete), without the Log, check-ins, moving and what
+   * an item can become. Its folders open and close on that device only.
+   */
+  phone?: { closed: (n: TodoNode) => boolean; toggle: (n: TodoNode) => void };
 }) {
+  const closed = (n: TodoNode) => (phone ? phone.closed(n) : Boolean(n.collapsed));
   const [tab, setTab] = useState<"list" | "log">("list");
   const today = localDay(new Date());
   const [renaming, setRenaming] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const folders = folderChoices(list.nodes);
   const nodes = visibleTodos(list.nodes, today);
-  const newId = () => crypto.randomUUID().slice(0, 8);
+  // Not randomUUID: a browser has it on secure pages only, and Offstage's are plain http.
+  const newId = () => [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const add = (parent: string | null) => (kind: "item" | "folder", title: string) => update((l) => addNode(l, parent, kind, title, newId(), new Date().toISOString()));
 
   const row = (n: TodoNode, depth: number) => {
@@ -96,8 +104,8 @@ export function TodoListScreen({
       <div key={n.id}>
         <div className={`todolist-row${n.done ? " done" : ""}`} style={{ paddingLeft: depth * 20 }}>
           {isFolder ? (
-            <button className="link todolist-twisty" onClick={() => update((l) => toggleCollapsed(l, n.id))} title={n.collapsed ? "Open" : "Close"} aria-label={n.collapsed ? "Open folder" : "Close folder"}>
-              {n.collapsed ? "▸" : "▾"}
+            <button className="link todolist-twisty" onClick={() => (phone ? phone.toggle(n) : update((l) => toggleCollapsed(l, n.id)))} title={closed(n) ? "Open" : "Close"} aria-label={closed(n) ? "Open folder" : "Close folder"}>
+              {closed(n) ? "▸" : "▾"}
             </button>
           ) : (
             <input type="checkbox" checked={!!n.done} onChange={() => update((l) => toggleDone(l, n.id, localDay(new Date())))} aria-label={n.done ? "Mark as not done" : "Mark as done"} />
@@ -119,7 +127,7 @@ export function TodoListScreen({
             />
           ) : (
             <span className={`todolist-title${isFolder ? " folder" : ""}`} onDoubleClick={() => setRenaming(n.id)} title="Double-click to rename">
-              {isFolder && (n.collapsed ? "📁 " : "📂 ")}
+              {isFolder && (closed(n) ? "📁 " : "📂 ")}
               {n.title}
               {isFolder && <span className="muted small"> ({countOpen(inside)})</span>}
             </span>
@@ -144,7 +152,7 @@ export function TodoListScreen({
             </span>
           )}
           <span className="spacer" />
-          {!isFolder && (
+          {!isFolder && !phone && (
             <button
               className={`todolist-icon todolist-checkin${checkedInOn(n, today) ? " on" : ""}`}
               onClick={() => update((l) => toggleCheckIn(l, n.id, localDay(new Date())))}
@@ -158,12 +166,12 @@ export function TodoListScreen({
               {checkedInOn(n, today) ? "✅" : "📌"}
             </button>
           )}
-          {!isFolder && !!n.checkIns?.length && (
+          {!isFolder && !phone && !!n.checkIns?.length && (
             <span className="small muted" title={n.checkIns.join(", ")}>
               {n.checkIns.length} day{n.checkIns.length === 1 ? "" : "s"}
             </span>
           )}
-          {!isFolder && !n.done && (
+          {!isFolder && !phone && !n.done && (
             <span className="todolist-actions todolist-transform">
               {(["chat", "wish", "music"] as const).map((kind) => {
                 const off = kind === "wish" && !canWish;
@@ -176,18 +184,20 @@ export function TodoListScreen({
               })}
             </span>
           )}
-          <select className="todolist-select" value="" onChange={(e) => e.target.value !== "" && update((l) => moveNode(l, n.id, e.target.value === "/" ? null : e.target.value))} title="Move to a folder" aria-label="Move to">
-            <option value="">📂 Move to…</option>
-            {here !== "" && <option value="/">(top level)</option>}
-            {targets
-              .filter((f) => f.id !== here)
-              .map((f) => (
-                <option key={f.id} value={f.id}>
-                  {"  ".repeat(f.depth)}
-                  {f.title}
-                </option>
-              ))}
-          </select>
+          {!phone && (
+            <select className="todolist-select" value="" onChange={(e) => e.target.value !== "" && update((l) => moveNode(l, n.id, e.target.value === "/" ? null : e.target.value))} title="Move to a folder" aria-label="Move to">
+              <option value="">📂 Move to…</option>
+              {here !== "" && <option value="/">(top level)</option>}
+              {targets
+                .filter((f) => f.id !== here)
+                .map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {"  ".repeat(f.depth)}
+                    {f.title}
+                  </option>
+                ))}
+            </select>
+          )}
           {isFolder && (
             <button className="todolist-icon" onClick={() => setAdding(adding === n.id ? null : n.id)} title="Add to this folder" aria-label="Add to this folder">
               ➕
@@ -214,7 +224,7 @@ export function TodoListScreen({
             <AddField placeholder={`Add to ${n.title}…`} onAdd={add(n.id)} />
           </div>
         )}
-        {isFolder && !n.collapsed && inside.map((c) => row(c, depth + 1))}
+        {isFolder && !closed(n) && inside.map((c) => row(c, depth + 1))}
       </div>
     );
   };
@@ -224,23 +234,27 @@ export function TodoListScreen({
       <header className="ws-header">
         <h1>Todo</h1>
       </header>
-      <div className="view-tabs">
-        <button className={tab === "list" ? "active" : ""} onClick={() => setTab("list")}>
-          List
-        </button>
-        <button className={tab === "log" ? "active" : ""} onClick={() => setTab("log")} title="What you checked in and worked on, per day">
-          Log
-        </button>
-      </div>
+      {!phone && (
+        <div className="view-tabs">
+          <button className={tab === "list" ? "active" : ""} onClick={() => setTab("list")}>
+            List
+          </button>
+          <button className={tab === "log" ? "active" : ""} onClick={() => setTab("log")} title="What you checked in and worked on, per day">
+            Log
+          </button>
+        </div>
+      )}
       {tab === "log" ? (
         <TodoLog nodes={list.nodes} orchestras={orchestras} onOpenFeature={onOpenFeature} onOpenArchived={onOpenArchived} />
       ) : (
         <>
-          <p className="muted small">
-            Your own list, kept on this machine only. Not the “To do” tab of a feature, which holds steps an agent wants you to do by hand. Turn an item into a chat, a wish or
-            music: it is checked off and remembers what it became. Check in an item on the days you work on it; the Log shows them. Double-click a title to rename it.
-          </p>
-          <AddField placeholder="Add an item (Enter) or a folder (Shift+Enter)…" onAdd={add(null)} />
+          {!phone && (
+            <p className="muted small">
+              Your own list, kept on this machine only. Not the “To do” tab of a feature, which holds steps an agent wants you to do by hand. Turn an item into a chat, a wish or
+              music: it is checked off and remembers what it became. Check in an item on the days you work on it; the Log shows them. Double-click a title to rename it.
+            </p>
+          )}
+          <AddField placeholder={phone ? "Add an item or a folder…" : "Add an item (Enter) or a folder (Shift+Enter)…"} onAdd={add(null)} />
           <div className="todolist-tree">
             {nodes.length === 0 ? <p className="muted">{list.nodes.length ? "Nothing left for today." : "Nothing here yet."}</p> : nodes.map((n) => row(n, 0))}
           </div>

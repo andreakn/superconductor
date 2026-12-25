@@ -38,7 +38,7 @@ How work gets done: milestone A items are specified and testable, so they are la
 - #122 Documented HTTP API and CLI (after #107) (§4.10)
 - #123 ACP adapter: Codex, Gemini CLI, OpenCode (§4.12)
 - #124 Split App.tsx, selector store, virtualised chat (§6)
-- #125 Offstage from the React components, retire remote-page.ts (after #124)
+- #125 Offstage's phone layout from the React components; `remote-page.ts` is gone (decision 403)
 - #126 Coda learns from Auditions (§4.11)
 - #127 Per-repo `.devtools/wish.md` for the pipeline (§5.1)
 

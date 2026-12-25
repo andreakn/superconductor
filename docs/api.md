@@ -79,6 +79,21 @@ What Offstage's home screen lists: the live features and their chats, in one hal
 A chat with no `repo` is the feature's **central chat** (the conductor); one with a `repo` is that repo's chat.
 `running`: it is working now. `waiting`: it waits for you (a question, a permission, or its turn ended).
 
+### `GET /api/state[?hall=<id>]`
+
+One hall whole, for the phone layout, which follows a hall of its own (unknown or none: the one the desktop shows). For a
+script, `/api/overview` is smaller and steadier: `state` is the app's own state and changes with it.
+
+```jsonc
+{
+  "label": "Superconductor on studio", "host": "studio", "device": "My phone",
+  "hall": "default", "halls": [{ "id": "default", "name": "Home hall" }],
+  "state": { "features": [ … ], "chats": [ … ], "sidebar": { … }, "wishRuns": [ … ], … },
+  // the chats that work or wait; waiting: the open questions' and permissions' ids
+  "activity": [{ "chatId": "c-…", "running": true, "waiting": [] }]
+}
+```
+
 ### `POST /api/invoke`
 
 Runs one of the window's own channels, as the desktop layout does: `{"channel": "<name>", "args": [ … ]}` answers
@@ -152,7 +167,8 @@ list as it is afterwards: `{"op": "add", "title", "parentId"?}`, `{"op": "edit",
 
 `GET /api/auditions` and `POST /api/auditions/…` (the Auditions view), `GET|POST /api/update` (the app's own update),
 `POST /api/look` (colour scheme and theme), `GET /api/peers` and `/peer/<slug>/…` (other instances on the radio),
-`/notes/` (the liner notes) and `/desk/` (the desktop layout). These are for Offstage's own pages. See `remote.ts`.
+`/notes/` (the liner notes), and `/phone/` and `/desk/` (Offstage's phone and desktop layouts: the window's built UI). `/`
+sends a paired device to `phone/` and gives any other the pairing page. These are for Offstage's own pages. See `remote.ts`.
 
 ## Channels for `/api/invoke`
 

@@ -1,8 +1,6 @@
 // Configure → Orchestras → <orchestra> → Unsupervised: how the orchestra works its wishlist by itself
 // (core/supervisor.ts). The on/off switch saves at once; the rest with Save.
 import { useEffect, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { wishName } from "../../shared/wishes.ts";
 import { RISKS, type Risk, type RepoEntry, UNSUPERVISED_DEFAULTS, type UnsupervisedSettings, type VerdictStats, type WishRun } from "../../shared/types.ts";
 import { RISK_MARK } from "../../shared/verdict.ts";
@@ -11,6 +9,7 @@ import { repoLabel } from "./labels.ts";
 import { tagsFrom } from "./Instance.tsx";
 import { askConfirm } from "./Dialog.tsx";
 import { AcceptRisk, WishFacts } from "./WishFacts.tsx";
+import { WishNeedsYou } from "./WishNeedsYou.tsx";
 
 /** Tags typed as a list, kept when the field is left. */
 function TagsInput({ value, onChange }: { value: string[]; onChange: (tags: string[]) => void }) {
@@ -236,86 +235,6 @@ export function UnsupervisedSection(props: {
 const STAGE: Record<string, string> = { triaging: "reading", implementing: "implementing", verifying: "verifying", pr: "PR", "needs-human": "needs you", merged: "merged" };
 
 /**
- * A wish waiting for the user, in full: what it asks (the chat, the tool, the command), a way to the chat
- * that asks, and "carry on" (with answers to its questions, or a comment), as the remote page does.
- */
-function NeedsYou({ r, onOpenFeature, onOpenChat, close }: { r: WishRun; onOpenFeature: (id: string) => void; onOpenChat: (featureId: string, chatId: string) => void; close: () => void }) {
-  const questions = r.questions ?? [];
-  const [answers, setAnswers] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
-  const carryOn = async () => {
-    setBusy(true);
-    setSaid(null);
-    const res = await api.answerWish(r.key, questions.length ? questions.map((_, i) => answers[i] ?? "") : [answers[0] ?? ""], true).catch((e: Error) => ({ ok: false as const, error: e.message }));
-    setBusy(false);
-    setSaid(res.ok ? { ok: true, text: res.value } : { ok: false, text: res.error });
-  };
-  const field = (i: number, label: string) => (
-    <label key={i} className="needs-answer">
-      <span className="muted small">{label}</span>
-      <textarea rows={2} value={answers[i] ?? ""} onChange={(e) => setAnswers((a) => Object.assign([...a], { [i]: e.target.value }))} />
-    </label>
-  );
-  return (
-    <div className="unsup-needs">
-      <div className="unsup-run">
-        <span className="wish-stage stage-needs-human">⏸ {STAGE["needs-human"]}</span>
-        <button
-          className="link"
-          title={r.url}
-          onClick={() => {
-            close();
-            if (r.featureId) onOpenFeature(r.featureId);
-          }}
-        >
-          {wishName(r)} {r.title}
-        </button>
-      </div>
-      <WishFacts run={r} />
-      {r.note && (
-        <div className="unsup-note">
-          <Markdown remarkPlugins={[remarkGfm]}>{r.note}</Markdown>
-        </div>
-      )}
-      {questions.length > 0 ? questions.map((q, i) => field(i, q)) : field(0, "A comment on the issue (optional)")}
-      <div className="row unsup-actions">
-        {r.featureId && r.askingChatId && (
-          <button
-            title="Open the chat that asks, to answer it there"
-            onClick={() => {
-              close();
-              onOpenChat(r.featureId!, r.askingChatId!);
-            }}
-          >
-            Go to the chat
-          </button>
-        )}
-        <button
-          className="primary"
-          disabled={busy}
-          title={r.askingChatId ? "Once you have answered its chat, it carries on where it was; otherwise it removes sc:needs-human (posting your answers on the issue first) and carries on from triage" : "Removes sc:needs-human (posting your answers on the issue first) and the wish carries on from triage"}
-          onClick={() => void carryOn()}
-        >
-          {busy ? "Carrying on…" : "Carry on"}
-        </button>
-        <button className="link small" onClick={() => void api.openUrl(r.url)}>
-          issue
-        </button>
-        <button
-          className="link small"
-          title="Stop working on it here and give it back: another Superconductor may take it (this one will not, unless you take it over)"
-          onClick={() => void askConfirm(`Let go of ${wishName(r)}? Its chats stop here, its feature is kept, and the wish is new again for the other instances.`).then((ok) => void (ok && api.releaseWish(r.key)))}
-        >
-          let go
-        </button>
-      </div>
-      {said && <span className={said.ok ? "muted small" : "del small"}>{said.text}</span>}
-    </div>
-  );
-}
-
-/**
  * The sidebar's unsupervised indicator: how many wishes are being worked (and how many need you); a click
  * lists them, those that need you first and in full, with the stop switch.
  */
@@ -345,7 +264,7 @@ export function UnsupervisedIndicator({
           <div className="popover remote-popover">
             <b>Unsupervised</b>
             {human.map((r) => (
-              <NeedsYou key={r.key} r={r} onOpenFeature={onOpenFeature} onOpenChat={onOpenChat} close={() => setOpen(false)} />
+              <WishNeedsYou key={r.key} r={r} onOpenFeature={onOpenFeature} onOpenChat={onOpenChat} close={() => setOpen(false)} />
             ))}
             {active.map((r) => (
               <div key={r.key} className="unsup-run">

@@ -398,7 +398,7 @@ export function AppSidebar(props: {
             <span className="spacer" />
             <UnsupervisedIndicator runs={state.wishRuns ?? []} onOpenFeature={select} onOpenChat={openChatAnywhere} />
             {inBrowser ? (
-              // Back to Offstage's phone layout (remembered on this device: see remote-page.ts).
+              // Back to Offstage's phone layout (it forgets this device's choice of the desktop one: layout.ts).
               <button className="link" title="Offstage's phone layout" onClick={() => location.assign("../?layout=phone")}>
                 📱 Phone layout
               </button>
