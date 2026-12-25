@@ -51,7 +51,7 @@ Configure can **import your repos from Conductor**, with their copy rules, scrip
 
 ## Checking the machine and updating
 
-Settings checks this machine's prerequisites and updates Superconductor in place: `git pull`, install, build, restart.
+Settings checks this machine's prerequisites and updates Superconductor in place: `git pull`, install, build, restart. On Windows, new dependencies are prepared beside the running app and swapped in while it restarts; if the new version does not start, the old one comes back and says why.
 
 ## Next
 

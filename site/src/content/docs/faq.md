@@ -45,7 +45,7 @@ Nothing. Optionally a `.devtools/` folder with scripts, what runs where, and rev
 
 ### How do I keep it up to date?
 
-Settings updates Superconductor in place: `git pull`, install, build, restart.
+Settings updates Superconductor in place: `git pull`, install, build, restart. On Windows, new dependencies are prepared beside the running app and swapped in while it restarts; if the new version does not start, the old one comes back and says why.
 
 ### Where are my transcripts, state and lessons?
 

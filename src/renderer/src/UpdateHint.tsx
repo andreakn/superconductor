@@ -63,7 +63,12 @@ export function UpdateHint({ peer, onOpen }: { peer: boolean; onOpen: (w: Workin
     // The peer shown came back (after its restart, say): its version again.
     const off = api.onRemoteReset(() => check(false));
     // An update when idle goes on in the main process: this hint follows it (and finds it again after a reload).
-    if (!peer) void api.updateStatus().then(setRun);
+    if (!peer)
+      void api.updateStatus().then((r) => {
+        setRun(r);
+        // The old version, started again after the swap failed (Windows): nobody saw that happen.
+        if (r?.state === "failed" && r.afterRestart) void tell(r.error);
+      });
     const offRun = peer
       ? () => {}
       : api.onUpdateRun((r) => {

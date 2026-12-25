@@ -4397,3 +4397,16 @@ Claude Code's sandbox (a user's own settings or a company's managed ones, both o
 - **Checked with the real sandbox** (macOS, Claude Code 2.1.355, a scripted model, a local origin): `git push` in the shell fails, `Push` succeeds. A repo chat can commit there; the central chat cannot (`index.lock`: its folder is not a repo, and the main checkout's `.git` is outside what it may write), so the agents are told to commit and push from a repo chat.
 - Not done: replying on PR threads, `git fetch`, and letting a sandboxed central chat commit.
 - **OS note:** `git` and `gh` through `execFile`, the same on every OS.
+
+## 403. On Windows, new dependencies are staged beside the running app and swapped in after it quits
+
+258 ran `npm install` from inside the app and, when Windows held a file (EBUSY/EPERM), asked the user to quit and install by hand. Every Electron, node-pty or agent SDK bump ends that way, Dependabot makes them weekly, and a PC updated from a phone or a peer has nobody to do it. This replaces 258's last sentence; macOS and Linux still install in place.
+
+- **Everything that can fail does so while the app runs.** `stageUpdate` (`core/updater.ts`) copies the checkout's files to `.superconductor-update/next` (gitignored, on the same disk so a rename is enough), and installs and builds there. It downloads Electron, which otherwise waits for its first start, and starts it once to load node-pty. A failure is an ordinary failed update: the window, the peer and the phone show it, and the app's files are untouched.
+- **A helper does the rest** (`scripts/finish-update.mjs`, plain Node, detached): waits for the app to end (30 s, then ends it), renames `node_modules` and `out`, starts the app with its old arguments. Renames are tried again for 90 s; after 10 s it ends the programs still running from the app's own `node_modules` (an agent that outlived it).
+- **It always ends with the app started.** When a rename fails, the new version exits with an error within a minute, or it has not said it is up within 3 minutes (`startedAfterUpdate`; Electron shows a dialog and runs on when the app fails to load), the old folders go back and the old version starts.
+- **The old version says so.** `result.json` holds the error and the commit that build really is, since the checkout has moved on: so the update is still offered, and the failed run shows in the window, on the phone and on a peer. Any later build is newer than the file, which then counts for nothing.
+- **A window updating a peer waits until the peer is back** instead of calling "restarting" done.
+- Without new dependencies nothing changes: the build runs in place, then the app relaunches.
+- Not done: undoing the `git pull`, or the data a new version wrote before it was undone. Needs about twice `node_modules` in disk space meanwhile.
+- **OS note:** Windows only (`stage` defaults to `win32`). The tests run it on every OS. Linux keeps the install in place, which works as it does on macOS.
