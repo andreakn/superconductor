@@ -38,6 +38,7 @@ import { useTerminals } from "./Terminals.tsx";
 import { nameLabel } from "../../shared/songs.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { SpeechLayer } from "./SpeechLayer.tsx";
+import { scrollShown, useDeckPart } from "./deckReport.ts";
 
 
 const api = window.superconductor;
@@ -220,6 +221,26 @@ export function App() {
     select(f.id);
     setTimeout(() => dispatch(`mainChat:${f.id}`), 50);
   };
+  // A feature's key on the Stream Deck: at the chat that asks, else as its row in the left pane opens it. From a peer
+  // on the radio, this instance is shown again first.
+  useDeckPart("peer", Boolean(peerId));
+  const deckWaits = useRef<{ id: string; hall?: string; chat?: string } | null>(null);
+  const openFromDeck = (d: { id: string; hall?: string; chat?: string }) => {
+    if (peerId) {
+      deckWaits.current = d;
+      return showInstance(null);
+    }
+    const f = appState().features.find((x) => x.id === d.id);
+    if (!f) return openInHall(d.id, d.hall, d.chat ? { chat: d.chat } : {});
+    if (d.chat) openChatAnywhere(d.id, d.chat);
+    else openMainChat(f);
+  };
+  useEffect(() => {
+    const d = deckWaits.current;
+    if (peerId || !d) return;
+    deckWaits.current = null;
+    openFromDeck(d);
+  }, [peerId]);
   /** The Music tab's grouping: by status (sections and folders) or by attention (what features want of the user). */
   const [sidebarGroup, setSidebarGroup] = useState<SidebarGroup>(() => (localStorage.getItem("superconductor-sidebar-group") === "attention" ? "attention" : "status"));
   const [busy, setBusy] = useState<string | null>(null);
@@ -635,6 +656,16 @@ export function App() {
     if (c === "openCoda") setScreen("coda");
     if (c === "back" || c === "forward") places.go(c === "back" ? -1 : 1);
     if (c === "nextUnread") openNextUnread();
+    if (c.startsWith("deckOpen:")) {
+      const [id, hall, chat] = c.slice("deckOpen:".length).split("|");
+      openFromDeck({ id, ...(hall ? { hall } : {}), ...(chat ? { chat } : {}) });
+    }
+    if (c.startsWith("deckScreen:")) {
+      const to = c.slice("deckScreen:".length) as Screen;
+      setScreen((s) => (s === to ? "feature" : to));
+    }
+    if (c.startsWith("deckScroll:")) scrollShown(Number(c.slice("deckScroll:".length)));
+    if (c.startsWith("deckSay:")) setError(c.slice("deckSay:".length));
     if (c.startsWith("openEnded:")) showEnded(c.slice("openEnded:".length));
     // The chat on screen moved to another hall (its row is in the Chats tab): the newest other chat takes its place, as
     // when one is closed. A feature that moved falls back to the newest live one by itself.

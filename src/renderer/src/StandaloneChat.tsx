@@ -4,6 +4,7 @@ import type { Chat } from "../../shared/chat.ts";
 import { type Feature, featureTheme, type Terminal } from "../../shared/types.ts";
 import { ChatArea } from "./Chat.tsx";
 import { useCommand } from "./commands.ts";
+import { useReportPlace, useRestorePlace } from "./viewHistory.ts";
 import { OpenAppButton } from "./Menu.tsx";
 import { tell } from "./Dialog.tsx";
 import { TerminalPanel, useTerminalDrawer } from "./Terminals.tsx";
@@ -32,7 +33,14 @@ export function StandaloneChatView(props: {
   const artifacts = useArtifacts(f, tab === "artifacts");
   const attachments = useAttachments(f, tab === "attachments");
   const drawer = useTerminalDrawer(f);
+  // Its tab is part of the place on screen: for back and forward, and for the Stream Deck's keys.
+  useReportPlace("view", { feature: f.id, scope: "feature", tab });
+  useRestorePlace((p) => {
+    if (p.screen === "feature" && p.feature === f.id && (p.tab === "chat" || p.tab === "artifacts" || p.tab === "attachments")) setTab(p.tab);
+  });
   useCommand(async (c) => {
+    if (c === "deckTab:chat" || c === "showChat") setTab("chat");
+    if (c === "deckTab:artifacts") setTab("artifacts");
     if (c === "toggleTerminal") drawer.setOpen(!drawer.open);
     if (c === "newTerminal") {
       const r = await api.openShell(f.id);

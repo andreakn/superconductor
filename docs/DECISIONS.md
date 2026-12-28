@@ -51,13 +51,13 @@ to this index, under every area it is about.
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
 - **Notifications, sounds and attention**: 47, 48, 94, 98, 137, 155, 177, 184, 217, 218,
-  252, 254, 287, 322, 340, 385, 389
+  252, 254, 287, 322, 340, 385, 389, 406
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
-  360–362, 374, 384, 385, 394, 396, 399, 403
+  360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
-  331, 333, 334, 353, 356, 365, 392, 396, 402
+  331, 333, 334, 353, 356, 365, 392, 396, 402, 406
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
   356, 378, 394, 396, 404
@@ -4482,3 +4482,18 @@ Features were told apart by reading titles. With close to twenty live ones that 
 - **320 of Lucide's icons (ISC), generated into `shared/pictures-data.ts`** by `scripts/make-pictures.mjs`, about 120 KB, with the words software work uses for them. No new dependency. Emoji were left out: they look different on each OS, and their own colours compete with the states'.
 - Not done: pictures in Offstage's phone layout and on the Board. The site's older full-window screenshots still show the left pane without them.
 - **OS note:** plain SVG in the window, the same on macOS, Windows and Linux.
+
+## 406. Stream Deck: driven by the app itself over WebHID, with the same deck on screen
+
+A feature on every key of an Elgato Stream Deck: its picture (405) says which one, the key around it how it is, a press opens it. The user asked for it without Elgato's app.
+
+- **WebHID in a hidden window** (`deckwindows.ts`, `deck/usb.ts`, `@elgato-stream-deck/webhid`, MIT), not a plugin for Elgato's app and not `node-hid`: no second program, no native module. The window has a session of its own that may use HID devices of Elgato's (vendor 0x0fd9) only; the app's own window may use none. It works with the app's window closed or minimised.
+- **The main process decides, the windows draw.** What is on each key is a pure function of what is known (`shared/deck.ts`: `deckNow`), for any size; `core/deck.ts` holds the pages and presses, `core/deckworld.ts` the features' states by the window's own rules (`attention.ts`). The deck on screen gets the same frames, so it is a true preview, and what everything can be tested with.
+- **What only the window knows, it tells** (`deckReport.ts`): the place on screen, and what the open feature's header offers (Create PRs, Fix CI, Merge…). A press then uses the window's own buttons' actions, so the deck has no rules of its own for them.
+- **Keys keep their places.** A feature that ends leaves its key empty; the next new one takes the first free key. Nothing moves by itself, or the hand would have to look. Wishes worked unsupervised take no key; Next opens those that need you.
+- **Presses that cost something are guarded.** Merge is pressed twice, and what is confirmed names the number of PRs. A question or request must have been on the deck for 600 ms before a press answers it. Allow is there only while the window shows that request, because a key has no room for all of a command. Archive and delete are not on the deck.
+- **A locked screen makes the keys dark and dead**; on quitting, or turning it off, the decks show Elgato's logo again rather than what was last known.
+- **Off until turned on** (Configure → Deck; `deck.json` in the data folder): it takes the deck over from Elgato's app, and the two cannot share one.
+- **While a deck is attached the PRs of the features on its keys are looked at every 3 minutes**, one feature at a time (15 for those asleep or in prod): the window only asks for the open one.
+- Not supported: the Pedal, the Galleon K100 and the Network Dock. Not tried yet on a real deck: the USB part was checked with invented devices that answer as the real ones do, for the XL, + and Neo.
+- **OS note:** no native module. **Linux** needs a udev rule before the deck can be opened (Configure shows it), has no lock-screen event in Electron, so the keys stay lit there, and cannot drive the first 15-key model (2017) this way. Windows and Linux are untested.

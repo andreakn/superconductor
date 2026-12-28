@@ -3266,3 +3266,9 @@ button.dictate.starting, button.dictate.transcribing { color: var(--accent); cur
 .speech-model-actions { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .speech-model progress { width: 110px; accent-color: var(--accent); }
 .speech-error { display: block; }
+
+/* Configure → Stream Deck */
+.deck-list { margin: 4px 0 10px; padding-left: 26px; }
+.deck-list code { user-select: all; overflow-wrap: anywhere; }
+.deck-light { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.deck-light input { width: 220px; }

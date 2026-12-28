@@ -79,14 +79,14 @@ export function useFeatureActions(p: {
   const toCreate = toCreateNames ? f.repos.filter((r) => toCreateNames.includes(r.name)) : null;
   const canMergeAll = f.archived ? null : allCanMerge(prRepos);
   const [merging, setMerging] = useState(false);
-  /** Merges every cleared PR, one after the other, each with its repo's merge method (the last one used, where allowed). */
-  const mergeAll = async (names: string[]) => {
+  /** Merges every cleared PR, one after the other, each with its repo's merge method (the last one used, where allowed). `sure`: it was confirmed already (on the Stream Deck). */
+  const mergeAll = async (names: string[], sure = false) => {
     const preferred = localStorage.getItem("superconductor-merge-method") as MergeMethod | null;
     const plan = names.map((n) => {
       const pr = prRepos.find((r) => r.name === n)!.pr!;
       return { repo: n, pr: pr.number, method: pickMergeMethod(preferred, pr.mergeMethods) };
     });
-    if (!(await askConfirm(`Merge ${plan.length} PRs?\n\n${plan.map((p) => `${repoLabel(p.repo)} #${p.pr} (${p.method})`).join("\n")}`))) return;
+    if (!sure && !(await askConfirm(`Merge ${plan.length} PRs?\n\n${plan.map((p) => `${repoLabel(p.repo)} #${p.pr} (${p.method})`).join("\n")}`))) return;
     setMerging(true);
     const failed: string[] = [];
     for (const p of plan) {

@@ -4,7 +4,8 @@
 // `data-no-speech` on it, or around it, gets none.
 import { useEffect, useRef, useState } from "react";
 import { insertAt, isDictatable, SPEECH_LANGUAGES } from "../../shared/speech.ts";
-import { dispatch } from "./commands.ts";
+import { dispatch, useCommand } from "./commands.ts";
+import { useDeckPart } from "./deckReport.ts";
 import { tell } from "./Dialog.tsx";
 import { MicIcon, StopIcon } from "./Icons.tsx";
 import { type MenuAt, MenuPopup } from "./Menu.tsx";
@@ -20,6 +21,9 @@ type Spot = { field: SpeechField; x: number; y: number; size: number };
 
 export function SpeechLayer({ peer }: { peer: boolean }) {
   const { on } = useSpeechPrefs();
+  useCommand((c) => {
+    if (c === "deckTalk:on" && !on && !window.superconductor.browser) void tell("Talk needs speech to text, which is off: turn it on in Configure → Look & sound.");
+  });
   if (!on || window.superconductor.browser) return null;
   return <Layer peer={peer} />;
 }
@@ -200,6 +204,9 @@ function Layer({ peer }: { peer: boolean }) {
     setMenu(null);
     if (speech.phase === "recording" && speech.field === field) return stopDictation();
     if (busy) return;
+    await dictate(field);
+  }
+  async function dictate(field: SpeechField): Promise<void> {
     dismissSpeechError();
     // A field never written in: after what it holds, not before it.
     if (!touched.current.has(field) && document.activeElement !== field) field.setSelectionRange(field.value.length, field.value.length);
@@ -212,6 +219,35 @@ function Layer({ peer }: { peer: boolean }) {
       else setLost((l) => [...l, text]);
     });
   }
+
+  // The Stream Deck's Talk key, while it is held: into the field the user is in, else the open question's own, else the message box.
+  const held = useRef(false);
+  useDeckPart("talk", speech.phase === "starting" || speech.phase === "recording" || speech.phase === "transcribing" ? speech.phase : undefined);
+  useCommand((c) => {
+    if (c === "deckTalk:off") {
+      held.current = false;
+      const { phase } = speechState();
+      if (phase === "recording") stopDictation();
+      else if (phase === "starting") cancelDictation();
+    }
+    if (c !== "deckTalk:on" || held.current || busy) return;
+    held.current = true;
+    const there = (el: Element | null | undefined): el is SpeechField => Boolean(el && dictatable(el) && el.checkVisibility());
+    const target = (): SpeechField | undefined => [document.activeElement, ...[...document.querySelectorAll(".question.open .q-other")].reverse(), document.querySelector(".composer textarea")].find(there);
+    void (async () => {
+      let field = target();
+      if (!field) {
+        // Another tab is shown: its chat, where the message box is.
+        dispatch("showChat");
+        await new Promise((r) => setTimeout(r, 250));
+        field = target();
+      }
+      if (!field || !held.current) return;
+      await dictate(field);
+      // Let go before the microphone was there.
+      if (!held.current && speechState().phase === "recording") stopDictation();
+    })();
+  });
 
   const busy = speech.phase === "starting" || speech.phase === "recording" || speech.phase === "transcribing" ? speech : null;
   // The field dictated to is scrolled away or behind something: its controls are still at hand.

@@ -1,0 +1,270 @@
+// Draws a Stream Deck's keys, strip and dials on a canvas, for a deck on USB and the one on screen alike. Everything is
+// laid out on a key of 96 × 96 and scaled to the deck's own.
+import { DECK_ICONS } from "../../../shared/deck-icons.ts";
+import type { DeckDial, DeckFace, DeckState } from "../../../shared/deck.ts";
+import { hueColor, pictureNodes } from "../../../shared/pictures.ts";
+import type { PictureNode } from "../../../shared/pictures-data.ts";
+
+type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+const SIDE = 96;
+const FONT = `"Helvetica Neue", "Segoe UI", Arial, "Liberation Sans", sans-serif`;
+/** What is around the plate: full colours, never a plate's tint. */
+const AROUND: Record<DeckState, string> = { needs: "#e5141f", failing: "#ff8a00", review: "#1668ff", working: "#101010", done: "#101010", asleep: "#101010" };
+const REPO_TONE = { none: "#555555", open: "#2fae62", waiting: "#d6a400", failing: "#ff8a00", merged: "#8957e5" } as const;
+
+/** The light round a working key takes so many steps for one round: each a picture sent to the deck, kept for the next round. */
+export const STEPS = 12;
+export const STEP_MS = 160;
+/** The pulse of a key that asks: dimmed every other half second. */
+export const PULSE_EVERY = 3;
+/** Whether a face moves now: it is drawn again at every step. */
+export const moves = (f: DeckFace, now: number): boolean => f.t === "feature" && (Boolean(f.busy) || f.state === "working" || Boolean(f.picked) || (f.pulse !== undefined && now < f.pulse));
+
+function paths(nodes: PictureNode[]): Path2D {
+  const out = new Path2D();
+  for (const [tag, a] of nodes) {
+    const n = (k: string) => Number(a[k] ?? 0);
+    const p = new Path2D(tag === "path" ? a.d : undefined);
+    if (tag === "circle") p.arc(n("cx"), n("cy"), n("r"), 0, 7);
+    else if (tag === "ellipse") p.ellipse(n("cx"), n("cy"), n("rx"), n("ry"), 0, 0, 7);
+    else if (tag === "rect") p.roundRect(n("x"), n("y"), n("width"), n("height"), a.rx || a.ry ? Number(a.rx ?? a.ry) : 0);
+    else if (tag === "line") {
+      p.moveTo(n("x1"), n("y1"));
+      p.lineTo(n("x2"), n("y2"));
+    } else if (tag === "polyline" || tag === "polygon") {
+      const xy = (a.points ?? "").trim().split(/[\s,]+/).map(Number);
+      for (let i = 0; i + 1 < xy.length; i += 2) i ? p.lineTo(xy[i], xy[i + 1]) : p.moveTo(xy[i], xy[i + 1]);
+      if (tag === "polygon") p.closePath();
+    }
+    out.addPath(p);
+  }
+  return out;
+}
+const kept = new Map<string, Path2D>();
+function iconPath(name: string, nodes: () => PictureNode[]): Path2D {
+  let p = kept.get(name);
+  if (!p) kept.set(name, (p = paths(nodes())));
+  return p;
+}
+function icon(c: Ctx, path: Path2D, x: number, y: number, size: number, color: string, width: number, alpha = 1): void {
+  c.save();
+  c.translate(x, y);
+  c.scale(size / 24, size / 24);
+  c.globalAlpha = alpha;
+  c.strokeStyle = color;
+  c.lineWidth = width;
+  c.lineCap = "round";
+  c.lineJoin = "round";
+  c.stroke(path);
+  c.restore();
+}
+const picture = (name: string) => iconPath(`p:${name}`, () => pictureNodes(name));
+const sign = (name: keyof typeof DECK_ICONS) => iconPath(`d:${name}`, () => DECK_ICONS[name] as unknown as PictureNode[]);
+
+/** A line of text, made smaller (and at last cut) until it fits. */
+function text(c: Ctx, s: string, x: number, y: number, size: number, color: string, weight: number, fit: number, align: CanvasTextAlign = "center"): void {
+  let px = size;
+  c.fillStyle = color;
+  c.textAlign = align;
+  c.textBaseline = "alphabetic";
+  const set = () => (c.font = `${weight} ${px}px ${FONT}`);
+  set();
+  while (c.measureText(s).width > fit && px > size * 0.75) {
+    px -= 0.5;
+    set();
+  }
+  let shown = s;
+  while (shown.length > 1 && c.measureText(shown).width > fit) shown = `${shown.replace(/…$/, "").slice(0, -1)}…`;
+  c.fillText(shown, x, y);
+}
+/** Words over lines that fit; null when they need more than `most`. */
+function lines(c: Ctx, s: string, fit: number, most: number): string[] | null {
+  const out: string[] = [];
+  for (const w of s.split(/\s+/).filter(Boolean)) {
+    const last = out.at(-1);
+    if (last !== undefined && c.measureText(`${last} ${w}`).width <= fit) out[out.length - 1] = `${last} ${w}`;
+    else if (c.measureText(w).width > fit) return null;
+    else out.push(w);
+  }
+  return out.length <= most ? out : null;
+}
+function block(c: Ctx, s: string, top: number, bottom: number, color: string, weight: number): void {
+  const high = bottom - top;
+  for (let px = 16; px >= 8; px -= 0.5) {
+    c.font = `${weight} ${px}px ${FONT}`;
+    const l = lines(c, s, SIDE - 12, Math.floor(high / (px * 1.15)));
+    if (!l && px > 8) continue;
+    // At the smallest size a word may still be too wide: then it is cut into lines wherever it must be.
+    const shown = l ?? (s.match(/.{1,16}/gu) ?? []).slice(0, Math.floor(high / (px * 1.15)));
+    const y = top + (high - shown.length * px * 1.15) / 2 + px * 0.92;
+    c.fillStyle = color;
+    c.textAlign = "center";
+    c.textBaseline = "alphabetic";
+    shown.forEach((t, i) => c.fillText(t, SIDE / 2, y + i * px * 1.15));
+    return;
+  }
+}
+const round = (c: Ctx, x: number, y: number, w: number, h: number, r: number) => {
+  c.beginPath();
+  c.roundRect(x, y, w, h, r);
+};
+function badge(c: Ctx, s: string, bg: string, color: string): void {
+  c.font = `800 16px ${FONT}`;
+  const w = Math.max(24, c.measureText(s).width + 12);
+  c.fillStyle = bg;
+  round(c, 90 - w, 6, w, 24, 12);
+  c.fill();
+  c.fillStyle = color;
+  c.textAlign = "center";
+  c.textBaseline = "alphabetic";
+  c.fillText(s, 90 - w / 2, 23.5);
+}
+
+/** A piece of light running along the key's edge, at `at` (0..1) of its round. The edge is the whole key's, also of one that is not square. */
+function light(c: Ctx, x: number, y: number, w: number, h: number, at: number, on: string, off: string): void {
+  const r = 9;
+  const around = 2 * (w + h) - 8 * r + 2 * Math.PI * r;
+  round(c, x, y, w, h, r);
+  c.lineCap = "round";
+  c.strokeStyle = off;
+  c.lineWidth = 4;
+  c.stroke();
+  c.strokeStyle = on;
+  c.lineWidth = 5;
+  c.setLineDash([around / 4, (around * 3) / 4]);
+  c.lineDashOffset = -at * around;
+  c.stroke();
+  c.setLineDash([]);
+}
+
+/** Draws a face over the whole of a w × h key. `step`: where moving ones are in their round. */
+export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number, now: number): void {
+  const scale = Math.min(w, h) / SIDE;
+  // The key's edges, in the units everything is laid out in (a wide key has room beside the square).
+  const left = (SIDE - w / scale) / 2;
+  const top = (SIDE - h / scale) / 2;
+  c.save();
+  c.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
+  const fill = (color: string) => {
+    c.fillStyle = color;
+    c.fillRect(left, top, w / scale, h / scale);
+  };
+  if (f.t === "blank") fill("#000");
+  else if (f.t === "empty") {
+    fill("#000");
+    c.strokeStyle = "#3a3a3a";
+    c.lineWidth = 3;
+    c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(48, 40);
+    c.lineTo(48, 56);
+    c.moveTo(40, 48);
+    c.lineTo(56, 48);
+    c.stroke();
+  } else if (f.t === "feature") {
+    const pulsing = f.pulse !== undefined && now < f.pulse && Math.floor(step / PULSE_EVERY) % 2 === 1;
+    const bg = pulsing ? "#6d0a10" : AROUND[f.state];
+    fill(bg);
+    const calls = f.state === "needs" || f.state === "failing" || f.state === "review";
+    const lit = calls || f.state === "working";
+    if (f.picked) light(c, left + 3, top + 3, w / scale - 6, h / scale - 6, step / STEPS, "#ffffff", "#ffffff");
+    else if (f.busy || f.state === "working") light(c, left + 3, top + 3, w / scale - 6, h / scale - 6, step / STEPS, "#ffffff", calls ? "#00000055" : "#3a3a3a");
+    const tint = hueColor(f.hue);
+    const r = f.chat ? 27 : 13;
+    if (lit) {
+      c.fillStyle = "#000";
+      round(c, 19, 7, 58, 58, r + 2);
+      c.fill();
+      c.fillStyle = tint;
+      round(c, 21, 9, 54, 54, r);
+      c.fill();
+      icon(c, picture(f.icon), 30, 18, 36, "#141414", 2.3);
+    } else {
+      c.fillStyle = "#1b1b1b";
+      round(c, 22, 10, 52, 52, r - 1);
+      c.fill();
+      c.globalAlpha = f.state === "asleep" ? 0.35 : 0.6;
+      c.strokeStyle = tint;
+      c.lineWidth = 1.5;
+      c.stroke();
+      c.globalAlpha = 1;
+      icon(c, picture(f.icon), 30, 18, 36, tint, 2.1, f.state === "asleep" ? 0.45 : 0.9);
+    }
+    // White on orange is hard to read from a distance.
+    const ink = f.state === "failing" ? "#000" : "#fff";
+    if (calls) {
+      c.fillStyle = "#fff";
+      c.beginPath();
+      c.arc(78, 17, 13, 0, 7);
+      c.fill();
+      if (f.state === "review") icon(c, sign("eye"), 68.5, 7.5, 19, AROUND.review, 2.8);
+      else text(c, f.state === "needs" ? "?" : "!", 78, 23.5, 19, f.state === "needs" ? AROUND.needs : "#000", 900, 24);
+    }
+    if (f.open) {
+      c.fillStyle = "#fff";
+      round(c, 7, 67, 82, 17, 4);
+      c.fill();
+      text(c, f.label, 48, 80, 13, "#000", 800, 78);
+    } else text(c, f.label, 48, 80, 13, f.state === "done" ? "#c9c9c9" : f.state === "asleep" ? "#7d7d7d" : ink, 700, 84);
+    if (f.stage !== undefined)
+      for (let i = 0; i < 4; i++) {
+        c.globalAlpha = i < f.stage ? 1 : 0.25;
+        c.fillStyle = ink;
+        round(c, 20 + i * 14.5, 87.5, 12.5, 3.5, 1.7);
+        c.fill();
+      }
+    c.globalAlpha = 1;
+  } else if (f.t === "control") {
+    const all = f.hot === "all";
+    fill(all ? AROUND.needs : f.on ? "#f2f2f2" : "#000");
+    const ink = f.on ? "#000" : f.dim ? "#5c5c5c" : "#fff";
+    icon(c, sign(f.icon), 30, 16, 36, ink, 1.9);
+    text(c, f.label, 48, 76, 13, ink, 600, 86);
+    if (f.sub) text(c, f.sub, 48, 90, 10.5, f.on ? "#333" : all ? "#fff" : f.dim ? "#5c5c5c" : "#a5a5a5", 500, 86);
+    if (f.badge) badge(c, f.badge, f.hot === "badge" ? AROUND.needs : f.on ? "#000" : "#fff", f.hot === "badge" || f.on ? "#fff" : "#000");
+  } else if (f.t === "text") {
+    const [bg, ink] = { said: ["#000", "#ddd"], choice: ["#33363b", "#fff"], chosen: ["#f2f2f2", "#000"], sure: ["#fff", "#000"] }[f.tone];
+    fill(bg);
+    if (f.num !== undefined) text(c, String(f.num), 10, 24, 18, ink, 900, 30, "left");
+    block(c, f.text, f.num === undefined ? 6 : 28, 90, ink, 700);
+  } else {
+    fill("#000");
+    c.fillStyle = REPO_TONE[f.tone];
+    c.fillRect(left, top, w / scale, 10 - top);
+    block(c, f.name, 14, 58, "#fff", 700);
+    text(c, f.pr, 48, 74, 13, "#fff", 800, 86);
+    if (f.sub) text(c, f.sub, 48, 89, 10.5, "#a5a5a5", 500, 86);
+  }
+  c.restore();
+}
+
+/** What a dial is for, on its part of the strip over it. */
+export function drawDial(c: Ctx, x: number, w: number, h: number, d: DeckDial): void {
+  c.save();
+  c.translate(x, 0);
+  c.scale(h / 100, h / 100);
+  const wide = (w * 100) / h;
+  c.fillStyle = d.hot && !d.badge ? AROUND.needs : "#000";
+  c.fillRect(0, 0, wide, 100);
+  c.fillStyle = "#2a2a2a";
+  c.fillRect(wide - 1, 18, 1, 64);
+  const ink = d.dim ? "#5c5c5c" : "#fff";
+  icon(c, sign(d.icon), 16, 28, 44, ink, 1.9);
+  text(c, d.label, 74, d.sub ? 48 : 58, 24, ink, 700, wide - 84, "left");
+  if (d.sub) text(c, d.sub, 74, 74, 17, d.dim ? "#5c5c5c" : "#a5a5a5", 500, wide - 84, "left");
+  if (d.badge) {
+    c.fillStyle = d.hot ? AROUND.needs : "#fff";
+    c.beginPath();
+    c.arc(56, 26, 15, 0, 7);
+    c.fill();
+    text(c, d.badge, 56, 32.5, 18, d.hot ? "#fff" : "#000", 800, 26);
+  }
+  c.restore();
+}
+
+/** The Neo's own small screen: one line. */
+export function drawLine(c: Ctx, w: number, h: number, s: string): void {
+  c.fillStyle = "#000";
+  c.fillRect(0, 0, w, h);
+  text(c, s, w / 2, h / 2 + 6, 17, "#fff", 600, w - 16);
+}

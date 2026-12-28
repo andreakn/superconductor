@@ -77,6 +77,13 @@ const api: SuperconductorApi = {
     };
   },
   reportWatching: (featureId) => ipcRenderer.send("watch:report", featureId),
+  reportDeck: (report) => ipcRenderer.send("deck:report", report),
+  reportSeen: (visible, read) => ipcRenderer.send("deck:seen", visible, read),
+  onDeckChanged: (listener) => {
+    const handler = (_e: unknown, status: Parameters<typeof listener>[0]) => listener(status);
+    ipcRenderer.on("deck:changed", handler);
+    return () => ipcRenderer.removeListener("deck:changed", handler);
+  },
 
   onAutopilotNews: (listener) => {
     const handler = (_e: unknown, n: { featureId: string; text: string; landed: boolean; fight?: boolean }) => listener(n);

@@ -306,6 +306,10 @@ function installBrowserApi(): void {
     termWrite: () => {},
     termResize: () => {},
     reportWatching: () => {},
+    // The Stream Deck is that machine's, and shows what its own window does.
+    reportDeck: () => {},
+    reportSeen: () => {},
+    onDeckChanged: none,
     // The desktop's look is the desktop's own: Settings here sets it there (POST api/look, as Offstage's 🎨 Look does)
     // and the feed brings every change back (`page` notices below).
     onLook: on("app:look"),

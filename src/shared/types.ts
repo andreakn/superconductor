@@ -1,4 +1,5 @@
 // Shapes shared by the main process, the preload bridge and the renderer.
+import type { DeckReport, DeckSettings, DeckStatus } from "./deck.ts";
 import type { Automation, AutomationInput, AutomationRun, AutomationsOverview } from "./automations.ts";
 import type { CodaOverview, Lesson } from "./coda.ts";
 import type { TuningMute, TuningOverview } from "./tuning.ts";
@@ -1665,7 +1666,9 @@ export type MenuCommand =
   | "prevFeature"
   | "back"
   | "forward"
-  | "nextUnread";
+  | "nextUnread"
+  /** From the Stream Deck (shared/deck.ts, main's runDeck). */
+  | `deck${string}:${string}`;
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -1881,6 +1884,16 @@ export type SuperconductorApi = {
   onLinerNotes(listener: (e: { done: number; total: number } | null) => void): () => void;
   /** Which feature the window shows now: null when none, or the window is hidden or not focused (looking time, core/watching.ts). */
   reportWatching(featureId: string | null): void;
+  /** The Stream Deck (shared/deck.ts): its settings and the decks there are, changed, the one on screen opened, every key dealt out again. */
+  deckStatus(): Promise<DeckStatus>;
+  deckSet(change: Partial<DeckSettings>): Promise<DeckStatus>;
+  deckShow(): Promise<void>;
+  deckDeal(): Promise<void>;
+  onDeckChanged(listener: (s: DeckStatus) => void): () => void;
+  /** What the window shows and offers, for the deck's keys (deckReport.ts). */
+  reportDeck(report: DeckReport): void;
+  /** The chat on screen, and those just read: main knows then what finished unseen, also in halls not shown. */
+  reportSeen(visible: string | null, read: string[]): void;
   /** An archived chat's events, and the archived feature's own files. */
   archivedChat(folder: string, chatId: string): Promise<ChatEvent[]>;
   archivedDocs(folder: string): Promise<{ name: string; text: string }[]>;

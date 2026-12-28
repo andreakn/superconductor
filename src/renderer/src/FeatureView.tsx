@@ -52,7 +52,8 @@ import { SongName } from "./SongName.tsx";
 import { checkAgainMessage, defaultRepoChat, repoChatTabs } from "../../shared/repochat.ts";
 import { statusLabel } from "./SidebarRows.tsx";
 import { FeatureCost } from "./FeatureCost.tsx";
-import { useFeatureActions } from "./featureActions.ts";
+import { requestCopilot, startFight, useFeatureActions } from "./featureActions.ts";
+import { useDeckPart } from "./deckReport.ts";
 
 const api = window.superconductor;
 
@@ -313,6 +314,48 @@ export const FeatureView = memo(function FeatureView(props: {
     reported: (repo) => reported[repo]?.status,
     openChat,
     onJiraChanged: () => void loadJira(),
+  });
+  // The Stream Deck (shared/deck.ts): what this header offers, and its presses, which use the same buttons' actions.
+  const openPrs = overview.ov?.repos.filter((r) => r.pr && (r.pr.state === "OPEN" || r.pr.state === "DRAFT")).length ?? 0;
+  const changed = Object.values(diff.byRepo).flatMap((r) => r?.files ?? []);
+  const openTodos = docs?.todos.filter((t) => !t.done).length ?? 0;
+  useDeckPart(
+    "offers",
+    f.archived
+      ? undefined
+      : {
+          feature: f.id,
+          ...(toCreate && !f.autopilot ? { create: toCreate.length } : {}),
+          ...(canMergeAll && !merging ? { merge: canMergeAll.length } : {}),
+          ...(failingCi.length ? { fix: failingCi.length } : {}),
+          ...(f.autopilot ? { autopilot: fighting ? ("fight" as const) : ("on" as const) } : autoStart ? { autopilot: "can" as const } : {}),
+          ...(openPrs ? { openPrs } : {}),
+          ...(level !== "off" ? { jiraTab: true } : {}),
+          ...(jira.task ? { jira: jira.task } : {}),
+          ...(docs?.progress.total ? { plan: `${docs.progress.done} / ${docs.progress.total}` } : {}),
+          ...(openTodos ? { todos: openTodos } : {}),
+          ...(artifacts.length ? { artifacts: artifacts.length } : {}),
+          added: changed.reduce((n, x) => n + (x.additions ?? 0), 0),
+          deleted: changed.reduce((n, x) => n + (x.deletions ?? 0), 0),
+        },
+  );
+  useCommand((c) => {
+    if (f.archived) return;
+    if (c.startsWith("deckTab:")) setTab(c.slice("deckTab:".length) as FeatureTab);
+    if (c.startsWith("deckRepo:")) {
+      const repo = c.slice("deckRepo:".length);
+      if (f.repos.some((r) => r.name === repo)) openRepo(repo);
+    }
+    // What the key showed, for the feature it showed it for: not whatever is open or offered by now.
+    const [, what, id] = c.match(/^deckDo:(\w+):(.*)$/) ?? [];
+    if (!what || id !== f.id) return;
+    if (what === "create" && toCreate && !f.autopilot) void createPrs(false, toCreate);
+    if (what === "fix" && failingCi.length) void fixCi();
+    if (canMergeAll && !merging && what === `merge${canMergeAll.length}`) void mergeAll(canMergeAll, true);
+    if (what === "autopilot") autoStart?.onClick();
+    if (what === "manual") void api.stopAutopilot(f.id);
+    if (what === "fight") void startFight(f.id).then((r) => !r.ok && void tell(r.error));
+    if (what === "copilot") void requestCopilot(f.id).then((r) => !r.ok && void tell(r.error ?? "Copilot was not asked."));
   });
   const repoRow = (r: FeatureRepo, inline = false) => (
     <RepoRow

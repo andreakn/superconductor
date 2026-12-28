@@ -47,6 +47,7 @@ export default defineConfig({
             { label: "Halls, Board, Timeline, Todo", link: "/guides/halls/" },
             { label: "Liner notes", link: "/guides/liner-notes/" },
             { label: "Usage and cost", link: "/guides/usage/" },
+            { label: "Stream Deck", link: "/guides/stream-deck/" },
             { label: "Jira", link: "/guides/jira/" },
           ],
         },
