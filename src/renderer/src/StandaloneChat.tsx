@@ -10,6 +10,7 @@ import { TerminalPanel, useTerminalDrawer } from "./Terminals.tsx";
 import { ArtifactsView, AttachmentsView, useArtifacts, useAttachments } from "./Artifacts.tsx";
 import { SongName } from "./SongName.tsx";
 import { FeatureTitle } from "./FeatureView.tsx";
+import { PlateButton } from "./Picture.tsx";
 
 const api = window.superconductor;
 
@@ -44,7 +45,7 @@ export function StandaloneChatView(props: {
       <header className="ws-header">
         <div>
           <h1>
-            <SongName name={f.name} />
+            <PlateButton f={f} /> <SongName name={f.name} />
             <span className={`standalone-sub${f.title ? "" : " no-title"}`}>
               {" · "}
               <FeatureTitle f={f} placeholder="What is this chat about?" />

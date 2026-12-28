@@ -11,6 +11,7 @@ import { type MenuAt, type MenuItem, MenuPopup } from "./Menu.tsx";
 import { allMerged, useOverview } from "./Overview.tsx";
 import { askChoice, askText } from "./Dialog.tsx";
 import { NoteToSelf } from "./NoteToSelf.tsx";
+import { FeaturePlate, PicturePicker } from "./Picture.tsx";
 import { liveState, shippedAll } from "./stationState.ts";
 import { HUMAN_GLYPH, humanAtGlance, humanDecided, humanSummary } from "../../shared/github.ts";
 import { repoLabel, useRepoLabels } from "./labels.ts";
@@ -82,7 +83,7 @@ async function moveToHall(f: Feature, hall: Hall) {
 }
 
 /**
- * A left-pane row's gestures: double-click renames; right-click opens Rename…, Update blurb, Note to self… and, when
+ * A left-pane row's gestures: double-click renames; right-click opens Rename…, Picture…, Update blurb, Note to self… and, when
  * there are other halls, Move to «hall» for each of them (the halls are read as the menu opens). None for archived features.
  * `updating`: Update blurb is asking the agent.
  */
@@ -91,6 +92,7 @@ function useRowMenu(f: Feature) {
   const [updating, setUpdating] = useState(false);
   // Note to self…: the dialog, with the name of the hall the feature is in (the shown one: the sidebar lists only its features).
   const [noting, setNoting] = useState<{ hallName?: string } | null>(null);
+  const [picking, setPicking] = useState(false);
   if (f.archived) return { handlers: {}, popup: null, updating: false };
   const view = menu?.halls;
   const others = view ? view.halls.filter((h) => h.id !== view.active) : [];
@@ -101,9 +103,10 @@ function useRowMenu(f: Feature) {
   };
   const items: MenuItem[] = [
     { label: "Rename…", onClick: () => void renameTitle(f) },
+    { label: "Picture…", title: "The picture and tint you recognise it by", onClick: () => setPicking(true) },
     {
       label: "Update blurb",
-      title: "Ask the agent for a fresh short title from every prompt given in it (replaces a title you typed)",
+      title: "Ask the agent for a fresh short title, and a picture, from every prompt given in it (replaces a title you typed)",
       onClick: () => void (!updating && updateBlurb()),
     },
     "separator",
@@ -131,6 +134,7 @@ function useRowMenu(f: Feature) {
       <>
         {menu && <MenuPopup at={menu.at} items={items} onClose={() => setMenu(null)} />}
         {noting && <NoteToSelf f={f} hallName={noting.hallName} onClose={() => setNoting(null)} />}
+        {picking && <PicturePicker f={f} onClose={() => setPicking(false)} />}
       </>
     ),
     updating,
@@ -152,7 +156,10 @@ function ChatRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; wants
         {...menu.handlers}
         title={`♪ ${nameLabel(f.name)}\n${f.folder}\nDouble-click to rename`}
       >
-        <span className={`dot ${cls}`} title={title} />
+        <span className="ws-plate">
+          <FeaturePlate f={f} />
+          <span className={`dot ${cls}`} title={title} />
+        </span>
         <span className="ws-name">
           {f.title ? <span className="ws-title">{f.title}</span> : <span className="ws-title untitled">{nameLabel(f.name)}</span>}
           {(props.wants ?? 0) > 0 && <span className={`wants-ind${a?.waiting ? " needs" : ""}`}>{props.wants}</span>}
@@ -217,7 +224,10 @@ function FeatureRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; ru
       {...menu.handlers}
       title={tip}
     >
-      <span className={`dot ${cls}`} title={title} />
+      <span className="ws-plate">
+        <FeaturePlate f={f} />
+        <span className={`dot ${cls}`} title={title} />
+      </span>
       <span className="ws-name">
         {/* What it is about is the heading: the Jira task, else the title (agents keep it short); the song only without one. */}
         {f.jiraTask ? (

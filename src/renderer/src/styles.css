@@ -272,9 +272,30 @@ button.danger { color: var(--danger); }
 }
 button.icon { border: none; background: none; padding: 0 6px; font-size: 16px; color: var(--muted); }
 button.icon:hover { color: var(--accent); }
+/* A feature's picture on its plate (Picture.tsx). The plates' tints are fixed across looks: a feature is known by them,
+   and on a Stream Deck they are the same. */
+.plate { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; flex: none; }
+.plate.round { border-radius: 50%; }
+.plate svg, .picture-grid svg { width: 18px; height: 18px; fill: none; stroke: #1a1a1a; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.plate-button { border: none; background: none; padding: 0; vertical-align: middle; cursor: pointer; }
+.plate-button .plate, h1 > .plate { width: 30px; height: 30px; }
+.plate-button .plate svg, h1 > .plate svg { width: 21px; height: 21px; }
+.plate-button:hover .plate { box-shadow: 0 0 0 2px var(--accent); }
+.dialog .picture-top { flex-wrap: nowrap; }
+.picture-top .plate { width: 48px; height: 48px; border-radius: 12px; }
+.picture-top .plate.round { border-radius: 50%; }
+.picture-top .plate svg { width: 33px; height: 33px; }
+.picture-hue { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 1px solid var(--border); }
+.picture-hue.on { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+.picture-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 4px; height: 264px; overflow-y: auto; align-content: start; }
+.picture-grid button { display: grid; place-items: center; height: 36px; padding: 0; border: 1px solid transparent; background: none; border-radius: 7px; }
+.picture-grid button:hover { background: var(--bg); }
+.picture-grid button.on { border-color: var(--accent); background: var(--accent-soft); }
+.picture-grid svg { stroke: var(--text); }
+.picture-grid > .muted { grid-column: 1 / -1; }
 .ws-row {
   display: grid;
-  grid-template-columns: 10px 1fr;
+  grid-template-columns: 26px 1fr;
   grid-template-rows: auto auto;
   column-gap: 8px;
   width: 100%;
@@ -284,6 +305,9 @@ button.icon:hover { color: var(--accent); }
   padding: 6px 8px;
 }
 .ws-row:hover { background: var(--card); }
+/* The row's plate, its state's dot on the corner: who it is, and how it is. */
+.ws-plate { grid-column: 1; grid-row: 1 / span 2; align-self: start; position: relative; display: inline-flex; margin-top: 2px; }
+.ws-plate .dot { position: absolute; right: -4px; bottom: -4px; width: 10px; height: 10px; border: 2px solid var(--sidebar); box-sizing: content-box; }
 .ws-row.active { background: var(--accent-soft); }
 .ws-row.is-archived { opacity: 0.6; }
 /* A row with a × (Chats tab): the × sits at the row's top-right, over it, and shows on hover/focus. */

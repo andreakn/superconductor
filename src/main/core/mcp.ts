@@ -38,6 +38,11 @@ export const MAX_CHARS = 100_000;
 /** A standalone chat's title fits the sidebar row. */
 const CHAT_TITLE_MAX = 40;
 const userTitle = (f: Feature) => `The user chose the title "${f.title ?? ""}" by hand, so it stays. Do not set it again.`;
+/** The title tools' picture (shared/pictures.ts): asked for in words, so no list of names has to be told. */
+const PICTURE_ARG = z
+  .string()
+  .optional()
+  .describe('A picture for it: one common, concrete thing in one or two words, e.g. "shop", "fingerprint", "plug". The user recognises it by this at a glance, so give one with the first title, then leave it out (it keeps the one it has) unless the focus clearly changes.');
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
 /** What a tool returns: text, or text with images (Screenshot). */
@@ -120,6 +125,12 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
   const chat = () => ctx.chat?.();
   const coord = ctx.coord;
   const noCoord = "Coordination is not available here.";
+  /** Gives it the picture an agent asked for with its title; what to add to the tool's answer. */
+  const paint = (f: Feature, words?: string): string => {
+    if (!words?.trim() || !coord) return "";
+    const r = coord.setPicture(f.id, words);
+    return r.ok ? `\nPicture: ${r.value}` : `\nPicture not set: ${r.error}`;
+  };
   /** The feature's repos, or the one named (error text if unknown). */
   const reposFor = (repo?: string): FeatureRepo[] | string => {
     const all = feature().repos;
@@ -521,15 +532,16 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
       return text.length > MAX_CHARS ? `(the start is cut; the last ${MAX_CHARS} characters)\n\n${text.slice(-MAX_CHARS)}` : text;
     },
 
-    setFeatureTitle(args: { title: string }): string {
+    setFeatureTitle(args: { title: string; picture?: string }): string {
       if (!coord) return noCoord;
       const f = feature();
-      if (f.titleByUser) return userTitle(f);
+      const painted = paint(f, args.picture);
+      if (f.titleByUser) return userTitle(f) + painted;
       const t = args.title.trim().replace(/\s+/g, " ");
       if (!t) return "Give a title: a few words.";
       const title = t.length > BLURB_MAX ? `${t.slice(0, BLURB_MAX - 1).trimEnd()}…` : t;
       const r = coord.setTitle(f.id, title);
-      return r.ok ? `Title set: ${title}` : r.error;
+      return (r.ok ? `Title set: ${title}` : r.error) + painted;
     },
 
     listLessons(args: { repo?: string; retired?: boolean }): string {
@@ -630,15 +642,16 @@ export function superconductorHandlers(feature: () => Feature, comments: Comment
     },
 
     /** A standalone chat's own title, kept current by its agent (shown in the Chats tab instead of the song). */
-    setChatTitle(args: { title: string }): string {
+    setChatTitle(args: { title: string; picture?: string }): string {
       if (!coord) return noCoord;
       const f = feature();
-      if (f.titleByUser) return userTitle(f);
+      const painted = paint(f, args.picture);
+      if (f.titleByUser) return userTitle(f) + painted;
       const t = args.title.trim().replace(/\s+/g, " ");
       if (!t) return "Give a title: a few words.";
       const title = t.length > CHAT_TITLE_MAX ? `${t.slice(0, CHAT_TITLE_MAX - 1).trimEnd()}…` : t;
       const r = coord.setTitle(f.id, title);
-      return r.ok ? `Title set: ${title}` : r.error;
+      return (r.ok ? `Title set: ${title}` : r.error) + painted;
     },
 
     /** A standalone chat becomes a feature, in place, when the user asked its agent to promote it. */
@@ -1081,8 +1094,8 @@ const TOOLS: ToolDef[] = [
     copilot: "superconductor_set_feature_title",
     description:
       "Gives the feature a very short title (2-6 words) saying what the work is about: the feature's heading in the sidebar, where the user picks what to work on next (its song name only shows on hover). Set it once the first prompts make the work clear, and again when its focus clearly shifts.",
-    shape: { title: z.string().describe(`2-6 words, at most ${BLURB_MAX} characters, e.g. "Sidebar rows lead with the blurb"`) },
-    run: (h, a: { title: string }) => h.setFeatureTitle(a),
+    shape: { title: z.string().describe(`2-6 words, at most ${BLURB_MAX} characters, e.g. "Sidebar rows lead with the blurb"`), picture: PICTURE_ARG },
+    run: (h, a: { title: string; picture?: string }) => h.setFeatureTitle(a),
     only: "central",
   },
   {
@@ -1090,8 +1103,8 @@ const TOOLS: ToolDef[] = [
     copilot: "superconductor_set_chat_title",
     description:
       "Gives this chat a very short title (2-5 words) saying what it is about, shown in the sidebar instead of its name (a song). Set it once the topic is clear, and again when the subject clearly shifts; not every turn.",
-    shape: { title: z.string().describe("2-5 words, e.g. \"Postgres index tuning\"") },
-    run: (h, a: { title: string }) => h.setChatTitle(a),
+    shape: { title: z.string().describe("2-5 words, e.g. \"Postgres index tuning\""), picture: PICTURE_ARG },
+    run: (h, a: { title: string; picture?: string }) => h.setChatTitle(a),
     only: "standalone",
     alwaysLoad: true,
   },
@@ -1504,8 +1517,10 @@ export function superconductorInstructions(
     `When the work turns up a separate piece of work that is not this feature's, offer to start it as its own feature with ${n("StartFeature")} (a description that stands alone; it is linked to this one) instead of writing a description for the user to pass on; start it only when the user asks for it or agrees.`,
     !f.repos.length ? "If the user describes what they want, work out which repos it needs and propose them. If the request is unclear, ask first." : "",
     f.titleByUser
-      ? ""
-      : `Over the user's first few messages, work out what the feature is actually about and give it a very short title (2-6 words) with ${n("SetFeatureTitle")}: it is the feature's heading in the sidebar, where the user picks what to work on next, so name the outcome concretely (a title made from the start of the first message is only a placeholder). Refine it as the work becomes clearer, and give it a new one when its focus clearly changes; not every turn.`,
+      ? f.picture && f.picture.by !== "title"
+        ? ""
+        : `The user titled this feature. Once you know what it is about, give it a picture with ${n("SetFeatureTitle")} (its title as it is, and \`picture\`): the user tells their features apart by it.`
+      : `Over the user's first few messages, work out what the feature is actually about and give it a very short title (2-6 words) with ${n("SetFeatureTitle")}: it is the feature's heading in the sidebar, where the user picks what to work on next, so name the outcome concretely (a title made from the start of the first message is only a placeholder). With the first title, also give it a \`picture\`: the user tells their features apart by it. Refine it as the work becomes clearer, and give it a new one when its focus clearly changes; not every turn.`,
     "Run git commands inside the repo's folder. Each repo gets its own commits, branch and pull request. Stay inside this feature's folder.",
     ...f.repos.map((r) => lessonsText(r.name, lessonsOf(r.name))),
     lawsText(laws),
@@ -1620,7 +1635,7 @@ function standaloneInstructions(f: Feature, available: RepoEntry[], agent: "clau
       : "",
     `Put output worth keeping (notes, reports, analyses, diagrams, data you gathered) in ${join(f.folder, "artifacts")}/, with a clear file name (markdown for text): the user sees it in the chat's Artifacts tab, and it is kept with the chat.`,
     `Files the user attaches to a message are listed after it under "${ATTACHED_MARK}", by path: read them.`,
-    `Give this chat a very short title (2-5 words) with ${name(agent, "SetChatTitle")} as soon as its topic is clear, usually in your first reply: the user finds the chat in the sidebar by it (instead of the song). Call it again whenever the conversation's subject clearly shifts, not every turn. If it says the user chose the title, leave it.`,
+    `Give this chat a very short title (2-5 words) with ${name(agent, "SetChatTitle")} as soon as its topic is clear, usually in your first reply: the user finds the chat in the sidebar by it (instead of the song), and by its \`picture\`: give one with the first title. Call it again whenever the conversation's subject clearly shifts, not every turn. If it says the user chose the title, leave it.`,
     `The user may promote this chat to a feature (it keeps this folder and this conversation, and gets repos as git worktrees), archive it or delete it. When they ask you to promote it, do it with ${name(agent, "PromoteChat")} (the size they named, else piece); never promote it on your own. When the talk turns up separate pieces of work (say, several issues that should be handled apart), offer to start each as its own feature with ${name(agent, "StartFeature")}, one call per feature, with a description that stands alone (it is linked to this chat); start them only when the user asks for it or agrees, and this chat stays as it is. If what they ask for turns into code changes in a repo, add that repo to this chat first: with ${name(agent, "AddRepo")} when you are sure which one it is, else suggest it with ${name(agent, "ProposeRepos")} and wait for the user's answer. Then work in its worktree. Never change a main checkout, and never work around this with a clone elsewhere or a patch for the user to apply.`,
   ]
     .filter(Boolean)

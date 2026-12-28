@@ -16,6 +16,7 @@ import type { WorkedMusic } from "./worklog.ts";
 import type { TurnUsage } from "./linernotes.ts";
 import type { SpeechModelId, SpeechModelStatus } from "./speech.ts";
 import type { UsageRow } from "./usage.ts";
+import type { Picture } from "./pictures.ts";
 import type { AllowedSite, SiteScope } from "./pageurls.ts";
 
 export type SetupState = "none" | "running" | "ok" | "failed";
@@ -236,6 +237,8 @@ export type Feature = {
   title?: string;
   /** The user typed the title by hand: the agents' SetChatTitle/SetFeatureTitle leave it alone. */
   titleByUser?: boolean;
+  /** The picture it is told apart by (shared/pictures.ts); absent until its title or its agent names one. */
+  picture?: Picture;
   /** Absent = active. */
   status?: FeatureStatus;
   /** Every status change, by the user or by itself (autoStatus in shared/linernotes.ts), oldest first; the liner notes' phases come from it. */
@@ -1385,6 +1388,8 @@ export type FeatureJira = { task?: string; subtasks: Record<string, string> };
 /** What can be changed about a feature after it is made. `line: null` takes it off its line. */
 export type FeatureDetails = {
   title?: string;
+  /** The user's picture for it; null hands it back to its title and agents. */
+  picture?: Pick<Picture, "icon" | "hue"> | null;
   status?: FeatureStatus;
   /** What it waits for; only while the status is (or becomes) "waiting". Empty clears it. */
   waitingFor?: string;

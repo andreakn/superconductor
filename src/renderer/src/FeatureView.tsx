@@ -2,6 +2,7 @@
 import { memo, useEffect, useState } from "react";
 import { QuotaResumesChip } from "./Quota.tsx";
 import { StackedTabs } from "./StackedTabs.tsx";
+import { PlateButton } from "./Picture.tsx";
 import { ArchiveIcon, CodaIcon, HandIcon, PlaneIcon, PullRequestIcon } from "./Icons.tsx";
 import { AutopilotHolds } from "./AutopilotHolds.tsx";
 import { AutopilotWaiting, autopilotWaitingTitle } from "./AutopilotWaiting.tsx";
@@ -345,7 +346,7 @@ export const FeatureView = memo(function FeatureView(props: {
       <header className="ws-header">
         <div>
           <h1>
-            <SongName name={f.name} />{" "}
+            <PlateButton f={f} /> <SongName name={f.name} />{" "}
             <FeatureTitle f={f} />
             <FeatureCost featureId={f.id} />
             {/* Always by the title: blinking while on autopilot, translucent while off; either way it opens the steps menu. */}

@@ -4470,3 +4470,15 @@ Parity with the old page. "Driven": tapped in Chromium at 390×844 against a thr
 - Without new dependencies nothing changes: the build runs in place, then the app relaunches.
 - Not done: undoing the `git pull`, or the data a new version wrote before it was undone. Needs about twice `node_modules` in disk space meanwhile.
 - **OS note:** Windows only (`stage` defaults to `win32`). The tests run it on every OS. Linux keeps the install in place, which works as it does on macOS.
+
+## 405. Every feature has a picture: a pictogram on a tinted plate
+
+Features were told apart by reading titles. With close to twenty live ones that is slow, and a Stream Deck (the reason for this, next) has no room to read. A feature or chat now has `Feature.picture` (`shared/pictures.ts`): a pictogram of what it is about, a tint, and who chose it.
+
+- **Who and how stay apart.** The plate says which feature it is; its state is shown around it (the dot on its corner; on a deck, the key around the plate). The eight tints are soft and never a state's colour, and the same in every look, so a feature is known by the same picture everywhere.
+- **No two live features are given the same pictogram**, in any hall (the user may still pick one twice). Tints repeat once all eight are used, the least used first.
+- **The title's words choose first, then the agent, then the user** (`by`). A title's choice follows the title; an agent's stays until it names another; the user's stays until handed back. Features from before get theirs from their title at the start (`paintAll`), without asking an agent.
+- **Agents ask in words, not by name**: an optional `picture` ("shop", "fingerprint") on `SetFeatureTitle` and `SetChatTitle`, matched against names and tags (`findPictures`). A list of 320 names in every session's prompt would cost far more than it gives. Update blurb asks for one on a second line.
+- **320 of Lucide's icons (ISC), generated into `shared/pictures-data.ts`** by `scripts/make-pictures.mjs`, about 120 KB, with the words software work uses for them. No new dependency. Emoji were left out: they look different on each OS, and their own colours compete with the states'.
+- Not done: pictures in Offstage's phone layout and on the Board. The site's older full-window screenshots still show the left pane without them.
+- **OS note:** plain SVG in the window, the same on macOS, Windows and Linux.

@@ -38,7 +38,7 @@ export function blurbPrompt(f: { title?: string; jiraTask?: { key: string; summa
   return [
     "Below are the messages a developer wrote to coding agents while working on one feature, oldest first.",
     "Write the feature's title: a very short phrase (2-6 words, at most 48 characters) saying what the work is actually about, so the developer can pick it out of a list of features. Name the outcome or the change, concretely; no ticket keys, no quotes, no trailing period, no words like \"feature\" or \"implement\".",
-    "Weigh what the work turned out to be over its first wording. Answer with the title only, on one line.",
+    "Weigh what the work turned out to be over its first wording. Answer with the title on the first line, and on the second \"Picture: \" with the one common, concrete thing (one or two words, e.g. shop, fingerprint, plug) to draw for it. Nothing else.",
     f.title ? `Its title now: ${f.title}` : "",
     f.jiraTask?.summary ? `Its Jira task: ${f.jiraTask.summary}` : "",
     "",
@@ -46,6 +46,11 @@ export function blurbPrompt(f: { title?: string; jiraTask?: { key: string; summa
   ]
     .filter((l, i) => l || i > 0)
     .join("\n");
+}
+
+/** What the answer says to draw for it (its "Picture: …" line), if it does. */
+export function blurbPicture(answer: string): string | undefined {
+  return /^[\s*_]*picture[*_]*\s*:[*_\s]*([^\n*_]+)/im.exec(answer)?.[1].trim().replace(/[."'`]+/g, "") || undefined;
 }
 
 /** The agent's answer as a title: its first real line, without quotes, markdown or a "Title:" label; cut to BLURB_MAX. */

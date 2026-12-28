@@ -144,7 +144,7 @@ import { listDir, listFiles, readFileAt, readRepoFile, writeRepoFile } from "./c
 import { ARTIFACTS_DIR, type AttachmentInput, artifactPath, listArtifacts, listAttachments, saveAttachments } from "./core/artifacts.ts";
 import { doctor } from "./core/doctor.ts";
 import { checkRepo, Features, movePath, type RekeyOptions, scanRepos } from "./core/features.ts";
-import { blurbPrompt, cleanBlurb, promptsOf } from "./core/blurb.ts";
+import { blurbPicture, blurbPrompt, cleanBlurb, promptsOf } from "./core/blurb.ts";
 import { GitHub } from "./core/github.ts";
 import { Jira } from "./core/jira.ts";
 import { archivedFeature, closeSubtasks, findEmptySubtasks, liveFeature as cleanupFeature, mentionsKey, prSearchArgs } from "./core/subtaskcleanup.ts";
@@ -363,6 +363,7 @@ const github = new GitHub();
 const features = new Features(store, localConfig, store.paths(store.active).logsDir, jira, github);
 features.onJiraMoved = jiraMoved;
 features.useHalls({ active: () => store.active, config: configOf, logDir: (hall) => store.paths(hall).logsDir, hallOf: (id) => store.hallOf(id), has: (id) => store.has(id), move: (id, hall) => store.move(id, hall) });
+if (stateOk) features.paintAll();
 // Worktrees and features thrown away while Superconductor was quitting (in any hall): finish deleting them.
 for (const root of new Set(store.ids().flatMap((h) => featureRoots(configOf(h))))) void rm(join(root, ".superconductor-trash"), { recursive: true, force: true }).catch((e) => appLog.debug("main.rm", "failed (ignored)", e));
 /** The app's icon (assets/icon.svg, rendered by scripts/make-icon.mjs). */
@@ -620,6 +621,7 @@ const coordinator = new Coordinator({
   repos: (featureId) => addable(featureId),
   addRepo: (featureId, repo) => features.addRepo(featureId, repo),
   setTitle: (featureId, title) => features.setDetails(featureId, { title }, "agent"),
+  setPicture: (featureId, words) => features.setPicture(featureId, words),
   components: (featureId, repo) => lastComponents.get(`${featureId}\0${repo}`),
   sites,
   facts: async (r) => {
@@ -1176,10 +1178,14 @@ handle("feature:updateBlurb", (_e, featureId: string) =>
     const conductor = mine.find((c) => !c.repo && !c.lessons && !c.coda);
     const provider = providerOf(conductor ? (conductor.agent ?? "claude") : localConfig.defaultAgent);
     if (!provider?.ask) throw new Error("Its agent cannot be asked for a blurb.");
-    const title = cleanBlurb(await provider.ask(blurbPrompt(f, prompts), f.folder));
+    const answer = await provider.ask(blurbPrompt(f, prompts), f.folder);
+    const title = cleanBlurb(answer);
     if (!title) throw new Error("The agent gave no blurb.");
     const r = features.setDetails(featureId, { title }, "refresh");
     if (!r.ok) throw new Error(r.error);
+    // Its picture too, unless the user chose one (or nothing fits: then its title's words choose).
+    const picture = blurbPicture(answer);
+    if (picture) features.setPicture(featureId, picture);
     return title;
   }),
 );
