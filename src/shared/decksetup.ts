@@ -38,6 +38,7 @@ export type DeckSituation = (typeof SITUATIONS)[number]["id"];
 export const BUILTIN_PAGES = [
   { id: "home", label: "Home", hint: "Your features and chats" },
   { id: "feature", label: "A feature", hint: "The open feature: shown when it is opened from the deck" },
+  { id: "programs", label: "Programs", hint: "What the open feature can run: each started and stopped by its key" },
   { id: "answer", label: "Answer", hint: "What the open feature asks" },
   { id: "more", label: "More", hint: "Every screen, and the pages there are" },
   { id: "off", label: "Parking lot", hint: "What you parked, and the other features and chats without a key" },
@@ -101,21 +102,21 @@ const last = (m: DeckModel): Record<string, DeckItem> => {
 const DIALS: Partial<Record<DeckModelId, Pick<Standard, "dials" | "strip">>> = {
   plus: {
     dials: {
-      always: [d("features", "next"), d("scroll", "talk", "press"), d("slide", "slide"), d("pages", "more", "press")],
-      changes: [d("features", "next"), d("file", "talk"), d("change", "changes"), d("pages", "more", "press")],
+      always: [d("features", "nextBack"), d("scroll", "talk", "press"), d("slide", "slide"), d("pages", "more", "press")],
+      changes: [d("features", "nextBack"), d("file", "talk"), d("change", "changes"), d("pages", "more", "press")],
       answer: [d("options", "pick"), d("scroll", "talk", "press"), d("brightness"), d("pages", "more", "press")],
     },
     strip: { always: label(4), changes: [...label(), part("reading", 2), ...label()], answer: [...label(), part("ask", 2), ...label()] },
   },
   "plus-xl": {
     dials: {
-      always: [d("features", "next"), d("scroll", "talk", "press"), d("slide", "slide"), d("chats", "write"), d("history", item("screen", { screen: "board" })), d("pages", "more", "press")],
-      changes: [d("features", "next"), d("file", "talk"), d("change"), d("scroll", "changes"), d("history", item("screen", { screen: "board" })), d("pages", "more", "press")],
+      always: [d("features", "nextBack"), d("scroll", "talk", "press"), d("slide", "slide"), d("chats", "write"), d("history", item("screen", { screen: "board" })), d("pages", "more", "press")],
+      changes: [d("features", "nextBack"), d("file", "talk"), d("change"), d("scroll", "changes"), d("history", item("screen", { screen: "board" })), d("pages", "more", "press")],
       answer: [d("options", "pick"), d("scroll", "talk", "press"), d("brightness"), d("chats", "write"), d("history"), d("pages", "more", "press")],
     },
     strip: { always: label(6), changes: [...label(), part("reading", 2), ...label(3)], answer: [...label(), part("ask", 4), ...label()] },
   },
-  studio: { dials: { always: [d("features", "next"), d("pages", "more", "press")], answer: [d("options", "pick"), d("pages", "more", "press")] }, strip: {} },
+  studio: { dials: { always: [d("features", "nextBack"), d("pages", "more", "press")], answer: [d("options", "pick"), d("pages", "more", "press")] }, strip: {} },
   neo: { dials: {}, strip: { always: [part("status", 1)] } },
 };
 const quota = (which: string): DeckPartSetup => ({ item: item("quota", { which }), wide: 2 });

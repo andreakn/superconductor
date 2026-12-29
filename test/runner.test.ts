@@ -229,6 +229,27 @@ test("the same program running in another feature is flagged, and each feature's
   await runner.stopAll(a.id, 1000);
 });
 
+test("each program for a deck's keys: started, stopping, stopped, and one that failed", async () => {
+  const repo = join(dir, "decked");
+  mkdirSync(repo, { recursive: true });
+  writeFileSync(join(repo, "run.sh"), "trap 'sleep 0.6; exit 0' INT; echo up; while true; do sleep 0.1; done\n");
+  writeFileSync(join(repo, "run_bad.sh"), "exit 3\n");
+  const f = { id: "deck1", name: "oslo", repos: [{ name: "shop", path: repo, source: repo }] } as unknown as Feature;
+  const runner = new Runner({ terminals: terms, features: () => [f], repos: () => [], scriptsFor: () => ({ run: [] }), scriptEnv: () => ({}), monikersFile: () => undefined });
+  const states = () => (runner.glance().programs.deck1 ?? []).map((p) => [p.script, p.state, p.code]);
+  assert.deepEqual(states(), [["run.sh", "stopped", undefined], ["run_bad.sh", "stopped", undefined]]);
+  // Pressed twice at once: one is started.
+  await Promise.all([runner.turn("deck1", "shop", "run.sh", true), runner.turn("deck1", "shop", "run.sh", true), runner.turn("deck1", "shop", "run_bad.sh", true)]);
+  await until(() => states()[1][1] === "failed" && terms.output(terms.list("deck1").find((t) => t.script === "run.sh")?.id ?? "").includes("up"));
+  assert.deepEqual(states(), [["run.sh", "running", undefined], ["run_bad.sh", "failed", 3]]);
+  assert.equal(terms.list("deck1").length, 2);
+  const stopped = runner.turn("deck1", "shop", "run.sh", false);
+  assert.equal(states()[0][1], "stopping");
+  await stopped;
+  assert.equal(states()[0][1], "stopped");
+  assert.deepEqual(runner.summary().deck1, { running: 0, total: 2, programs: [] });
+});
+
 test("a program signed in to an Azure tenant starts with that tenant's store; the overview says which", async () => {
   const path = join(dir, "azure", "api");
   mkdirSync(path, { recursive: true });

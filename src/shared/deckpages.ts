@@ -27,6 +27,10 @@ function standardRows(page: string, c: DeckCtx): (DeckItem | null)[][] {
   const others = (ids: string) => ids.split(" ").flatMap((id) => (always.includes(id) ? [] : [item(id)]));
   if (page === "feature" && f?.chat) return [[item("self"), tab("chat"), tab("artifacts")], others("terminal stop keep")];
   if (page === "feature") return [[item("self"), ...["chat", "plan", "todo", "artifacts", "run", "prs", "jira"].map(tab)], many("repo", f?.repos.length ?? 0), others("autopilot fight fix copilot merge terminal stop keep")];
+  if (page === "programs") {
+    const all = many("program", f?.programs?.length ?? 0);
+    return [[item("self"), ...others("run")], ...Array.from({ length: Math.ceil(all.length / width) }, (_, i) => all.slice(i * width, (i + 1) * width))];
+  }
   if (page === "answer") {
     const keys = many("option", answerKeys(c).length);
     const say = f?.ask?.kind === "question" ? [item("talk")] : [];
@@ -41,7 +45,7 @@ function standardRows(page: string, c: DeckCtx): (DeckItem | null)[][] {
   }
   if (page === "off") return [many("offdeck", offDeck(w, slots).length)];
   // More: the controls this deck has no key or dial for, the screens, and the rest.
-  const all = [...Object.values(use.everywhere), ...use.dials("always").flatMap((d) => [d.press, d.turn])].map((x) => x?.id);
+  const all = [...Object.values(use.everywhere), ...use.dials("always").flatMap((d) => [d.press, d.turn])].map((x) => (x?.id === "nextBack" ? "next" : x?.id));
   const missing = ["next", "answer", "talk", "changes", "run", "step", "new", "orchestra", "lot", "keep", ...(m.strip ? ["stripView"] : [])].filter((id) => !all.includes(id)).map((id) => item(id));
   const rest = [
     item("back"),
@@ -161,14 +165,16 @@ export function stripViews(use: DeckInUse, w: DeckWorld): { id: string; name: st
 /** What is being done, as far as the dials and the strip go. */
 export const situationOf = (w: DeckWorld, v: DeckView): DeckSituation => (v.page === "answer" ? "answer" : openFeature(w) && w.report?.tab === "changes" ? "changes" : "always");
 
-const leads = (d: DeckDo | undefined): boolean => d?.do === "page";
+const leads = (d: DeckDo | undefined): boolean => d?.do === "page" || d?.do === "back";
 /** `strip`: which of its views the strip shows (the dials' names, when it has none by that name). */
 export function deckNow(w: DeckWorld, slots: DeckSlots, view: DeckView, m: DeckModel, own?: DeckSetup, strip: string = DIALS_VIEW): DeckNow {
   const use = inUse(m, own);
   const f = openFeature(w);
   let v = view;
   // The pages about the open feature go when it does, and Answer when there is nothing to answer any more; so does a page that was removed.
-  if ((v.page === "feature" && !f) || (v.page === "answer" && !f?.ask) || (!isBuiltinPage(v.page) && !use.pages[v.page])) v = HOME;
+  if (((v.page === "feature" || v.page === "programs") && !f) || (v.page === "answer" && !f?.ask) || (!isBuiltinPage(v.page) && !use.pages[v.page])) v = HOME;
+  // Another feature was opened meanwhile, with nothing to run.
+  if (v.page === "programs" && !f?.programs?.length) v = { ...v, page: "feature", at: 0 };
   const situation = situationOf(w, v);
   const views = stripViews(use, w);
   // What is asked is read on the strip while it is answered (Allow counts on it), whatever else it shows.
@@ -248,7 +254,7 @@ export function ownPages(page: string, m: DeckModel, own: DeckSetup | undefined,
   // As if none had a key: More then leads to those that have none, also when there are none today.
   const c: DeckCtx = { w, slots: [], v: { page, at: 0 }, use, m, ...(f ? { f } : {}), n: 0, of: 1, pages: 1 };
   const width = Math.max(...use.rows.map((r) => r.length), 1);
-  const rows = standardRows(page, c).map((r) => (r.some((x) => x?.id === "repo") || (page === "answer" && r.every((x) => x?.id === "option" || x?.id === "talk")) ? [...Array.from({ length: width - 1 }, () => item(page === "answer" ? "option" : "repo")), page === "answer" ? item("talk") : item("repo")] : r));
+  const rows = standardRows(page, c).map((r) => (r.some((x) => x?.id === "program") ? Array.from({ length: width }, () => item("program")) : r.some((x) => x?.id === "repo") || (page === "answer" && r.every((x) => x?.id === "option" || x?.id === "talk")) ? [...Array.from({ length: width - 1 }, () => item(page === "answer" ? "option" : "repo")), page === "answer" ? item("talk") : item("repo")] : r));
   if (fits(rows, use)) return { [page]: { keys: put(rows.flatMap((r, i) => r.map((it, j) => ({ key: use.rows[i][j], it })))) } };
   const seen = new Set<string>();
   const flat = rows.flat().filter((it): it is DeckItem => {
@@ -260,6 +266,7 @@ export function ownPages(page: string, m: DeckModel, own: DeckSetup | undefined,
     return first || it.id === "option";
   });
   if (page === "answer") return { answer: { keys: put(free.map((key, i) => ({ key, it: i === 0 ? item("said") : i === free.length - 1 && free.length > 3 ? item("talk") : item("option") }))) } };
+  if (page === "programs") return { programs: { keys: put(free.map((key, i) => ({ key, it: rows[0][i] ?? item("program") }))) } };
   const out: Record<string, { name?: string; keys: (DeckItem | null)[] }> = {};
   const room = Math.max(1, free.length - 1);
   const label = BUILTIN_PAGES.find((p) => p.id === page)?.label ?? "Page";

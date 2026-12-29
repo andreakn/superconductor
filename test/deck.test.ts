@@ -13,6 +13,7 @@ import {
   type DeckFrame,
   type DeckKey,
   type DeckModelId,
+  type DeckProgram,
   type DeckReport,
   type DeckWorld,
   DECK_MODELS,
@@ -37,6 +38,7 @@ import type { InfoBlock } from "../src/shared/deckinfo.ts";
 import { choose, DECK_ENTRIES, deckEntry, DECK_GROUPS, homeRoom, itemName, optionsOf, wholeOnStrip } from "../src/shared/deckitems.ts";
 import { deckNow, ownPages, stripViews, turnPage } from "../src/shared/deckpages.ts";
 import { type DeckSetup, fitParts, inUse, item, NOTHING, readSetup, readSetups, resizePart, stripRoom } from "../src/shared/decksetup.ts";
+import { changeLook, INSTRUMENTS, readLooks, TINTS, withLooks } from "../src/shared/instruments.ts";
 import { PICTURES } from "../src/shared/pictures-data.ts";
 
 const feature = (id: string, o: Partial<DeckFeature> = {}): DeckFeature => ({ id, title: `Title ${id}`, label: id, icon: "rocket", hue: "sky", state: "done", since: 0, repos: [{ name: "shop" }], ...o });
@@ -44,6 +46,7 @@ const world = (features: DeckFeature[], report: Partial<DeckReport> | null = { s
 const question: DeckAsk = { chat: "c1", id: "q1", kind: "question", questions: [{ question: "Which one?", options: ["Red", "Blue"], multi: false }] };
 const permission: DeckAsk = { chat: "c1", id: "p1", kind: "permission", tool: "Bash", text: "rm -rf build" };
 const words = (k: DeckKey): string => (k.face.t === "control" ? k.face.label : k.face.t === "text" ? k.face.text : k.face.t === "feature" ? k.face.label : k.face.t === "repo" ? k.face.name : "");
+const programs: DeckProgram[] = [{ repo: "shop", script: "run.sh", label: "run", state: "running" }, { repo: "api", script: "run_orders.sh", label: "orders", state: "stopped" }, { repo: "api", script: "run_stock.sh", label: "stock", state: "failed", code: 2 }];
 const named = (keys: DeckKey[], label: string): DeckKey => {
   const k = keys.find((x) => words(x) === label);
   assert.ok(k, `there is a key "${label}" among ${keys.map(words).filter(Boolean).join(", ")}`);
@@ -421,7 +424,7 @@ test("the catalogue: each entry once, in a known group, and does something", () 
 });
 
 test("everything in the catalogue can be on a deck, whatever is known", () => {
-  const worlds = [world([], null), world([feature("a")]), open(), open({ chat: true, repos: [] }), open({ ask: question, state: "needs" }), open({ ask: permission, state: "needs", busy: true })];
+  const worlds = [world([], null), world([feature("a")]), open(), open({ chat: true, repos: [] }), open({ ask: question, state: "needs" }), open({ ask: permission, state: "needs", busy: true }), open({ programs })];
   for (const m of DECK_MODELS)
     for (const w of worlds)
       for (const page of ["home", "mine", "answer"]) {
@@ -463,9 +466,9 @@ test("what the user did not change follows the standard", () => {
 });
 
 test("a page made one's own begins as it was", () => {
-  const full = open({ repos: [{ name: "shop" }, { name: "api" }], ask: question, state: "needs" });
+  const full = open({ repos: [{ name: "shop" }, { name: "api" }], ask: question, state: "needs", run: { running: 1, total: 2 }, programs });
   for (const m of DECK_MODELS)
-    for (const page of ["home", "feature", "answer", "more", "off"]) {
+    for (const page of ["home", "feature", "programs", "answer", "more", "off"]) {
       const own = setup({ model: m.id, pages: ownPages(page, m, undefined, full) });
       const said = (o?: DeckSetup) => {
         const out = new Set<string>();
@@ -781,4 +784,129 @@ test("a deck.json of before there were orchestras is read as it was", () => {
   assert.deepEqual([was.slots, was.off, was.orchestra, was.places, was.strips], [["a"], ["b"], undefined, [], {}]);
   assert.deepEqual(readSaved({ places: [["Shop", ["a", 3]], "x", [1, []]], strips: { xl: "app", huge: "x", mini: 4 }, orchestra: "" }).places, [["Shop", ["a", null]]]);
   assert.deepEqual(readSaved({ strips: { xl: "app", huge: "x", mini: 4 } }).strips, { xl: "app" });
+});
+
+// ---- The way back, programs, and how orchestras look ----
+
+test("the first dial goes into the most urgent feature, and back to where the deck was", () => {
+  const fs = Array.from({ length: 31 }, (_, i) => feature(`f${i}`, i === 2 ? { wants: true, state: "needs" } : {}));
+  const r = rig(world(fs), "plus-xl");
+  const first = () => r.last().keys.slice(0, 9).map(words);
+  const press = () => {
+    r.decks.input("d", { t: "dialDown", dial: 0 });
+    r.decks.input("d", { t: "dialUp", dial: 0 });
+  };
+  r.decks.input("d", { t: "dial", dial: 2, by: 1 });
+  const was = first();
+  assert.equal(was[0], "f1", "moved to the side");
+  press();
+  assert.deepEqual(r.done, [{ do: "open", id: "f2" }]);
+  assert.equal(r.last().ground, pageGround("feature"));
+  r.set(world(fs, { feature: "f2" }));
+  assert.equal(r.last().dials[0].sub, "press: back");
+  assert.equal(r.last().dials[0].badge, "1", "it still says who waits");
+  // On to the next one from here: the way back is the same.
+  r.decks.input("d", { t: "dial", dial: 0, by: 1 });
+  r.set(world(fs, { feature: "f3" }));
+  assert.equal(r.last().ground, pageGround("feature"));
+  press();
+  assert.deepEqual(first(), was, "as it was, also to the side");
+  assert.equal(r.done.length, 2, "going back opens nothing");
+  // The lit key goes the same way.
+  r.tap("f3");
+  r.tap("f3");
+  assert.deepEqual(first(), was);
+});
+
+test("a feature opened from the parking lot leads back there; answered, the deck is where it was before", () => {
+  const fs = [feature("a"), feature("b", { ask: question, state: "needs", wants: true })];
+  const r = rig(world(fs, { feature: "b" }), "plus-xl");
+  r.tap("Park");
+  r.tap("Parking lot");
+  r.tap("b");
+  assert.equal(r.last().ground, pageGround("feature"));
+  r.tap("Answer");
+  r.pass(ASK_SHOWN_MS);
+  r.tap("Red");
+  assert.equal(r.last().ground, pageGround("off"));
+});
+
+test("Run tab leads a step further in: a key per program, to start and stop it", () => {
+  const w = world([feature("a", { run: { running: 1, total: 3 }, programs }), feature("b")], { feature: "a" });
+  const r = rig(w, "plus-xl");
+  r.tap("a");
+  r.tap("Run tab");
+  assert.deepEqual(r.done, [{ do: "window", command: "deckTab:run", show: true }], "the window shows them too");
+  assert.equal(r.last().ground, pageGround("programs"));
+  const face = (l: string) => r.last().keys[r.keyOf(l)].face as { sub?: string; on?: true; badge?: string };
+  assert.deepEqual(["shop", "orders", "stock"].map((l) => [face(l).sub, face(l).on, face(l).badge]), [["running", true, undefined], ["api", undefined, undefined], ["ended (2)", undefined, "!"]]);
+  r.done.length = 0;
+  for (const l of ["shop", "orders", "stock"]) r.tap(l);
+  assert.deepEqual(r.done, [
+    { do: "program", id: "a", repo: "shop", script: "run.sh", on: false },
+    { do: "program", id: "a", repo: "api", script: "run_orders.sh", on: true },
+    { do: "program", id: "a", repo: "api", script: "run_stock.sh", on: true },
+  ]);
+  r.set(world([feature("a", { programs: [{ ...programs[0], state: "stopping" }] })], { feature: "a" }));
+  assert.equal(face("shop").sub, "stopping…");
+  r.done.length = 0;
+  r.tap("shop");
+  assert.deepEqual(r.done, [], "told already");
+  const back = () => {
+    r.decks.input("d", { t: "dialDown", dial: 0 });
+    r.decks.input("d", { t: "dialUp", dial: 0 });
+  };
+  back();
+  assert.equal(r.last().ground, pageGround("feature"), "a step out");
+  back();
+  assert.equal(r.last().ground, pageGround("home"));
+  // Another feature with nothing to run: its own page.
+  assert.equal(deckNow(world([feature("b")], { feature: "b" }), ["b"], { page: "programs", at: 0 }, plusXl).view.page, "feature");
+});
+
+test("small decks page through a feature's programs", () => {
+  const many = Array.from({ length: 12 }, (_, i): DeckProgram => ({ repo: "api", script: `run_${i}.sh`, label: `p${i}`, state: "stopped" }));
+  for (const m of DECK_MODELS) {
+    const w = world([feature("a", { programs: many })], { feature: "a" });
+    const seen = new Set<string>();
+    let pages = 1;
+    for (let at = 0; at < pages; at++) {
+      const now = deckNow(w, ["a"], { page: "programs", at }, m);
+      pages = now.pages;
+      for (const k of now.keys) if (k.tap?.do === "program") seen.add(k.tap.script);
+    }
+    assert.equal(seen.size, 12, m.id);
+  }
+});
+
+test("each orchestra has its own instrument and tint, and keeps them", () => {
+  const fs = [feature("a", { line: "Shop" }), feature("b", { line: "Home" })];
+  const r = rig(world(fs, { feature: "a" }), "plus-xl");
+  const key = () => r.last().keys.map((k) => k.face).find((f) => f.t === "control" && f.sub === "orchestra") as { label: string; icon: string; tint?: string };
+  assert.deepEqual([key().icon, key().tint, r.last().ground], ["clef-treble", undefined, "#000000"], "all of them: none in particular");
+  r.tap("All");
+  const home = { ...key(), ground: r.last().ground };
+  r.tap("Home");
+  const shop = { ...key(), ground: r.last().ground };
+  assert.notEqual(home.icon, shop.icon);
+  assert.equal(new Set([home.ground, shop.ground, "#000000"]).size, 3);
+  r.tap("a");
+  assert.notEqual(r.last().ground, pageGround("feature"), "a feature's page too");
+  // The same after a restart, and when others come before them.
+  const { looks } = readSaved(JSON.parse(readFileSync(join(dir, "deck.json"), "utf8"))).settings;
+  assert.deepEqual(withLooks(looks, ["Aaa", "Home", "Shop"]).slice(0, 2), looks);
+  r.decks.set({ looks: changeLook(looks, "Shop", { instrument: home.icon.slice(2), tint: "none" }) });
+  assert.deepEqual([key().icon, r.last().ground], [home.icon, pageGround("feature")]);
+  assert.equal(r.decks.settings.looks.find((l) => l.name === "Home")?.instrument, shop.icon.slice(2), "they changed places");
+});
+
+test("instruments: all different while there are enough; what is saved wrongly is left out", () => {
+  const names = INSTRUMENTS.map((_, i) => `o${i}`);
+  const looks = withLooks([], names);
+  assert.equal(new Set(looks.map((l) => l.instrument)).size, INSTRUMENTS.length);
+  assert.equal(withLooks(looks, names), looks);
+  assert.equal(withLooks(looks, ["more"]).length, names.length + 1);
+  assert.deepEqual(readLooks([looks[0], looks[0], { name: "x", instrument: "kazoo", tint: "teal" }, null, 3]), [looks[0]]);
+  for (const t of TINTS) for (const page of ["home", "feature", "programs"]) assert.match(pageGround(page, t.color), /^#[0-9a-f]{6}$/);
+  assert.equal(pageGround("answer", TINTS[0].color), pageGround("answer"), "a page with a colour of its own keeps it");
 });

@@ -42,13 +42,16 @@ The plate in the middle is the feature's [picture](../features/#pictures): it sa
 
 The four bars at the bottom fill as its work comes along: a PR is open, merged, in test, in prod. A white name is the one open in the window. A round plate is a chat.
 
-The colour behind the keys says which page the deck is on: black for Home, dark gray for a feature's page, dark red for answers, dark blue for More, brown for the parking lot, and dark green for pages of your own.
+The colour behind the keys says which page the deck is on: black for Home, dark gray for a feature's page (a little lighter for its programs), dark red for answers, dark blue for More, brown for the parking lot, and dark green for pages of your own.
 
 ## Pressing keys
 
 - **Press** a feature to open it in the window, at the chat that wants you, and its page on the deck: its tabs, its repos (with their PRs and CI; hold one to open its PR on GitHub), Autopilot, Fight, Fix CI, Ask Copilot, Merge, Terminal and Stop agent.
-- **The feature's own key is lit** while its page shows. Press it to go back to Home.
+- **The feature's own key is lit** while its page shows. Press it to go back to where you were: the same page, moved as far to the side. On the +, + XL and Studio, pressing the first dial does the same.
+- **Press Run tab** there for its programs, each on a key of its own that starts and stops it. Lit is running; a red **!** is one that ended by itself with an error. The lit key, or the first dial, goes back a step at a time.
 - **Hold** a feature until it has a white frame, then press the key it is to move to. On the deck on screen, drag it.
+
+![A feature's programs on the deck: two running and lit, one stopping, one that ended with an error](../../../assets/screenshots/stream-deck-programs.png)
 
 New features and chats take the first free key, and one that ends leaves its key empty; nothing else moves. Wishes worked unsupervised get no key. An empty key takes the feature open in the window.
 
@@ -57,6 +60,8 @@ New features and chats take the first free key, and one that ends leaves its key
 ### One orchestra at a time
 
 The **Orchestra** key goes through your [orchestras](../repositories/#orchestras), and all of them together. The deck then has only that orchestra's features and chats, and those in no orchestra, each in a place of its own. The red badge is how many wait for you in the others, where you do not see them; with all of them shown there is none. Next keeps to the orchestra too. The window's own filter is not touched.
+
+Each orchestra has an instrument of its own on the key, and a tint that shows faintly behind the keys while the deck is on it. They are given out by themselves; choose others in Configure → **Deck** → **Orchestras**.
 
 ### The parking lot
 
@@ -85,7 +90,7 @@ On the +, + XL and Studio, dials take over some of these. On the + XL:
 
 | Dial | Turned | Pressed |
 | --- | --- | --- |
-| 1 | Through the features | Next |
+| 1 | Through the features | Next; on a feature's page, back |
 | 2 | Scrolls what is on screen | Talk, while held |
 | 3 | Slides the features sideways | Back to the start |
 | 4 | Through the feature's chats | Ready to write |
@@ -156,7 +161,7 @@ Configure → **Deck** → **Set up keys and dials…** shows the deck, with inv
 - **A key's options** are under its name: which screen it opens, which page it leads to. Give it your own name and sign too.
 - **A prompt** is a key with your own words to the agent: written in the message box, or sent (after a second press).
 - **The same on every page** keeps a key where it is whichever page you are on.
-- **Pages:** change the app's own (Home, A feature, Answer, More, Parking lot), or add yours with **+ Page** and lead to it with a **Go to a page** key. **Back to the standard** undoes your changes to one of the app's.
+- **Pages:** change the app's own (Home, A feature, Programs, Answer, More, Parking lot), or add yours with **+ Page** and lead to it with a **Go to a page** key. **Back to the standard** undoes your changes to one of the app's.
 - **Dials and strip** can be others **In Changes** and when **Answering**: tick **Different here**.
 - **The strip's views:** choose one under **The strip shows**, or add, rename and remove them with its **⋯**. Click a part to choose what it shows and how wide it is, in half dials, and move it left or right.
 - **Several setups:** the **⋯** menu copies, renames and deletes them. **Copy as text** and **Paste a setup…** take one to another machine.

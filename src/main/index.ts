@@ -403,7 +403,12 @@ const terminals = new Terminals({
       pendingOutput.clear();
     }, 16);
   },
-  onChange: () => win?.webContents.send("term:list", terminals.list()),
+  onChange: () => {
+    win?.webContents.send("term:list", terminals.list());
+    // A program started or ended: its key on a deck says so at once.
+    deckRuns = undefined;
+    decks.soon();
+  },
 });
 const azure = new AzureSignIns();
 /** The Azure tenants a feature's programs can sign in to: its line's. */
@@ -4116,10 +4121,10 @@ let deckReport: DeckReport | null = null;
 /** Commands for a window that is not up yet: sent once it says what it shows. */
 let forWindow: string[] = [];
 const deckWatch = new DeckWatch();
-let deckRuns: { at: number; runs: ReturnType<typeof runner.summary> } | undefined;
+let deckRuns: ({ at: number } & ReturnType<typeof runner.glance>) | undefined;
 const deckFeatures = () => {
   // Reads each repo's scripts: not at every change.
-  if (!deckRuns || Date.now() - deckRuns.at > 5_000) deckRuns = { at: Date.now(), runs: runner.summary() };
+  if (!deckRuns || Date.now() - deckRuns.at > 5_000) deckRuns = { at: Date.now(), ...runner.glance() };
   const s = store.get();
   // As the window counts them (chat:activity): a question a crash left open has no agent behind it to hear the answer.
   const live = new Set(chats.workingIds().map((x) => x.chatId));
@@ -4137,6 +4142,7 @@ const deckFeatures = () => {
     unread: unreadChats,
     overview: (id) => lastOverviews.get(id),
     runs: deckRuns.runs,
+    programs: deckRuns.programs,
   });
 };
 /** The user's own scripts, for the deck's touch-screen (docs/DECISIONS.md, 408). */
@@ -4227,6 +4233,13 @@ function runDeck(d: DeckDo): void {
       return answerPermission(d.chat, d.ask, d.allow ? "allow" : "deny");
     case "answer":
       return answerQuestion(d.chat, d.ask, d.answers);
+    case "program":
+      void runner
+        .turn(d.id, d.repo, d.script, d.on)
+        .catch(deckFailed)
+        .finally(() => ((deckRuns = undefined), decks.soon()));
+      deckRuns = undefined;
+      return decks.soon();
     case "run":
       deckRuns = undefined;
       return void Promise.resolve(d.on ? runner.startAll(d.id) : runner.stopAll(d.id))

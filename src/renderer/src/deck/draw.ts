@@ -1,8 +1,8 @@
 // Draws a Stream Deck's keys, strip and dials on a canvas, for a deck on USB and the one on screen alike. Everything is
 // laid out on a key of 96 × 96 and scaled to the deck's own.
-import { DECK_ICONS } from "../../../shared/deck-icons.ts";
 import type { DeckDial, DeckFace, DeckInfoFace, DeckSign, DeckState, DeckStripFace } from "../../../shared/deck.ts";
 import { READ } from "../../../shared/deckitems.ts";
+import { signNodes } from "../../../shared/instruments.ts";
 import { hueColor, pictureNodes } from "../../../shared/pictures.ts";
 import type { PictureNode } from "../../../shared/pictures-data.ts";
 
@@ -63,10 +63,7 @@ function icon(c: Ctx, path: Path2D, x: number, y: number, size: number, color: s
 }
 const picture = (name: string) => iconPath(`p:${name}`, () => pictureNodes(name));
 const sign = (name: DeckSign): Path2D => {
-  if (name.startsWith("p:")) return picture(name.slice(2));
-  // One a setup names and this version does not have.
-  const known = (name in DECK_ICONS ? name : "circle-check") as keyof typeof DECK_ICONS;
-  return iconPath(`d:${known}`, () => DECK_ICONS[known] as unknown as PictureNode[]);
+  return iconPath(`d:${name}`, () => signNodes(name));
 };
 
 /** A line of text, made smaller (and at last cut) until it fits. */
@@ -251,7 +248,7 @@ export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number,
     const all = f.hot === "all";
     fill(all ? AROUND.needs : f.on ? "#f2f2f2" : ground);
     const ink = f.on ? "#000" : f.dim ? faint : "#fff";
-    icon(c, sign(f.icon), 30, 16, 36, ink, 1.9);
+    icon(c, sign(f.icon), 30, 16, 36, (!f.on && f.tint) || ink, 1.9);
     text(c, f.label, 48, 76, 13, ink, 600, 86);
     if (f.sub) text(c, f.sub, 48, 90, 10.5, f.on ? "#333" : all ? "#fff" : f.dim ? faint : "#a5a5a5", 500, 86);
     if (f.badge) badge(c, f.badge, f.hot === "badge" ? AROUND.needs : f.on ? "#000" : "#fff", f.hot === "badge" || f.on ? "#fff" : "#000");

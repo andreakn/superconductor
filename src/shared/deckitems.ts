@@ -11,6 +11,7 @@ import {
   type DeckKey,
   type DeckModel,
   type DeckOffers,
+  type DeckProgram,
   type DeckRepo,
   type DeckSign,
   type DeckSlots,
@@ -25,6 +26,7 @@ import {
   wanting,
 } from "./deck.ts";
 import { infoLabel } from "./deckinfo.ts";
+import { tintColor } from "./instruments.ts";
 import { BUILTIN_PAGES, type DeckInUse, type DeckItem, item, stripRoom } from "./decksetup.ts";
 
 /** What an entry knows when it is drawn. */
@@ -207,7 +209,21 @@ function tabKey(c: DeckCtx, tab: string): DeckKey {
   const said = t.say?.(o ?? { feature: "" }) ?? {};
   if (!c.f || (c.f.chat && !t.chat) || said.dim) return dim(t.icon, t.label);
   const on = c.w.report?.tab === t.value && (c.w.report.scope ?? "feature") === "feature";
+  // Its programs have keys of their own, on a page further in (which shows the tab too).
+  if (t.value === "run" && c.f.programs?.length) return { face: control(t.icon, t.label, { sub: `${c.f.programs.filter((p) => p.state === "running").length} / ${c.f.programs.length}`, ...(on ? { on: true as const } : {}) }), tap: { do: "page", page: "programs" } };
   return { face: control(t.icon, t.label, { ...said, ...(on ? { on: true as const } : {}) }), tap: { do: "window", command: `deckTab:${t.value}`, show: true } };
+}
+/** One of the open feature's programs: a press starts it, or stops it. */
+function programKey(c: DeckCtx, p: DeckProgram): DeckKey {
+  const f = c.f as DeckFeature;
+  // A repo's only program is just called "run".
+  const name = p.label === "run" ? p.repo : p.label;
+  const tip = `${p.repo}: ${p.label}`;
+  if (p.state === "stopping") return { face: control("square", name, { sub: "stopping…" }), tip };
+  const tap: DeckDo = { do: "program", id: f.id, repo: p.repo, script: p.script, on: p.state !== "running" };
+  if (p.state === "running") return { face: control("square", name, { sub: "running", on: true }), tap, tip: `Stops ${tip}` };
+  if (p.state === "failed") return { face: control("play", name, { sub: `ended (${p.code})`, badge: "!", hot: "badge" }), tap, tip: `Starts ${tip} again` };
+  return { face: control("play", name, { sub: name === p.repo ? "stopped" : p.repo }), tap, tip: `Starts ${tip}` };
 }
 /** Something the window offers for the open feature, or not. */
 const offered = (c: DeckCtx, icon: DeckSign, label: string, what: string, n: number | undefined, show = false): DeckKey => (c.f && n ? { face: control(icon, label, { sub: prs(n) }), tap: doing(what, c.f, show) } : dim(icon, label));
@@ -360,6 +376,11 @@ export function whenShort(at: number, now = Date.now()): string {
   return at - now < 6.5 * 86_400_000 ? `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${time}` : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
+function nextKey(c: DeckCtx): DeckKey {
+  const list = wanting(c.w);
+  return list.length ? { face: control("bell", "Next", { badge: String(list.length), ...(list[0].state === "needs" || list[0].state === "failing" ? { hot: "badge" as const } : {}) }), tap: { do: "next" }, tip: `Opens the most urgent: ${list[0].title}` } : dim("bell", "Next", "Nothing waits for you");
+}
+
 export const DECK_ENTRIES: readonly DeckEntry[] = [
   // Features
   {
@@ -391,23 +412,35 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
     label: "Next",
     icon: "bell",
     hint: "Opens the most urgent of those waiting for you, with how many there are",
+    key: nextKey,
+  },
+  {
+    id: "nextBack",
+    group: "Features",
+    label: "Next, and back",
+    icon: "bell",
+    hint: "As Next; on a feature's page it goes back to where you were before you opened it, and from its programs to its page",
     key(c) {
-      const list = wanting(c.w);
-      return list.length ? { face: control("bell", "Next", { badge: String(list.length), ...(list[0].state === "needs" || list[0].state === "failing" ? { hot: "badge" as const } : {}) }), tap: { do: "next" }, tip: `Opens the most urgent: ${list[0].title}` } : dim("bell", "Next", "Nothing waits for you");
+      const next = nextKey(c);
+      if (c.v.page !== "feature" && c.v.page !== "programs") return next;
+      const calls = next.face.t === "control" && next.face.badge ? { badge: next.face.badge, ...(next.face.hot ? { hot: next.face.hot } : {}) } : {};
+      return { face: control("arrow-left", "Back", calls), tap: { do: "back" }, tip: "Back to where you were" };
     },
   },
   {
     id: "orchestra",
     group: "Features",
     label: "Orchestra",
-    icon: "p:guitar",
+    icon: "clef-treble",
     hint: "Which orchestra the deck shows: each press the next, then all of them. Its badge counts what waits for you in the others",
     key(c) {
-      if (!c.w.orchestras?.length) return dim("p:guitar", "Orchestra", "Nothing live is in an orchestra");
+      if (!c.w.orchestras?.length) return dim("clef-treble", "Orchestra", "Nothing live is in an orchestra");
       const waits = hiddenWants(c.w);
+      const look = c.w.looks?.find((l) => l.name === c.w.orchestra);
+      const tint = tintColor(look);
       const hot = waits.some((f) => f.state === "needs" || f.state === "failing");
       return {
-        face: control("p:guitar", c.w.orchestra ?? "All", { sub: "orchestra", ...(waits.length ? { badge: String(waits.length), ...(hot ? { hot: "badge" as const } : {}) } : {}) }),
+        face: control(look ? `i:${look.instrument}` : "clef-treble", c.w.orchestra ?? "All", { sub: "orchestra", ...(tint ? { tint } : {}), ...(waits.length ? { badge: String(waits.length), ...(hot ? { hot: "badge" as const } : {}) } : {}) }),
         tap: { do: "orchestra" },
         tip: waits.length ? `Waiting in other orchestras: ${waits.map((f) => f.label).join(", ")}` : c.w.orchestra ? "Shows the next orchestra" : "Every orchestra is shown; a press shows one at a time",
       };
@@ -439,7 +472,7 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
   { id: "new", group: "Features", label: "New", icon: "plus", hint: "A new feature; held, a wish", key: () => ({ face: control("plus", "New", { sub: "hold: wish" }), tap: command("newFeature"), hold: command("addWish") }) },
   simple("wish", "Features", "Wish", "sparkles", "Adds a wish", command("addWish")),
   // The open feature
-  { id: "self", group: "The open feature", label: "The open feature", icon: "p:compass", hint: "Its key: lit while its page is shown, and then a press goes home; from another page, to its page", key: (c) => (c.f ? featureKey(c.f, { open: true, on: c.v.page === "feature", tap: { do: "page", page: c.v.page === "feature" ? "home" : "feature" } }) : BLANK) },
+  { id: "self", group: "The open feature", label: "The open feature", icon: "p:compass", hint: "Its key: lit while its page is shown, and then a press goes back to where you were; from another page, to its page", key: (c) => (c.f ? featureKey(c.f, { open: true, on: c.v.page === "feature", tap: c.v.page === "feature" ? { do: "back" } : { do: "page", page: "feature" } }) : BLANK) },
   { id: "tab", group: "The open feature", label: "One of its tabs", icon: "message-circle", hint: "Shows the tab", opts: [{ id: "tab", label: "Tab", kind: "choice", choices: TABS, standard: "chat" }], key: (c, o) => tabKey(c, o.tab) },
   { id: "repo", group: "The open feature", label: "One of its repos", icon: "layers", hint: "Its PR and CI; opens the repo, held its PR on GitHub. Fills in order", flow: { count: (c) => c.f?.repos.length ?? 0 }, key: (c) => { const r = c.f?.repos[c.n]; return r ? repoKey(r) : BLANK; } },
   {
@@ -512,6 +545,7 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
       return { face: control(on ? "square" : "play", on ? "Stop" : "Run", { sub: `${f.run.running} / ${f.run.total}`, ...(on ? { on: true as const } : {}) }), tap: { do: "run", id: f.id, on: !on }, tip: on ? "Stops the open feature's programs" : "Starts the open feature's programs" };
     },
   },
+  { id: "program", group: "Its work", label: "One of its programs", icon: "play", hint: "Starts it, and stops it. Fills in order: each repo's", flow: { count: (c) => c.f?.programs?.length ?? 0 }, key: (c) => { const p = c.f?.programs?.[c.n]; return p ? programKey(c, p) : BLANK; } },
   { id: "stop", group: "Its work", label: "Stop agent", icon: "octagon-x", hint: "Stops the agents working on the open feature", key: (c) => (c.f?.busy ? { face: control("octagon-x", "Stop agent"), tap: { do: "stop", id: c.f.id } } : dim("octagon-x", "Stop agent")) },
   // Answering
   {

@@ -2,7 +2,9 @@
 import { useEffect, useState } from "react";
 import type { DeckSettings as Settings, DeckStatus } from "../../shared/deck.ts";
 import { infoEvery, type InfoStatus } from "../../shared/deckinfo.ts";
+import { changeLook, INSTRUMENTS, type OrchestraLook, type TintId, TINTS, tintColor } from "../../shared/instruments.ts";
 import { dispatch } from "./commands.ts";
+import { Sign } from "./DeckSign.tsx";
 import { askConfirm, tell } from "./Dialog.tsx";
 
 const api = window.superconductor;
@@ -56,6 +58,40 @@ function InfoSettings() {
           ))}
         </ul>
       )}
+    </>
+  );
+}
+
+/** Each orchestra's instrument on its key, and the tint the keys get while the deck is on it. */
+function Looks({ looks, set }: { looks: OrchestraLook[]; set: (looks: OrchestraLook[]) => void }) {
+  if (!looks.length) return null;
+  return (
+    <>
+      <h3>Orchestras</h3>
+      <p className="muted">The instrument on the Orchestra key, and the faint tint of the keys while the deck is on that orchestra. An instrument another one has changes places with it.</p>
+      <ul className="deck-looks">
+        {[...looks].sort((a, b) => a.name.localeCompare(b.name)).map((l) => (
+          <li key={l.name}>
+            <Sign name={`i:${l.instrument}`} />
+            <span className="deck-look-name">{l.name}</span>
+            <select aria-label={`Instrument of ${l.name}`} value={l.instrument} onChange={(e) => set(changeLook(looks, l.name, { instrument: e.target.value }))}>
+              {INSTRUMENTS.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.label}
+                </option>
+              ))}
+            </select>
+            <span className="deck-tint" style={{ background: tintColor(l) ?? "transparent" }} />
+            <select aria-label={`Tint of ${l.name}`} value={l.tint} onChange={(e) => set(changeLook(looks, l.name, { tint: e.target.value as TintId }))}>
+              {TINTS.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
@@ -128,6 +164,7 @@ export function DeckSettings() {
           Deal the keys out again…
         </button>
       </p>
+      <Looks looks={s.looks} set={(looks) => set({ looks })} />
       <InfoSettings />
     </section>
   );

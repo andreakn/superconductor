@@ -22,6 +22,7 @@ function sources(features: Feature[], chats: Chat[], states: Record<string, Stat
     unread: new Map(Object.entries(states).flatMap(([id, s]) => (s.ended ? [[id, s.ended] as const] : []))),
     overview: () => undefined,
     runs: {},
+    programs: {},
     ...o,
   };
 }

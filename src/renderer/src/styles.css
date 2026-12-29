@@ -3273,6 +3273,10 @@ button.dictate.starting, button.dictate.transcribing { color: var(--accent); cur
 .deck-scripts li { margin: 4px 0; }
 .deck-scripts li > span { display: block; overflow-wrap: anywhere; }
 .deck-settings h3 { margin: 18px 0 4px; }
+.deck-looks { list-style: none; margin: 4px 0 10px; padding: 0; }
+.deck-looks li { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.deck-look-name { width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-tint { width: 14px; height: 14px; flex: none; border: 1px solid var(--border); border-radius: 50%; }
 .deck-light { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
 .deck-light input { width: 220px; }
 
