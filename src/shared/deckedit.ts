@@ -1,8 +1,8 @@
 // Changes to a Stream Deck's setup, as the configurator makes them (renderer/src/DeckSetup.tsx): each gives the setup
 // as it is after. A part of the standard becomes the user's own when it is first changed, and only that part.
 import { type DeckWorld, deckModel } from "./deck.ts";
-import { ownPages } from "./deckpages.ts";
-import { type DeckDialSetup, type DeckItem, type DeckPartSetup, type DeckSetup, type DeckSituation, hasOwn, inUse, isBuiltinPage } from "./decksetup.ts";
+import { ownPages, stripViews } from "./deckpages.ts";
+import { type DeckDialSetup, type DeckInUse, type DeckItem, type DeckPartSetup, type DeckSetup, type DeckSituation, type DeckViewSetup, hasOwn, inUse, isBuiltinPage } from "./decksetup.ts";
 
 /** The setup with the page in it: what the standard has there, when it was not the user's yet. `sample`: a world with some of everything, so nothing is left out. */
 function withPage(s: DeckSetup, page: string, sample: DeckWorld): DeckSetup {
@@ -54,6 +54,39 @@ export function setDial(s: DeckSetup, at: DeckSituation, i: number, d: DeckDialS
 export function setParts(s: DeckSetup, at: DeckSituation, parts: DeckPartSetup[]): DeckSetup {
   const own = withOwn(s, at);
   return { ...own, strip: { ...own.strip, [at]: parts } };
+}
+
+/** The view a strip as shown comes from: one laid out by itself may be several ("scripts-2"). */
+export const viewOf = (use: DeckInUse, id: string): DeckViewSetup | undefined => use.views.find((v) => v.id === id) ?? use.views.find((v) => v.auto && id.startsWith(`${v.id}-`));
+const withViews = (s: DeckSetup, change: (views: DeckViewSetup[], use: DeckInUse) => DeckViewSetup[]): DeckSetup => {
+  const use = inUse(deckModel(s.model), s);
+  return { ...s, views: change(use.views, use) };
+};
+/** What is on one of the strip's views. One that lays itself out is fixed from then on, as it is now. */
+export function setViewParts(s: DeckSetup, id: string, parts: DeckPartSetup[], now: DeckWorld): DeckSetup {
+  return withViews(s, (views, use) => {
+    const from = viewOf(use, id);
+    return views.flatMap((v): DeckViewSetup[] => {
+      if (v !== from) return [v];
+      if (!v.auto) return [{ ...v, parts }];
+      const laid = stripViews({ ...use, views: [v] }, now);
+      return laid.length ? laid.map((x) => ({ ...x, parts: x.id === id ? parts : x.parts })) : [{ id: v.id, name: v.name, parts }];
+    });
+  });
+}
+export const addView = (s: DeckSetup, id: string, name: string, auto = false): DeckSetup => withViews(s, (views) => [...views, auto ? { id, name, auto: true } : { id, name, parts: [] }]);
+export const renameView = (s: DeckSetup, id: string, name: string): DeckSetup => withViews(s, (views, use) => views.map((v) => (v === viewOf(use, id) ? { ...v, name } : v)));
+export const removeView = (s: DeckSetup, id: string): DeckSetup => withViews(s, (views, use) => views.filter((v) => v !== viewOf(use, id)));
+/** Two parts beside each other change places. */
+export const movePart = (parts: DeckPartSetup[], i: number, by: -1 | 1): DeckPartSetup[] => {
+  const j = i + by;
+  if (!parts[i] || !parts[j]) return parts;
+  return parts.map((p, k) => (k === i ? parts[j] : k === j ? parts[i] : p));
+};
+/** The strip's views as the standard has them. */
+export function standardViews(s: DeckSetup): DeckSetup {
+  const { views: _was, ...rest } = s;
+  return rest;
 }
 
 export function addPage(s: DeckSetup, id: string, name: string): DeckSetup {

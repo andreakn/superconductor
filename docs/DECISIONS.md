@@ -46,7 +46,7 @@ to this index, under every area it is about.
   363, 366, 371, 377, 379, 387, 394
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
-  383, 400, 402
+  383, 400, 402, 408
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
@@ -55,9 +55,10 @@ to this index, under every area it is about.
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
-  360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407
+  360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
+  408
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
-  331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407
+  331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
   356, 378, 394, 396, 404
@@ -4512,3 +4513,18 @@ The user ordered a + XL (36 keys, 6 dials, a touch strip) and wants to choose wh
 - **Prompts of the user's own** are written in the message box, or sent after a second press; always to the chat, never as the answer to a waiting wish (which is posted on the issue).
 - Checked with an invented + XL on the USB side (its pictures are sent a quarter turned); a real one is still to come.
 - **OS note:** nothing new; Linux as in 406.
+
+## 408. Stream Deck: orchestras, a parking lot, and news on the strip
+
+The first round of wishes after the user tried it. What changed, and why it is so:
+
+- **One press opens a feature and its page.** Its own key is lit there and leads home (407 and before: a second press). A page's keys have a ground of their own (`pageGround`): black Home, gray a feature, red answers. A state's colour still covers it.
+- **The deck has an orchestra of its own**, not the window's filter: the deck is what one works by, the window may look elsewhere. Every orchestra has its own places (`places` in `deck.json`), so a feature stays under the same finger each time that orchestra is back. One without an orchestra is in all of them. The badge counts those that wait in the others.
+- **Parking is the deck's own**: the window shows the feature as before. A parked one is not in Next nor in the orchestra's badge; what wants you there is counted on the Parking lot key alone.
+- **Sideways slides by a column, on a dial**, and changes no feature's place. The + XL's brightness gave up its dial for it (it is under More), and Changes is a key there.
+- **The strip has views** (`DeckSetup.views`), chosen by a key or a swipe; the dials do the same in all. Widths are in half dials, because a number needs less room than a dial's name. A question always takes the strip.
+- **Info scripts are files in `<data folder>/info`**, as in xbar and SwiftBar: the name says how often, the output is a value or JSON. Not commands in the settings: a file can be edited, tested in a terminal and written by an agent. Not in a repo or a feature's folder either: something that runs by itself as the user must never come with a clone or be put there by an agent's work on a feature. The app makes the folder only when asked.
+- **They run only while a deck is in use** and the screen is not locked, four at once, 30 seconds each, then the whole process tree is stopped. A failure keeps the last numbers, dimmed, rather than showing old ones as true. Only http(s) addresses open.
+- **The plans' limits are asked of the agents' own SDKs** (`core/planusage.ts`): Claude's usage call, which sends no message, and Copilot's quota; no login is read. Only while the strip or a key shows them, every 5 minutes. Claude's call is marked experimental, so nothing in its answer is taken for granted, and "your login does not tell" is an answer.
+- Not seen yet: real numbers from either plan, and this round on a real deck.
+- **OS note:** `.sh` needs Git's bash on Windows, `.py` a python3 of one's own (often `python` on Windows). **Linux** has no lock-screen event, so scripts go on there behind a locked screen. Windows and Linux are untested.

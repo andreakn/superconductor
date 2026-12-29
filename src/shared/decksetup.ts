@@ -19,6 +19,13 @@ export type DeckDialSetup = {
 };
 /** A part of the strip, over so many dials. */
 export type DeckPartSetup = { item: DeckItem; wide: number };
+/**
+ * What the strip can show instead of the dials' names, a key goes through them: parts in half dials, so that news can
+ * be narrow. `auto`: the blocks of the user's scripts, laid out by the widths they ask for, over as many views as that takes.
+ */
+export type DeckViewSetup = { id: string; name: string } & ({ parts: DeckPartSetup[]; auto?: undefined } | { auto: true; parts?: undefined });
+/** The view with the dials' names. */
+export const DIALS_VIEW = "dials";
 /** The dials and the strip may be others while you do certain things. */
 export const SITUATIONS = [
   { id: "always", label: "Always", hint: "Unless one of the others says otherwise" },
@@ -30,10 +37,10 @@ export type DeckSituation = (typeof SITUATIONS)[number]["id"];
 /** The app's own pages. `home` is where the deck starts and returns to. */
 export const BUILTIN_PAGES = [
   { id: "home", label: "Home", hint: "Your features and chats" },
-  { id: "feature", label: "A feature", hint: "The open feature: its key is pressed again" },
+  { id: "feature", label: "A feature", hint: "The open feature: shown when it is opened from the deck" },
   { id: "answer", label: "Answer", hint: "What the open feature asks" },
   { id: "more", label: "More", hint: "Every screen, and the pages there are" },
-  { id: "off", label: "Off the deck", hint: "Features and chats without a key" },
+  { id: "off", label: "Parking lot", hint: "What you parked, and the other features and chats without a key" },
 ] as const;
 export const isBuiltinPage = (id: string): boolean => BUILTIN_PAGES.some((p) => p.id === id);
 
@@ -53,6 +60,8 @@ export type DeckSetup = {
   pages?: Record<string, DeckPageSetup>;
   dials?: Partial<Record<DeckSituation, DeckDialSetup[] | null>>;
   strip?: Partial<Record<DeckSituation, DeckPartSetup[] | null>>;
+  /** The strip's other views, all of them. */
+  views?: DeckViewSetup[];
 };
 export type DeckSetups = {
   list: DeckSetup[];
@@ -80,7 +89,7 @@ const LAST: Record<DeckModelId, string> = {
   plus: "",
   mk2: "next answer talk step more",
   xl: "next answer talk changes run step new more",
-  "plus-xl": "answer changes run step new terminal",
+  "plus-xl": "orchestra lot keep answer changes run step new stripView",
   studio: "",
 };
 const last = (m: DeckModel): Record<string, DeckItem> => {
@@ -92,23 +101,29 @@ const last = (m: DeckModel): Record<string, DeckItem> => {
 const DIALS: Partial<Record<DeckModelId, Pick<Standard, "dials" | "strip">>> = {
   plus: {
     dials: {
-      always: [d("features", "next"), d("brightness", "talk", "press"), d("scroll", "changes"), d("pages", "more", "press")],
+      always: [d("features", "next"), d("scroll", "talk", "press"), d("slide", "slide"), d("pages", "more", "press")],
       changes: [d("features", "next"), d("file", "talk"), d("change", "changes"), d("pages", "more", "press")],
-      answer: [d("options", "pick"), d("brightness", "talk", "press"), d("scroll"), d("pages", "more", "press")],
+      answer: [d("options", "pick"), d("scroll", "talk", "press"), d("brightness"), d("pages", "more", "press")],
     },
     strip: { always: label(4), changes: [...label(), part("reading", 2), ...label()], answer: [...label(), part("ask", 2), ...label()] },
   },
   "plus-xl": {
     dials: {
-      always: [d("features", "next"), d("brightness", "talk", "press"), d("scroll", "changes"), d("chats", "write"), d("history", item("screen", { screen: "board" })), d("pages", "more", "press")],
+      always: [d("features", "next"), d("scroll", "talk", "press"), d("slide", "slide"), d("chats", "write"), d("history", item("screen", { screen: "board" })), d("pages", "more", "press")],
       changes: [d("features", "next"), d("file", "talk"), d("change"), d("scroll", "changes"), d("history", item("screen", { screen: "board" })), d("pages", "more", "press")],
-      answer: [d("options", "pick"), d("brightness", "talk", "press"), d("scroll"), d("chats", "write"), d("history"), d("pages", "more", "press")],
+      answer: [d("options", "pick"), d("scroll", "talk", "press"), d("brightness"), d("chats", "write"), d("history"), d("pages", "more", "press")],
     },
     strip: { always: label(6), changes: [...label(), part("reading", 2), ...label(3)], answer: [...label(), part("ask", 4), ...label()] },
   },
   studio: { dials: { always: [d("features", "next"), d("pages", "more", "press")], answer: [d("options", "pick"), d("pages", "more", "press")] }, strip: {} },
   neo: { dials: {}, strip: { always: [part("status", 1)] } },
 };
+const quota = (which: string): DeckPartSetup => ({ item: item("quota", { which }), wide: 2 });
+/** The strip's other views, on every deck that has one: how Superconductor itself does, then the user's scripts. */
+const viewsOf = (m: DeckModel): DeckViewSetup[] => [
+  { id: "app", name: "Superconductor", parts: m.dials ? [part("agents", 2), part("waiting", 2), quota("five_hour"), quota("seven_day"), ...(m.dials > 4 ? [part("feed", 4)] : [])] : [part("agents", 1), { ...quota("five_hour"), wide: 1 }] },
+  { id: "scripts", name: "Scripts", auto: true },
+];
 
 // ---- A setup in use ----
 
@@ -120,7 +135,11 @@ export type DeckInUse = {
   pages: Record<string, DeckPageSetup>;
   dials(s: DeckSituation): DeckDialSetup[];
   strip(s: DeckSituation): DeckPartSetup[];
+  views: DeckViewSetup[];
 };
+/** How wide a view of news is: twice as many parts as dials. */
+export const viewRoom = (m: DeckModel): number => stripRoom(m) * 2;
+export const NOTHING: DeckItem = item("blank");
 /** How many parts a strip has room for: one over each dial, or the whole of it. */
 export const stripRoom = (m: DeckModel): number => (m.strip ? m.dials || 1 : 0);
 
@@ -140,6 +159,7 @@ export function inUse(m: DeckModel, own?: DeckSetup): DeckInUse {
     pages: own?.pages ?? {},
     dials: (s) => Array.from({ length: m.dials }, (_, i) => pick(own?.dials, std.dials, s)[i] ?? {}),
     strip: (s) => fitParts(pick(own?.strip, std.strip, s), stripRoom(m)),
+    views: m.strip ? (own?.views ?? viewsOf(m)) : [],
   };
 }
 /** Whether something here differs from the "always" of it, by the user's choice or the standard's. */
@@ -149,8 +169,8 @@ export function hasOwn(m: DeckModel, own: DeckSetup | undefined, s: DeckSituatio
   return mine !== undefined ? mine !== null : Boolean(DIALS[m.id]?.dials[s]);
 }
 
-/** Parts that fill the strip exactly: cut where they are too many, the dials' labels where they are too few. */
-export function fitParts(parts: DeckPartSetup[], room: number): DeckPartSetup[] {
+/** Parts that fill the strip exactly: cut where they are too many; where they are too few the dials' labels, or what `filler` is. */
+export function fitParts(parts: DeckPartSetup[], room: number, filler: DeckItem = item(room === 1 ? "status" : "dial")): DeckPartSetup[] {
   const out: DeckPartSetup[] = [];
   let left = room;
   for (const p of parts) {
@@ -159,7 +179,9 @@ export function fitParts(parts: DeckPartSetup[], room: number): DeckPartSetup[] 
     out.push({ ...p, wide });
     left -= wide;
   }
-  while (left-- > 0) out.push({ item: item(room === 1 ? "status" : "dial"), wide: 1 });
+  // Room for nothing is one gap; each dial has its own label.
+  if (filler.id === NOTHING.id && left > 0) out.push({ item: filler, wide: left });
+  else while (left-- > 0) out.push({ item: filler, wide: 1 });
   return out;
 }
 
@@ -167,21 +189,34 @@ export function fitParts(parts: DeckPartSetup[], room: number): DeckPartSetup[] 
 
 /** The first dial a part is over. */
 export const partAt = (parts: readonly { wide: number }[], i: number): number => parts.slice(0, i).reduce((n, p) => n + p.wide, 0);
-/** A part made wider or narrower: its neighbours after it give way, and what comes free names its dials. */
-export function resizePart(parts: DeckPartSetup[], i: number, wide: number, room: number): DeckPartSetup[] {
+/** A part made wider or narrower: its neighbours after it give way, and what comes free names its dials (or is `filler`). */
+export function resizePart(parts: DeckPartSetup[], i: number, wide: number, room: number, filler?: DeckItem): DeckPartSetup[] {
+  // Empty room further on is taken before a neighbour is made narrower.
+  if (filler && wide > parts[i].wide) {
+    let need = Math.min(wide, room) - parts[i].wide;
+    parts = parts.flatMap((p, k) => {
+      if (k <= i || p.item.id !== filler.id || need <= 0) return [p];
+      const less = Math.min(need, p.wide);
+      need -= less;
+      return less === p.wide ? [] : [{ ...p, wide: p.wide - less }];
+    });
+    const had = wide - Math.max(0, need);
+    parts = parts.map((p, k) => (k === i ? { ...p, wide: had } : p));
+  }
   const from = partAt(parts, i);
   const to = Math.min(from + Math.max(1, wide), room);
   const out = [...parts.slice(0, i), { ...parts[i], wide: to - from }];
   let at = from + parts[i].wide;
   // Only the freed room, or what is left of the parts after it.
-  for (let k = to; k < at; k++) out.push(...label());
+  if (filler && to < at) out.push({ item: filler, wide: at - to });
+  else for (let k = to; k < at; k++) out.push(...label());
   for (const p of parts.slice(i + 1)) {
     const end = at + p.wide;
     const rest = end - Math.max(at, to);
     if (rest > 0) out.push({ ...p, wide: rest });
     at = end;
   }
-  return fitParts(out, room);
+  return fitParts(out, room, filler);
 }
 
 const TEXT_MAX = 4_000;
@@ -220,10 +255,20 @@ export function readSetup(raw: unknown): DeckSetup | undefined {
     const [turn, press] = [readItem(z.turn), readItem(z.press)];
     return { ...(turn ? { turn } : {}), ...(press ? { press } : {}), ...(z.named === "press" ? { named: "press" as const } : {}) };
   }, m.dials);
-  const strip = sets(o.strip, (y): DeckPartSetup => {
+  const readPart = (y: unknown, none: DeckItem): DeckPartSetup => {
     const z = (y ?? {}) as Partial<DeckPartSetup>;
-    return { item: readItem(z.item) ?? item("dial"), wide: typeof z.wide === "number" && z.wide >= 1 ? Math.round(z.wide) : 1 };
-  }, stripRoom(m));
+    return { item: readItem(z.item) ?? none, wide: typeof z.wide === "number" && z.wide >= 1 ? Math.min(Math.round(z.wide), 100) : 1 };
+  };
+  const strip = sets(o.strip, (y) => readPart(y, item("dial")), stripRoom(m));
+  const seen = new Set<string>([DIALS_VIEW]);
+  const views = (Array.isArray(o.views) ? o.views : []).slice(0, 30).flatMap((x): DeckViewSetup[] => {
+    const v = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    const key = typeof v.id === "string" && /^[\w-]{1,40}$/.test(v.id) && !seen.has(v.id) ? v.id : undefined;
+    if (!key || (!v.auto && !Array.isArray(v.parts))) return [];
+    seen.add(key);
+    const named = { id: key, name: word(v.name, 40) ?? "View" };
+    return [v.auto ? { ...named, auto: true } : { ...named, parts: (v.parts as unknown[]).slice(0, viewRoom(m)).map((y) => readPart(y, NOTHING)) }];
+  });
   return {
     id,
     name: word(o.name) ?? "Setup",
@@ -232,6 +277,7 @@ export function readSetup(raw: unknown): DeckSetup | undefined {
     ...(pages.length ? { pages: Object.fromEntries(pages) } : {}),
     ...(dials.length ? { dials: Object.fromEntries(dials) } : {}),
     ...(strip.length ? { strip: Object.fromEntries(strip) } : {}),
+    ...(Array.isArray(o.views) && m.strip ? { views } : {}),
   };
 }
 export function readSetups(raw: unknown): DeckSetups {

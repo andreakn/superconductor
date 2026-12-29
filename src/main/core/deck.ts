@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   type DeckDo,
+  type DeckFeature,
   type DeckFrame,
   type DeckInput,
   type DeckKey,
@@ -20,14 +21,15 @@ import {
   moveSlot,
   nextOf,
   openFeature,
+  pageGround,
   putOnSlot,
   SLOTS_MAX,
   stepOf,
   tidySlots,
 } from "../../shared/deck.ts";
 import { choose } from "../../shared/deckitems.ts";
-import { type DeckNow, deckNow, turnPage } from "../../shared/deckpages.ts";
-import { type DeckSetups, inUse, NO_SETUPS, partAt, readSetups, setupFor, stripRoom } from "../../shared/decksetup.ts";
+import { type DeckNow, deckNow, slideBy, turnPage } from "../../shared/deckpages.ts";
+import { type DeckInUse, type DeckSetups, DIALS_VIEW, inUse, NO_SETUPS, partAt, readSetups, setupFor, stripRoom } from "../../shared/decksetup.ts";
 
 export const HOLD_MS = 500;
 /** What was pressed once waits this long for the second press; one sooner than a hand means it (a bounce) does not count. */
@@ -40,15 +42,31 @@ const PICK_MS = 20_000;
 const OPENING_MS = 4_000;
 const LIGHTS = [30, 60, 100];
 
-type Saved = { settings: DeckSettings; slots: DeckSlots; off: string[]; setups: DeckSetups };
-const FRESH: Saved = { settings: { usb: false, auto: true, brightness: 70, model: "plus-xl", onTop: true }, slots: [], off: [], setups: NO_SETUPS };
+type Saved = {
+  settings: DeckSettings;
+  slots: DeckSlots;
+  /** The parking lot. */
+  off: string[];
+  setups: DeckSetups;
+  /** The orchestra the decks are on (none: all of them), and in each its own places for its features. */
+  orchestra?: string;
+  places: [string, DeckSlots][];
+  /** What each model's strip shows, where that is not the dials. */
+  strips: Partial<Record<DeckModelId, string>>;
+};
+const FRESH: Saved = { settings: { usb: false, auto: true, brightness: 70, model: "plus-xl", onTop: true }, slots: [], off: [], setups: NO_SETUPS, places: [], strips: {} };
+const PLACES_MAX = 100;
+
+function readSlots(raw: unknown): DeckSlots {
+  const seen = new Set<string>();
+  return (Array.isArray(raw) ? raw : []).slice(0, SLOTS_MAX).map((x) => (typeof x === "string" && x && !seen.has(x) ? (seen.add(x), x) : null));
+}
 
 /** deck.json as it should be, whatever is in it. */
 export function readSaved(raw: unknown): Saved {
   const o = (raw && typeof raw === "object" ? raw : {}) as Partial<Saved>;
   const s = (o.settings && typeof o.settings === "object" ? o.settings : {}) as Partial<DeckSettings>;
-  const seen = new Set<string>();
-  const slots = (Array.isArray(o.slots) ? o.slots : []).slice(0, SLOTS_MAX).map((x) => (typeof x === "string" && x && !seen.has(x) ? (seen.add(x), x) : null));
+  const strips = o.strips && typeof o.strips === "object" ? Object.entries(o.strips).filter(([m, v]) => isDeckModel(m) && typeof v === "string") : [];
   return {
     settings: {
       usb: s.usb === true,
@@ -57,9 +75,12 @@ export function readSaved(raw: unknown): Saved {
       model: isDeckModel(s.model) ? s.model : FRESH.settings.model,
       onTop: s.onTop !== false,
     },
-    slots,
+    slots: readSlots(o.slots),
     off: (Array.isArray(o.off) ? o.off : []).filter((x): x is string => typeof x === "string"),
     setups: readSetups(o.setups),
+    ...(typeof o.orchestra === "string" && o.orchestra ? { orchestra: o.orchestra } : {}),
+    places: (Array.isArray(o.places) ? o.places : []).slice(0, PLACES_MAX).flatMap((x) => (Array.isArray(x) && typeof x[0] === "string" && x[0] ? [[x[0], readSlots(x[1])] as [string, DeckSlots]] : [])),
+    strips: Object.fromEntries(strips),
   };
 }
 
@@ -112,8 +133,20 @@ export class Decks {
   get settings(): DeckSettings {
     return this.saved.settings;
   }
+  /** Every feature's place, whichever orchestra is shown. */
   get slots(): DeckSlots {
     return this.saved.slots;
+  }
+  get orchestra(): string | undefined {
+    return this.saved.orchestra;
+  }
+  /** The places on the keys now: the shown orchestra's own. */
+  private get here(): DeckSlots {
+    const o = this.saved.orchestra;
+    return o === undefined ? this.saved.slots : (this.saved.places.find(([name]) => name === o)?.[1] ?? []);
+  }
+  private useOf(s: Session): DeckInUse {
+    return inUse(deckModel(s.model), setupFor(this.saved.setups, s.model));
   }
   get setups(): DeckSetups {
     return this.saved.setups;
@@ -123,13 +156,19 @@ export class Decks {
     this.save({ setups: readSetups(raw) });
     this.refresh();
   }
-  /** Shows a page on every deck of a model: what is being set up is seen at once. */
-  showPage(model: DeckModelId, page: string): void {
+  /** Shows a page on every deck of a model, and one of the strip's views: what is being set up is seen at once. */
+  showPage(model: DeckModelId, page: string, strip?: string): void {
+    if (strip !== undefined) this.setStrip(model, strip);
     for (const s of this.sessions.values()) if (s.model === model && !this.locked) this.setView(s, { page, at: 0 });
   }
   /** Whether any deck is attached: while none is, nothing is asked for or worked out. */
   get active(): boolean {
     return this.sessions.size > 0;
+  }
+
+  /** Somebody may be looking at one: what only a deck shows is worth finding out. */
+  get awake(): boolean {
+    return this.active && !this.locked;
   }
 
   private save(change: Partial<Saved>): void {
@@ -150,7 +189,7 @@ export class Decks {
   }
   /** Every key is dealt out again: features first, in the order they were made. */
   dealAgain(): void {
-    this.save({ slots: tidySlots([], this.deps.world().features, true, []), off: [] });
+    this.save({ slots: tidySlots([], this.deps.world().features, true, []), off: [], places: [] });
     this.refresh();
   }
 
@@ -197,19 +236,35 @@ export class Decks {
   refresh(): void {
     if (!this.active) return;
     const w = this.world();
-    const slots = tidySlots(this.saved.slots, w.features, this.settings.auto, this.saved.off);
-    if (JSON.stringify(slots) !== JSON.stringify(this.saved.slots)) this.save({ slots, off: this.saved.off.filter((id) => w.features.some((f) => f.id === id)) });
+    const { slots, off, places } = this.tidied(w.features);
+    if (JSON.stringify([slots, places]) !== JSON.stringify([this.saved.slots, this.saved.places])) this.save({ slots, places, off: off.filter((id) => w.features.some((f) => f.id === id)) });
     for (const s of this.sessions.values()) this.show(s, w);
+  }
+
+  /** The places, once features came and went; and the shown orchestra's own, begun from the order they have among all. */
+  private tidied(features: DeckFeature[]): Pick<Saved, "slots" | "off" | "places"> {
+    const { auto } = this.settings;
+    const was = this.saved;
+    const slots = tidySlots(was.slots, features, auto, was.off);
+    const of = (name: string) => features.filter((f) => !f.line || f.line === name);
+    const at = this.saved.orchestra;
+    const places = at === undefined || was.places.some(([name]) => name === at) ? was.places : [...was.places, [at, slots.filter((id) => id && of(at).some((f) => f.id === id))] as [string, DeckSlots]];
+    // An orchestra with nothing live in it keeps no places (its next feature begins them again).
+    return { slots, off: was.off, places: places.flatMap(([name, s]) => (name === at || features.some((f) => f.line === name) ? [[name, tidySlots(s, of(name), auto, was.off)] as [string, DeckSlots]] : [])).slice(-PLACES_MAX) };
   }
 
   /** What is known, with a feature just opened from a deck as the open one until the window says so. */
   private world(): DeckWorld {
-    const w = this.deps.world();
+    const base = this.deps.world();
+    const at = this.saved.orchestra;
+    // The one shown stays, also when its last feature ended.
+    const orchestras = [...new Set([...base.features.flatMap((f) => (f.line ? [f.line] : [])), ...(at === undefined ? [] : [at])])].sort((a, b) => a.localeCompare(b));
+    const w: DeckWorld = { ...base, orchestras, parked: this.saved.off, ...(at === undefined ? {} : { orchestra: at }) };
     const o = this.opening;
     if (!o) return w;
     const now = openFeature(w)?.id;
-    // It is open, or the user went somewhere else meanwhile, or it never came.
-    if (now === o.id || now !== o.from || Date.now() - o.at > OPENING_MS) {
+    // It is open, or the user went to another meanwhile, or it never came. None open: the window is on its way there.
+    if (now === o.id || (now !== undefined && now !== o.from) || Date.now() - o.at > OPENING_MS) {
       this.opening = undefined;
       return w;
     }
@@ -220,17 +275,18 @@ export class Decks {
   private show(s: Session, w: DeckWorld): void {
     const m = deckModel(s.model);
     const own = setupFor(this.saved.setups, s.model);
-    let now = deckNow(w, this.saved.slots, s.view, m, own);
+    const strip = this.saved.strips[s.model];
+    let now = deckNow(w, this.here, s.view, m, own, strip);
     const ask = now.view.page === "answer" ? openFeature(w)?.ask?.id : undefined;
     // The dial's frame was on an answer to another question.
-    if (now.view.cursor !== undefined && ask !== s.ask?.id) now = deckNow(w, this.saved.slots, { ...now.view, cursor: undefined }, m, own);
+    if (now.view.cursor !== undefined && ask !== s.ask?.id) now = deckNow(w, this.here, { ...now.view, cursor: undefined }, m, own, strip);
     s.now = now;
     s.view = now.view;
     const allow = now.answers.some((k) => k.tap?.do === "allow" && k.tap.allow);
     if (ask !== s.ask?.id || allow !== s.ask?.allow) s.ask = ask ? { id: ask, allow, at: Date.now() } : undefined;
     const frame: DeckFrame = this.locked
-      ? { model: s.model, keys: now.keys.map(() => ({ face: { t: "blank" } })), dials: [], strip: now.strip.length ? [{ face: { t: "read", text: "" }, wide: stripRoom(m) }] : [], brightness: this.settings.brightness }
-      : { model: s.model, keys: now.keys.map((k) => ({ face: k.face, ...(k.tip ? { tip: k.tip } : {}) })), dials: now.dials.map((d) => d.face), strip: now.strip.map((p) => ({ face: p.face, wide: p.wide })), brightness: this.settings.brightness };
+      ? { model: s.model, ground: "#000000", keys: now.keys.map(() => ({ face: { t: "blank" } })), dials: [], strip: now.strip.length ? [{ face: { t: "read", text: "" }, wide: stripRoom(m) }] : [], brightness: this.settings.brightness }
+      : { model: s.model, ground: pageGround(now.view.page), keys: now.keys.map((k) => ({ face: k.face, ...(k.tip ? { tip: k.tip } : {}) })), dials: now.dials.map((d) => d.face), strip: now.strip.map((p) => ({ face: p.face, wide: p.wide })), brightness: this.settings.brightness };
     const text = JSON.stringify(frame);
     if (text === s.sent) return;
     s.sent = text;
@@ -258,6 +314,8 @@ export class Decks {
     const s = this.sessions.get(id);
     if (!s?.now || this.locked) return;
     if (e.t === "page") return this.do(s, { do: "turn", by: e.by });
+    // The + and the + XL: what the touch-screen shows; one with a single view turns the page.
+    if (e.t === "swipe") return this.do(s, s.now.views.length > 1 ? { do: "stripView", by: e.by } : { do: "turn", by: e.by });
     if (e.t === "drag") return this.drag(s, e.from, e.to);
     if (e.t === "strip") return this.touch(s, e.at);
     if (e.t === "dial") {
@@ -304,7 +362,7 @@ export class Decks {
     const [a, b] = [s.now?.keys[from]?.slot, s.now?.keys[to]?.slot];
     if (a === undefined || b === undefined) return;
     s.view = { ...s.view, moving: undefined };
-    this.place(moveSlot(this.saved.slots, a, b));
+    this.move(a, b);
   }
 
   /** The strip was touched: what is there acts, or the dial it names is pressed. */
@@ -316,12 +374,37 @@ export class Decks {
     const p = parts[i];
     if (!p) return;
     if (p.face.t !== "dial") return p.tap && this.do(s, p.tap);
-    this.input(s.id, { t: "dialDown", dial: here });
-    this.input(s.id, { t: "dialUp", dial: here });
+    const dials = s.now?.dials.length ?? 0;
+    const dial = Math.min(dials - 1, Math.floor(at * dials));
+    this.input(s.id, { t: "dialDown", dial });
+    this.input(s.id, { t: "dialUp", dial });
   }
 
-  private place(slots: DeckSlots, off = this.saved.off): void {
-    this.save({ slots, off });
+  /** Two places change: the shown orchestra's own, the others stay as they are. */
+  private move(from: number, to: number): void {
+    const slots = moveSlot(this.here, from, to);
+    const at = this.saved.orchestra;
+    this.save(at === undefined ? { slots } : { places: this.saved.places.map(([name, s]) => [name, name === at ? slots : s]) });
+    this.refresh();
+  }
+  /** Gives a feature a key again: where it was put, and the first free one everywhere else. */
+  private put(id: string, slot?: number): void {
+    const f = this.deps.world().features.find((x) => x.id === id);
+    if (!f) return;
+    const at = this.saved.orchestra;
+    const on = (name: string | undefined, s: DeckSlots) => (name !== undefined && f.line && f.line !== name ? s : putOnSlot(s, id, name === at ? slot : undefined));
+    this.save({ slots: on(undefined, this.saved.slots), places: this.saved.places.map(([name, s]) => [name, on(name, s)]), off: this.saved.off.filter((x) => x !== id) });
+    this.refresh();
+  }
+  /** Off every key and remembered, or it would take a free one again at once. */
+  private park(id: string): void {
+    this.save({ slots: clearSlot(this.saved.slots, id), places: this.saved.places.map(([name, s]) => [name, clearSlot(s, id)]), off: [...this.saved.off.filter((x) => x !== id), id] });
+    this.refresh();
+  }
+  private setStrip(model: DeckModelId, view: string): void {
+    const { [model]: was, ...rest } = this.saved.strips;
+    if ((was ?? DIALS_VIEW) === view) return;
+    this.save({ strips: view === DIALS_VIEW ? rest : { ...rest, [model]: view } });
     this.refresh();
   }
 
@@ -336,8 +419,26 @@ export class Decks {
       }
       case "turn": {
         if (!s.now) return;
-        const to = turnPage(s.now, inUse(deckModel(s.model), setupFor(this.saved.setups, s.model)), this.saved.slots, d.by);
-        return this.setView(s, { ...v, ...to }, v.moving !== undefined ? PICK_MS : undefined);
+        const { slide: _s, ...still } = v;
+        const to = turnPage(s.now, this.useOf(s), this.here, d.by);
+        return this.setView(s, { ...still, ...to }, v.moving !== undefined ? PICK_MS : undefined);
+      }
+      case "slide":
+        // Something picked up stays so: it may go to a place that is out of view.
+        return v.page === "home" ? this.setView(s, slideBy(v, this.useOf(s), this.here, d.by), v.moving !== undefined ? PICK_MS : undefined) : undefined;
+      case "stripView": {
+        const views = s.now?.views ?? [];
+        const here = Math.max(0, views.indexOf(s.now?.stripView ?? ""));
+        const to = d.to ?? views[(((here + (d.by ?? 1)) % views.length) + views.length) % views.length];
+        return to === undefined ? undefined : this.setStrip(s.model, to);
+      }
+      case "orchestra": {
+        const all = this.world().orchestras ?? [];
+        const next = all[this.saved.orchestra === undefined ? 0 : all.indexOf(this.saved.orchestra) + 1];
+        this.save({ orchestra: next });
+        // The keys are others: what was half done on them is dropped, and where it was pressed they are shown.
+        for (const x of this.sessions.values()) if (x === s || x.view.page === "home" || x.view.page === "off") x.view = x.view.page === "off" ? { page: "off", at: 0 } : HOME;
+        return this.refresh();
       }
       case "cursor": {
         const n = s.now?.answers.length ?? 0;
@@ -360,7 +461,7 @@ export class Decks {
         const from = s.view.moving;
         s.view = { ...v, moving: undefined };
         clearTimeout(s.timer);
-        return from === undefined ? this.refresh() : this.place(moveSlot(this.saved.slots, from, d.slot));
+        return from === undefined ? this.refresh() : this.move(from, d.slot);
       }
       case "arm": {
         const armed = s.view.armed === d.what;
@@ -386,10 +487,11 @@ export class Decks {
         this.deps.run(d, s.id);
         return this.setView(s, HOME);
       case "put":
-        return this.place(putOnSlot(this.saved.slots, d.id, d.slot), this.saved.off.filter((x) => x !== d.id));
+        return this.put(d.id, d.slot);
       case "takeOff":
-        // Remembered, or it would take a free key again at once.
-        return this.place(clearSlot(this.saved.slots, d.id), [...this.saved.off.filter((x) => x !== d.id), d.id]);
+        // Out of sight: the page about it goes too.
+        if (s.view.page !== "home") s.view = HOME;
+        return this.park(d.id);
       case "brightness": {
         const now = this.settings.brightness;
         return this.set({ brightness: d.by ? Math.max(10, Math.min(100, now + d.by)) : (LIGHTS.find((x) => x > now) ?? LIGHTS[0]) });
@@ -397,8 +499,9 @@ export class Decks {
       case "next":
       case "step": {
         const w = this.world();
-        const f = d.do === "next" ? nextOf(w) : stepOf(w, this.saved.slots, d.by);
-        return f ? this.open(s, { do: "open", id: f.id, ...(f.wantsChat ? { chat: f.wantsChat } : {}) }) : undefined;
+        const f = d.do === "next" ? nextOf(w) : stepOf(w, this.here, d.by);
+        // The dial goes along the keys, and they stay in view while it does.
+        return f ? this.open(s, { do: "open", id: f.id, ...(f.wantsChat ? { chat: f.wantsChat } : {}) }, d.do === "step") : undefined;
       }
       case "open":
         return this.open(s, d);
@@ -409,11 +512,16 @@ export class Decks {
     }
   }
 
-  private open(s: Session, d: Extract<DeckDo, { do: "open" }>): void {
-    this.opening = { id: d.id, at: Date.now(), from: openFeature(this.deps.world())?.id };
+  /** Opens a feature in the window, and its page on this deck. `stay`: the deck keeps the page it is on, where that is not about another feature. */
+  private open(s: Session, d: Extract<DeckDo, { do: "open" }>, stay = false): void {
+    const was = openFeature(this.world())?.id;
+    const from = openFeature(this.deps.world())?.id;
+    this.opening = { id: d.id, at: Date.now(), ...(from ? { from } : {}) };
     this.deps.run(d, s.id);
-    // From the list of those without a key, back to the keys; a page about a feature shows the new one.
-    this.setView(s, s.view.page === "home" ? { ...s.view, armed: undefined } : HOME);
+    const { armed: _a, ...still } = s.view;
+    // To read in the window what is answered here: the answers stay.
+    const keep = stay ? s.view.page !== "answer" : s.view.page === "answer" && was === d.id;
+    this.setView(s, keep ? still : { page: "feature", at: 0 });
     for (const other of this.sessions.values()) if (other !== s) this.show(other, this.world());
   }
 

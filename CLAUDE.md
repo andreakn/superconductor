@@ -49,7 +49,8 @@ GitHub Copilot) in parallel git worktrees. Personal/team-internal, never commerc
 - **Stream Deck** (`shared/deck*.ts`, `core/deck.ts`, `core/deckworld.ts`, `deckwindows.ts`): every key and press is decided in the main
   process, and two windows (a hidden one for USB, one on screen) only draw. What can be on it is a catalogue (`shared/deckitems.ts`): a new
   screen or feature action gets an entry there, using the window's own action (`deckReport.ts`), and the configurator (`DeckSetup.tsx`) lists
-  it by itself. Setups (`shared/decksetup.ts`) hold only what differs from the standard; never rename an entry's id. Check it on the deck on screen: `scripts/drive.ts <port> <steps> deck`.
+  it by itself. Setups (`shared/decksetup.ts`) hold only what differs from the standard; never rename an entry's id.
+  The strip's news come from the user's scripts (`core/deckinfo.ts`, format in `shared/deckinfo.ts`) and the agents' plans (`core/planusage.ts`). Check it on the deck on screen: `scripts/drive.ts <port> <steps> deck`.
 - **The vocabulary is music, in the window only** (README's table: ensembles,
   movements, conductor, musicians, repertoire, encore). Buttons that do something keep
   plain words (Merge, Create PR, Run, Archive). The code keeps its older names

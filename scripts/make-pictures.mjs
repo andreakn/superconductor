@@ -4,7 +4,7 @@
 // currencies or variants of one another. Each has Lucide's own tags plus the words below, for finding one by a title.
 //   npm pack lucide-static && tar xzf lucide-static-*.tgz
 //   node scripts/make-pictures.mjs <that package folder>
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -343,7 +343,8 @@ zap: fast event events trigger function functions lightning
 const DECK = `archive arrow-left arrow-right bell bot building calendar-check chart-column check chevron-left chevron-right circle-check
 clapperboard clock crosshair ellipsis eye git-compare git-merge git-pull-request git-pull-request-create-arrow hand house layers layout-grid list-checks
 list-todo map message-circle mic octagon-x package pin-off eighth-notes plane play plus rotate-ccw-clock send settings sparkles
-square square-kanban sun swords terminal wrench activity chevrons-up-down`;
+square square-kanban sun swords terminal wrench activity chevrons-up-down square-parking circle-parking circle-parking-off panel-bottom chevrons-left-right
+arrow-left-to-line gauge scroll-text`;
 
 const nodes = JSON.parse(readFileSync(join(from, "icon-nodes.json"), "utf8"));
 const tags = JSON.parse(readFileSync(join(from, "tags.json"), "utf8"));
@@ -384,6 +385,12 @@ ${lines.join("\n")}
 `,
 );
 const signs = DECK.split(/\s+/).sort();
+// A few of its icons are not in the node list, only as files.
+for (const n of signs) {
+  const file = join(from, "icons", `${n}.svg`);
+  if (nodes[n] || !existsSync(file)) continue;
+  nodes[n] = [...readFileSync(file, "utf8").matchAll(/^ {2}<(\w+) (.*?)\/>/gm)].map(([, tag, attrs]) => [tag, Object.fromEntries([...attrs.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, k, v]) => [k, v]))]);
+}
 const unknown = signs.filter((n) => !nodes[n]);
 if (unknown.length) {
   console.error(`Not in lucide-static ${version}: ${unknown.join(", ")}`);

@@ -1,7 +1,7 @@
 // Draws a Stream Deck's keys, strip and dials on a canvas, for a deck on USB and the one on screen alike. Everything is
 // laid out on a key of 96 × 96 and scaled to the deck's own.
 import { DECK_ICONS } from "../../../shared/deck-icons.ts";
-import type { DeckDial, DeckFace, DeckSign, DeckState, DeckStripFace } from "../../../shared/deck.ts";
+import type { DeckDial, DeckFace, DeckInfoFace, DeckSign, DeckState, DeckStripFace } from "../../../shared/deck.ts";
 import { READ } from "../../../shared/deckitems.ts";
 import { hueColor, pictureNodes } from "../../../shared/pictures.ts";
 import type { PictureNode } from "../../../shared/pictures-data.ts";
@@ -9,8 +9,10 @@ import type { PictureNode } from "../../../shared/pictures-data.ts";
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 const SIDE = 96;
 const FONT = `"Helvetica Neue", "Segoe UI", Arial, "Liberation Sans", sans-serif`;
-/** What is around the plate: full colours, never a plate's tint. */
-const AROUND: Record<DeckState, string> = { needs: "#e5141f", failing: "#ff8a00", review: "#1668ff", working: "#101010", done: "#101010", asleep: "#101010" };
+/** What is around the plate: full colours, never a plate's tint; what does not call for you is on the page's ground. */
+const AROUND = { needs: "#e5141f", failing: "#ff8a00", review: "#1668ff" } as const;
+const aroundOf = (s: DeckState): string | undefined => (s === "needs" || s === "failing" || s === "review" ? AROUND[s] : undefined);
+const TONE = { ok: "#2fae62", warn: "#f0b400", bad: "#ff4a4f", off: "#5c5c5c" } as const;
 const REPO_TONE = { none: "#555555", open: "#2fae62", waiting: "#d6a400", failing: "#ff8a00", merged: "#8957e5" } as const;
 
 /** The light round a working key takes so many steps for one round: each a picture sent to the deck, kept for the next round. */
@@ -143,8 +145,27 @@ function light(c: Ctx, x: number, y: number, w: number, h: number, at: number, o
   c.setLineDash([]);
 }
 
-/** Draws a face over the whole of a w × h key. `step`: where moving ones are in their round. */
-export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number, now: number): void {
+/** The value of a piece of news: as large as it fits, over its base line; what is too long even then is cut. */
+function news(c: Ctx, s: string, x: number, y: number, size: number, color: string, fit: number, align: CanvasTextAlign): void {
+  let px = size;
+  c.font = `700 ${px}px ${FONT}`;
+  const wide = c.measureText(s).width;
+  // Never smaller than can be read from the chair; then a long one stands a little higher, in the middle of its room.
+  if (wide > fit) px = Math.max(size * 0.45, Math.floor((size * fit) / wide));
+  text(c, s, x, y - (size - px) * 0.3, px, color, 700, fit, align);
+}
+/** How full something is. */
+function meter(c: Ctx, x: number, y: number, w: number, h: number, at: number, tone?: DeckInfoFace["tone"]): void {
+  c.fillStyle = "#4a4a4a";
+  round(c, x, y, w, h, h / 2);
+  c.fill();
+  c.fillStyle = tone && tone !== "ok" ? TONE[tone] : "#fff";
+  round(c, x, y, Math.max(h, w * Math.max(0, Math.min(1, at))), h, h / 2);
+  c.fill();
+}
+
+/** Draws a face over the whole of a w × h key. `step`: where moving ones are in their round; `ground`: the page's (pageGround). */
+export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number, now: number, ground = "#000000"): void {
   const scale = Math.min(w, h) / SIDE;
   // The key's edges, in the units everything is laid out in (a wide key has room beside the square).
   const left = (SIDE - w / scale) / 2;
@@ -155,10 +176,13 @@ export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number,
     c.fillStyle = color;
     c.fillRect(left, top, w / scale, h / scale);
   };
-  if (f.t === "blank") fill("#000");
+  // What is dark on black needs a little more light on a page with a ground of its own.
+  const home = ground === "#000000";
+  const faint = home ? "#5c5c5c" : "#7c7c7c";
+  if (f.t === "blank") fill(ground);
   else if (f.t === "empty") {
-    fill("#000");
-    c.strokeStyle = "#3a3a3a";
+    fill(ground);
+    c.strokeStyle = home ? "#3a3a3a" : "#5c5c5c";
     c.lineWidth = 3;
     c.lineCap = "round";
     c.beginPath();
@@ -169,15 +193,16 @@ export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number,
     c.stroke();
   } else if (f.t === "feature") {
     const pulsing = f.pulse !== undefined && now < f.pulse && Math.floor(step / PULSE_EVERY) % 2 === 1;
-    const bg = pulsing ? "#6d0a10" : AROUND[f.state];
-    fill(bg);
-    const calls = f.state === "needs" || f.state === "failing" || f.state === "review";
+    const around = aroundOf(f.state);
+    // Lit: its page is shown. The sign still says how it is.
+    fill(f.on ? "#f2f2f2" : pulsing ? "#6d0a10" : (around ?? ground));
+    const calls = around !== undefined;
     const lit = calls || f.state === "working";
     if (f.picked) light(c, left + 3, top + 3, w / scale - 6, h / scale - 6, step / STEPS, "#ffffff", "#ffffff");
-    else if (f.busy || f.state === "working") light(c, left + 3, top + 3, w / scale - 6, h / scale - 6, step / STEPS, "#ffffff", calls ? "#00000055" : "#3a3a3a");
+    else if (f.busy || f.state === "working") light(c, left + 3, top + 3, w / scale - 6, h / scale - 6, step / STEPS, f.on ? "#1668ff" : "#ffffff", f.on ? "#c4c4c4" : calls ? "#00000055" : home ? "#3a3a3a" : "#555555");
     const tint = hueColor(f.hue);
     const r = f.chat ? 27 : 13;
-    if (lit) {
+    if (lit || f.on) {
       c.fillStyle = "#000";
       round(c, 19, 7, 58, 58, r + 2);
       c.fill();
@@ -197,16 +222,18 @@ export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number,
       icon(c, picture(f.icon), 30, 18, 36, tint, 2.1, f.state === "asleep" ? 0.45 : 0.9);
     }
     // White on orange is hard to read from a distance.
-    const ink = f.state === "failing" ? "#000" : "#fff";
-    if (calls) {
-      c.fillStyle = "#fff";
+    const ink = f.on || f.state === "failing" ? "#000" : "#fff";
+    if (around) {
+      c.fillStyle = f.on ? around : "#fff";
       c.beginPath();
       c.arc(78, 17, 13, 0, 7);
       c.fill();
-      if (f.state === "review") icon(c, sign("eye"), 68.5, 7.5, 19, AROUND.review, 2.8);
-      else text(c, f.state === "needs" ? "?" : "!", 78, 23.5, 19, f.state === "needs" ? AROUND.needs : "#000", 900, 24);
+      const mark = f.state === "failing" ? "#000" : f.on ? "#fff" : around;
+      if (f.state === "review") icon(c, sign("eye"), 68.5, 7.5, 19, mark, 2.8);
+      else text(c, f.state === "needs" ? "?" : "!", 78, 23.5, 19, mark, 900, 24);
     }
-    if (f.open) {
+    if (f.on) text(c, f.label, 48, 80, 13, "#000", 800, 84);
+    else if (f.open) {
       c.fillStyle = "#fff";
       round(c, 7, 67, 82, 17, 4);
       c.fill();
@@ -222,14 +249,14 @@ export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number,
     c.globalAlpha = 1;
   } else if (f.t === "control") {
     const all = f.hot === "all";
-    fill(all ? AROUND.needs : f.on ? "#f2f2f2" : "#000");
-    const ink = f.on ? "#000" : f.dim ? "#5c5c5c" : "#fff";
+    fill(all ? AROUND.needs : f.on ? "#f2f2f2" : ground);
+    const ink = f.on ? "#000" : f.dim ? faint : "#fff";
     icon(c, sign(f.icon), 30, 16, 36, ink, 1.9);
     text(c, f.label, 48, 76, 13, ink, 600, 86);
-    if (f.sub) text(c, f.sub, 48, 90, 10.5, f.on ? "#333" : all ? "#fff" : f.dim ? "#5c5c5c" : "#a5a5a5", 500, 86);
+    if (f.sub) text(c, f.sub, 48, 90, 10.5, f.on ? "#333" : all ? "#fff" : f.dim ? faint : "#a5a5a5", 500, 86);
     if (f.badge) badge(c, f.badge, f.hot === "badge" ? AROUND.needs : f.on ? "#000" : "#fff", f.hot === "badge" || f.on ? "#fff" : "#000");
   } else if (f.t === "text") {
-    const [bg, ink] = { said: ["#000", "#ddd"], choice: ["#33363b", "#fff"], chosen: ["#f2f2f2", "#000"], sure: ["#fff", "#000"] }[f.tone];
+    const [bg, ink] = { said: [ground, "#ddd"], choice: [home ? "#33363b" : "#4a4e55", "#fff"], chosen: ["#f2f2f2", "#000"], sure: ["#fff", "#000"] }[f.tone];
     fill(bg);
     if (f.num !== undefined) text(c, String(f.num), 10, 24, 18, ink, 900, 30, "left");
     block(c, f.text, f.num === undefined ? 6 : 28, 90, ink, 700);
@@ -239,8 +266,19 @@ export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number,
       round(c, left + 3.5, top + 3.5, w / scale - 7, h / scale - 7, 9);
       c.stroke();
     }
+  } else if (f.t === "info") {
+    fill(ground);
+    const w0 = w / scale;
+    if (f.tone) {
+      c.fillStyle = TONE[f.tone];
+      c.fillRect(left, top, w0, 6 - top);
+    }
+    text(c, f.label, 48, 25, 11.5, "#b5b5b5", 600, 88);
+    news(c, f.value, 48, 58, 32, f.tone === "off" ? "#8a8a8a" : "#fff", 88, "center");
+    if (f.sub) text(c, f.sub, 48, 77, 10.5, "#a5a5a5", 500, 88);
+    if (f.at !== undefined) meter(c, 8, 85, 80, 5, f.at, f.tone);
   } else {
-    fill("#000");
+    fill(ground);
     c.fillStyle = REPO_TONE[f.tone];
     c.fillRect(left, top, w / scale, 10 - top);
     block(c, f.name, 14, 58, "#fff", 700);
@@ -281,6 +319,23 @@ export function drawPart(c: Ctx, x: number, w: number, h: number, f: DeckStripFa
   c.translate(x, 0);
   c.scale(h / 100, h / 100);
   const wide = (w * 100) / h;
+  if (f.t === "info") {
+    c.fillStyle = f.tone === "bad" ? "#4a0a0e" : "#000";
+    c.fillRect(0, 0, wide, 100);
+    if (f.tone && f.tone !== "off") {
+      c.fillStyle = TONE[f.tone];
+      c.fillRect(0, 14, 5, 72);
+    }
+    const fit = wide - 24;
+    text(c, f.label, 14, 25, 16, "#b5b5b5", 600, fit, "left");
+    news(c, f.value, 14, 63, 38, f.tone === "off" ? "#8a8a8a" : "#fff", fit, "left");
+    if (f.sub) text(c, f.sub, 14, f.at === undefined ? 86 : 82, 15, "#a5a5a5", 500, fit, "left");
+    if (f.at !== undefined) meter(c, 14, 90, fit, 5, f.at, f.tone);
+    c.fillStyle = "#2a2a2a";
+    c.fillRect(wide - 1, 18, 1, 64);
+    c.restore();
+    return;
+  }
   c.fillStyle = f.tone === "ask" ? AROUND.needs : "#000";
   c.fillRect(0, 0, wide, 100);
   const room = wide - 2 * READ.side;
@@ -336,6 +391,6 @@ export function drawStrip(c: Ctx, w: number, h: number, parts: { face: DeckStrip
 }
 /** A key in words. */
 export function keyWords(face: DeckFace, tip?: string): string {
-  const own = face.t === "control" ? [face.label, face.sub, face.badge].filter(Boolean).join(", ") : face.t === "text" ? face.text : face.t === "repo" ? `${face.name}, ${face.pr}` : "";
+  const own = face.t === "info" ? [`${face.label}: ${face.value}`, face.sub].filter(Boolean).join(", ") : face.t === "control" ? [face.label, face.sub, face.badge].filter(Boolean).join(", ") : face.t === "text" ? face.text : face.t === "repo" ? `${face.name}, ${face.pr}` : "";
   return face.t === "feature" ? `${tip ?? face.label} (${face.state})` : tip && own && tip !== own ? `${own}: ${tip}` : (tip ?? own);
 }

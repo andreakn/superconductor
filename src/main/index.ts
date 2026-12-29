@@ -40,7 +40,10 @@ import { agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProf
 import { type Ask, describeAsk, openAsk } from "../shared/asks.ts";
 import { type AttentionLine, chatAttention, featureAttention } from "../shared/attention.ts";
 import { Decks } from "./core/deck.ts";
+import { InfoScripts } from "./core/deckinfo.ts";
+import { findBash } from "./core/scripts.ts";
 import { deckAsk, DeckWatch, overviewDue } from "./core/deckworld.ts";
+import { PlanWatch } from "./core/planusage.ts";
 import { DeckWindows } from "./deckwindows.ts";
 import type { DeckSetups } from "../shared/decksetup.ts";
 import type { DeckAsk, DeckDo, DeckModelId, DeckReport, DeckSettings, DeckStatus, DeckWorld } from "../shared/deck.ts";
@@ -4136,6 +4139,20 @@ const deckFeatures = () => {
     runs: deckRuns.runs,
   });
 };
+/** The user's own scripts, for the deck's touch-screen (docs/DECISIONS.md, 408). */
+const infoScripts = new InfoScripts(join(dataDir, "info"), {
+  bash: () => findBash(localConfig.bashPath),
+  changed: (blocks) => {
+    if (blocks) decks.soon();
+    deckChanged();
+  },
+});
+const planWatch = new PlanWatch(
+  { claude: () => claude.planUsage(), copilot: () => copilot.planUsage() },
+  () => decks.soon(),
+  (agent, e) => appLog.debug("main.deck", `the plan of ${agent} could not be asked about`, e),
+);
+claude.onLimit = (l) => planWatch.heard(l);
 const decks = new Decks(join(dataDir, "deck.json"), {
   world: (): DeckWorld => {
     const halls = hallsView();
@@ -4146,6 +4163,9 @@ const decks = new Decks(join(dataDir, "deck.json"), {
       windowShown: Boolean(win && !win.isDestroyed() && (inBackground || (win.isVisible() && !win.isMinimized()))),
       hall: halls.halls.find((h) => h.id === halls.active)?.name,
       halls: halls.halls.length,
+      agents: chats.workingIds().filter((x) => !x.queued && !chats.state(x.chatId).waiting).length,
+      info: infoScripts.blocks,
+      usage: (agent) => planWatch.get(agent),
     };
   },
   run: (d) => runDeck(d),
@@ -4161,6 +4181,7 @@ const deckWindows = new DeckWindows(decks, {
 });
 const deckStatus = (): DeckStatus => ({ ...decks.settings, decks: deckWindows.list, onKeys: decks.slots.filter(Boolean).length, shown: deckWindows.shown, linux: process.platform === "linux" });
 function deckChanged(): void {
+  infoScripts.setActive(decks.awake);
   if (win && !win.isDestroyed()) win.webContents.send("deck:changed", deckStatus());
 }
 /** A chat's event: what it waits for changed, or it finished while nobody looked. */
@@ -4215,8 +4236,11 @@ function runDeck(d: DeckDo): void {
       for (const c of store.get().chats) if (c.featureId === d.id && chats.state(c.id).running) void chats.interrupt(c.id);
       return;
     case "url":
-      if (/^https:\/\//.test(d.url)) void shell.openExternal(d.url);
+      // Plain http for what a script names: a dashboard on the user's own network.
+      if (/^https?:\/\//.test(d.url)) void shell.openExternal(d.url);
       return;
+    case "info":
+      return void infoScripts.run(d.script);
     case "hall": {
       const ids = hallsView().halls.map((h) => h.id);
       const next = ids[(ids.indexOf(store.active) + 1) % ids.length];
@@ -4231,6 +4255,7 @@ setInterval(() => {
   if (!decks.active || lookingAt) return;
   // Also what changes without a word: a program that ended, a pulse that is over.
   decks.soon();
+  infoScripts.setActive(decks.awake);
   const id = overviewDue(deckFeatures(), new Set(decks.slots.filter((x) => x !== null)), (x) => overviewsAt.get(x));
   if (!id) return;
   lookingAt = id;
@@ -4267,7 +4292,18 @@ handle("deck:saveSetups", (_e, setups: DeckSetups) => {
   decks.setSetups(setups);
   return decks.setups;
 });
-handle("deck:page", (_e, model: DeckModelId, page: string) => decks.showPage(model, page));
+handle("deck:page", (_e, model: DeckModelId, page: string, strip?: string) => decks.showPage(model, page, strip));
+handle("deck:info", () => infoScripts.status());
+handle("deck:infoRun", async (_e, file: string) => {
+  await infoScripts.run(file);
+  return infoScripts.status();
+});
+handle("deck:infoOpen", async () => {
+  infoScripts.make();
+  const failed = await shell.openPath(infoScripts.dir);
+  if (failed) throw new Error(failed);
+  return infoScripts.status();
+});
 
 // (The registry, handle() and remoteTarget are declared above the first registration: see "Every IPC channel".)
 function routed(channel: string, local: () => unknown, args: unknown[]): unknown {
@@ -5094,6 +5130,7 @@ app.on("before-quit", (e) => {
   // Turns under way are marked cut short; queued messages and open hand-overs are kept for the next start.
   chats.quitAll();
   quotaResumer.stop();
+  infoScripts.stop();
   if (terminalsClosed || (!terminals.anyRunning() && !deckWindows.drivesUsb)) return;
   // Let the terminals' processes end first (a ConPTY closing during exit can hang it on Windows), and the Stream Deck
   // show its own logo again, not the features as they last were.

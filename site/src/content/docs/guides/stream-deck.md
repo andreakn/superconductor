@@ -5,7 +5,7 @@ description: Every feature on a key of its own, with its state, and a row of key
 
 Superconductor drives an [Elgato Stream Deck](https://www.elgato.com/stream-deck) itself, over USB. Each feature and chat has a key that shows how it is and opens it. Elgato's own app is not needed.
 
-![The deck on screen, in the XL's size: features and chats on the upper keys, the control keys on the bottom row](../../../assets/screenshots/stream-deck.png)
+![The deck on screen, in the + XL's size: features and chats on the upper keys, the control keys on the bottom row, and the touch strip with what each dial does](../../../assets/screenshots/stream-deck.png)
 
 ## Turn it on
 
@@ -42,18 +42,33 @@ The plate in the middle is the feature's [picture](../features/#pictures): it sa
 
 The four bars at the bottom fill as its work comes along: a PR is open, merged, in test, in prod. A white name is the one open in the window. A round plate is a chat.
 
+The colour behind the keys says which page the deck is on: black for Home, dark gray for a feature's page, dark red for answers, dark blue for More, brown for the parking lot, and dark green for pages of your own.
+
 ## Pressing keys
 
-- **Press** a feature to open it, at the chat that wants you.
-- **Press the open one again** for its page: its tabs, its repos (with their PRs and CI; hold one to open its PR on GitHub), Autopilot, Fight, Fix CI, Ask Copilot, Merge, Terminal, Stop agent, and taking it off the deck.
+- **Press** a feature to open it in the window, at the chat that wants you, and its page on the deck: its tabs, its repos (with their PRs and CI; hold one to open its PR on GitHub), Autopilot, Fight, Fix CI, Ask Copilot, Merge, Terminal and Stop agent.
+- **The feature's own key is lit** while its page shows. Press it to go back to Home.
 - **Hold** a feature until it has a white frame, then press the key it is to move to. On the deck on screen, drag it.
 
 New features and chats take the first free key, and one that ends leaves its key empty; nothing else moves. Wishes worked unsupervised get no key. An empty key takes the feature open in the window.
 
-The control keys stay the same on every page and act on the open feature. The XL has them all; smaller decks have the most used ones, and the rest under **More**. This is the standard; [every key can be another](#set-it-up-your-way).
+**More features than keys?** Turn the **Sideways** dial (the third, on the + and + XL) to slide them all along, a column at a time; press it to go back to the start. Without dials, the rest are in the parking lot.
+
+### One orchestra at a time
+
+The **Orchestra** key goes through your [orchestras](../repositories/#orchestras), and all of them together. The deck then has only that orchestra's features and chats, and those in no orchestra, each in a place of its own. The red badge is how many wait for you in the others, where you do not see them; with all of them shown there is none. Next keeps to the orchestra too. The window's own filter is not touched.
+
+### The parking lot
+
+**Park** takes the open feature off the deck's Home, and Next passes it by. **Parking lot** shows what you parked, in the orchestra the deck is on, and after that what has no key; its badge is how many of the parked ones want you. Press one there to open it, and **Unpark** to give it a key again (or hold it there).
+
+The control keys stay the same on every page and act on the open feature. The + XL has most of them at hand, smaller decks the most used ones; the rest are under **More**. This is the standard; [every key can be another](#set-it-up-your-way).
 
 | Key | What it does |
 | --- | --- |
+| **Orchestra** | The next orchestra, or all of them |
+| **Parking lot** | What you parked |
+| **Park** | Parks the open feature, or takes it back |
 | **Next** | Opens the most urgent of those waiting for you (the number is how many) |
 | **Answer** | Shows the open feature's question with its options as keys, or **Allow** and **Deny** for a permission request |
 | **Talk** | Dictates while you hold it, into the message box or the field you are in. Nothing is sent by itself |
@@ -61,6 +76,7 @@ The control keys stay the same on every page and act on the open feature. The XL
 | **Run** | Starts the feature's programs, and stops them |
 | **Next step** | What the feature's header offers now: Create PRs, Fix CI or Merge |
 | **New** | A new feature; hold it for a wish |
+| **Touch strip** | What the strip shows: [the dials, Superconductor, your scripts](#what-the-strip-shows) |
 | **More** | Every screen (Board, Planning, Playbill…), back and forward, the next hall, brightness |
 
 ## Dials and the strip
@@ -70,31 +86,79 @@ On the +, + XL and Studio, dials take over some of these. On the + XL:
 | Dial | Turned | Pressed |
 | --- | --- | --- |
 | 1 | Through the features | Next |
-| 2 | Brightness | Talk, while held |
-| 3 | Scrolls what is on screen | Changes |
+| 2 | Scrolls what is on screen | Talk, while held |
+| 3 | Slides the features sideways | Back to the start |
 | 4 | Through the feature's chats | Ready to write |
 | 5 | Back and forward | Board |
 | 6 | Through the deck's pages | More |
 
-The strip names them; touching a name is pressing its dial. They change with what you do:
+The strip names them; touching a name is pressing its dial. Brightness is under **More**. They change with what you do:
 
 - **In Changes**, one dial goes file by file and one change by change, and the strip shows where you are.
 - **Answering**, the strip shows the question. The first dial puts a frame around an answer, and pressing it gives that answer.
 
 ![The + XL's deck on screen: a question on the strip, its answers on the keys, one of them framed by the dial](../../../assets/screenshots/stream-deck-answer.png)
 
+### What the strip shows
+
+The **Touch strip** key, or a swipe along the strip, goes through its views. The dials do the same in all of them.
+
+- **Dials:** what each dial does.
+- **Superconductor:** how many agents work, how many features wait for you, how much of your Claude plan's 5-hour and weekly limits is used, and the most urgent thing. Copilot's monthly requests can be put there too. The limits show only for a login that has them.
+- **Scripts:** what [your own scripts](#show-your-own-numbers) found. The number on the key is how many of them say something is bad.
+
+A question that waits for your answer is on the strip whichever view it is in.
+
+## Show your own numbers
+
+A script of yours can count the errors in a log, or ask for the length of a queue, and have it on the strip or on a key.
+
+![The strip with blocks from scripts: errors in red, orders, a queue with a line for how full it is](../../../assets/screenshots/stream-deck-scripts.png)
+
+Configure → **Deck** → **Info scripts** makes the folder for them, with an example. Put a file in it: its name says how often it runs.
+
+```bash
+#!/usr/bin/env bash
+# prod-errors.30s.sh: every 30 seconds (s, m, h or d; every minute when the name does not say)
+count=$(curl -fsS 'https://logs.example.com/count?level=error') || exit 1
+[ "$count" -gt 10 ] && state=bad || state=ok
+echo "{\"label\": \"Errors in prod\", \"value\": $count, \"state\": \"$state\", \"url\": \"https://logs.example.com\"}"
+```
+
+It prints a value, with a line about it below if you like, or JSON: one block, or a list of them.
+
+| Field | What it is |
+| --- | --- |
+| `value` | What is shown large |
+| `label` | The name above it; the file's name when left out |
+| `sub` | A small line below |
+| `state` | `ok`, `warn`, `bad` or `off`: its colour |
+| `url` | Opens in your browser when the block is touched. Without one, a touch runs the script again |
+| `progress` | 0 to 1: a line that shows how far, or how full |
+| `width` | How many dials wide, in halves (`1.5`); 1 when left out |
+| `orchestra` | Shown only while the deck is on that orchestra, or on all |
+| `id` | A name that stays the same, so that you can give the block a place of its own |
+
+- **Kinds:** `.sh`, `.js`, `.mjs`, `.cjs`, `.py` and `.ps1`; `.cmd`, `.bat` and `.exe` on Windows; any executable file on macOS and Linux. Python and PowerShell have to be installed.
+- **Put one aside** with a `_` first in its name.
+- **When they run:** only while a deck is in use and the screen is not locked, for 30 seconds at most. One that fails keeps its last numbers, dimmed, and Configure says what went wrong.
+- **They run as you**, with your logins. Only put scripts there that you trust.
+
+By themselves the blocks stand side by side, as wide as they say. To choose their places, or to have several views of them, [set up the strip](#set-it-up-your-way).
+
 ## Set it up your way
 
 Configure → **Deck** → **Set up keys and dials…** shows the deck, with invented features so that every key has something on it. Choose your model, click a key, a dial or a part of the strip, and choose what it is for. Each change is saved, and on the deck, at once; **Undo** takes it back.
 
-![The deck's setup: the + XL drawn as it looks, one key selected, and what it can be at the right](../../../assets/screenshots/stream-deck-setup.png)
+![The deck's setup: the + XL drawn as it looks, one part of the strip selected, and what it can be at the right](../../../assets/screenshots/stream-deck-setup.png)
 
 - **Move things** by dragging a key onto another (they swap), or something from the list onto a key, dial or part of the strip. Delete empties the key you are on.
 - **A key's options** are under its name: which screen it opens, which page it leads to. Give it your own name and sign too.
 - **A prompt** is a key with your own words to the agent: written in the message box, or sent (after a second press).
 - **The same on every page** keeps a key where it is whichever page you are on.
-- **Pages:** change the app's own (Home, A feature, Answer, More), or add yours with **+ Page** and lead to it with a **Go to a page** key. **Back to the standard** undoes your changes to one of the app's.
-- **Dials and strip** can be others **In Changes** and when **Answering**: tick **Different here**. A part of the strip can be as wide as you like, and show the question, where you are in the changes, or what is going on.
+- **Pages:** change the app's own (Home, A feature, Answer, More, Parking lot), or add yours with **+ Page** and lead to it with a **Go to a page** key. **Back to the standard** undoes your changes to one of the app's.
+- **Dials and strip** can be others **In Changes** and when **Answering**: tick **Different here**.
+- **The strip's views:** choose one under **The strip shows**, or add, rename and remove them with its **⋯**. Click a part to choose what it shows and how wide it is, in half dials, and move it left or right.
 - **Several setups:** the **⋯** menu copies, renames and deletes them. **Copy as text** and **Paste a setup…** take one to another machine.
 
 You only keep what you change: the rest follows the standard as it gets better.

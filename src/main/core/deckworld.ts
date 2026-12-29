@@ -99,6 +99,7 @@ export class DeckWatch {
         icon: picture.icon,
         hue: picture.hue,
         ...(isChat(f) ? { chat: true as const } : {}),
+        ...(f.line ? { line: f.line } : {}),
         ...(f.wish ? { wish: true as const } : {}),
         state,
         ...(busy ? { busy: true as const } : {}),

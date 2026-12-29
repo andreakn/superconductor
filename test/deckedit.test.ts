@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sampleWorld } from "../src/renderer/src/deck/sample.ts";
+import { sampleSlots, sampleWorld } from "../src/renderer/src/deck/sample.ts";
 import { DECK_MODELS, deckModel, HOME } from "../src/shared/deck.ts";
 import { addPage, itemAt, removePage, setDial, setEverywhere, setKey, setOwn, setParts, swapKeys } from "../src/shared/deckedit.ts";
 import { DECK_ENTRIES } from "../src/shared/deckitems.ts";
@@ -8,7 +8,7 @@ import { deckNow, ownPages } from "../src/shared/deckpages.ts";
 import { BUILTIN_PAGES, type DeckSetup, hasOwn, inUse, item, readSetup, resizePart, SITUATIONS } from "../src/shared/decksetup.ts";
 
 const w = sampleWorld("home", "always");
-const slots = w.features.map((f) => f.id);
+const slots = sampleSlots(w);
 const mine = (model: DeckSetup["model"] = "plus-xl"): DeckSetup => ({ id: "s", name: "Mine", model });
 const xl = deckModel("plus-xl");
 /** What is saved is what was made: main reads each setup before it keeps it. */
@@ -60,7 +60,7 @@ test("a dial or part changed in a situation is changed there alone", () => {
   assert.deepEqual(inUse(xl, off).dials("changes"), inUse(xl, off).dials("always"));
   const s = setDial(off, "changes", 1, { turn: item("file") });
   assert.equal(hasOwn(xl, s, "changes"), true);
-  assert.equal(inUse(xl, s).dials("always")[1].turn?.id, "brightness");
+  assert.equal(inUse(xl, s).dials("always")[1].turn?.id, "scroll");
   assert.equal(inUse(xl, s).dials("changes")[1].turn?.id, "file");
   assert.equal(inUse(xl, s).dials("changes")[0].turn?.id, "features");
   const parts = resizePart([{ item: item("feed"), wide: 1 }, ...inUse(xl, off).strip("always").slice(1)], 0, 3, 6);
@@ -112,7 +112,7 @@ test("on the large decks a page begins as it was: making it the user's own moves
   for (const model of ["xl", "plus-xl"] as const)
     for (const p of BUILTIN_PAGES) {
       const world = sampleWorld(p.id, "always");
-      const some = world.features.slice(0, -1).map((f) => f.id);
+      const some = sampleSlots(world);
       const view = { ...HOME, page: p.id };
       const m = deckModel(model);
       const faces = (own?: DeckSetup) => deckNow(world, some, view, m, own).keys.map((k) => k.face);

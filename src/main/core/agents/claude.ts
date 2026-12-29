@@ -12,10 +12,12 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { CLAUDE_MODELS, type Chat, type ChatCommand, type ClaudeModelInfo, claudeModelOptions, type Effort, type ModelOption, type Question } from "../../../shared/chat.ts";
 import { homedir } from "node:os";
+import type { PlanLimit, PlanUsage } from "../../../shared/deckinfo.ts";
 import { type ModelUse, type TurnUsage, usageDelta } from "../../../shared/linernotes.ts";
 import { isQuotaText, parseResetsAt } from "../../../shared/quota.ts";
 import type { Feature } from "../../../shared/types.ts";
 import { ASK_TIMEOUT_MS, type AgentHost, type AgentProvider, type AgentSession, chatCwd, clip, errorText } from "./types.ts";
+import { claudeLimitEvent, claudeLimits } from "../planusage.ts";
 import type { LocalTarget } from "./local.ts";
 import { SubagentTracker, type SubagentMessage } from "./subagents.ts";
 
@@ -29,6 +31,8 @@ export type QueryLike = AsyncIterable<SDKMessage> & {
   supportedCommands?(): Promise<SlashCommand[]>;
   /** The models this login can use (aliases and exact models). */
   supportedModels?(): Promise<unknown[]>;
+  /** What is used of the plan's limits; the SDK says the name and the answer may change. */
+  usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(opts?: { skipBehaviors?: boolean }): Promise<unknown>;
   /** Stops a running task (a subagent); a task_notification with status "stopped" follows. */
   stopTask?(taskId: string): Promise<void>;
   mcpServerStatus?(): Promise<{ name: string; status: string }[]>;
@@ -75,6 +79,9 @@ export class ClaudeProvider implements AgentProvider {
 
   /** A local LLM source this provider runs on, instead of Anthropic (see agents/local.ts). */
   private local?: LocalTarget;
+
+  /** A session told how far along a limit of the plan is. */
+  onLimit?: (l: PlanLimit) => void;
 
   constructor(query: QueryFn, extras: ExtraOptions = () => ({}), local?: LocalTarget) {
     this.query = query;
@@ -139,6 +146,24 @@ export class ClaudeProvider implements AgentProvider {
     return value;
   }
 
+  /** What is used of the login's plan. A session is started only to ask, without tools, settings or hooks, and closed again; no message is sent. */
+  async planUsage(): Promise<PlanUsage> {
+    if (this.local) return { limits: [], none: true };
+    const inbox = new Inbox<SDKUserMessage>();
+    const q = this.query({ prompt: inbox, options: { cwd: homedir(), env: { ...process.env, SUPERCONDUCTOR: "1" }, tools: [], settingSources: [], persistSession: false } });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const ask = q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+      if (!ask) return { limits: [], none: true };
+      const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("timed out")), 20_000)));
+      return claudeLimits(await Promise.race([ask.call(q, { skipBehaviors: true }), timeout]));
+    } finally {
+      clearTimeout(timer);
+      inbox.end();
+      q.close();
+    }
+  }
+
   /** A one-shot answer: no tools, no settings or hooks, nothing persisted; Haiku (a local source: its default model). */
   async ask(prompt: string, cwd: string, onUsage?: (u: TurnUsage) => void): Promise<string> {
     const localModel = this.local?.defaultModel();
@@ -176,6 +201,7 @@ export class ClaudeProvider implements AgentProvider {
   start(chat: Chat, feature: Feature, host: AgentHost): AgentSession {
     const inbox = new Inbox<SDKUserMessage>();
     const extras = this.extras(chat, feature);
+    const onLimit = this.local ? undefined : (l: PlanLimit) => this.onLimit?.(l);
     // On a local server: its model (the chat's, else the source's default) for everything Claude Code asks.
     const localModel = this.local ? (chat.model && chat.model !== "default" ? chat.model : this.local.defaultModel()) : undefined;
     if (this.local && !localModel) {
@@ -212,7 +238,7 @@ export class ClaudeProvider implements AgentProvider {
     let closed = false;
     // Cost and model usage come as the session's running totals: a resumed one carries on from what the chat recorded.
     const subagents = new SubagentTracker((s) => host.subagent?.(s));
-    void consume(q, host, chat.sessionId ? host.usageSoFar?.() : undefined, subagents).then((error) => {
+    void consume(q, host, chat.sessionId ? host.usageSoFar?.() : undefined, subagents, onLimit).then((error) => {
       if (!closed) host.ended(error);
     });
     return {
@@ -248,11 +274,12 @@ export class ClaudeProvider implements AgentProvider {
 export const budgetOption = (left: number | undefined): { maxBudgetUsd?: number } => (left === undefined ? {} : { maxBudgetUsd: Math.max(0.01, Math.round(left * 100) / 100) });
 
 /** Reads the session's messages until the process ends; resolves with an error message if it failed. */
-async function consume(q: QueryLike, host: AgentHost, usageBefore?: TurnUsage, subagents?: SubagentTracker): Promise<string | undefined> {
+async function consume(q: QueryLike, host: AgentHost, usageBefore?: TurnUsage, subagents?: SubagentTracker, onLimit?: (l: PlanLimit) => void): Promise<string | undefined> {
   let draft: { kind: "text" | "thinking"; text: string } | undefined;
   let totals = usageBefore;
   // This turn's sign of the usage limit: the SDK's rejection (with when it resets), or a reply marked as one.
   let limit: { resetsAt?: number } | undefined;
+  let told: PlanLimit | undefined;
   try {
     for await (const m of q) {
       // Subagents' own messages stay out of the main transcript; their report comes back as the Agent tool's
@@ -283,6 +310,8 @@ async function consume(q: QueryLike, host: AgentHost, usageBefore?: TurnUsage, s
           break;
         }
         case "rate_limit_event":
+          told = claudeLimitEvent(m.rate_limit_info);
+          if (told) onLimit?.(told);
           if (m.rate_limit_info.status === "rejected") limit = { resetsAt: epochMs(m.rate_limit_info.resetsAt) };
           break;
         case "assistant":

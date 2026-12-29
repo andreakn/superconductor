@@ -2,16 +2,17 @@
 // the deck itself draws it, from invented features so every kind of key has something on it; saved at each change, and
 // on the decks at once. What there is to choose from is the catalogue (shared/deckitems.ts).
 import { createElement, type DragEvent, useEffect, useMemo, useRef, useState } from "react";
-import { DECK_MODELS, type DeckFace, type DeckModel, type DeckModelId, type DeckSign, type DeckStatus, type DeckStripFace, deckModel, HOME, isDeckModel } from "../../shared/deck.ts";
-import { addPage, itemAt, removePage, renamePage, setDial, setEverywhere, setKey, setOwn, setParts, swapKeys } from "../../shared/deckedit.ts";
+import { DECK_MODELS, type DeckFace, type DeckModel, type DeckModelId, type DeckSign, type DeckStatus, type DeckStripFace, deckModel, HOME, isDeckModel, pageGround } from "../../shared/deck.ts";
+import { addPage, addView, itemAt, movePart, removePage, removeView, renamePage, renameView, setDial, setEverywhere, setKey, setOwn, setParts, setViewParts, standardViews, swapKeys, viewOf } from "../../shared/deckedit.ts";
+import type { InfoBlock } from "../../shared/deckinfo.ts";
 import { DECK_ICONS } from "../../shared/deck-icons.ts";
 import { DECK_ENTRIES, DECK_GROUPS, type DeckEntry, deckEntry, type DeckOption, itemName, optionsOf } from "../../shared/deckitems.ts";
-import { deckNow, ownPages } from "../../shared/deckpages.ts";
-import { BUILTIN_PAGES, type DeckDialSetup, type DeckItem, type DeckSetup, type DeckSetups, type DeckSituation, hasOwn, inUse, isBuiltinPage, readSetup, resizePart, setupFor, SITUATIONS, stripRoom } from "../../shared/decksetup.ts";
+import { deckNow, ownPages, stripViews } from "../../shared/deckpages.ts";
+import { BUILTIN_PAGES, type DeckDialSetup, type DeckItem, type DeckSetup, type DeckSetups, type DeckSituation, DIALS_VIEW, fitParts, hasOwn, inUse, isBuiltinPage, NOTHING, readSetup, resizePart, setupFor, SITUATIONS, stripRoom, viewRoom } from "../../shared/decksetup.ts";
 import { findPictures, pictureName, pictureNodes } from "../../shared/pictures.ts";
 import { PICTURES } from "../../shared/pictures-data.ts";
 import { drawKey, drawStrip, keyWords } from "./deck/draw.ts";
-import { sampleWorld } from "./deck/sample.ts";
+import { SAMPLE_INFO, sampleSlots, sampleWorld as invented } from "./deck/sample.ts";
 import { askConfirm, askText, tell } from "./Dialog.tsx";
 import { MenuButton, type MenuItem } from "./Menu.tsx";
 
@@ -34,7 +35,7 @@ function Drawn({ w, h, what, draw }: { w: number; h: number; what: string; draw:
   }, [w, h, what, dpr]);
   return <canvas ref={ref} width={Math.round(w * dpr)} height={Math.round(h * dpr)} style={{ width: w, height: h }} />;
 }
-const Key = ({ face, w, h }: { face: DeckFace; w: number; h: number }) => <Drawn w={w} h={h} what={JSON.stringify(face)} draw={(c, x, y) => drawKey(c, x, y, face, 0, Date.now())} />;
+const Key = ({ face, ground, w, h }: { face: DeckFace; ground: string; w: number; h: number }) => <Drawn w={w} h={h} what={ground + JSON.stringify(face)} draw={(c, x, y) => drawKey(c, x, y, face, 0, Date.now(), ground)} />;
 const Strip = ({ parts, w, h }: { parts: { face: DeckStripFace; wide: number }[]; w: number; h: number }) => <Drawn w={w} h={h} what={JSON.stringify(parts)} draw={(c, x, y) => drawStrip(c, x, y, parts)} />;
 
 function Sign({ name }: { name: DeckSign }) {
@@ -53,6 +54,10 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
   const [page, setPage] = useState("home");
   const [situation, setSituation] = useState<DeckSituation>("always");
   const [slot, setSlot] = useState<Slot | null>(null);
+  /** Which of the strip's views is set up. */
+  const [view, setView] = useState(DIALS_VIEW);
+  /** What the user's scripts say; undefined until it is known. */
+  const [blocks, setBlocks] = useState<InfoBlock[]>();
   const past = useRef<{ setups: DeckSetups; tag?: string; at: number }[]>([]);
   const [, redraw] = useState(0);
 
@@ -64,13 +69,18 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
       if (first) setModel(s.decks.find((d) => d.model)?.model ?? s.model);
       first = false;
     };
-    const off = api.onDeckChanged(see);
+    const scripts = () => void api.deckInfo().then((i) => setBlocks(i.scripts.flatMap((s) => s.blocks)));
+    const off = api.onDeckChanged((s) => {
+      see(s);
+      scripts();
+    });
     void api.deckStatus().then(see);
+    scripts();
     void api.deckSetups().then(setSetups);
     return off;
   }, []);
   // The key being set up is seen on the deck too.
-  useEffect(() => void api.deckPage(model, page), [model, page]);
+  useEffect(() => void api.deckPage(model, page, view), [model, page, view]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
@@ -108,24 +118,33 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
   // Gone since (an undo, another setup): home.
   const shownPage = isBuiltinPage(page) || use.pages[page] ? page : "home";
   const at: DeckSituation = shownPage === "answer" ? "answer" : situation;
-  const sample = useMemo(() => sampleWorld(shownPage, at), [shownPage, at]);
-  const slots = useMemo(() => sample.features.filter((f) => f.id !== "off").map((f) => f.id), [sample]);
+  // The user's own scripts where there are any, else what some might say; they are asked for often and seldom change.
+  const said = JSON.stringify(blocks ?? []);
+  const sampleWorld = useMemo(() => {
+    const own = JSON.parse(said) as InfoBlock[];
+    return (page: string, at: DeckSituation) => invented(page, at, own.length ? own : SAMPLE_INFO);
+  }, [said]);
+  const sample = useMemo(() => sampleWorld(shownPage, at), [sampleWorld, shownPage, at]);
+  const slots = useMemo(() => sampleSlots(sample), [sample]);
+  const views = useMemo(() => stripViews(use, sample), [use, sample]);
+  // Answering, the strip shows what is asked; and a view may be gone (an undo, a script that went).
+  const shownView = shownPage !== "answer" && situation === "always" ? views.find((v) => v.id === view) : undefined;
   // A page that is still the standard's is drawn as the user's own would begin: on a small deck its keys are placed a
   // little differently, and what is selected must be what is seen.
   const shown = useMemo((): DeckSetup => (own?.pages?.[shownPage] ? own : { ...(own ?? { id: "standard", name: "Standard", model }), pages: { ...ownPages(shownPage, m, own, sample), ...own?.pages } }), [own, shownPage, m, model, sample]);
   const seen = useMemo(() => inUse(m, shown), [m, shown]);
   const keys = useMemo(
     () =>
-      deckNow(sample, slots, { ...HOME, page: shownPage }, m, shown).keys.map((k, i) => {
+      deckNow(sample, slots, { ...HOME, page: shownPage }, m, shown, shownView?.id).keys.map((k, i) => {
         const it = k.face.t === "blank" ? itemAt(own, model, shownPage, i, sample) : null;
         if (!it) return k;
         // Empty on the deck for now (more keys for features than there are): here it says what it is for.
         const e = deckEntry(it.id);
         return { ...k, face: { t: "control" as const, icon: ((it.icon ?? e?.icon ?? "p:puzzle") as DeckSign), label: it.label ?? e?.label ?? it.id, dim: true as const }, tip: e?.hint };
       }),
-    [sample, slots, shownPage, m, shown, own, model],
+    [sample, slots, shownPage, m, shown, own, model, shownView?.id],
   );
-  const under = useMemo(() => deckNow(sampleWorld(at === "answer" ? "answer" : shownPage, at), slots, at === "answer" ? { page: "answer", at: 0 } : HOME, m, own), [at, shownPage, slots, m, own]);
+  const under = useMemo(() => deckNow(sampleWorld(at === "answer" ? "answer" : shownPage, at), slots, at === "answer" ? { page: "answer", at: 0 } : HOME, m, own, shownView?.id), [sampleWorld, at, shownPage, slots, m, own, shownView?.id]);
   if (!setups) return null;
   const all = setups;
 
@@ -141,14 +160,18 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
     change({ ...all, use: id ? { ...rest, [model]: id } : rest });
   };
 
-  const parts = use.strip(at);
+  const parts = shownView?.parts ?? use.strip(at);
+  const known = { ...sample, info: blocks ?? [] };
+  // An invented block is not laid out for good: its room is empty then.
+  const real = (list: typeof parts) => (blocks?.length ? list : list.map((p) => (p.item.id === "script" && SAMPLE_INFO.some((b) => b.id === p.item.opt?.block) ? { ...p, item: NOTHING } : p)));
+  const partsTo = (s: DeckSetup, next: typeof parts): DeckSetup => (shownView ? setViewParts(s, shownView.id, real(next), known) : setParts(s, at, next));
   const dials = use.dials(at);
   const theirs = hasOwn(m, own, at);
   const chosen: DeckItem | null | undefined = !slot ? undefined : slot.t === "key" ? itemAt(own, model, shownPage, slot.i, sampleWorld(shownPage, at)) : slot.t === "dial" ? dials[slot.i]?.[slot.side] : parts[slot.i]?.item;
   /** Puts something in the place that is chosen. */
   function putIn(s: Slot, it: DeckItem | null, tag?: string): void {
     if (s.t === "key") return edit((x) => setKey(x, shownPage, s.i, it, sample), tag);
-    if (s.t === "part") return edit((x) => setParts(x, at, parts.map((p, i) => (i === s.i ? { ...p, item: it ?? { id: "dial" } } : p))), tag);
+    if (s.t === "part") return edit((x) => partsTo(x, parts.map((p, i) => (i === s.i ? { ...p, item: it ?? (shownView ? NOTHING : { id: "dial" }) } : p))), tag);
     const { [s.side]: _was, ...rest } = dials[s.i] ?? {};
     edit((x) => setDial(x, at, s.i, (it ? { ...rest, [s.side]: it } : rest) as DeckDialSetup), tag);
   }
@@ -219,6 +242,42 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
     else goPage(id);
   };
 
+  const from = shownView && viewOf(use, shownView.id);
+  const newView = async (auto: boolean) => {
+    const name = auto ? "Scripts" : await askText({ title: "Another view of the strip", label: "Its name, as on the key that goes through them", placeholder: "Release" });
+    if (!name?.trim()) return;
+    const id = `v-${newId()}`;
+    edit((s) => addView(s, id, name.trim(), auto));
+    setSituation("always");
+    setView(id);
+    setSlot(null);
+  };
+  const viewMenu: MenuItem[] = [
+    { label: "New view…", title: "Laid out by you, in parts of half a dial", onClick: () => void newView(false) },
+    ...(use.views.some((v) => v.auto) ? [] : [{ label: "All scripts, laid out by themselves", title: "As wide as each asks for, over as many views as they need", onClick: () => void newView(true) }]),
+    ...(from
+      ? [
+          "separator" as const,
+          {
+            label: "Rename…",
+            onClick: async () => {
+              const name = await askText({ title: "Rename the view", value: from.name });
+              if (name?.trim()) edit((s) => renameView(s, from.id, name.trim()));
+            },
+          },
+          {
+            label: "Remove",
+            onClick: () => {
+              edit((s) => removeView(s, from.id));
+              setView(DIALS_VIEW);
+              setSlot(null);
+            },
+          },
+        ]
+      : []),
+    ...(own?.views ? ["separator" as const, { label: "Back to the standard views", onClick: () => (edit(standardViews), setView(DIALS_VIEW), setSlot(null)) }] : []),
+  ];
+
   const drop = (e: DragEvent, on: Slot) => {
     e.preventDefault();
     const what = e.dataTransfer.getData(DRAG);
@@ -230,7 +289,7 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
     const entry = deckEntry(what.replace(/^new:/, ""));
     if (!entry) return;
     const to: Slot = on.t === "dial" ? { ...on, side: entry.turn && (!entry.key || on.side === "turn") ? "turn" : "press" } : on;
-    if (!usable(entry, to)) return;
+    if (!usable(entry, to, Boolean(shownView))) return;
     putIn(to, { id: entry.id });
     setSlot(to);
   };
@@ -251,6 +310,7 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
               setSlot(null);
               setPage("home");
               setSituation("always");
+              setView(DIALS_VIEW);
             }}
           >
             {DECK_MODELS.map((x) => (
@@ -328,6 +388,8 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
           </div>
 
           <Face
+            ground={pageGround(shownPage)}
+            units={shownView ? viewRoom(m) : stripRoom(m)}
             m={m}
             faces={keys}
             strip={under.strip}
@@ -349,7 +411,16 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
               <span className="muted small">{m.dials ? "Dials and strip" : "The strip"}</span>
               <div className="segmented small" role="tablist">
                 {SITUATIONS.map((s) => (
-                  <button key={s.id} className={at === s.id ? "active" : ""} title={s.hint} disabled={shownPage === "answer" && s.id !== "answer"} onClick={() => setSituation(s.id)}>
+                  <button
+                    key={s.id}
+                    className={at === s.id ? "active" : ""}
+                    title={s.hint}
+                    disabled={shownPage === "answer" && s.id !== "answer"}
+                    onClick={() => {
+                      setSituation(s.id);
+                      if (slot?.t === "part") setSlot(null);
+                    }}
+                  >
                     {s.label}
                   </button>
                 ))}
@@ -360,6 +431,29 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
                   <span>Different here</span>
                 </label>
               )}
+            </div>
+          )}
+          {m.strip && at === "always" && (
+            <div className="deck-when">
+              <span className="muted small" title="The key “The touch-screen” goes through these, and so does a swipe over it">
+                The strip shows
+              </span>
+              <div className="segmented small" role="tablist">
+                {[{ id: DIALS_VIEW, name: m.dials ? "Dials" : "In short" }, ...views].map((v) => (
+                  <button
+                    key={v.id}
+                    className={(shownView?.id ?? DIALS_VIEW) === v.id ? "active" : ""}
+                    onClick={() => {
+                      setView(v.id);
+                      if (slot?.t === "part") setSlot(null);
+                    }}
+                  >
+                    {v.name}
+                  </button>
+                ))}
+              </div>
+              <MenuButton label="⋯" title="Another view, its name…" items={viewMenu} />
+              {blocks && !blocks.length && shownView && viewOf(use, shownView.id)?.auto && <span className="muted small">Invented, until there are scripts of yours: Settings says how to make one.</span>}
             </div>
           )}
           <p className="muted small">
@@ -382,7 +476,7 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
                   ))}
                 </div>
               )}
-              <Chosen key={JSON.stringify([slot, shownPage, at, chosen?.id])} it={chosen} name={chosen ? itemName(chosen, seen) : undefined} pages={[...pages, ...Object.entries(seen.pages).flatMap(([id, p]) => (pages.some((x) => x.id === id) ? [] : [{ id, name: p.name ?? "Page" }]))]} onNewPage={(then) => void newPage(then)} plain={slot.t !== "key" || chosen?.id === "feature"} onChange={(it, tag) => putIn(slot, it, tag)} />
+              <Chosen key={JSON.stringify([slot, shownPage, at, chosen?.id])} it={chosen} name={chosen ? itemName(chosen, seen) : undefined} pages={[...pages, ...Object.entries(seen.pages).flatMap(([id, p]) => (pages.some((x) => x.id === id) ? [] : [{ id, name: p.name ?? "Page" }]))]} onNewPage={(then) => void newPage(then)} plain={slot.t !== "key" || chosen?.id === "feature"} blocks={blocks ?? []} onChange={(it, tag) => putIn(slot, it, tag)} />
               {slot.t === "key" && chosen && (
                 <label className="check">
                   <input type="checkbox" checked={Boolean(use.everywhere[slot.i])} onChange={(e) => edit((s) => setEverywhere(s, shownPage, slot.i, e.target.checked, sample))} />
@@ -395,32 +489,65 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
                   <span>The strip names what a press does</span>
                 </label>
               )}
-              {slot.t === "part" && stripRoom(m) > 1 && (
-                <label className="deck-wide">
-                  Over
-                  <select value={parts[slot.i]?.wide ?? 1} onChange={(e) => edit((s) => setParts(s, at, resizePart(parts, slot.i, Number(e.target.value), stripRoom(m))))}>
-                    {Array.from({ length: stripRoom(m) - parts.slice(0, slot.i).reduce((n, p) => n + p.wide, 0) }, (_, n) => (
-                      <option key={n} value={n + 1}>
-                        {n + 1} dial{n ? "s" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              {slot.t === "part" && (shownView || stripRoom(m) > 1) && (
+                <div className="deck-wide">
+                  <label>
+                    Over
+                    <select value={parts[slot.i]?.wide ?? 1} onChange={(e) => edit((s) => partsTo(s, shownView ? resizePart(parts, slot.i, Number(e.target.value), viewRoom(m), NOTHING) : resizePart(parts, slot.i, Number(e.target.value), stripRoom(m))))}>
+                      {Array.from({ length: (shownView ? viewRoom(m) : stripRoom(m)) - parts.slice(0, slot.i).reduce((n, p) => n + p.wide, 0) }, (_, n) => (
+                        <option key={n} value={n + 1}>
+                          {shownView ? inDials(n + 1, m) : `${n + 1} dial${n ? "s" : ""}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {([-1, 1] as const).map((by) => (
+                    <button
+                      key={by}
+                      disabled={!parts[slot.i + by]}
+                      title={by < 0 ? "Changes places with the one to its left" : "Changes places with the one to its right"}
+                      onClick={() => {
+                        edit((s) => partsTo(s, movePart(parts, slot.i, by)));
+                        setSlot({ t: "part", i: slot.i + by });
+                      }}
+                    >
+                      {by < 0 ? "← Left" : "Right →"}
+                    </button>
+                  ))}
+                  {shownView && (parts[slot.i]?.wide ?? 0) > 1 && (
+                    <button
+                      title="Makes room for another beside it"
+                      onClick={() => {
+                        const p = parts[slot.i];
+                        const half = Math.floor(p.wide / 2);
+                        edit((s) => partsTo(s, fitParts(parts.flatMap((x, i) => (i === slot.i ? [{ ...x, wide: p.wide - half }, { item: NOTHING, wide: half }] : [x])), viewRoom(m), NOTHING)));
+                      }}
+                    >
+                      Split
+                    </button>
+                  )}
+                </div>
               )}
             </>
           )}
-          <Catalogue slot={slot} dials={m.dials > 0} chosen={chosen?.id} onPick={(e) => slot && putIn(slot, { id: e.id })} />
+          <Catalogue slot={slot} news={Boolean(shownView)} dials={m.dials > 0} chosen={chosen?.id} onPick={(e) => slot && putIn(slot, { id: e.id })} />
         </aside>
       </div>
     </div>
   );
 }
 
-/** What can go where. The names of the dials are the strip's own. */
-const usable = (e: DeckEntry, s: Slot): boolean => (s.t === "key" ? Boolean(e.key) : s.t === "part" ? Boolean(e.strip) || e.id === "dial" : s.side === "turn" ? Boolean(e.turn) : Boolean(e.key) && !e.flow);
+/** "1½ dials"; of a strip without dials, how much of it. */
+const inDials = (halves: number, m: DeckModel): string => (m.dials ? `${halves === 1 ? "½" : `${Math.floor(halves / 2)}${halves % 2 ? "½" : ""}`} dial${halves > 2 ? "s" : ""}` : halves === 1 ? "half of it" : "all of it");
+
+/** What can go where. The names of the dials are the strip's own, and on no view of news. */
+const usable = (e: DeckEntry, s: Slot, news: boolean): boolean => (s.t === "key" ? Boolean(e.key) : s.t === "part" ? (e.id === "dial" ? !news : Boolean(e.strip)) : s.side === "turn" ? Boolean(e.turn) : Boolean(e.key) && !e.flow);
 
 /** The deck, drawn as large as there is room for. */
 function Face(p: {
+  ground: string;
+  /** How many parts the strip has room for, as it is divided now. */
+  units: number;
   m: DeckModel;
   faces: { face: DeckFace; tip?: string }[];
   strip: { face: DeckStripFace; wide: number }[];
@@ -451,7 +578,7 @@ function Face(p: {
   const wide = m.cols * w + (m.cols - 1) * GAP;
   const sw = m.touchPoints ? Math.round(wide / 2) : wide;
   const sh = m.strip ? Math.round((sw * m.strip.h) / m.strip.w) : 0;
-  const units = stripRoom(m);
+  const { units } = p;
   let from = 0;
   return (
     <div ref={box} className="deck-face-room">
@@ -473,7 +600,7 @@ function Face(p: {
                 onDragOver={p.over}
                 onDrop={(e) => p.drop(e, s)}
               >
-                <Key face={k.face} w={w} h={h} />
+                <Key face={k.face} ground={p.ground} w={w} h={h} />
               </button>
             );
           })}
@@ -503,7 +630,7 @@ function Face(p: {
 }
 
 /** What is in the chosen place, with what it can be told. */
-function Chosen({ it, name, pages, plain, onChange, onNewPage }: { it: DeckItem | null | undefined; name?: string; pages: { id: string; name: string }[]; plain: boolean; onChange: (it: DeckItem | null, tag?: string) => void; onNewPage: (then: (id: string) => void) => void }) {
+function Chosen({ it, name, pages, plain, blocks, onChange, onNewPage }: { blocks: InfoBlock[]; it: DeckItem | null | undefined; name?: string; pages: { id: string; name: string }[]; plain: boolean; onChange: (it: DeckItem | null, tag?: string) => void; onNewPage: (then: (id: string) => void) => void }) {
   const [signs, setSigns] = useState(false);
   if (!it) return <p className="muted">Nothing. Choose something below.</p>;
   const e = deckEntry(it.id);
@@ -524,7 +651,7 @@ function Chosen({ it, name, pages, plain, onChange, onNewPage }: { it: DeckItem 
         </button>
       </div>
       <p className="muted small">{e?.hint ?? "This version of Superconductor does not know it; the key is empty until one does."}</p>
-      {e?.opts?.map((x) => <Option key={x.id} o={x} value={o[x.id] ?? ""} pages={pages} onNewPage={onNewPage} onChange={(v) => opt(x.id, v)} />)}
+      {e?.opts?.map((x) => <Option key={x.id} o={x} value={o[x.id] ?? ""} pages={pages} blocks={blocks} onNewPage={onNewPage} onChange={(v) => opt(x.id, v)} />)}
       {!plain && e && (
         <div className="deck-words">
           <input value={it.label ?? ""} maxLength={24} placeholder="Its own name" aria-label="Your own name for this key" onChange={(ev) => word(ev.target.value)} />
@@ -553,7 +680,7 @@ function Chosen({ it, name, pages, plain, onChange, onNewPage }: { it: DeckItem 
     </div>
   );
 }
-function Option({ o, value, pages, onChange, onNewPage }: { o: DeckOption; value: string; pages: { id: string; name: string }[]; onChange: (v: string) => void; onNewPage: (then: (id: string) => void) => void }) {
+function Option({ o, value, pages, blocks, onChange, onNewPage }: { blocks: InfoBlock[]; o: DeckOption; value: string; pages: { id: string; name: string }[]; onChange: (v: string) => void; onNewPage: (then: (id: string) => void) => void }) {
   return (
     <label className="deck-option">
       <span className="muted small">{o.label}</span>
@@ -575,6 +702,17 @@ function Option({ o, value, pages, onChange, onNewPage }: { o: DeckOption; value
             </option>
           ))}
           <option value="+">A new page…</option>
+        </select>
+      )}
+      {o.kind === "script" && (
+        <select value={value} onChange={(e) => onChange(e.target.value)}>
+          {!value && <option value="">{blocks.length ? "Choose one…" : "No script has said anything yet"}</option>}
+          {value && !blocks.some((b) => b.id === value) && <option value={value}>{value} (not there now)</option>}
+          {blocks.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.label} ({b.id})
+            </option>
+          ))}
         </select>
       )}
       {o.kind === "text" && <input value={value} placeholder={o.hint} onChange={(e) => onChange(e.target.value)} />}
@@ -600,10 +738,10 @@ function Signs({ onPick }: { onPick: (icon: string) => void }) {
 }
 
 /** Everything there is, by what it is about; only what can go in the chosen place, when one is. */
-function Catalogue({ slot, dials, chosen, onPick }: { slot: Slot | null; dials: boolean; chosen?: string; onPick: (e: DeckEntry) => void }) {
+function Catalogue({ slot, news, dials, chosen, onPick }: { slot: Slot | null; news: boolean; dials: boolean; chosen?: string; onPick: (e: DeckEntry) => void }) {
   const [search, setSearch] = useState("");
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const list = DECK_ENTRIES.filter((e) => (slot ? usable(e, slot) : e.key || (dials && (e.turn || e.strip)))).filter((e) => words.every((w) => `${e.label} ${e.hint} ${e.group}`.toLowerCase().includes(w)));
+  const list = DECK_ENTRIES.filter((e) => (slot ? usable(e, slot, news) : e.key || (dials && (e.turn || e.strip)))).filter((e) => words.every((w) => `${e.label} ${e.hint} ${e.group}`.toLowerCase().includes(w)));
   return (
     <div className="deck-catalogue">
       <input value={search} placeholder="Search what there is" aria-label="Search what there is" onChange={(e) => setSearch(e.target.value)} />

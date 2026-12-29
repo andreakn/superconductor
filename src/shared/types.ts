@@ -1,5 +1,6 @@
 // Shapes shared by the main process, the preload bridge and the renderer.
 import type { DeckModelId, DeckReport, DeckSettings, DeckStatus } from "./deck.ts";
+import type { InfoStatus } from "./deckinfo.ts";
 import type { DeckSetups } from "./decksetup.ts";
 import type { Automation, AutomationInput, AutomationRun, AutomationsOverview } from "./automations.ts";
 import type { CodaOverview, Lesson } from "./coda.ts";
@@ -1893,8 +1894,12 @@ export type SuperconductorApi = {
   /** What is on its keys, dials and strip (shared/decksetup.ts); saving them shows on the decks at once. */
   deckSetups(): Promise<DeckSetups>;
   deckSaveSetups(setups: DeckSetups): Promise<DeckSetups>;
-  /** Shows a page on the decks of a model: the one being set up. */
-  deckPage(model: DeckModelId, page: string): Promise<void>;
+  /** Shows a page on the decks of a model, and one of the strip's views: what is being set up. */
+  deckPage(model: DeckModelId, page: string, strip?: string): Promise<void>;
+  /** The user's info scripts (shared/deckinfo.ts): what they found last; one run now; their folder opened, made first when there is none. */
+  deckInfo(): Promise<InfoStatus>;
+  deckInfoRun(file: string): Promise<InfoStatus>;
+  deckInfoOpen(): Promise<InfoStatus>;
   onDeckChanged(listener: (s: DeckStatus) => void): () => void;
   /** What the window shows and offers, for the deck's keys (deckReport.ts). */
   reportDeck(report: DeckReport): void;
