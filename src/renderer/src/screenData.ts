@@ -36,7 +36,9 @@ export function useTuning(enabled: boolean) {
   const [view, setView] = useState<TuningOverview | null>(null);
   const epoch = useInstanceEpoch();
   useEffect(() => {
-    if (!enabled) return setView(null);
+    // Also when another instance is shown: never its numbers as this one's.
+    setView(null);
+    if (!enabled) return;
     let alive = true;
     const load = () => void api.tuningOverview().then((r) => alive && r.ok && setView(r.value));
     load();
@@ -57,6 +59,7 @@ export function useAuditions(enabled: boolean): { view: AuditionsOverview | null
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const seq = useRef(0);
+  const epoch = useInstanceEpoch();
   const reload = async (force = false) => {
     const mine = ++seq.current;
     if (force) setLoading(true);
@@ -69,7 +72,8 @@ export function useAuditions(enabled: boolean): { view: AuditionsOverview | null
     } else setError(r.error);
   };
   useEffect(() => {
-    if (!enabled) return setView(null);
+    setView(null);
+    if (!enabled) return;
     void reload();
     const off = api.onAuditionsChanged(() => void reload());
     const t = setInterval(() => void reload(), 5 * 60_000);
@@ -77,7 +81,7 @@ export function useAuditions(enabled: boolean): { view: AuditionsOverview | null
       off();
       clearInterval(t);
     };
-  }, [enabled]);
+  }, [enabled, epoch]);
   return { view, error, loading, reload };
 }
 

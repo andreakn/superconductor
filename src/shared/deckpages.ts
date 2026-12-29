@@ -47,6 +47,7 @@ function standardRows(page: string, c: DeckCtx): (DeckItem | null)[][] {
   // More: the controls this deck has no key or dial for, the screens, and the rest.
   const all = [...Object.values(use.everywhere), ...use.dials("always").flatMap((d) => [d.press, d.turn])].map((x) => (x?.id === "nextBack" ? "next" : x?.id));
   const missing = ["next", "answer", "talk", "changes", "run", "step", "new", "orchestra", "lot", "keep", ...(m.strip ? ["stripView"] : [])].filter((id) => !all.includes(id)).map((id) => item(id));
+  const here = Object.values(use.everywhere).flatMap((x) => (x.id === "screen" ? [x.opt?.screen] : []));
   const rest = [
     item("back"),
     item("forward"),
@@ -56,7 +57,18 @@ function standardRows(page: string, c: DeckCtx): (DeckItem | null)[][] {
     ...(all.includes("brightness") ? [] : [item("brightness")]),
   ];
   const row = (list: DeckItem[]) => Array.from({ length: Math.ceil(list.length / width) }, (_, i) => list.slice(i * width, (i + 1) * width));
-  return [...row(missing), ...row(DECK_SCREENS.map((s) => item("screen", { screen: s.value }))), ...row(rest)];
+  return [...row(missing), ...row(DECK_SCREENS.filter((s) => !here.includes(s.value)).map((s) => item("screen", { screen: s.value }))), ...row(rest)];
+}
+/** What a row is too long for (the last ones have fewer free keys on some decks) goes to the end of the row above, where that has room for it. */
+function settled(rows: (DeckItem | null)[][], use: DeckInUse): (DeckItem | null)[][] {
+  const out = rows.map((r) => [...r]);
+  for (let i = Math.min(out.length, use.rows.length) - 1; i > 0; i--) {
+    const [room, above] = [use.rows[i].length, use.rows[i - 1].length];
+    const over = out[i].length - room;
+    if (over <= 0 || out[i - 1].length + over > above) continue;
+    out[i - 1].push(...Array<null>(above - out[i - 1].length - over).fill(null), ...out[i].splice(room));
+  }
+  return out;
 }
 const fits = (rows: unknown[][], use: DeckInUse): boolean => rows.length <= use.rows.length && rows.every((r, i) => r.length <= use.rows[i].length);
 
@@ -94,10 +106,11 @@ function draw(list: { key: number; it: DeckItem | null }[], c: DeckCtx): Body {
 function standard(page: string, c: DeckCtx, fixed: { key: number; it: DeckItem }[]): Body {
   const free = c.use.rows.flat();
   if (page === "home") return draw([...free.map((key) => ({ key, it: item("feature") })), ...fixed].sort((a, b) => a.key - b.key), c);
-  const rows = standardRows(page, c);
+  const plain = standardRows(page, c);
+  const rows = settled(plain, c.use);
   if (fits(rows, c.use)) return draw([...rows.flatMap((r, i) => r.map((it, j) => ({ key: c.use.rows[i][j], it }))), ...fixed], c);
   // Not as rows: one after another, over pages. On a small deck, what cannot be pressed now only takes room.
-  const flat = rows.flat();
+  const flat = plain.flat();
   const kinds = new Map<string, number>();
   const drawn = flat.flatMap((it) => {
     const n = it ? (kinds.get(it.id) ?? 0) : 0;
@@ -254,7 +267,16 @@ export function ownPages(page: string, m: DeckModel, own: DeckSetup | undefined,
   // As if none had a key: More then leads to those that have none, also when there are none today.
   const c: DeckCtx = { w, slots: [], v: { page, at: 0 }, use, m, ...(f ? { f } : {}), n: 0, of: 1, pages: 1 };
   const width = Math.max(...use.rows.map((r) => r.length), 1);
-  const rows = standardRows(page, c).map((r) => (r.some((x) => x?.id === "program") ? Array.from({ length: width }, () => item("program")) : r.some((x) => x?.id === "repo") || (page === "answer" && r.every((x) => x?.id === "option" || x?.id === "talk")) ? [...Array.from({ length: width - 1 }, () => item(page === "answer" ? "option" : "repo")), page === "answer" ? item("talk") : item("repo")] : r));
+  // What fills in order gets the room its row has left: there may be more of it another time.
+  const filled = (list: (DeckItem | null)[][]) =>
+    list.map((r, i) => {
+      if (r.some((x) => x?.id === "program")) return Array.from({ length: width }, () => item("program"));
+      if (r.some((x) => x?.id === "repo")) return Array.from({ length: Math.max(r.length, use.rows[i]?.length ?? width) }, (_, k) => r[k] ?? item("repo"));
+      return page === "answer" && r.every((x) => x?.id === "option" || x?.id === "talk") ? [...Array.from({ length: width - 1 }, () => item("option")), item("talk")] : r;
+    });
+  const plain = standardRows(page, c);
+  const placed = filled(settled(plain, use));
+  const rows = fits(placed, use) ? placed : filled(plain);
   if (fits(rows, use)) return { [page]: { keys: put(rows.flatMap((r, i) => r.map((it, j) => ({ key: use.rows[i][j], it })))) } };
   const seen = new Set<string>();
   const flat = rows.flat().filter((it): it is DeckItem => {

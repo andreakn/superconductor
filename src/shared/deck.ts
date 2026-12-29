@@ -8,6 +8,7 @@
 // act on the feature open in the window.
 import { type AttentionState } from "./attention.ts";
 import type { DeckIcon } from "./deck-icons.ts";
+import type { DeckGlow, FadingScreen, Fresh, Tallies } from "./deckfresh.ts";
 import type { InfoBlock, InfoTone, PlanUsage } from "./deckinfo.ts";
 import { type OrchestraLook, tintColor } from "./instruments.ts";
 import type { PictureHue } from "./pictures.ts";
@@ -80,7 +81,7 @@ export type DeckFace =
       /** Picked up, to be put on another key. */
       picked?: true;
     }
-  | { t: "control"; icon: DeckSign; label: string; sub?: string; badge?: string; /** The badge (or, "all", the key) calls for you. */ hot?: "badge" | "all"; on?: true; dim?: true; /** The sign's own colour. */ tint?: string }
+  | { t: "control"; icon: DeckSign; label: string; sub?: string; badge?: string; /** The badge (or, "all", the key) calls for you. */ hot?: "badge" | "all"; on?: true; dim?: true; /** The sign's own colour. */ tint?: string; /** Its count just went up. */ glow?: DeckGlow }
   | { t: "text"; text: string; num?: number; tone: "said" | "choice" | "chosen" | "sure"; /** The dial stands on it. */ cur?: true }
   | { t: "repo"; name: string; pr: string; sub: string; tone: "none" | "open" | "waiting" | "failing" | "merged" };
 /** What is on a part of the strip: what the dial under it does, or something to read. */
@@ -194,6 +195,8 @@ export type DeckReport = {
   chat?: string;
   /** The counts on the screens' icons. */
   counts?: Record<string, number>;
+  /** What the counts of the screens that call for you are made of (deckfresh.ts). */
+  tallies?: Tallies;
   offers?: DeckOffers;
   talk?: "starting" | "recording" | "transcribing";
   /** The file shown in Changes: which of how many, and the change in it one is at. */
@@ -231,6 +234,8 @@ export type DeckWorld = {
   looks?: readonly OrchestraLook[];
   /** The features in the parking lot: on no key, and not among those that call for you. */
   parked?: readonly string[];
+  /** The screens whose count went up not long ago. */
+  fresh?: Partial<Record<FadingScreen, Fresh>>;
   /** Chats an agent works in now. */
   agents?: number;
   /** What the user's scripts found (deckinfo.ts). */

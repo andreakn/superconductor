@@ -56,7 +56,7 @@ to this index, under every area it is about.
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
   360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
-  408, 409
+  408, 409, 410
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
@@ -4538,3 +4538,12 @@ The first round of wishes after the user tried it. What changed, and why it is s
 - **The tint is mixed into Home, a feature's page and its programs only** (about a tenth, less on the gray ones). The other pages' ground says which page it is and stays. The tints are none of the colours that call for you.
 - **Six instruments are drawn for this**, in Lucide's manner: it has guitars, a drum and pianos.
 - **OS note:** nothing new.
+
+## 410. Stream Deck: keys for the screens where work comes in, lit while it is new
+
+- **Planning, Playbill, Auditions, Coda and Tuning have a key on every page of the + XL**, at the end of the third row: it is only seen at once if it is always there. Home has 22 places for features instead of 27, the rest are reached sideways. On the other decks the keys stay under More.
+- **A count that goes up is news** (`shared/deckfresh.ts`): the whole key in a colour of its own, blinking for 3 minutes, then fading evenly: Auditions 15 minutes, Planning 1 hour, Tuning 4 hours. None is the red, orange or blue of a feature that calls. Coda and Playbill do not call.
+- **Only a rise from a number seen before counts, per repo for Tuning**. The window says what it really knows (`tallies`), and leaves out what is loading or could not be read, or every hiccup at GitHub would be hours of yellow. What was seen is in `deck.json`, so it lasts over a restart.
+- **Looking at the screen does not end it**; a count of 0 does. While the screen is locked nothing is noticed: it is news once somebody is there.
+- **A plan whose limits could not be fetched is not a plan without limits** (`core/planusage.ts`): Claude Code answers "available" with nothing in it when its own request fails. That was taken for a login that has none, said so, and was not asked again for 30 minutes. Now it is asked again after a minute, then less and less often, and the log says why. Extra usage can be shown too.
+- **OS note:** Linux does not tell of a locked screen, so there the time runs from when it came.

@@ -21,7 +21,9 @@ export const STEP_MS = 160;
 /** The pulse of a key that asks: dimmed every other half second. */
 export const PULSE_EVERY = 3;
 /** Whether a face moves now: it is drawn again at every step. */
-export const moves = (f: DeckFace, now: number): boolean => f.t === "feature" && (Boolean(f.busy) || f.state === "working" || Boolean(f.picked) || (f.pulse !== undefined && now < f.pulse));
+export const moves = (f: DeckFace, now: number): boolean =>
+  (f.t === "control" && f.glow?.blink !== undefined && now < f.glow.blink) ||
+  (f.t === "feature" && (Boolean(f.busy) || f.state === "working" || Boolean(f.picked) || (f.pulse !== undefined && now < f.pulse)));
 
 function paths(nodes: PictureNode[]): Path2D {
   const out = new Path2D();
@@ -113,16 +115,24 @@ const round = (c: Ctx, x: number, y: number, w: number, h: number, r: number) =>
   c.beginPath();
   c.roundRect(x, y, w, h, r);
 };
-function badge(c: Ctx, s: string, bg: string, color: string): void {
-  c.font = `800 16px ${FONT}`;
-  const w = Math.max(24, c.measureText(s).width + 12);
+/** `grow`: 1 is the usual size. */
+function badge(c: Ctx, s: string, bg: string, color: string, grow = 1): void {
+  const h = 24 * grow;
+  c.font = `800 ${16 * grow}px ${FONT}`;
+  const w = Math.max(h, c.measureText(s).width + 12 * grow);
   c.fillStyle = bg;
-  round(c, 90 - w, 6, w, 24, 12);
+  round(c, 90 - w, 6, w, h, h / 2);
   c.fill();
   c.fillStyle = color;
   c.textAlign = "center";
   c.textBaseline = "alphabetic";
-  c.fillText(s, 90 - w / 2, 23.5);
+  c.fillText(s, 90 - w / 2, 6 + 17.5 * grow);
+}
+/** So much of a colour in another, and whether black is read better on it than white. */
+function mixed(ground: string, color: string, much: number): { color: string; bright: boolean } {
+  const part = (hex: string, i: number) => Number.parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  const [r, g, b] = [0, 1, 2].map((i) => Math.round(part(ground, i) * (1 - much) + part(color, i) * much));
+  return { color: `rgb(${r} ${g} ${b})`, bright: r * 0.299 + g * 0.587 + b * 0.114 > 140 };
 }
 
 /** A piece of light running along the key's edge, at `at` (0..1) of its round. The edge is the whole key's, also of one that is not square. */
@@ -244,6 +254,18 @@ export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number,
         c.fill();
       }
     c.globalAlpha = 1;
+  } else if (f.t === "control" && f.glow) {
+    // News: in its colour, with its number large; blinking, the colours change places.
+    const { level, color, blink } = f.glow;
+    const at = mixed(ground, color, level);
+    const swap = blink !== undefined && now < blink && Math.floor(step / PULSE_EVERY) % 2 === 1;
+    const [bg, ink] = [at.color, at.bright ? "#000" : "#fff"];
+    fill(swap ? ink : bg);
+    const on = swap ? bg : ink;
+    icon(c, sign(f.icon), 30 - 21 * level, 16, 36, on, 1.9 + level * 0.6);
+    text(c, f.label, 48, 76, 13, on, 800, 86);
+    if (f.sub) text(c, f.sub, 48, 90, 11.5, on, 700, 86);
+    if (f.badge) badge(c, f.badge, on, swap ? ink : bg, 1 + level * 0.75);
   } else if (f.t === "control") {
     const all = f.hot === "all";
     fill(all ? AROUND.needs : f.on ? "#f2f2f2" : ground);

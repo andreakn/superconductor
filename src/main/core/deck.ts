@@ -32,6 +32,7 @@ import {
   tintOf,
 } from "../../shared/deck.ts";
 import { choose } from "../../shared/deckitems.ts";
+import { freshNow, readSeen, type SeenTallies, seeTallies } from "../../shared/deckfresh.ts";
 import { type DeckNow, deckNow, slideBy, turnPage } from "../../shared/deckpages.ts";
 import { type DeckInUse, type DeckSetups, DIALS_VIEW, inUse, NO_SETUPS, partAt, readSetups, setupFor, stripRoom } from "../../shared/decksetup.ts";
 import { readLooks, withLooks } from "../../shared/instruments.ts";
@@ -58,8 +59,10 @@ type Saved = {
   places: [string, DeckSlots][];
   /** What each model's strip shows, where that is not the dials. */
   strips: Partial<Record<DeckModelId, string>>;
+  /** The counts last seen of the screens that call for you when theirs goes up. */
+  seen: SeenTallies;
 };
-const FRESH: Saved = { settings: { usb: false, auto: true, brightness: 70, model: "plus-xl", onTop: true, looks: [] }, slots: [], off: [], setups: NO_SETUPS, places: [], strips: {} };
+const FRESH: Saved = { settings: { usb: false, auto: true, brightness: 70, model: "plus-xl", onTop: true, looks: [] }, slots: [], off: [], setups: NO_SETUPS, places: [], strips: {}, seen: {} };
 const PLACES_MAX = 100;
 
 function readSlots(raw: unknown): DeckSlots {
@@ -87,6 +90,7 @@ export function readSaved(raw: unknown): Saved {
     ...(typeof o.orchestra === "string" && o.orchestra ? { orchestra: o.orchestra } : {}),
     places: (Array.isArray(o.places) ? o.places : []).slice(0, PLACES_MAX).flatMap((x) => (Array.isArray(x) && typeof x[0] === "string" && x[0] ? [[x[0], readSlots(x[1])] as [string, DeckSlots]] : [])),
     strips: Object.fromEntries(strips),
+    seen: readSeen(o.seen),
   };
 }
 
@@ -241,12 +245,22 @@ export class Decks {
 
   refresh(): void {
     if (!this.active) return;
+    this.see();
     const w = this.world();
     // One not seen before has got its instrument: it keeps it.
     if (w.looks && w.looks !== this.settings.looks) this.save({ settings: { ...this.settings, looks: [...w.looks] } });
     const { slots, off, places } = this.tidied(w.features);
     if (JSON.stringify([slots, places]) !== JSON.stringify([this.saved.slots, this.saved.places])) this.save({ slots, places, off: off.filter((id) => w.features.some((f) => f.id === id)) });
     for (const s of this.sessions.values()) this.show(s, w);
+  }
+
+  /** What went up while the screen was locked is news from when it is unlocked: nobody was there to see it. */
+  private see(): void {
+    const report = this.locked ? null : this.deps.world().report;
+    // A peer's counts are not this machine's.
+    if (!report?.tallies || report.peer) return;
+    const seen = seeTallies(this.saved.seen, report.tallies, Date.now());
+    if (seen !== this.saved.seen) this.save({ seen });
   }
 
   /** The places, once features came and went; and the shown orchestra's own, begun from the order they have among all. */
@@ -267,7 +281,7 @@ export class Decks {
     const at = this.saved.orchestra;
     // The one shown stays, also when its last feature ended.
     const orchestras = [...new Set([...base.features.flatMap((f) => (f.line ? [f.line] : [])), ...(at === undefined ? [] : [at])])].sort((a, b) => a.localeCompare(b));
-    const w: DeckWorld = { ...base, orchestras, looks: withLooks(this.settings.looks, orchestras), parked: this.saved.off, ...(at === undefined ? {} : { orchestra: at }) };
+    const w: DeckWorld = { ...base, orchestras, looks: withLooks(this.settings.looks, orchestras), parked: this.saved.off, fresh: base.report?.peer ? {} : freshNow(this.saved.seen, Date.now()), ...(at === undefined ? {} : { orchestra: at }) };
     const o = this.opening;
     if (!o) return w;
     const now = openFeature(w)?.id;

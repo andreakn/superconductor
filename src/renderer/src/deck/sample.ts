@@ -1,5 +1,6 @@
 // Invented features for the configurator (DeckSetup.tsx): some of everything, so that each kind of key shows something.
 import type { DeckAsk, DeckFeature, DeckWorld } from "../../../shared/deck.ts";
+import { FADES } from "../../../shared/deckfresh.ts";
 import type { InfoBlock } from "../../../shared/deckinfo.ts";
 import type { DeckSituation } from "../../../shared/decksetup.ts";
 import { deckLabel, inView } from "../../../shared/deck.ts";
@@ -37,7 +38,7 @@ export function sampleWorld(page: string, at: DeckSituation, info: readonly Info
       scope: "feature",
       tab: at === "changes" ? "changes" : "chat",
       chat: "c",
-      counts: { agents: 2, auditions: 3, todolist: 5 },
+      counts: { agents: 2, planning: 1, auditions: 3, tuning: 7, todolist: 5 },
       offers: { feature: "open", merge: 1, fix: 1, create: 1, autopilot: "can", openPrs: 2, jira: "In review", jiraTab: true, plan: "3 / 5", todos: 2, artifacts: 4, added: 128, deleted: 37 },
       ...(at === "changes" ? { reading: { file: "src/checkout/Payment.tsx", at: 3, of: 12, change: 2, changes: 5 } } : {}),
     },
@@ -48,6 +49,7 @@ export function sampleWorld(page: string, at: DeckSituation, info: readonly Info
     orchestra: "Webshop",
     looks: [{ name: "Webshop", instrument: "violin", tint: "teal" }, { name: "At home", instrument: "trumpet", tint: "violet" }],
     parked: ["off"],
+    fresh: { auditions: { by: 1, glow: { color: FADES.auditions.color, level: 1 } } },
     agents: 3,
     info,
     usage: (agent) => ({ limits: agent === "copilot" ? [{ id: "copilot", label: "Month", used: 31 }] : [{ id: "five_hour", label: "5 hours", used: 42, resets: Date.now() + 2 * 3_600_000 }, { id: "seven_day", label: "Week", used: 78, resets: Date.now() + 3 * 86_400_000 }] }),

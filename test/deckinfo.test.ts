@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, mock, test } from "node:test";
 import { infoCommand, InfoScripts } from "../src/main/core/deckinfo.ts";
 import { claudeLimitEvent, claudeLimits, copilotLimits, PlanWatch } from "../src/main/core/planusage.ts";
 import { findBash } from "../src/main/core/scripts.ts";
@@ -152,8 +152,12 @@ test("what is used of the plan, as the SDKs tell it", () => {
   assert.deepEqual(claudeLimits({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 42, utilization_precise: 41.6, resets_at: at }, seven_day: { utilization: 7, resets_at: null }, seven_day_opus: null, seven_day_sonnet: { utilization: null, resets_at: null } } }), {
     limits: [{ id: "five_hour", label: "5 hours", used: 41.6, resets: Date.parse(at) }, { id: "seven_day", label: "Week", used: 7 }],
   });
-  assert.deepEqual(claudeLimits({ rate_limits_available: false, rate_limits: null }), { limits: [], none: true });
-  assert.deepEqual(claudeLimits("nonsense"), { limits: [], none: true });
+  assert.equal(claudeLimits({ rate_limits_available: false, rate_limits: null }).none, true);
+  assert.equal(claudeLimits("nonsense").none, true);
+  assert.match(claudeLimits({ rate_limits_available: true, rate_limits: { five_hour: null, model_scoped: [] } }).why ?? "", /model_scoped/);
+  assert.throws(() => claudeLimits({ rate_limits_available: true, rate_limits: null }), /could not fetch/, "there are limits, but not now");
+  assert.deepEqual(claudeLimits({ rate_limits_available: true, rate_limits: { five_hour: null, extra_usage: { is_enabled: true, utilization: 12 } } }).limits, [{ id: "extra_usage", label: "Extra usage", used: 12 }]);
+  assert.equal(claudeLimits({ rate_limits_available: true, rate_limits: { extra_usage: { is_enabled: false, utilization: 12 } } }).none, true);
   assert.deepEqual(claudeLimitEvent({ rateLimitType: "five_hour", utilization: 0.83, resetsAt: 1_800_000_000, status: "allowed_warning" }), { id: "five_hour", label: "5 hours", used: 83, resets: 1_800_000_000_000 });
   assert.equal(claudeLimitEvent({ rateLimitType: "five_hour", status: "rejected" })?.used, 100);
   assert.equal(claudeLimitEvent({ status: "allowed" }), undefined);
@@ -180,4 +184,33 @@ test("the plan is asked about only when something shows it, and not again and ag
   await settle();
   assert.equal(asked, 2);
   assert.equal(w.get("claude")?.limits[0].used, 80);
+});
+
+test("a plan that could not be read is asked about again soon, then less often; it is not a plan without limits", async () => {
+  mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  try {
+    let asked = 0;
+    let answer: () => Promise<PlanUsage> = async () => claudeLimits({ rate_limits_available: true, rate_limits: null });
+    const said: unknown[] = [];
+    const w = new PlanWatch({ claude: async () => (asked++, answer()), copilot: async () => ({ limits: [] }) }, () => {}, (_a, e) => said.push(e));
+    const look = async (after: number) => {
+      mock.timers.tick(after);
+      w.get("claude");
+      await new Promise((r) => setImmediate(r));
+      return [asked, w.get("claude")] as const;
+    };
+    assert.deepEqual(await look(0), [1, { limits: [], failed: true }]);
+    assert.equal(said.length, 1, "and the log says why");
+    assert.equal((await look(59_000))[0], 1);
+    assert.equal((await look(2_000))[0], 2, "after a minute");
+    assert.equal((await look(61_000))[0], 2);
+    assert.equal((await look(60_000))[0], 3, "then after two");
+    answer = async () => ({ limits: [{ id: "five_hour", label: "5 hours", used: 9 }] });
+    assert.deepEqual(await look(4 * 60_000), [4, { limits: [{ id: "five_hour", label: "5 hours", used: 9 }] }]);
+    // Failing again: what was known stands.
+    answer = async () => Promise.reject(new Error("timed out"));
+    assert.equal((await look(6 * 60_000))[1]?.limits[0].used, 9);
+  } finally {
+    mock.timers.reset();
+  }
 });
