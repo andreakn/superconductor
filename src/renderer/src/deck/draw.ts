@@ -152,6 +152,7 @@ function light(c: Ctx, x: number, y: number, w: number, h: number, at: number, o
   c.setLineDash([]);
 }
 
+const inkOf = (f: DeckInfoFace): string => (f.tone === "off" ? "#8a8a8a" : f.lit && f.tone ? TONE[f.tone] : "#fff");
 /** The value of a piece of news: as large as it fits, over its base line; what is too long even then is cut. */
 function news(c: Ctx, s: string, x: number, y: number, size: number, color: string, fit: number, align: CanvasTextAlign): void {
   let px = size;
@@ -166,7 +167,7 @@ function meter(c: Ctx, x: number, y: number, w: number, h: number, at: number, t
   c.fillStyle = "#4a4a4a";
   round(c, x, y, w, h, h / 2);
   c.fill();
-  c.fillStyle = tone && tone !== "ok" ? TONE[tone] : "#fff";
+  c.fillStyle = tone ? TONE[tone] : "#fff";
   round(c, x, y, Math.max(h, w * Math.max(0, Math.min(1, at))), h, h / 2);
   c.fill();
 }
@@ -293,7 +294,7 @@ export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number,
       c.fillRect(left, top, w0, 6 - top);
     }
     text(c, f.label, 48, 25, 11.5, "#b5b5b5", 600, 88);
-    news(c, f.value, 48, 58, 32, f.tone === "off" ? "#8a8a8a" : "#fff", 88, "center");
+    news(c, f.value, 48, 58, 32, inkOf(f), 88, "center");
     if (f.sub) text(c, f.sub, 48, 77, 10.5, "#a5a5a5", 500, 88);
     if (f.at !== undefined) meter(c, 8, 85, 80, 5, f.at, f.tone);
   } else {
@@ -347,7 +348,7 @@ export function drawPart(c: Ctx, x: number, w: number, h: number, f: DeckStripFa
     }
     const fit = wide - 24;
     text(c, f.label, 14, 25, 16, "#b5b5b5", 600, fit, "left");
-    news(c, f.value, 14, 63, 38, f.tone === "off" ? "#8a8a8a" : "#fff", fit, "left");
+    news(c, f.value, 14, 63, 38, inkOf(f), fit, "left");
     if (f.sub) text(c, f.sub, 14, f.at === undefined ? 86 : 82, 15, "#a5a5a5", 500, fit, "left");
     if (f.at !== undefined) meter(c, 14, 90, fit, 5, f.at, f.tone);
     c.fillStyle = "#2a2a2a";

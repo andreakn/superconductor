@@ -52,7 +52,7 @@ export function sampleWorld(page: string, at: DeckSituation, info: readonly Info
     fresh: { auditions: { by: 1, glow: { color: FADES.auditions.color, level: 1 } } },
     agents: 3,
     info,
-    usage: (agent) => ({ limits: agent === "copilot" ? [{ id: "copilot", label: "Month", used: 31 }] : [{ id: "five_hour", label: "5 hours", used: 42, resets: Date.now() + 2 * 3_600_000 }, { id: "seven_day", label: "Week", used: 78, resets: Date.now() + 3 * 86_400_000 }] }),
+    usage: (agent) => ({ limits: agent === "copilot" ? [{ id: "copilot", label: "Month", used: 31 }] : [{ id: "five_hour", label: "5 hours", used: 42, resets: Date.now() + 2 * 3_600_000 }, { id: "seven_day", label: "Week", used: 48, resets: Date.now() + 3 * 86_400_000 }] }),
   };
 }
 /** The places of its features: the parked one and the other orchestra's have none. */

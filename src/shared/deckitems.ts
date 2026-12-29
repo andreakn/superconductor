@@ -26,7 +26,7 @@ import {
   wanting,
 } from "./deck.ts";
 import type { FadingScreen } from "./deckfresh.ts";
-import { infoLabel } from "./deckinfo.ts";
+import { infoLabel, planForecast } from "./deckinfo.ts";
 import { tintColor } from "./instruments.ts";
 import { BUILTIN_PAGES, type DeckInUse, type DeckItem, item, stripRoom } from "./decksetup.ts";
 
@@ -749,7 +749,7 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
     "quota",
     "What is used of your plan",
     "gauge",
-    "How much of a limit of your Claude or Copilot plan is used, and when it begins again; touched, the Usage screen",
+    "How much of a limit of your Claude or Copilot plan is used, and what it comes to at this pace: green when under 75 % at the end of its window, yellow up to 100, red when it runs out before; touched, the Usage screen",
     (c, o) => {
       const which = LIMITS.find((l) => l.value === o.which) ?? LIMITS[0];
       const u = c.w.usage?.(which.value === "copilot" ? "copilot" : "claude");
@@ -757,7 +757,13 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
       const label = which.label.replace("Claude, the week for ", "Week, ");
       const tap = command("deckScreen:usage");
       if (!l) return { face: { label, value: "–", sub: !u ? "asking…" : u.failed ? "no answer, asks again" : u.login ? "run: claude auth login" : u.none ? "your login does not tell" : "no such limit", tone: "off" }, tap, ...(u?.why ? { tip: u.why } : {}) };
-      return { face: { label, value: `${Math.round(l.used)} %`, sub: l.resets ? `used, until ${whenShort(l.resets)}` : "used", at: l.used / 100, ...(l.used >= 90 ? { tone: "bad" as const } : l.used >= 75 ? { tone: "warn" as const } : {}) }, tap };
+      const will = planForecast(l);
+      // Without a window to look ahead in (what is bought beside the plan): by what is used.
+      const tone = will?.tone ?? (l.used >= 90 ? "bad" : l.used >= 75 ? "warn" : undefined);
+      const until = l.resets ? whenShort(l.resets) : undefined;
+      const sub = !until ? "used" : l.used >= 100 ? `used up, until ${until}` : will?.out ? `runs out ${whenShort(will.out)}` : will && l.used > 0 ? `→ ${Math.round(will.end)} % at ${until}` : `used, until ${until}`;
+      const tip = until && will && l.used > 0 && l.used < 100 ? `At the pace so far ${will.out ? `it is used up ${whenShort(will.out)}` : `${Math.round(will.end)} % is used in the end`}. It begins again ${until}` : undefined;
+      return { face: { label, value: `${Math.round(l.used)} %`, sub, at: l.used / 100, ...(tone ? { tone, lit: true as const } : {}) }, tap, ...(tip ? { tip } : {}) };
     },
     [{ id: "which", label: "Which limit", kind: "choice", choices: LIMITS, standard: "five_hour" }],
   ),
