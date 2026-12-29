@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { infoCommand, InfoScripts } from "../src/main/core/deckinfo.ts";
+import { ClaudeProvider, type QueryFn } from "../src/main/core/agents/claude.ts";
 import { claudeLimitEvent, claudeLimits, copilotLimits, PlanWatch } from "../src/main/core/planusage.ts";
 import { findBash } from "../src/main/core/scripts.ts";
 import { failedInfo, type InfoBlock, infoEvery, infoFile, packInfo, parseInfo, type PlanUsage } from "../src/shared/deckinfo.ts";
@@ -212,5 +213,40 @@ test("a plan that could not be read is asked about again soon, then less often; 
     assert.equal((await look(6 * 60_000))[1]?.limits[0].used, 9);
   } finally {
     mock.timers.reset();
+  }
+});
+
+test("a token that is not told the plan's limits: Claude Code's own login is asked, for that question only", async () => {
+  const was = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  const asked: boolean[] = [];
+  let stored: unknown = { rate_limits_available: false, rate_limits: null };
+  let token: unknown = stored;
+  const query = ((q: { options: { env?: NodeJS.ProcessEnv; persistSession?: boolean } }) => {
+    const withToken = Boolean(q.options.env?.CLAUDE_CODE_OAUTH_TOKEN);
+    asked.push(withToken);
+    return { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => (withToken ? token : stored), close: () => {} };
+  }) as unknown as QueryFn;
+  try {
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "made-up";
+    const c = new ClaudeProvider(query);
+    const none = await c.planUsage();
+    assert.deepEqual([none.none, none.login, asked], [true, true, [true, false]]);
+    // Logged in since: the token is not asked with again.
+    stored = { rate_limits_available: true, rate_limits: { five_hour: { utilization: 12, resets_at: null } } };
+    assert.equal((await c.planUsage()).limits[0].used, 12);
+    assert.deepEqual(asked, [true, false, false]);
+    assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, "made-up", "the agents keep it");
+    // One that is told is enough by itself.
+    asked.length = 0;
+    token = stored;
+    assert.equal((await new ClaudeProvider(query).planUsage()).limits.length, 1);
+    assert.deepEqual(asked, [true]);
+    // Without a token there is one login to ask, and no advice to make another.
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    stored = { rate_limits_available: false, rate_limits: null };
+    assert.equal((await new ClaudeProvider(query).planUsage()).login, undefined);
+  } finally {
+    if (was === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    else process.env.CLAUDE_CODE_OAUTH_TOKEN = was;
   }
 });

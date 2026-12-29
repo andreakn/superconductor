@@ -90,7 +90,7 @@ export class PlanWatch {
       const heard = this.known.get(agent)?.usage;
       const usage = said.none && heard?.limits.length ? heard : said;
       const now = Date.now();
-      this.known.set(agent, { usage, next: now + (said.none ? NONE_MS : usage.limits.some((l) => l.resets !== undefined && l.resets < now) ? FAILED_MS : STALE_MS) });
+      this.known.set(agent, { usage, next: now + (said.login ? STALE_MS : said.none ? NONE_MS : usage.limits.some((l) => l.resets !== undefined && l.resets < now) ? FAILED_MS : STALE_MS) });
     } catch (e) {
       this.failed(agent, e);
       const n = (this.failures.get(agent) ?? 0) + 1;

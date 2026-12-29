@@ -157,4 +157,4 @@ export function packInfo(blocks: readonly InfoBlock[], room: number): { block: I
 /** A limit of the agent's plan: how much of it is used (0..100), and when it begins again (epoch ms). */
 export type PlanLimit = { id: string; label: string; used: number; resets?: number };
 /** Undefined while it is not known; `none`: this login has no such limits, or does not tell; `failed`: it could not be read, and is asked for again. */
-export type PlanUsage = { limits: PlanLimit[]; none?: true; failed?: true; /** Why there are none, for the log and the key's words. */ why?: string };
+export type PlanUsage = { limits: PlanLimit[]; none?: true; failed?: true; /** Its limits are told only to a login of Claude Code itself, and there is none. */ login?: true; /** Why there are none, for the log and the key's words. */ why?: string };

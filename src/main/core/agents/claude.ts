@@ -146,11 +146,29 @@ export class ClaudeProvider implements AgentProvider {
     return value;
   }
 
-  /** What is used of the login's plan. A session is started only to ask, without tools, settings or hooks, and closed again; no message is sent. */
+  /**
+   * What is used of the login's plan. A long-lived token (`claude setup-token`, in CLAUDE_CODE_OAUTH_TOKEN) runs agents but
+   * is not told: Claude Code's own login is asked then, by leaving the variable out for that one question.
+   */
   async planUsage(): Promise<PlanUsage> {
     if (this.local) return { limits: [], none: true };
+    const { CLAUDE_CODE_OAUTH_TOKEN: token, ...own } = process.env;
+    if (!token) return this.askPlan(own);
+    if (!this.tokenUntold) {
+      const said = await this.askPlan(process.env);
+      if (!said.none) return said;
+      this.tokenUntold = true;
+    }
+    const said = await this.askPlan(own);
+    return said.none ? { limits: [], none: true, login: true, why: "CLAUDE_CODE_OAUTH_TOKEN is a token that is not told the plan's limits, and Claude Code has no subscription login of its own: run claude auth login in a terminal" } : said;
+  }
+  /** The token in the environment was asked with, and is not told. */
+  private tokenUntold = false;
+
+  /** A session is started only to ask, without tools, settings or hooks, and closed again; no message is sent. */
+  private async askPlan(env: NodeJS.ProcessEnv): Promise<PlanUsage> {
     const inbox = new Inbox<SDKUserMessage>();
-    const q = this.query({ prompt: inbox, options: { cwd: homedir(), env: { ...process.env, SUPERCONDUCTOR: "1" }, tools: [], settingSources: [], persistSession: false } });
+    const q = this.query({ prompt: inbox, options: { cwd: homedir(), env: { ...env, SUPERCONDUCTOR: "1" }, tools: [], settingSources: [], persistSession: false } });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const ask = q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;

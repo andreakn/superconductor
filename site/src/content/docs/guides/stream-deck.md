@@ -125,7 +125,7 @@ The strip names them; touching a name is pressing its dial. Brightness is under 
 The **Touch strip** key, or a swipe along the strip, goes through its views. The dials do the same in all of them.
 
 - **Dials:** what each dial does.
-- **Superconductor:** how many agents work, how many features wait for you, how much of your Claude plan's 5-hour and weekly limits is used, and the most urgent thing. Copilot's monthly requests can be put there too. The limits show only for a login that has them; when they cannot be read just then, the part says so and asks again.
+- **Superconductor:** how many agents work, how many features wait for you, how much of your Claude plan's 5-hour and weekly limits is used, and the most urgent thing. Copilot's monthly requests can be put there too. The limits show only for a login that has them; when they cannot be read just then, the part says so and asks again. With a long-lived token (`claude setup-token`, in `CLAUDE_CODE_OAUTH_TOKEN`) they come from Claude Code's own login, so the part asks you to run `claude auth login` once if there is none. Use the same account: it is that login's limits you see.
 - **Scripts:** what [your own scripts](#show-your-own-numbers) found. The number on the key is how many of them say something is bad.
 
 A question that waits for your answer is on the strip whichever view it is in.
