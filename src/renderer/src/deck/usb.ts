@@ -3,7 +3,7 @@
 // from the frames the main process sends, their presses sent back. No native module and no Elgato app.
 import { findModelByUsb, openDevice, type StreamDeckWeb, VENDOR_ID } from "@elgato-stream-deck/webhid";
 import { type DeckApi, type DeckFrame, type DeckModel, deckModel, modelOfUsb } from "../../../shared/deck.ts";
-import { drawDial, drawKey, drawLine, moves, STEP_MS, STEPS } from "./draw.ts";
+import { drawKey, drawPart, moves, STEP_MS, STEPS } from "./draw.ts";
 
 type Prepared = Awaited<ReturnType<StreamDeckWeb["prepareFillKeyBuffer"]>>;
 /** How often plugged-in decks are looked for, beside the browser's own word of it. */
@@ -24,7 +24,7 @@ export class UsbDeck {
   private frame?: DeckFrame;
   /** What each key was last asked to show, with the pictures made for it (one per step while it moves). */
   private keys: { face: string; made: Map<number, Prepared>; moving: boolean }[] = [];
-  private strip: string[] = [];
+  private strip: Record<number, string> = {};
   private dirty = new Set<number>();
   private sending = false;
   private step = 0;
@@ -50,11 +50,8 @@ export class UsbDeck {
       else if (c.index < keys) api.input(id, { t: "up", key: c.index });
     });
     deck.on("rotate", (c, by) => api.input(id, { t: "dial", dial: c.index, by }));
-    const dialAt = (x: number) => Math.min(model.dials - 1, Math.floor((x * model.dials) / (model.strip?.w ?? 1)));
     deck.on("lcdShortPress", (_c, at) => {
-      if (!model.dials) return;
-      api.input(id, { t: "dialDown", dial: dialAt(at.x) });
-      api.input(id, { t: "dialUp", dial: dialAt(at.x) });
+      api.input(id, { t: "strip", at: at.x / (model.strip?.w ?? 1) });
     });
     deck.on("lcdSwipe", (_c, from, to) => api.input(id, { t: "page", by: from.x > to.x ? 1 : -1 }));
     deck.on("error", (e) => lost(e));
@@ -128,20 +125,21 @@ export class UsbDeck {
     const f = this.frame;
     const s = this.model.strip;
     if (!f || !s) return;
-    if (!this.model.dials) {
-      const line = f.line ?? "";
-      if (this.strip[0] === line) return;
-      this.strip[0] = line;
-      return this.deck.fillLcd(0, pixels(s.w, s.h, (c) => drawLine(c, s.w, s.h, line)), { format: "rgba" });
-    }
-    const wide = s.w / this.model.dials;
-    for (let i = 0; i < this.model.dials; i++) {
-      const d = f.dials[i];
-      const now = JSON.stringify(d ?? null);
-      if (this.strip[i] === now) continue;
-      this.strip[i] = now;
-      const data = pixels(wide, s.h, (c) => (d ? drawDial(c, 0, wide, s.h, d) : c.fillRect(0, 0, wide, s.h)));
-      await this.deck.fillLcdRegion(0, i * wide, 0, data, { format: "rgba", width: wide, height: s.h });
+    const room = f.strip.reduce((n, p) => n + p.wide, 0) || 1;
+    let from = 0;
+    for (const p of f.strip) {
+      const x = Math.round((from * s.w) / room);
+      const wide = Math.round(((from + p.wide) * s.w) / room) - x;
+      from += p.wide;
+      const now = JSON.stringify(p);
+      // Kept by where it begins: a part that became wider is another one, and so is what it now covers.
+      if (this.strip[x] === now) continue;
+      for (const k of Object.keys(this.strip)) if (Number(k) > x && Number(k) < x + wide) delete this.strip[Number(k)];
+      this.strip[x] = now;
+      const data = pixels(wide, s.h, (c) => drawPart(c, 0, wide, s.h, p.face));
+      // The Neo's screen is sent whole.
+      if (!this.model.dials) await this.deck.fillLcd(0, data, { format: "rgba" });
+      else await this.deck.fillLcdRegion(0, x, 0, data, { format: "rgba", width: wide, height: s.h });
     }
   }
 

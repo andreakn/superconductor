@@ -9,18 +9,13 @@ import {
   type DeckInput,
   type DeckKey,
   type DeckModelId,
-  type DeckNow,
   type DeckSettings,
   type DeckSlots,
   type DeckView,
   type DeckWorld,
-  choose,
   clearSlot,
-  deckLayout,
   deckModel,
-  deckNow,
   HOME,
-  homePages,
   isDeckModel,
   moveSlot,
   nextOf,
@@ -30,6 +25,9 @@ import {
   stepOf,
   tidySlots,
 } from "../../shared/deck.ts";
+import { choose } from "../../shared/deckitems.ts";
+import { type DeckNow, deckNow, turnPage } from "../../shared/deckpages.ts";
+import { type DeckSetups, inUse, NO_SETUPS, partAt, readSetups, setupFor, stripRoom } from "../../shared/decksetup.ts";
 
 export const HOLD_MS = 500;
 /** What was pressed once waits this long for the second press; one sooner than a hand means it (a bounce) does not count. */
@@ -42,8 +40,8 @@ const PICK_MS = 20_000;
 const OPENING_MS = 4_000;
 const LIGHTS = [30, 60, 100];
 
-type Saved = { settings: DeckSettings; slots: DeckSlots; off: string[] };
-const FRESH: Saved = { settings: { usb: false, auto: true, brightness: 70, model: "xl", onTop: true }, slots: [], off: [] };
+type Saved = { settings: DeckSettings; slots: DeckSlots; off: string[]; setups: DeckSetups };
+const FRESH: Saved = { settings: { usb: false, auto: true, brightness: 70, model: "plus-xl", onTop: true }, slots: [], off: [], setups: NO_SETUPS };
 
 /** deck.json as it should be, whatever is in it. */
 export function readSaved(raw: unknown): Saved {
@@ -61,6 +59,7 @@ export function readSaved(raw: unknown): Saved {
     },
     slots,
     off: (Array.isArray(o.off) ? o.off : []).filter((x): x is string => typeof x === "string"),
+    setups: readSetups(o.setups),
   };
 }
 
@@ -75,8 +74,8 @@ type Session = {
   pressed: Map<string, Press>;
   armedAt?: number;
   timer?: ReturnType<typeof setTimeout>;
-  /** The question on it, and since when. */
-  ask?: { id: string; at: number };
+  /** The question on it, whether it may be allowed there, and since when both are so. */
+  ask?: { id: string; allow: boolean; at: number };
 };
 
 export type DeckDeps = {
@@ -115,6 +114,18 @@ export class Decks {
   }
   get slots(): DeckSlots {
     return this.saved.slots;
+  }
+  get setups(): DeckSetups {
+    return this.saved.setups;
+  }
+  /** What is on the keys, the dials and the strip was changed: on the decks at once. */
+  setSetups(raw: unknown): void {
+    this.save({ setups: readSetups(raw) });
+    this.refresh();
+  }
+  /** Shows a page on every deck of a model: what is being set up is seen at once. */
+  showPage(model: DeckModelId, page: string): void {
+    for (const s of this.sessions.values()) if (s.model === model && !this.locked) this.setView(s, { page, at: 0 });
   }
   /** Whether any deck is attached: while none is, nothing is asked for or worked out. */
   get active(): boolean {
@@ -208,14 +219,18 @@ export class Decks {
 
   private show(s: Session, w: DeckWorld): void {
     const m = deckModel(s.model);
-    const now = deckNow(w, this.saved.slots, s.view, m);
+    const own = setupFor(this.saved.setups, s.model);
+    let now = deckNow(w, this.saved.slots, s.view, m, own);
+    const ask = now.view.page === "answer" ? openFeature(w)?.ask?.id : undefined;
+    // The dial's frame was on an answer to another question.
+    if (now.view.cursor !== undefined && ask !== s.ask?.id) now = deckNow(w, this.saved.slots, { ...now.view, cursor: undefined }, m, own);
     s.now = now;
     s.view = now.view;
-    const ask = now.view.page === "answer" ? openFeature(w)?.ask?.id : undefined;
-    if (ask !== s.ask?.id) s.ask = ask ? { id: ask, at: Date.now() } : undefined;
+    const allow = now.answers.some((k) => k.tap?.do === "allow" && k.tap.allow);
+    if (ask !== s.ask?.id || allow !== s.ask?.allow) s.ask = ask ? { id: ask, allow, at: Date.now() } : undefined;
     const frame: DeckFrame = this.locked
-      ? { model: s.model, keys: now.keys.map(() => ({ face: { t: "blank" } })), dials: [], brightness: this.settings.brightness }
-      : { model: s.model, keys: now.keys.map((k) => ({ face: k.face, ...(k.tip ? { tip: k.tip } : {}) })), dials: now.dials.map((d) => d.face), ...(now.line ? { line: now.line } : {}), brightness: this.settings.brightness };
+      ? { model: s.model, keys: now.keys.map(() => ({ face: { t: "blank" } })), dials: [], strip: now.strip.length ? [{ face: { t: "read", text: "" }, wide: stripRoom(m) }] : [], brightness: this.settings.brightness }
+      : { model: s.model, keys: now.keys.map((k) => ({ face: k.face, ...(k.tip ? { tip: k.tip } : {}) })), dials: now.dials.map((d) => d.face), strip: now.strip.map((p) => ({ face: p.face, wide: p.wide })), brightness: this.settings.brightness };
     const text = JSON.stringify(frame);
     if (text === s.sent) return;
     s.sent = text;
@@ -244,6 +259,7 @@ export class Decks {
     if (!s?.now || this.locked) return;
     if (e.t === "page") return this.do(s, { do: "turn", by: e.by });
     if (e.t === "drag") return this.drag(s, e.from, e.to);
+    if (e.t === "strip") return this.touch(s, e.at);
     if (e.t === "dial") {
       const d = s.now.dials[e.dial];
       const what = e.by < 0 ? d?.left : d?.right;
@@ -285,13 +301,23 @@ export class Decks {
 
   /** On the deck on screen: a feature dragged to another key. */
   private drag(s: Session, from: number, to: number): void {
-    if (s.view.page !== "home") return;
-    const l = deckLayout(deckModel(s.model));
-    const [a, b] = [l.body.indexOf(from), l.body.indexOf(to)];
-    if (a < 0 || b < 0) return;
-    const base = s.view.at * l.body.length;
+    const [a, b] = [s.now?.keys[from]?.slot, s.now?.keys[to]?.slot];
+    if (a === undefined || b === undefined) return;
     s.view = { ...s.view, moving: undefined };
-    this.place(moveSlot(this.saved.slots, base + a, base + b));
+    this.place(moveSlot(this.saved.slots, a, b));
+  }
+
+  /** The strip was touched: what is there acts, or the dial it names is pressed. */
+  private touch(s: Session, at: number): void {
+    const parts = s.now?.strip ?? [];
+    const room = parts.reduce((n, p) => n + p.wide, 0);
+    const here = Math.min(room - 1, Math.max(0, Math.floor(at * room)));
+    const i = parts.findIndex((p, k) => here < partAt(parts, k) + p.wide);
+    const p = parts[i];
+    if (!p) return;
+    if (p.face.t !== "dial") return p.tap && this.do(s, p.tap);
+    this.input(s.id, { t: "dialDown", dial: here });
+    this.input(s.id, { t: "dialUp", dial: here });
   }
 
   private place(slots: DeckSlots, off = this.saved.off): void {
@@ -302,8 +328,6 @@ export class Decks {
   private do(s: Session, d: DeckDo): void {
     const v: DeckView = { ...s.view, armed: undefined };
     switch (d.do) {
-      case "off":
-        return;
       case "page": {
         // Read whole in the window, answered here.
         const f = d.page === "answer" ? openFeature(this.world()) : undefined;
@@ -311,8 +335,24 @@ export class Decks {
         return this.setView(s, { page: d.page, at: d.at ?? 0 });
       }
       case "turn": {
-        const pages = s.view.page === "home" ? homePages(this.saved.slots, deckLayout(deckModel(s.model)).body.length) : (s.now?.pages ?? 1);
-        return this.setView(s, { ...v, at: (((v.at + d.by) % pages) + pages) % pages }, v.moving !== undefined ? PICK_MS : undefined);
+        if (!s.now) return;
+        const to = turnPage(s.now, inUse(deckModel(s.model), setupFor(this.saved.setups, s.model)), this.saved.slots, d.by);
+        return this.setView(s, { ...v, ...to }, v.moving !== undefined ? PICK_MS : undefined);
+      }
+      case "cursor": {
+        const n = s.now?.answers.length ?? 0;
+        if (!n) return;
+        const cursor = v.cursor === undefined ? (d.by > 0 ? 0 : n - 1) : (((v.cursor + d.by) % n) + n) % n;
+        // It may be on another of the page's pages.
+        for (let i = 0; i < (s.now?.pages ?? 1); i++) {
+          this.setView(s, { ...v, cursor, at: (v.at + i) % (s.now?.pages ?? 1) });
+          if (s.now?.keys.some((k) => k.answer === cursor)) return;
+        }
+        return;
+      }
+      case "cursorPress": {
+        const what = v.cursor === undefined ? undefined : s.now?.answers[v.cursor]?.tap;
+        return what && this.do(s, what);
       }
       case "pick":
         return this.setView(s, { ...v, moving: d.slot }, PICK_MS);

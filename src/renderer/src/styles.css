@@ -3272,3 +3272,61 @@ button.dictate.starting, button.dictate.transcribing { color: var(--accent); cur
 .deck-list code { user-select: all; overflow-wrap: anywhere; }
 .deck-light { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
 .deck-light input { width: 220px; }
+
+/* ---- The Stream Deck's setup (DeckSetup.tsx) ---- */
+.deck-setup { flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 14px; padding: 18px 20px 0; }
+.deck-setup select, .deck-setup input:not([type="checkbox"]), .deck-setup textarea { font: inherit; color: var(--text); background: var(--input-bg, var(--card)); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+.deck-setup :is(select, input, textarea):focus { outline: none; border-color: var(--accent); }
+.deck-setup button:disabled { opacity: 0.45; cursor: default; }
+.deck-setup-head { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.deck-setup-head h1 { margin: 0 8px 2px 0; font-size: 20px; }
+.deck-setup-head label { display: flex; flex-direction: column; gap: 2px; }
+.deck-setup-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; }
+.deck-setup-main { min-width: 0; overflow: auto; padding-bottom: 20px; }
+.deck-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 10px; }
+.deck-pages button:not(.link) { padding: 4px 10px; }
+.deck-pages button.active { background: var(--accent-soft); }
+.deck-own { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.deck-face-room { overflow-x: auto; }
+.deck-face { padding: 18px; border-radius: 16px; background: #1d1e20; }
+.deck-face-keys { display: grid; }
+.deck-face button { padding: 0; border: 0; border-radius: 10px; background: #000; line-height: 0; cursor: pointer; }
+.deck-face-key { position: relative; box-shadow: 0 0 0 2px #000; }
+.deck-face-key canvas { border-radius: 10px; }
+.deck-face-key.everywhere::after { content: ""; position: absolute; inset: auto 30% -6px; height: 2px; border-radius: 1px; background: #8b8f96; }
+.deck-face button.on { outline: 3px solid #9fd2f5; outline-offset: 2px; }
+.deck-face button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.deck-face-strip { position: relative; margin: 12px auto 0; border-radius: 6px; overflow: hidden; }
+.deck-face-strip canvas { display: block; }
+.deck-face-strip button { position: absolute; top: 0; height: 100%; background: none; border-radius: 6px; }
+.deck-face-strip button.on, .deck-face-strip button:focus-visible { outline-offset: -3px; }
+.deck-face-strip button:hover { background: #ffffff14; }
+.deck-face-dials { display: flex; justify-content: space-around; margin-top: 12px; }
+.deck-face .deck-face-dials button { width: 44px; height: 44px; border-radius: 50%; border: 2px solid #3c3d41; background: radial-gradient(circle at 50% 18%, #8b8c91 0 3px, #2a2b2e 4px); }
+.deck-when { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; }
+.deck-when .check { margin: 0; }
+.deck-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+.deck-side h2 { margin: 0; font-size: 15px; }
+.deck-side > p { margin: 0; }
+.deck-side > .segmented { align-self: flex-start; flex: none; }
+.deck-chosen, .deck-option { display: flex; flex-direction: column; gap: 6px; }
+.deck-chosen { padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+.deck-chosen p { margin: 0; }
+.deck-chosen-name { display: flex; align-items: center; gap: 8px; }
+.deck-option select, .deck-option input, .deck-option textarea { width: 100%; }
+.deck-words { display: flex; align-items: center; gap: 6px; }
+.deck-words input { flex: 1; min-width: 0; }
+.deck-wide { display: flex; align-items: center; gap: 8px; }
+.deck-sign { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.deck-signs input { width: 100%; }
+.deck-signs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 2px; max-height: 180px; margin-top: 6px; overflow: auto; }
+.deck-signs-grid button { padding: 6px; border-color: transparent; background: none; line-height: 0; }
+.deck-catalogue { flex: 1; min-height: 260px; display: flex; flex-direction: column; gap: 6px; }
+.deck-catalogue-list { flex: 1; min-height: 0; overflow: auto; }
+.deck-catalogue h3 { margin: 10px 0 4px; font-size: 12px; color: var(--muted); }
+.deck-catalogue section button { display: flex; gap: 8px; width: 100%; padding: 5px 8px; border-color: transparent; background: none; text-align: left; }
+.deck-catalogue section button:hover { background: var(--card); }
+.deck-catalogue section button.on { background: var(--accent-soft); }
+.deck-catalogue section button > span { min-width: 0; }
+.deck-catalogue section span .small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1000px) { .deck-setup-body { grid-template-columns: minmax(0, 1fr) 260px; } }

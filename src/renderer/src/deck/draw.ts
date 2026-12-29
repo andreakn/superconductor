@@ -1,7 +1,8 @@
 // Draws a Stream Deck's keys, strip and dials on a canvas, for a deck on USB and the one on screen alike. Everything is
 // laid out on a key of 96 × 96 and scaled to the deck's own.
 import { DECK_ICONS } from "../../../shared/deck-icons.ts";
-import type { DeckDial, DeckFace, DeckState } from "../../../shared/deck.ts";
+import type { DeckDial, DeckFace, DeckSign, DeckState, DeckStripFace } from "../../../shared/deck.ts";
+import { READ } from "../../../shared/deckitems.ts";
 import { hueColor, pictureNodes } from "../../../shared/pictures.ts";
 import type { PictureNode } from "../../../shared/pictures-data.ts";
 
@@ -59,7 +60,12 @@ function icon(c: Ctx, path: Path2D, x: number, y: number, size: number, color: s
   c.restore();
 }
 const picture = (name: string) => iconPath(`p:${name}`, () => pictureNodes(name));
-const sign = (name: keyof typeof DECK_ICONS) => iconPath(`d:${name}`, () => DECK_ICONS[name] as unknown as PictureNode[]);
+const sign = (name: DeckSign): Path2D => {
+  if (name.startsWith("p:")) return picture(name.slice(2));
+  // One a setup names and this version does not have.
+  const known = (name in DECK_ICONS ? name : "circle-check") as keyof typeof DECK_ICONS;
+  return iconPath(`d:${known}`, () => DECK_ICONS[known] as unknown as PictureNode[]);
+};
 
 /** A line of text, made smaller (and at last cut) until it fits. */
 function text(c: Ctx, s: string, x: number, y: number, size: number, color: string, weight: number, fit: number, align: CanvasTextAlign = "center"): void {
@@ -227,6 +233,12 @@ export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number,
     fill(bg);
     if (f.num !== undefined) text(c, String(f.num), 10, 24, 18, ink, 900, 30, "left");
     block(c, f.text, f.num === undefined ? 6 : 28, 90, ink, 700);
+    if (f.cur) {
+      c.strokeStyle = f.tone === "chosen" ? AROUND.review : "#fff";
+      c.lineWidth = 5;
+      round(c, left + 3.5, top + 3.5, w / scale - 7, h / scale - 7, 9);
+      c.stroke();
+    }
   } else {
     fill("#000");
     c.fillStyle = REPO_TONE[f.tone];
@@ -262,9 +274,68 @@ export function drawDial(c: Ctx, x: number, w: number, h: number, d: DeckDial): 
   c.restore();
 }
 
-/** The Neo's own small screen: one line. */
-export function drawLine(c: Ctx, w: number, h: number, s: string): void {
+/** A part of the strip: the name of its dial, or something to read over all of its width. */
+export function drawPart(c: Ctx, x: number, w: number, h: number, f: DeckStripFace): void {
+  if (f.t === "dial") return drawDial(c, x, w, h, f);
+  c.save();
+  c.translate(x, 0);
+  c.scale(h / 100, h / 100);
+  const wide = (w * 100) / h;
+  c.fillStyle = f.tone === "ask" ? AROUND.needs : "#000";
+  c.fillRect(0, 0, wide, 100);
+  const room = wide - 2 * READ.side;
+  const ink = f.tone === "dim" ? "#7d7d7d" : "#fff";
+  const high = f.sub ? 66 : 96;
+  c.textAlign = "left";
+  c.textBaseline = "alphabetic";
+  // As large as it fits; at the smallest, what is too much is cut.
+  for (let px = 34; px >= READ.px; px--) {
+    c.font = `700 ${px}px ${FONT}`;
+    const most = Math.min(READ.lines, Math.floor(high / (px * 1.18)));
+    let l = lines(c, f.text, room, most);
+    if (!l && px > READ.px) continue;
+    if (!l) {
+      l = [];
+      let rest = f.text;
+      while (rest && l.length < most) {
+        let n = rest.length;
+        while (n > 1 && c.measureText(rest.slice(0, n)).width > room) n--;
+        const cut = n < rest.length ? rest.lastIndexOf(" ", n) : -1;
+        if (cut > n / 2) n = cut;
+        l.push(rest.slice(0, n).trim());
+        rest = rest.slice(n).trim();
+      }
+      if (rest) l[l.length - 1] = `${l[l.length - 1].slice(0, -2)}…`;
+    }
+    const y = (high - l.length * px * 1.18) / 2 + px * 0.95 + 2;
+    c.fillStyle = ink;
+    l.forEach((t, i) => c.fillText(t, READ.side, y + i * px * 1.18));
+    break;
+  }
+  if (f.sub) text(c, f.sub, READ.side, 82, 17, f.tone === "ask" ? "#fff" : "#a5a5a5", 500, room, "left");
+  if (f.at !== undefined) {
+    c.fillStyle = "#333";
+    c.fillRect(READ.side, 92, room, 4);
+    c.fillStyle = "#fff";
+    c.fillRect(READ.side, 92, room * Math.max(0, Math.min(1, f.at)), 4);
+  }
+  c.fillStyle = "#2a2a2a";
+  c.fillRect(wide - 1, 18, 1, 64);
+  c.restore();
+}
+/** A whole strip, its parts side by side. */
+export function drawStrip(c: Ctx, w: number, h: number, parts: { face: DeckStripFace; wide: number }[]): void {
+  const room = parts.reduce((n, p) => n + p.wide, 0) || 1;
   c.fillStyle = "#000";
   c.fillRect(0, 0, w, h);
-  text(c, s, w / 2, h / 2 + 6, 17, "#fff", 600, w - 16);
+  let from = 0;
+  for (const p of parts) {
+    drawPart(c, (from * w) / room, (p.wide * w) / room, h, p.face);
+    from += p.wide;
+  }
+}
+/** A key in words. */
+export function keyWords(face: DeckFace, tip?: string): string {
+  const own = face.t === "control" ? [face.label, face.sub, face.badge].filter(Boolean).join(", ") : face.t === "text" ? face.text : face.t === "repo" ? `${face.name}, ${face.pr}` : "";
+  return face.t === "feature" ? `${tip ?? face.label} (${face.state})` : tip && own && tip !== own ? `${own}: ${tip}` : (tip ?? own);
 }

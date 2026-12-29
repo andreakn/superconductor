@@ -1,6 +1,7 @@
 // Configure → Stream Deck: take over the decks on USB, open one on screen, and how the keys are dealt out. Applied at once.
 import { useEffect, useState } from "react";
 import type { DeckSettings as Settings, DeckStatus } from "../../shared/deck.ts";
+import { dispatch } from "./commands.ts";
 import { askConfirm } from "./Dialog.tsx";
 
 const api = window.superconductor;
@@ -43,6 +44,12 @@ export function DeckSettings() {
           )}
         </ul>
       )}
+      <div className="row">
+        <button className="primary" onClick={() => dispatch("deckScreen:deck")}>
+          Set up keys and dials…
+        </button>
+        <span className="muted small">What each key, dial and part of the strip is for.</span>
+      </div>
       <div className="row">
         <button onClick={() => void api.deckShow()}>{s.shown ? "Show the deck on screen" : "Open a deck on screen"}</button>
         <span className="muted small">The same keys in a small window, in any deck's size: to try it, or to do without one.</span>

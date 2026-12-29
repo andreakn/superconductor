@@ -42,7 +42,8 @@ import { type AttentionLine, chatAttention, featureAttention } from "../shared/a
 import { Decks } from "./core/deck.ts";
 import { deckAsk, DeckWatch, overviewDue } from "./core/deckworld.ts";
 import { DeckWindows } from "./deckwindows.ts";
-import type { DeckAsk, DeckDo, DeckReport, DeckSettings, DeckStatus, DeckWorld } from "../shared/deck.ts";
+import type { DeckSetups } from "../shared/decksetup.ts";
+import type { DeckAsk, DeckDo, DeckModelId, DeckReport, DeckSettings, DeckStatus, DeckWorld } from "../shared/deck.ts";
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
@@ -4261,6 +4262,12 @@ handle("deck:set", async (_e, change: Partial<DeckSettings>) => {
 });
 handle("deck:show", () => deckWindows.show());
 handle("deck:deal", () => decks.dealAgain());
+handle("deck:setups", () => decks.setups);
+handle("deck:saveSetups", (_e, setups: DeckSetups) => {
+  decks.setSetups(setups);
+  return decks.setups;
+});
+handle("deck:page", (_e, model: DeckModelId, page: string) => decks.showPage(model, page));
 
 // (The registry, handle() and remoteTarget are declared above the first registration: see "Every IPC channel".)
 function routed(channel: string, local: () => unknown, args: unknown[]): unknown {

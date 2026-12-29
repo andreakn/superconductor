@@ -36,7 +36,10 @@ test("the newest open question is what a chat waits for", () => {
 
 test("a permission request says what it wants to do; one answered is over", () => {
   const item = (o: object) => ({ kind: "permission", id: "p", tool: "Bash", input: { command: "git push" }, ...o }) as unknown as ChatItem;
-  assert.deepEqual(deckAsk("c", [item({})]), { chat: "c", id: "p", kind: "permission", tool: "Bash", text: "git push" });
+  assert.deepEqual(deckAsk("c", [item({})]), { chat: "c", id: "p", kind: "permission", tool: "Bash", text: "git push", whole: true });
+  // It was given more than the command: the text is not all of it.
+  const more = deckAsk("c", [item({ input: { command: "git push", dangerouslyDisableSandbox: true } })]);
+  assert.ok(more?.kind === "permission" && !more.whole);
   assert.equal(deckAsk("c", [item({ answer: false })]), undefined);
   const odd = deckAsk("c", [item({ input: null })]);
   assert.ok(odd?.kind === "permission" && odd.text);

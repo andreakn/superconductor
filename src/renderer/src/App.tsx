@@ -38,7 +38,7 @@ import { useTerminals } from "./Terminals.tsx";
 import { nameLabel } from "../../shared/songs.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { SpeechLayer } from "./SpeechLayer.tsx";
-import { scrollShown, useDeckPart } from "./deckReport.ts";
+import { promptFromDeck, scrollShown, useDeckPart } from "./deckReport.ts";
 
 
 const api = window.superconductor;
@@ -665,6 +665,7 @@ export function App() {
       setScreen((s) => (s === to ? "feature" : to));
     }
     if (c.startsWith("deckScroll:")) scrollShown(Number(c.slice("deckScroll:".length)));
+    if (c.startsWith("deckPrompt:") && screen === "feature" && !peerId) promptFromDeck(c.slice("deckPrompt:".length), featureId);
     if (c.startsWith("deckSay:")) setError(c.slice("deckSay:".length));
     if (c.startsWith("openEnded:")) showEnded(c.slice("openEnded:".length));
     // The chat on screen moved to another hall (its row is in the Chats tab): the newest other chat takes its place, as

@@ -50,7 +50,7 @@ The four bars at the bottom fill as its work comes along: a PR is open, merged, 
 
 New features and chats take the first free key, and one that ends leaves its key empty; nothing else moves. Wishes worked unsupervised get no key. An empty key takes the feature open in the window.
 
-The control keys stay the same on every page and act on the open feature. The XL has them all; smaller decks have the most used ones, and the rest under **More**.
+The control keys stay the same on every page and act on the open feature. The XL has them all; smaller decks have the most used ones, and the rest under **More**. This is the standard; [every key can be another](#set-it-up-your-way).
 
 | Key | What it does |
 | --- | --- |
@@ -63,12 +63,47 @@ The control keys stay the same on every page and act on the open feature. The XL
 | **New** | A new feature; hold it for a wish |
 | **More** | Every screen (Board, Planning, Playbill…), back and forward, the next hall, brightness |
 
-On a deck with dials, the first goes through the features, and others dictate, scroll what is on screen and turn the pages. The labels on the strip say which is which.
+## Dials and the strip
+
+On the +, + XL and Studio, dials take over some of these. On the + XL:
+
+| Dial | Turned | Pressed |
+| --- | --- | --- |
+| 1 | Through the features | Next |
+| 2 | Brightness | Talk, while held |
+| 3 | Scrolls what is on screen | Changes |
+| 4 | Through the feature's chats | Ready to write |
+| 5 | Back and forward | Board |
+| 6 | Through the deck's pages | More |
+
+The strip names them; touching a name is pressing its dial. They change with what you do:
+
+- **In Changes**, one dial goes file by file and one change by change, and the strip shows where you are.
+- **Answering**, the strip shows the question. The first dial puts a frame around an answer, and pressing it gives that answer.
+
+![The + XL's deck on screen: a question on the strip, its answers on the keys, one of them framed by the dial](../../../assets/screenshots/stream-deck-answer.png)
+
+## Set it up your way
+
+Configure → **Deck** → **Set up keys and dials…** shows the deck, with invented features so that every key has something on it. Choose your model, click a key, a dial or a part of the strip, and choose what it is for. Each change is saved, and on the deck, at once; **Undo** takes it back.
+
+![The deck's setup: the + XL drawn as it looks, one key selected, and what it can be at the right](../../../assets/screenshots/stream-deck-setup.png)
+
+- **Move things** by dragging a key onto another (they swap), or something from the list onto a key, dial or part of the strip. Delete empties the key you are on.
+- **A key's options** are under its name: which screen it opens, which page it leads to. Give it your own name and sign too.
+- **A prompt** is a key with your own words to the agent: written in the message box, or sent (after a second press).
+- **The same on every page** keeps a key where it is whichever page you are on.
+- **Pages:** change the app's own (Home, A feature, Answer, More), or add yours with **+ Page** and lead to it with a **Go to a page** key. **Back to the standard** undoes your changes to one of the app's.
+- **Dials and strip** can be others **In Changes** and when **Answering**: tick **Different here**. A part of the strip can be as wide as you like, and show the question, where you are in the changes, or what is going on.
+- **Several setups:** the **⋯** menu copies, renames and deletes them. **Copy as text** and **Paste a setup…** take one to another machine.
+
+You only keep what you change: the rest follows the standard as it gets better.
 
 ## What it will not do by mistake
 
 - **Merge** needs two presses.
-- **Allow** is there only while the window shows the request, since a key has no room for a whole command.
+- **Allow** is there only while the window shows the request, or while the strip shows all of a short command.
+- A prompt that is sent needs two presses.
 - A question answers only after it has been on the deck for a moment, so a press meant for the key that was there before does nothing.
 - Archiving and deleting are not on the deck.
 - When you lock the screen, the keys go dark and do nothing (macOS and Windows; Linux does not tell the app).

@@ -6,7 +6,6 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 import { ARM_MS, ASK_SHOWN_MS, BOUNCE_MS, Decks, HOLD_MS, readSaved } from "../src/main/core/deck.ts";
 import { DECK_ICONS } from "../src/shared/deck-icons.ts";
 import {
-  choose,
   clearSlot,
   type DeckAsk,
   type DeckDo,
@@ -18,9 +17,7 @@ import {
   type DeckWorld,
   DECK_MODELS,
   deckLabel,
-  deckLayout,
   deckModel,
-  deckNow,
   HOME,
   LABEL_MAX,
   modelOfUsb,
@@ -32,6 +29,10 @@ import {
   tidySlots,
   wanting,
 } from "../src/shared/deck.ts";
+import { choose, DECK_ENTRIES, deckEntry, DECK_GROUPS, homeRoom, itemName, optionsOf, wholeOnStrip } from "../src/shared/deckitems.ts";
+import { deckNow, ownPages, turnPage } from "../src/shared/deckpages.ts";
+import { type DeckSetup, fitParts, inUse, item, readSetup, readSetups, resizePart, stripRoom } from "../src/shared/decksetup.ts";
+import { PICTURES } from "../src/shared/pictures-data.ts";
 
 const feature = (id: string, o: Partial<DeckFeature> = {}): DeckFeature => ({ id, title: `Title ${id}`, label: id, icon: "rocket", hue: "sky", state: "done", since: 0, repos: [{ name: "shop" }], ...o });
 const world = (features: DeckFeature[], report: Partial<DeckReport> | null = { screen: "board" }, o: Partial<DeckWorld> = {}): DeckWorld => ({ features, report: report && { screen: "feature", ...report }, windowShown: true, halls: 1, ...o });
@@ -46,8 +47,8 @@ const named = (keys: DeckKey[], label: string): DeckKey => {
 
 test("every deck: each key is a feature's or a control's, once, and the way to every page is always there", () => {
   for (const m of DECK_MODELS) {
-    const l = deckLayout(m);
-    const all = [...l.body, ...l.controls.map((c) => c.key)].sort((a, b) => a - b);
+    const use = inUse(m);
+    const all = [...use.rows.flat(), ...Object.keys(use.everywhere).map(Number)].sort((a, b) => a - b);
     assert.deepEqual(all, Array.from({ length: m.cols * m.rows }, (_, i) => i), m.id);
     const now = deckNow(world([feature("a")]), ["a"], HOME, m);
     assert.equal(now.keys.length, m.cols * m.rows);
@@ -60,7 +61,7 @@ test("every deck: each key is a feature's or a control's, once, and the way to e
       assert.ok([...p.keys, ...p.dials].some((k) => k.tap?.do === "page" && k.tap.page === "home"), `${m.id}: home from ${page}`);
     }
   }
-  assert.deepEqual(DECK_MODELS.map((m) => deckLayout(m).body.length), [4, 6, 8, 10, 24, 27, 24]);
+  assert.deepEqual(DECK_MODELS.map((m) => homeRoom(inUse(m))), [4, 6, 8, 10, 24, 30, 24]);
 });
 
 test("USB models by the library's names", () => {
@@ -73,8 +74,10 @@ test("USB models by the library's names", () => {
 });
 
 test("every sign used is there to draw", () => {
-  const src = readFileSync(new URL("../src/shared/deck.ts", import.meta.url), "utf8");
-  for (const [, name] of src.matchAll(/icon: "([a-z0-9-]+)"/g)) assert.ok(name in DECK_ICONS, name);
+  const src = readFileSync(new URL("../src/shared/deckitems.ts", import.meta.url), "utf8");
+  const drawn = (name: string) => (name.startsWith("p:") ? name.slice(2) in PICTURES : name in DECK_ICONS);
+  for (const e of DECK_ENTRIES) assert.ok(drawn(e.icon), `${e.id}: ${e.icon}`);
+  for (const [, name] of src.matchAll(/(?:icon: |control\(|dim\()"([a-z0-9:-]+)"/g)) assert.ok(drawn(name), name);
 });
 
 test("labels: the first words that say something, at most what fits", () => {
@@ -357,8 +360,227 @@ test("nothing is sent when nothing changed", () => {
 });
 
 test("a deck.json that is broken or strange still gives a deck", () => {
-  assert.equal(readSaved(null).settings.model, "xl");
+  assert.equal(readSaved(null).settings.model, "plus-xl");
   assert.equal(readSaved({ settings: { brightness: 900, model: "huge", usb: "yes" } }).settings.brightness, 70);
   assert.equal(readSaved({ settings: { usb: "yes" } }).settings.usb, false);
   assert.deepEqual(readSaved({ slots: ["a", 3, "a", null, "b"] }).slots, ["a", null, null, null, "b"]);
+});
+
+test("a press on Allow counts from when it could be allowed, not from when the question came", () => {
+  const f = [feature("a", { state: "needs", ask: permission })];
+  const r = rig(world(f, { feature: "a" }));
+  r.tap("Answer");
+  r.done.length = 0;
+  r.pass(ASK_SHOWN_MS);
+  const k = r.keyOf("In window");
+  r.set(world(f, { feature: "a", chat: "c1" }));
+  assert.equal(r.keyOf("Allow"), k, "in the same place");
+  r.tap(k);
+  assert.equal(r.done.length, 0, "it took the place of another key under the finger");
+  r.pass(ASK_SHOWN_MS);
+  r.tap(k);
+  assert.deepEqual(r.done, [{ do: "allow", chat: "c1", ask: "p1", allow: true }]);
+});
+
+// ---- Setups ----
+
+const setup = (o: Partial<DeckSetup> = {}): DeckSetup => ({ id: "s", name: "Mine", model: "plus-xl", ...o });
+const plusXl = deckModel("plus-xl");
+const open = (o: Partial<DeckFeature> = {}, r: Partial<DeckReport> = {}) => world([feature("a", o)], { feature: "a", ...r });
+
+test("the catalogue: each entry once, in a known group, and does something", () => {
+  assert.equal(new Set(DECK_ENTRIES.map((e) => e.id)).size, DECK_ENTRIES.length);
+  for (const e of DECK_ENTRIES) {
+    assert.ok(DECK_GROUPS.includes(e.group), e.id);
+    assert.ok(e.id === "dial" || e.key || e.turn || e.strip, e.id);
+    for (const o of e.opts ?? []) if (o.kind === "choice") assert.ok(o.choices?.some((c) => c.value === o.standard), `${e.id}.${o.id}`);
+  }
+});
+
+test("everything in the catalogue can be on a deck, whatever is known", () => {
+  const worlds = [world([], null), world([feature("a")]), open(), open({ chat: true, repos: [] }), open({ ask: question, state: "needs" }), open({ ask: permission, state: "needs", busy: true })];
+  for (const m of DECK_MODELS)
+    for (const w of worlds)
+      for (const page of ["home", "mine", "answer"]) {
+        const list = DECK_ENTRIES.map((e) => item(e.id));
+        const size = m.cols * m.rows;
+        for (let i = 0; i < list.length; i += size) {
+          const keys = Array.from({ length: size }, (_, k) => list[i + k] ?? null);
+          const own = setup({ model: m.id, everywhere: {}, pages: { home: { keys }, mine: { name: "Mine", keys }, answer: { keys } }, dials: { always: list.slice(0, m.dials).map((x) => ({ turn: x, press: x })) }, strip: { always: list.filter((x) => deckEntry(x.id)?.strip).map((x) => ({ item: x, wide: 1 })) } });
+          const now = deckNow(w, ["a"], { page, at: 0 }, m, own);
+          assert.equal(now.keys.length, size);
+          assert.equal(now.dials.length, m.dials);
+          assert.equal(now.strip.reduce((n, p) => n + p.wide, 0), stripRoom(m));
+        }
+      }
+});
+
+test("the standard names only what is in the catalogue", () => {
+  for (const m of DECK_MODELS) {
+    const use = inUse(m);
+    for (const s of ["always", "changes", "answer"] as const) {
+      for (const d of use.dials(s)) {
+        if (d.turn) assert.ok(deckEntry(d.turn.id)?.turn, `${m.id} turns ${d.turn.id}`);
+        if (d.press) assert.ok(deckEntry(d.press.id)?.key, `${m.id} presses ${d.press.id}`);
+      }
+      for (const p of use.strip(s)) assert.ok(p.item.id === "dial" || deckEntry(p.item.id)?.strip, p.item.id);
+    }
+    for (const it of Object.values(use.everywhere)) assert.ok(deckEntry(it.id)?.key, it.id);
+  }
+});
+
+test("what the user did not change follows the standard", () => {
+  const own = setup({ pages: { home: { keys: [item("next"), ...Array(35).fill(null)] } } });
+  const now = deckNow(open(), ["a"], HOME, plusXl, own);
+  assert.equal(words(now.keys[0]), "Next");
+  assert.equal(now.keys[1].face.t, "blank");
+  assert.equal(words(now.keys[30]), "Answer", "the keys that are the same everywhere stay");
+  assert.deepEqual(now.dials, deckNow(open(), ["a"], HOME, plusXl).dials);
+  assert.ok(deckNow(open(), ["a"], { page: "more", at: 0 }, plusXl, own).keys.some((k) => words(k) === "Board"));
+});
+
+test("a page made one's own begins as it was", () => {
+  const full = open({ repos: [{ name: "shop" }, { name: "api" }], ask: question, state: "needs" });
+  for (const m of DECK_MODELS)
+    for (const page of ["home", "feature", "answer", "more", "off"]) {
+      const own = setup({ model: m.id, pages: ownPages(page, m, undefined, full) });
+      const said = (o?: DeckSetup) => {
+        const out = new Set<string>();
+        const todo = [{ page, at: 0 }];
+        for (const v of todo) {
+          const now = deckNow(full, ["a"], v, m, o);
+          for (const k of now.keys) if (words(k) && !["Home", "More", "More keys"].includes(words(k)) && !(k.face.t === "control" && k.face.dim)) out.add(words(k));
+          if (v.at + 1 < now.pages) todo.push({ page: v.page, at: v.at + 1 });
+          for (const k of now.keys) if (k.tap?.do === "page" && o?.pages?.[k.tap.page] && !todo.some((t) => t.page === (k.tap as { page: string }).page)) todo.push({ page: k.tap.page, at: 0 });
+        }
+        return out;
+      };
+      const [was, is] = [said(), said(own)];
+      for (const x of was) assert.ok(is.has(x) || page === "answer", `${m.id} ${page}: ${x} is lost`);
+      if (page === "answer") for (const o of ["Red", "Blue"]) assert.ok(is.has(o), `${m.id}: ${o}`);
+      assert.deepEqual(readSetup(JSON.parse(JSON.stringify(own))), own, "saved and read it is the same");
+    }
+});
+
+test("no page is a trap: with no way off it, the last key goes home", () => {
+  const own = setup({ everywhere: {}, dials: { always: [] }, pages: { p1: { name: "Bare", keys: Array(36).fill(null) } } });
+  const now = deckNow(open(), [], { page: "p1", at: 0 }, plusXl, own);
+  assert.deepEqual(now.keys[35].tap, { do: "page", page: "home" });
+  assert.equal(deckNow(open(), [], { page: "gone", at: 0 }, plusXl, own).view.page, "home", "a page that was removed");
+});
+
+test("keys that fill in order go on over more pages when they are too few", () => {
+  const repos = ["a", "b", "c", "d", "e"].map((name) => ({ name }));
+  const keys = [item("repo"), item("repo"), item("repo"), ...Array(33).fill(null)];
+  const own = setup({ pages: { feature: { keys } } });
+  const at = (n: number) => deckNow(open({ repos }), ["a"], { page: "feature", at: n }, plusXl, own);
+  assert.deepEqual(at(0).keys.slice(0, 3).map(words), ["a", "b", "More keys"]);
+  assert.equal(at(0).pages, 3);
+  assert.deepEqual(at(2).keys.slice(0, 2).map(words), ["e", ""]);
+});
+
+test("the pages: home's, then the user's own, round again", () => {
+  const own = setup({ pages: { p1: { name: "One", keys: Array(36).fill(null) } } });
+  const use = inUse(plusXl, own);
+  const slots = Array.from({ length: 31 }, (_, i) => `f${i}`);
+  const go = (page: string, at: number, by: number) => turnPage({ view: { page, at }, pages: page === "home" ? 2 : 1 }, use, slots, by);
+  assert.deepEqual([go("home", 0, 1), go("home", 1, 1), go("p1", 0, 1), go("home", 0, -1)], [{ page: "home", at: 1 }, { page: "p1", at: 0 }, { page: "home", at: 0 }, { page: "p1", at: 0 }]);
+});
+
+test("the dials and the strip change with what is done", () => {
+  const read = { tab: "changes", reading: { file: "src/shop/cart.ts", at: 2, of: 7, change: 1, changes: 3 } };
+  const now = deckNow(open({}, read), ["a"], HOME, plusXl);
+  assert.equal(now.situation, "changes");
+  assert.deepEqual(now.dials[1].right, { do: "window", command: "deckFile:1" });
+  assert.deepEqual(now.strip.map((p) => p.wide), [1, 2, 1, 1, 1]);
+  assert.deepEqual(now.strip[1].face, { t: "read", text: "cart.ts", sub: "File 2 / 7 · change 1 / 3 · src/shop", at: 2 / 7 });
+  // Turned off by the user: as always.
+  const same = deckNow(open({}, read), ["a"], HOME, plusXl, setup({ dials: { changes: null }, strip: { changes: null } }));
+  assert.deepEqual(same.dials.map((d) => d.right), deckNow(open(), ["a"], HOME, plusXl).dials.map((d) => d.right));
+});
+
+test("a short command can be allowed from the strip alone, a longer one or anything unusual cannot", () => {
+  const at = (ask: DeckAsk, own?: DeckSetup) => deckNow(open({ ask, state: "needs" }, {}), ["a"], { page: "answer", at: 0 }, plusXl, own).keys.map(words).includes("Allow");
+  const p = (text: string, whole = true): DeckAsk => ({ chat: "c1", id: "p", kind: "permission", tool: "Bash", text, ...(whole ? { whole: true } : {}) });
+  assert.equal(at(p("git push origin main")), true);
+  assert.equal(at(p("git push origin main", false)), false, "it was given more than the command");
+  assert.equal(at(p(`echo ${"word ".repeat(60)}end`)), false, "too long");
+  assert.equal(at(p("ls\nrm -rf /")), false);
+  assert.equal(at(p("echo hi  there")), false, "not as it was written");
+  assert.equal(at(p("echo \u202ehi")), false);
+  assert.equal(at(p("git push"), setup({ strip: { answer: null } })), false, "the strip shows something else");
+  assert.equal(wholeOnStrip("W".repeat(80), 800), false);
+});
+
+test("the dial frames an answer, and its press gives it", () => {
+  const f = [feature("a", { state: "needs", ask: question })];
+  const r = rig(world(f, { feature: "a", chat: "c1" }), "plus-xl");
+  r.tap("Answer");
+  r.done.length = 0;
+  r.pass(ASK_SHOWN_MS);
+  const press = () => (r.decks.input("d", { t: "dialDown", dial: 0 }), r.decks.input("d", { t: "dialUp", dial: 0 }));
+  press();
+  assert.equal(r.done.length, 0, "nothing is framed yet");
+  r.decks.input("d", { t: "dial", dial: 0, by: 1 });
+  r.decks.input("d", { t: "dial", dial: 0, by: 1 });
+  assert.equal((r.last().keys[r.keyOf("Blue")].face as { cur?: true }).cur, true);
+  // Another question took its place: the frame is gone with the old one.
+  r.set(world([feature("a", { state: "needs", ask: { ...question, id: "q2" } })], { feature: "a", chat: "c1" }));
+  r.pass(ASK_SHOWN_MS);
+  press();
+  assert.equal(r.done.length, 0);
+  r.decks.input("d", { t: "dial", dial: 0, by: -1 });
+  press();
+  assert.deepEqual(r.done, [{ do: "answer", chat: "c1", ask: "q2", answers: { "Which one?": "Blue" } }]);
+});
+
+test("the strip touched: a dial's name presses the dial, something to read opens what it is about", () => {
+  const r = rig(world([feature("a", { wants: true, state: "review" })]), "plus-xl");
+  r.decks.input("d", { t: "strip", at: 0.05 });
+  assert.deepEqual(r.done, [{ do: "open", id: "a" }], "Next");
+  r.decks.setSetups({ list: [setup({ strip: { always: [{ item: item("dial"), wide: 1 }, { item: item("feed"), wide: 5 }] } })], use: { "plus-xl": "s" } });
+  r.done.length = 0;
+  r.decks.input("d", { t: "strip", at: 0.99 });
+  assert.deepEqual(r.done, [{ do: "open", id: "a" }]);
+});
+
+test("a setup is on the decks at once, and saved; another model keeps its own", () => {
+  const r = rig(world([feature("a")]), "xl");
+  const keys = [item("screen", { screen: "usage" }), ...Array(31).fill(null)];
+  r.decks.setSetups({ list: [setup({ model: "xl", pages: { home: { keys } } })], use: { xl: "s" } });
+  assert.equal(words(r.last().keys[0] as DeckKey), "Usage");
+  assert.deepEqual(readSaved(JSON.parse(readFileSync(join(dir, "deck.json"), "utf8"))).setups, r.decks.setups);
+  r.decks.setSetups({ ...r.decks.setups, use: {} });
+  assert.equal(words(r.last().keys[0] as DeckKey), "a");
+});
+
+test("a key's own words and sign; a prompt; an address only over https", () => {
+  const at = (id: string, opt: Record<string, string>, o: object = {}) => deckNow(open(), ["a"], HOME, plusXl, setup({ pages: { home: { keys: [{ id, opt, ...o }, ...Array(35).fill(null)] } } })).keys[0];
+  assert.deepEqual(at("screen", { screen: "board" }, { label: "Overview", icon: "p:rocket" }).face, { t: "control", icon: "p:rocket", label: "Overview" });
+  assert.deepEqual(at("prompt", { text: "Run the tests" }).tap, { do: "window", command: "deckPrompt:write:a:Run the tests", show: true });
+  assert.equal(at("prompt", { text: "Run the tests", how: "send" }).tap?.do, "arm", "sent on the second press");
+  assert.equal(at("prompt", {}).tap, undefined);
+  assert.deepEqual(at("link", { url: "https://www.example.com/a" }).tap, { do: "url", url: "https://www.example.com/a" });
+  assert.equal(at("link", { url: "file:///etc/passwd" }).tap, undefined);
+  assert.equal(itemName(item("screen", { screen: "usage" }), inUse(plusXl)), "A screen: Usage");
+  assert.equal(optionsOf(deckEntry("screen")!, item("screen")).screen, "board");
+});
+
+test("parts of the strip always fill it", () => {
+  const p = (id: string, wide: number) => ({ item: item(id), wide });
+  const wide = (l: { wide: number }[]) => l.map((x) => x.wide);
+  assert.deepEqual(wide(fitParts([p("ask", 9)], 6)), [6]);
+  assert.deepEqual(wide(fitParts([p("ask", 2)], 4)), [2, 1, 1]);
+  assert.deepEqual(wide(resizePart([p("dial", 1), p("ask", 4), p("dial", 1)], 1, 2, 6)), [1, 2, 1, 1, 1]);
+  assert.deepEqual(wide(resizePart([p("dial", 1), p("dial", 1), p("ask", 3), p("dial", 1)], 1, 3, 6)), [1, 3, 1, 1]);
+  assert.deepEqual(wide(resizePart([p("dial", 1), p("dial", 1)], 0, 9, 2)), [2]);
+});
+
+test("a setup from a file or pasted: what is wrong is left out, what is unknown is kept but empty", () => {
+  assert.equal(readSetup({ id: "x", model: "huge" }), undefined);
+  assert.equal(readSetup("nonsense"), undefined);
+  const s = readSetup({ id: "x", model: "mini", name: "", everywhere: { 99: item("next"), 5: item("more"), x: 1 }, pages: { home: { keys: [{ id: "fromTheFuture", opt: { a: 1, b: "c" } }, 7] }, "../evil": { keys: [] }, p: 3 }, dials: { always: [{}], sometimes: [] } });
+  assert.deepEqual(s, { id: "x", name: "Setup", model: "mini", everywhere: { 5: { id: "more" } }, pages: { home: { keys: [{ id: "fromTheFuture", opt: { b: "c" } }, null, null, null, null, null] } }, dials: { always: [] } });
+  assert.equal(deckNow(open(), [], HOME, deckModel("mini"), s).keys[0].face.t, "blank");
+  assert.deepEqual(readSetups({ list: [s, s], use: { mini: "x", xl: "x" } }).use, { mini: "x" });
 });

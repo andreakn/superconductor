@@ -11,6 +11,9 @@ import { nameLabel } from "../../shared/songs.ts";
 import { deployProgress, stageKind } from "../../shared/stages.ts";
 import { type Feature, type FeatureOverview, isChat, type RunSummary } from "../../shared/types.ts";
 
+/** The command is all a shell is asked to do: anything else it was given (to run it outside the sandbox, say) must be read in the window. */
+const isWhole = (tool: string, input: Record<string, unknown>, text: string | undefined): boolean => tool === "Bash" && text !== undefined && text === input.command && Object.keys(input).every((k) => k === "command" || k === "description");
+
 /** The newest thing a chat waits for you on, as a deck can answer it. */
 export function deckAsk(chat: string, items: ChatItem[]): DeckAsk | undefined {
   for (const i of [...items].reverse()) {
@@ -18,7 +21,7 @@ export function deckAsk(chat: string, items: ChatItem[]): DeckAsk | undefined {
     if (i.kind === "permission" && i.answer === undefined) {
       const o = (i.input && typeof i.input === "object" ? i.input : {}) as Record<string, unknown>;
       const what = [o.command, o.file_path, o.url, o.description].find((x): x is string => typeof x === "string" && x.trim() !== "");
-      return { chat, id: i.id, kind: "permission", tool: i.tool, text: what ?? describeAsk(i).short };
+      return { chat, id: i.id, kind: "permission", tool: i.tool, text: what ?? describeAsk(i).short, ...(isWhole(i.tool, o, what) ? { whole: true as const } : {}) };
     }
     if (i.kind === "site_ask" && !i.answered) return { chat, id: i.id, kind: "window", text: `May it open ${i.site}?` };
     if (i.kind === "proposal" && !i.answer) return { chat, id: i.id, kind: "window", text: `Add ${i.repos.map((r) => r.name).join(", ")}?` };

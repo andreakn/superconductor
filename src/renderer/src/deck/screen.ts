@@ -1,7 +1,7 @@
 // The Stream Deck on screen: the same keys as one of plastic, in a small window of its own, to try a layout or to do
 // without a deck. A click is a press, holding holds, a feature dragged to another key moves there, the wheel turns a dial.
 import { DECK_MODELS, type DeckApi, type DeckFrame, type DeckModel, type DeckModelId, type DeckSettings, deckModel, isDeckModel, SCREEN_DECK } from "../../../shared/deck.ts";
-import { drawDial, drawKey, drawLine, moves, STEP_MS, STEPS } from "./draw.ts";
+import { drawKey, drawStrip, keyWords, moves, STEP_MS, STEPS } from "./draw.ts";
 import "./screen.css";
 
 const GAP = 12;
@@ -72,6 +72,7 @@ export function startScreen(api: DeckApi): void {
       const sh = Math.round((sw * m.strip.h) / m.strip.w);
       strip = canvas(sw, sh);
       strip.className = "strip";
+      strip.onclick = (e) => api.input(SCREEN_DECK, { t: "strip", at: e.offsetX / sw });
       const row = document.createElement("div");
       row.className = "under";
       if (m.touchPoints) {
@@ -188,24 +189,16 @@ export function startScreen(api: DeckApi): void {
       drawn[i] = what;
       const ctx = c.getContext("2d");
       if (ctx) drawKey(ctx, c.width, c.height, face, step, now);
-      const own = face.t === "control" ? [face.label, face.sub, face.badge].filter(Boolean).join(", ") : face.t === "text" ? face.text : face.t === "repo" ? `${face.name}, ${face.pr}` : "";
-      const name = tip ?? own;
+      const name = tip ?? keyWords(face);
       if (b.title !== name) b.title = name;
-      b.setAttribute("aria-label", face.t === "feature" ? `${name} (${face.state})` : tip && own && tip !== own ? `${own}: ${tip}` : name);
+      b.setAttribute("aria-label", keyWords(face, tip));
       b.disabled = face.t === "blank";
     });
-    const line = JSON.stringify([frame.dials, frame.line]);
+    const line = JSON.stringify(frame.strip);
     const c = strip?.getContext("2d");
     if (strip && c && drawn[1000] !== line) {
       drawn[1000] = line;
-      if (model.dials) for (let i = 0; i < model.dials; i++) frame.dials[i] && drawDial(c, (i * strip.width) / model.dials, strip.width / model.dials, strip.height, frame.dials[i]);
-      else {
-        c.save();
-        const s = strip.width / (model.strip?.w ?? strip.width);
-        c.scale(s, s);
-        drawLine(c, strip.width / s, strip.height / s, frame.line ?? "");
-        c.restore();
-      }
+      drawStrip(c, strip.width, strip.height, frame.strip);
     }
     // The Studio has no strip: its dials say what they are when pointed at.
     dials.forEach((d, i) => {

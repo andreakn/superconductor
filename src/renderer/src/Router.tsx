@@ -32,6 +32,7 @@ const AuditionsScreen = lazyFrom(chunks.chunk(() => import("./Auditions.tsx")), 
 const AutomationsScreen = lazyFrom(chunks.chunk(() => import("./Automations.tsx")), (m) => m.AutomationsScreen);
 const AgentsScreen = lazyFrom(chunks.chunk(() => import("./AgentsOverview.tsx")), (m) => m.AgentsScreen);
 const TodoListScreen = lazyFrom(chunks.chunk(() => import("./TodoList.tsx")), (m) => m.TodoListScreen);
+const DeckSetupScreen = lazyFrom(chunks.chunk(() => import("./DeckSetup.tsx")), (m) => m.DeckSetupScreen);
 const UsageView = lazyFrom(chunks.chunk(() => import("./Usage.tsx")), (m) => m.UsageView);
 const PlaybillView = lazyFrom(chunks.chunk(() => import("./Playbill.tsx")), (m) => m.PlaybillView);
 const ArchivedView = lazyFrom(chunks.chunk(() => import("./Archived.tsx")), (m) => m.ArchivedView);
@@ -41,7 +42,7 @@ const LinerNotesView = lazyFrom(chunks.chunk(() => import("./LinerNotes.tsx")), 
 /** Configure, loaded when first opened (App's first-run screen uses it too). */
 export const Configure = lazyFrom(chunks.chunk(() => import("./Configure.tsx")), (m) => m.Configure);
 
-export type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "automations" | "todolist" | "agents" | "usage";
+export type Screen = "feature" | "configure" | "board" | "playbill" | "timeline" | "archived" | "repertoire" | "linernotes" | "wishlist" | "planning" | "coda" | "tuning" | "auditions" | "automations" | "todolist" | "agents" | "usage" | "deck";
 
 /** What the screens ask of the rest of the window (App's handlers, kept stable: see stable.ts). */
 export type RouterActions = {
@@ -120,6 +121,18 @@ export function Router(props: {
         <RepertoireRoute ended={ended} notesOf={notesOf} actions={props.actions} />
       ) : screen === "linernotes" ? (
         <LinerNotesView path={notesPath} onPath={setNotesPath} />
+      ) : screen === "deck" ? (
+        // A deck belongs to the machine it is plugged in to: not over the radio, nor in a browser.
+        peerId || inBrowser ? (
+          <p className="muted">A Stream Deck is set up in the window of the machine it is plugged in to.</p>
+        ) : (
+          <DeckSetupScreen
+            onSettings={() => {
+              localStorage.setItem("superconductor-config-tab", "deck");
+              setScreen("configure");
+            }}
+          />
+        )
       ) : screen === "usage" ? (
         <UsageView />
       ) : screen === "playbill" ? (

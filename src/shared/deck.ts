@@ -1,5 +1,7 @@
 // The Stream Deck (docs/DECISIONS.md, 406): what is on each key of a deck of any size, and what a press does. Pure:
 // the main process feeds it what it knows (core/deck.ts) and the deck's windows draw the faces (renderer/src/deck/).
+// Here: the decks, the words both sides use, and which feature is where. What can be on a key, a dial or the strip is
+// the catalogue (deckitems.ts), what is where a setup (decksetup.ts), and the two together a deck (deckpages.ts).
 //
 // The plate on a key says which feature it is (its picture, always the same), what is around the plate says how it is
 // (attention.ts). A page is the body (features, or a page about one) and the control keys, which stay on every page and
@@ -44,38 +46,12 @@ export function modelOfUsb(id: string): DeckModelId | undefined {
   return undefined;
 }
 
-type Control = "next" | "answer" | "talk" | "changes" | "run" | "step" | "new" | "back" | "more";
-export type DeckLayout = {
-  /** The keys of a page's body, in reading order, and how many of them make a row. */
-  body: number[];
-  width: number;
-  controls: { key: number; id: Control }[];
-};
-/** Where things are on a deck: features first, the control keys last (on the Studio at the right), always the same places. */
-export function deckLayout(m: DeckModel): DeckLayout {
-  const all = Array.from({ length: m.cols * m.rows }, (_, i) => i);
-  if (m.id === "studio") {
-    const at = (row: number, from: number, to: number) => Array.from({ length: to - from }, (_, i) => row * m.cols + from + i);
-    const ids: Control[] = ["next", "answer", "talk", "changes", "run", "step", "new", "more"];
-    return { body: [...at(0, 0, 12), ...at(1, 0, 12)], width: 12, controls: [...at(0, 12, 16), ...at(1, 12, 16)].map((key, i) => ({ key, id: ids[i] })) };
-  }
-  const ids: Control[] = {
-    mini: ["next", "more"] as Control[],
-    neo: ["next", "more"] as Control[],
-    // Its dials are the controls: every key is a feature.
-    plus: [] as Control[],
-    mk2: ["next", "answer", "talk", "step", "more"] as Control[],
-    xl: ["next", "answer", "talk", "changes", "run", "step", "new", "more"] as Control[],
-    "plus-xl": ["next", "answer", "talk", "changes", "run", "step", "new", "back", "more"] as Control[],
-  }[m.id];
-  const body = all.slice(0, all.length - ids.length);
-  return { body, width: m.cols, controls: ids.map((id, i) => ({ key: body.length + i, id })) };
-}
-
 // ---- What is on a key ----
 
 /** A feature's state on its key: the five of attention.ts, and "asleep" (paused, or waiting for a deploy). */
 export type DeckState = AttentionState | "asleep";
+/** A sign on a key: one of the deck's own, or a feature's pictogram ("p:rocket", pictures.ts). */
+export type DeckSign = DeckIcon | `p:${string}`;
 export type DeckFace =
   | { t: "blank" }
   | { t: "empty" }
@@ -97,10 +73,12 @@ export type DeckFace =
       /** Picked up, to be put on another key. */
       picked?: true;
     }
-  | { t: "control"; icon: DeckIcon; label: string; sub?: string; badge?: string; /** The badge (or, "all", the key) calls for you. */ hot?: "badge" | "all"; on?: true; dim?: true }
-  | { t: "text"; text: string; num?: number; tone: "said" | "choice" | "chosen" | "sure" }
+  | { t: "control"; icon: DeckSign; label: string; sub?: string; badge?: string; /** The badge (or, "all", the key) calls for you. */ hot?: "badge" | "all"; on?: true; dim?: true }
+  | { t: "text"; text: string; num?: number; tone: "said" | "choice" | "chosen" | "sure"; /** The dial stands on it. */ cur?: true }
   | { t: "repo"; name: string; pr: string; sub: string; tone: "none" | "open" | "waiting" | "failing" | "merged" };
-export type DeckDial = { icon: DeckIcon; label: string; sub?: string; badge?: string; hot?: true; dim?: true };
+/** What is on a part of the strip: what the dial under it does, or something to read. */
+export type DeckStripFace = ({ t: "dial" } & DeckDial) | { t: "read"; text: string; sub?: string; /** How far through it one is (0..1). */ at?: number; tone?: "ask" | "dim" };
+export type DeckDial = { icon: DeckSign; label: string; sub?: string; badge?: string; hot?: true; dim?: true };
 
 /** What a press, a hold or a turn does. The first group is the deck's own (its page), the rest is done by the app. */
 export type DeckDo =
@@ -126,7 +104,9 @@ export type DeckDo =
   | { do: "stop"; id: string }
   | { do: "url"; url: string }
   | { do: "hall" }
-  | { do: "off" };
+  /** The dial over the answers: to the next one, and pressing the one it stands on. */
+  | { do: "cursor"; by: number }
+  | { do: "cursorPress" };
 
 export type DeckKey = {
   face: DeckFace;
@@ -138,14 +118,19 @@ export type DeckKey = {
   up?: DeckDo;
   /** In words, for the deck on screen. */
   tip?: string;
+  /** Whose key it is: a feature's place (DeckSlots), or an answer's number. */
+  slot?: number;
+  answer?: number;
 };
 export type DeckTurn = { face: DeckDial; left?: DeckDo; right?: DeckDo; tap?: DeckDo; up?: DeckDo };
+/** A part of the strip, over `wide` dials (the whole, on a strip without any). */
+export type DeckStripPart = { face: DeckStripFace; wide: number; tap?: DeckDo };
 
 // ---- What the deck knows ----
 
 export type DeckRepo = { name: string; pr?: { number: number; url: string; state: "OPEN" | "DRAFT" | "MERGED" | "CLOSED"; checks: "none" | "passing" | "pending" | "failing"; approved?: boolean } };
 export type DeckAsk = { chat: string; id: string } & (
-  | { kind: "permission"; tool: string; text: string }
+  | { kind: "permission"; tool: string; text: string; /** The text is all of it: nothing else was asked for. */ whole?: true }
   | { kind: "question"; questions: { question: string; options: string[]; multi: boolean }[] }
   /** Something only the window can answer (a site to allow, repos to add). */
   | { kind: "window"; text: string }
@@ -186,6 +171,8 @@ export type DeckReport = {
   counts?: Record<string, number>;
   offers?: DeckOffers;
   talk?: "starting" | "recording" | "transcribing";
+  /** The file shown in Changes: which of how many, and the change in it one is at. */
+  reading?: { file: string; at: number; of: number; change?: number; changes?: number };
 };
 export type DeckOffers = {
   feature: string;
@@ -214,13 +201,16 @@ export type DeckWorld = {
   halls: number;
 };
 
-export type DeckPage = "home" | "feature" | "answer" | "more" | "off";
+/** The app's own pages, or one of the user's (decksetup.ts). */
+export type DeckPage = string;
 export type DeckView = {
   page: DeckPage;
   /** The page's own page, where it does not fit on one. */
   at: number;
   /** The slot whose feature is picked up. */
   moving?: number;
+  /** The answer the dial stands on (none until it is turned). */
+  cursor?: number;
   /** What was pressed once and is done when pressed again. */
   armed?: string;
   /** The answers chosen so far, to the ask they are for. */
@@ -322,367 +312,10 @@ export function tidySlots(slots: DeckSlots, features: DeckFeature[], auto: boole
   return out;
 }
 
-// ---- The keys ----
-
-const BLANK: DeckKey = { face: { t: "blank" } };
-const control = (icon: DeckIcon, label: string, o: Omit<Extract<DeckFace, { t: "control" }>, "t" | "icon" | "label"> = {}): DeckFace => ({ t: "control", icon, label, ...o });
-/** Pulses this long after it began to ask. */
-export const PULSE_MS = 10_000;
-
-function featureKey(f: DeckFeature, o: { open?: boolean; picked?: boolean; tap?: DeckDo; hold?: DeckDo }): DeckKey {
-  return {
-    face: {
-      t: "feature",
-      icon: f.icon,
-      hue: f.hue,
-      ...(f.chat ? { chat: true as const } : {}),
-      label: f.label,
-      state: f.state,
-      ...(f.busy ? { busy: true as const } : {}),
-      ...(f.state === "needs" ? { pulse: f.since + PULSE_MS } : {}),
-      ...(f.chat ? {} : { stage: f.stage ?? 0 }),
-      ...(o.open ? { open: true as const } : {}),
-      ...(o.picked ? { picked: true as const } : {}),
-    },
-    ...(o.tap ? { tap: o.tap } : {}),
-    ...(o.hold ? { hold: o.hold } : {}),
-    tip: `${f.title}${f.waitingFor ? `\nwaiting for: ${f.waitingFor}` : ""}`,
-  };
-}
-/** Opening a feature shows the chat that wants you, else its central one. */
-const opening = (f: DeckFeature): DeckDo => ({ do: "open", id: f.id, ...(f.wantsChat ? { chat: f.wantsChat } : {}) });
-
-/** `keys` over as many pages as they need: with more than one, the last key turns the page. */
-function paged(keys: DeckKey[], room: number, at: number): { keys: DeckKey[]; at: number; pages: number } {
-  if (keys.length <= room) return { keys: [...keys, ...Array<DeckKey>(room - keys.length).fill(BLANK)], at: 0, pages: 1 };
-  const per = Math.max(1, room - 1);
-  const pages = Math.ceil(keys.length / per);
-  const n = ((at % pages) + pages) % pages;
-  const mine = keys.slice(n * per, (n + 1) * per);
-  return { keys: [...mine, ...Array<DeckKey>(per - mine.length).fill(BLANK), { face: control("chevron-right", "More keys", { sub: `${n + 1} / ${pages}` }), tap: { do: "turn", by: 1 } }], at: n, pages };
-}
-/** Rows as they are where they fit, else everything one after another, over pages. */
-function rowsOr(rows: DeckKey[][], l: DeckLayout, at: number): { keys: DeckKey[]; at: number; pages: number } {
-  const high = Math.floor(l.body.length / l.width);
-  if (rows.length <= high && rows.every((r) => r.length <= l.width)) return { keys: Array.from({ length: l.body.length }, (_, i) => rows[Math.floor(i / l.width)]?.[i % l.width] ?? BLANK), at: 0, pages: 1 };
-  // On a small deck, what cannot be pressed now only takes room.
-  const flat = rows.flat().filter((k) => k.face.t !== "blank" && !(k.face.t === "control" && k.face.dim));
-  return paged(flat, l.body.length, at);
-}
-
-export const homePages = (slots: DeckSlots, room: number): number => Math.max(1, Math.ceil(slots.length / room));
-
-function homeKeys(w: DeckWorld, slots: DeckSlots, v: DeckView, l: DeckLayout): { keys: DeckKey[]; at: number; pages: number } {
-  const room = l.body.length;
-  const pages = homePages(slots, room);
-  const at = Math.min(v.at, pages - 1);
-  const open = openFeature(w);
-  const keys = l.body.map((_, i): DeckKey => {
-    const slot = at * room + i;
-    const f = w.features.find((x) => x.id === slots[slot]);
-    const drop: DeckDo | undefined = v.moving !== undefined ? { do: "drop", slot } : undefined;
-    if (!f) {
-      // An empty key takes the feature open in the window.
-      const put: DeckDo | undefined = open && !slots.includes(open.id) ? { do: "put", id: open.id, slot } : undefined;
-      return { face: { t: "empty" }, ...(drop || put ? { tap: drop ?? put } : {}), tip: drop ? "Put it here" : put && open ? `Put ${open.title} here` : "An empty key" };
-    }
-    const isOpen = f.id === open?.id;
-    return featureKey(f, { open: isOpen, picked: v.moving === slot, tap: drop ?? (isOpen ? { do: "page", page: "feature" } : opening(f)), ...(drop ? {} : { hold: { do: "pick", slot } }) });
-  });
-  return { keys, at, pages };
-}
-
-/** One tab of the feature open in the window. */
-function tabKey(w: DeckWorld, tab: string, icon: DeckIcon, label: string, o: { sub?: string; badge?: string; dim?: boolean } = {}): DeckKey {
-  const r = w.report;
-  const on = r?.tab === tab && (r.scope ?? "feature") === "feature";
-  return { face: control(icon, label, { ...(o.sub ? { sub: o.sub } : {}), ...(o.badge ? { badge: o.badge } : {}), ...(on ? { on: true as const } : {}), ...(o.dim ? { dim: true as const } : {}) }), ...(o.dim ? {} : { tap: { do: "window", command: `deckTab:${tab}`, show: true } as DeckDo }) };
-}
-
-function repoKey(r: DeckRepo): DeckKey {
-  const pr = r.pr && r.pr.state !== "CLOSED" ? r.pr : undefined;
-  const face: DeckFace = !pr
-    ? { t: "repo", name: r.name, pr: "no PR", sub: "", tone: "none" }
-    : {
-        t: "repo",
-        name: r.name,
-        pr: `#${pr.number}`,
-        ...(pr.state === "MERGED"
-          ? { sub: "merged", tone: "merged" as const }
-          : pr.checks === "failing"
-            ? { sub: "CI fails", tone: "failing" as const }
-            : pr.checks === "pending"
-              ? { sub: "CI runs", tone: "waiting" as const }
-              : { sub: pr.state === "DRAFT" ? "draft" : pr.approved ? "approved" : "open", tone: "open" as const }),
-      };
-  return { face, tap: { do: "window", command: `deckRepo:${r.name}`, show: true }, ...(pr ? { hold: { do: "url", url: pr.url } } : {}), tip: `${r.name}${pr ? `\nHold: PR #${pr.number} on GitHub` : ""}` };
-}
-
-/** A key that must be pressed twice: the second press, within a few seconds, does it. */
-function sure(v: DeckView, what: string, ask: string, face: DeckFace, then: DeckDo): DeckKey {
-  return v.armed === what ? { face: { t: "text", text: `${ask} Press again`, tone: "sure" }, tap: { do: "arm", what, then } } : { face, tap: { do: "arm", what, then } };
-}
-const prs = (n: number) => `${n} PR${n === 1 ? "" : "s"}`;
-const doing = (what: string, f: DeckFeature, show = false): DeckDo => ({ do: "window", command: `deckDo:${what}:${f.id}`, ...(show ? { show: true as const } : {}) });
-const offersFor = (w: DeckWorld, f: DeckFeature): DeckOffers | undefined => (w.report?.offers?.feature === f.id ? w.report.offers : undefined);
-const mergeKey = (v: DeckView, f: DeckFeature, n: number, sub?: string): DeckKey =>
-  // What is confirmed names how many there are: one more PR cleared in between asks again.
-  sure(v, `merge:${f.id}:${n}`, `Merge ${prs(n)}?`, control("git-merge", "Merge", { sub: sub ?? prs(n) }), { do: "window", command: `deckDo:merge${n}:${f.id}` });
-
-function stopKey(f: DeckFeature): DeckKey {
-  return f.busy ? { face: control("octagon-x", "Stop agent"), tap: { do: "stop", id: f.id } } : { face: control("octagon-x", "Stop agent", { dim: true }) };
-}
-
-function featurePageRows(w: DeckWorld, slots: DeckSlots, v: DeckView, f: DeckFeature): DeckKey[][] {
-  const o = offersFor(w, f);
-  const self = featureKey(f, { open: true, tap: { do: "page", page: "home" } });
-  const terminal: DeckKey = { face: control("terminal", "Terminal"), tap: { do: "window", command: "toggleTerminal", show: true } };
-  const keep: DeckKey = slots.includes(f.id) ? { face: control("pin-off", "Take off", { sub: "the deck" }), tap: { do: "takeOff", id: f.id } } : { face: control("plus", "Give a key", { sub: "on the deck" }), tap: { do: "put", id: f.id } };
-  if (f.chat) return [[self, tabKey(w, "chat", "message-circle", "Chat"), tabKey(w, "artifacts", "package", "Artifacts")], [terminal, stopKey(f), keep]];
-  const n = o?.openPrs ?? 0;
-  const autopilot: DeckKey =
-    o?.autopilot === "on"
-      ? { face: control("plane", "Autopilot", { on: true, sub: "on" }), tap: doing("manual", f) }
-      : { face: control("plane", "Autopilot", o?.autopilot ? {} : { dim: true }), ...(o?.autopilot ? { tap: doing("autopilot", f) } : {}) };
-  const fight: DeckKey =
-    o?.autopilot === "fight"
-      ? { face: control("swords", "Fight", { on: true, sub: "on" }), tap: doing("manual", f) }
-      : { face: control("swords", "Fight", n && o?.autopilot === "can" ? {} : { dim: true }), ...(n && o?.autopilot === "can" ? { tap: doing("fight", f) } : {}) };
-  return [
-    [
-      self,
-      tabKey(w, "chat", "message-circle", "Chat"),
-      tabKey(w, "plan", "map", "Plan", o?.plan ? { sub: o.plan } : {}),
-      tabKey(w, "todo", "list-checks", "To do", o?.todos ? { badge: String(o.todos) } : {}),
-      tabKey(w, "artifacts", "package", "Artifacts", o?.artifacts ? { sub: `${o.artifacts} file${o.artifacts === 1 ? "" : "s"}` } : {}),
-      tabKey(w, "run", "play", "Run tab"),
-      tabKey(w, "prs", "git-pull-request", "PRs", n ? { badge: String(n) } : {}),
-      { ...tabKey(w, "jira", "square-kanban", "Jira", { dim: !o?.jiraTab, ...(o?.jira ? { sub: o.jira } : {}) }) },
-    ],
-    f.repos.map(repoKey),
-    [
-      autopilot,
-      fight,
-      { face: control("wrench", "Fix CI", o?.fix ? { sub: prs(o.fix) } : { dim: true }), ...(o?.fix ? { tap: doing("fix", f, true) } : {}) },
-      { face: control("eye", "Ask Copilot", n ? {} : { dim: true }), ...(n ? { tap: doing("copilot", f) } : {}) },
-      o?.merge ? mergeKey(v, f, o.merge) : { face: control("git-merge", "Merge", { dim: true }) },
-      terminal,
-      stopKey(f),
-      keep,
-    ],
-  ];
-}
-
-/** A key that dictates while it is held. */
-const talkKey = (w: DeckWorld, label = "Talk"): DeckKey => {
-  const t = w.report?.talk;
-  return {
-    face: control("mic", t === "recording" ? "Listening" : t ? "Writing…" : label, t === "recording" ? { hot: "all" } : t ? { dim: true } : { sub: "hold" }),
-    tap: { do: "talk", on: true },
-    up: { do: "talk", on: false },
-    tip: "Hold to dictate into the field you are in, else the message box. Nothing is sent",
-  };
-};
-
-function answerRows(w: DeckWorld, v: DeckView, f: DeckFeature, l: DeckLayout): { rows: DeckKey[][]; flat?: DeckKey[] } {
-  const ask = f.ask;
-  const self = featureKey(f, { open: true, tap: { do: "page", page: "home" } });
-  const said = (text: string): DeckKey[] => overKeys(text, Math.max(1, Math.min(l.width - 1, 11))).map((t) => ({ face: { t: "text", text: t, tone: "said" as const }, tip: text }));
-  const small = Math.floor(l.body.length / l.width) < 2 || l.width < 5;
-  const join = (text: string, keys: DeckKey[]) => {
-    const spoken = said(text);
-    // A small deck has room for the start of the question only; the window shows it whole.
-    if (small) return { rows: [], flat: [...spoken.slice(0, 1), ...keys] };
-    const rows = [[self, ...spoken]];
-    for (let i = 0; i < keys.length; i += l.width) rows.push(keys.slice(i, i + l.width));
-    return { rows };
-  };
-  if (!ask) return { rows: [[self, ...said("Nothing to answer")]] };
-  const inWindow: DeckKey = { face: control("eye", "In window"), tap: { do: "open", id: f.id, chat: ask.chat } };
-  if (ask.kind === "window") return join(ask.text, [inWindow]);
-  if (ask.kind === "permission") {
-    // Allowed only while the window shows the request whole: a key has room for a few words of it.
-    const seen = w.windowShown && openFeature(w)?.id === f.id && w.report?.chat === ask.chat;
-    return join(`${ask.tool}: ${ask.text}`, [
-      seen ? { face: { t: "text", text: "Allow", num: 1, tone: "choice" }, tap: { do: "allow", chat: ask.chat, ask: ask.id, allow: true } } : inWindow,
-      { face: { t: "text", text: "Deny", num: 2, tone: "choice" }, tap: { do: "allow", chat: ask.chat, ask: ask.id, allow: false } },
-    ]);
-  }
-  const mine = v.chosen?.ask === ask.id ? v.chosen : { ask: ask.id, question: 0, picked: {} };
-  const q = ask.questions[mine.question] ?? ask.questions[0];
-  if (!q) return join("Answer it in the window", [inWindow]);
-  const n = ask.questions.indexOf(q);
-  const picked = mine.picked[n] ?? [];
-  const options = q.options.map(
-    (o, i): DeckKey => ({ face: { t: "text", text: o, num: i + 1, tone: picked.includes(o) ? "chosen" : "choice" }, tap: { do: "choose", ask: ask.id, question: n, option: o }, tip: o }),
-  );
-  const done: DeckKey[] = q.multi ? [{ face: control("send", n + 1 < ask.questions.length ? "Next one" : "Send", picked.length ? {} : { dim: true }), ...(picked.length ? { tap: { do: "chosen", ask: ask.id, question: n } as DeckDo } : {}) }] : [];
-  return join(`${ask.questions.length > 1 ? `${n + 1}/${ask.questions.length}. ` : ""}${q.question}`, [...options, ...done, talkKey(w, "Say it")]);
-}
-/** The answers once a question was answered: what to send, or the next question. */
-export function choose(ask: Extract<DeckAsk, { kind: "question" }>, v: DeckView, question: number, option?: string): { view: DeckView } | { answers: Record<string, string> } {
-  const was = v.chosen?.ask === ask.id ? v.chosen : { ask: ask.id, question: 0, picked: {} as Record<number, string[]> };
-  const q = ask.questions[question];
-  const cur = was.picked[question] ?? [];
-  const now = option === undefined ? cur : q.multi ? (cur.includes(option) ? cur.filter((o) => o !== option) : [...cur, option]) : [option];
-  const picked = { ...was.picked, [question]: now };
-  // One of several: marked, until Send.
-  if (option !== undefined && q.multi) return { view: { ...v, chosen: { ask: ask.id, question, picked } } };
-  if (question + 1 < ask.questions.length) return { view: { ...v, at: 0, chosen: { ask: ask.id, question: question + 1, picked } } };
-  return { answers: Object.fromEntries(ask.questions.map((x, i) => [x.question, (picked[i] ?? []).join(", ")])) };
-}
-
-/** The window's screens (the icons over the left pane, and what is under it), as keys. */
-const SCREENS: { screen: string; icon: DeckIcon; label: string }[] = [
-  { screen: "board", icon: "layout-grid", label: "Board" },
-  { screen: "planning", icon: "calendar-check", label: "Planning" },
-  { screen: "playbill", icon: "clapperboard", label: "Playbill" },
-  { screen: "auditions", icon: "mic", label: "Auditions" },
-  { screen: "automations", icon: "clock", label: "Automations" },
-  { screen: "coda", icon: "crosshair", label: "Coda" },
-  { screen: "tuning", icon: "activity", label: "Tuning" },
-  { screen: "todolist", icon: "list-todo", label: "Todo" },
-  { screen: "agents", icon: "bot", label: "Agents" },
-  { screen: "usage", icon: "chart-column", label: "Usage" },
-  { screen: "wishlist", icon: "sparkles", label: "Wishlist" },
-  { screen: "repertoire", icon: "archive", label: "Repertoire" },
-  { screen: "timeline", icon: "rotate-ccw-clock", label: "Timeline" },
-  { screen: "configure", icon: "settings", label: "Configure" },
-];
-const offDeck = (w: DeckWorld, slots: DeckSlots): DeckFeature[] => w.features.filter((f) => !slots.includes(f.id));
-
-function moreKeys(w: DeckWorld, slots: DeckSlots, l: DeckLayout, m: DeckModel): DeckKey[][] {
-  const off = offDeck(w, slots).length;
-  const screens = SCREENS.map(({ screen, icon, label }): DeckKey => {
-    const n = w.report?.counts?.[screen];
-    return { face: control(icon, label, { ...(n ? { badge: String(n) } : {}), ...(w.report?.screen === screen ? { on: true as const } : {}) }), tap: { do: "window", command: `deckScreen:${screen}`, show: true } };
-  });
-  const has = (id: Control) => l.controls.some((c) => c.id === id) || (id === "talk" && m.dials > 2);
-  const pages = homePages(slots, l.body.length);
-  const rest: DeckKey[] = [
-    { face: control("arrow-left", "Back"), tap: { do: "window", command: "back", show: true } },
-    { face: control("arrow-right", "Forward"), tap: { do: "window", command: "forward", show: true } },
-    ...(w.halls > 1 ? [{ face: control("building", w.hall ?? "Hall", { sub: "hall" }), tap: { do: "hall" }, tip: "Shows the next hall in the window" } as DeckKey] : []),
-    ...(off ? [{ face: control("ellipsis", "Off deck", { badge: String(off) }), tap: { do: "page", page: "off" }, tip: "Live features and chats without a key" } as DeckKey] : []),
-    ...Array.from({ length: pages - 1 }, (_, i): DeckKey => ({ face: control("eighth-notes", `Keys ${i + 2}`, { sub: `of ${pages}` }), tap: { do: "page", page: "home", at: i + 1 } })),
-    { face: control("sun", "Brightness"), tap: { do: "brightness" } },
-  ];
-  // The controls this deck has no key for.
-  const missing = (["answer", "talk", "changes", "run", "step", "new"] as Control[]).filter((id) => !has(id) && !(id === "changes" && m.dials > 2)).map((id) => controlKey(id, w, slots, { page: "more", at: 0 }, l));
-  const row = <T,>(list: T[], n: number): T[][] => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, (i + 1) * n));
-  return [...(missing.length ? row(missing, l.width) : []), ...row(screens, l.width), ...row(rest, l.width)];
-}
-
-// ---- The control keys ----
-
-/** The one thing to do next with the open feature, as the window's header offers it. */
-function stepKey(w: DeckWorld, v: DeckView, f: DeckFeature | undefined): DeckKey {
-  const o = f && offersFor(w, f);
-  if (f && o?.fix) return { face: control("wrench", "Fix CI", { sub: "next step" }), tap: doing("fix", f, true) };
-  if (f && o?.merge) return mergeKey(v, f, o.merge, "next step");
-  if (f && o?.create) return { face: control("git-pull-request-create-arrow", o.create === 1 ? "Create PR" : `Create ${prs(o.create)}`, { sub: "next step" }), tap: doing("create", f, true) };
-  return { face: control("circle-check", "Next step", { dim: true }), tip: "Nothing to create, fix or merge in the open feature now" };
-}
-
-function controlKey(id: Control, w: DeckWorld, slots: DeckSlots, v: DeckView, l: DeckLayout): DeckKey {
-  const f = openFeature(w);
-  if (id === "next") {
-    const list = wanting(w);
-    return { face: control("bell", "Next", list.length ? { badge: String(list.length), ...(list[0].state === "needs" || list[0].state === "failing" ? { hot: "badge" as const } : {}) } : { dim: true }), ...(list.length ? { tap: { do: "next" } as DeckDo } : {}), tip: list.length ? `Opens the most urgent: ${list[0].title}` : "Nothing waits for you" };
-  }
-  if (id === "answer") return f?.ask ? { face: control("hand", "Answer", v.page === "answer" ? { on: true } : { hot: "all" }), tap: v.page === "answer" ? { do: "page", page: "home" } : { do: "page", page: "answer" } } : { face: control("hand", "Answer", { dim: true }) };
-  if (id === "talk") return f ? talkKey(w) : { face: control("mic", "Talk", { dim: true }) };
-  if (id === "changes") {
-    if (!f?.repos.length) return { face: control("git-compare", "Changes", { dim: true }) };
-    const on = w.report?.tab === "changes";
-    const o = offersFor(w, f);
-    return { face: control("git-compare", "Changes", { ...(o?.added || o?.deleted ? { sub: `+${o.added ?? 0} −${o.deleted ?? 0}` } : {}), ...(on ? { on: true as const } : {}) }), tap: { do: "window", command: on ? "showChat" : "showChanges", show: true } };
-  }
-  if (id === "run") {
-    if (!f?.run?.total) return { face: control("play", "Run", { dim: true }) };
-    const on = f.run.running > 0;
-    return { face: control(on ? "square" : "play", on ? "Stop" : "Run", { sub: `${f.run.running} / ${f.run.total}`, ...(on ? { on: true as const } : {}) }), tap: { do: "run", id: f.id, on: !on }, tip: on ? "Stops the open feature's programs" : "Starts the open feature's programs" };
-  }
-  if (id === "step") return stepKey(w, v, f);
-  if (id === "new") return { face: control("plus", "New", { sub: "hold: wish" }), tap: { do: "window", command: "newFeature", show: true }, hold: { do: "window", command: "addWish", show: true } };
-  if (id === "back") return { face: control("arrow-left", "Back"), tap: { do: "window", command: "back", show: true } };
-  const pages = homePages(slots, l.body.length);
-  if (v.page !== "home") return { face: control("house", "Home"), tap: { do: "page", page: "home" } };
-  return { face: control("ellipsis", "More", pages > 1 ? { sub: `${Math.min(v.at, pages - 1) + 1} / ${pages}` } : {}), tap: { do: "page", page: "more" }, ...(pages > 1 ? { hold: { do: "turn", by: 1 } } : {}) };
-}
-
-/** What each dial is, from the left. */
-const DIALS: Partial<Record<DeckModelId, ("features" | "talk" | "scroll" | "tabs" | "light" | "pages")[]>> = {
-  plus: ["features", "talk", "scroll", "pages"],
-  "plus-xl": ["features", "talk", "scroll", "tabs", "light", "pages"],
-  studio: ["features", "pages"],
-};
-function dialOf(kind: "features" | "talk" | "scroll" | "tabs" | "light" | "pages", w: DeckWorld, slots: DeckSlots, v: DeckView, l: DeckLayout, pages: number): DeckTurn {
-  const f = openFeature(w);
-  const as = (k: DeckKey): Pick<DeckTurn, "tap" | "up"> => ({ ...(k.tap ? { tap: k.tap } : {}), ...(k.up ? { up: k.up } : {}) });
-  if (kind === "features") {
-    const n = wanting(w).length;
-    // Turned: along the keys. Pressed: to what wants you, as the Next key.
-    return { face: { icon: "bell", label: "Next", ...(f ? { sub: f.label } : {}), ...(n ? { badge: String(n), ...(wanting(w)[0].state === "review" ? {} : { hot: true as const }) } : {}) }, left: { do: "step", by: -1 }, right: { do: "step", by: 1 }, ...as(controlKey("next", w, slots, v, l)) };
-  }
-  if (kind === "talk") {
-    const k = controlKey("talk", w, slots, v, l);
-    // Turned: the brightness, on a deck without a dial for it.
-    return { face: { icon: "mic", label: k.face.t === "control" ? k.face.label : "Talk", sub: f?.ask ? "or answer" : "hold", ...(w.report?.talk === "recording" ? { hot: true as const } : {}), ...(f ? {} : { dim: true as const }) }, left: { do: "brightness", by: -10 }, right: { do: "brightness", by: 10 }, ...as(k) };
-  }
-  if (kind === "scroll") {
-    const k = controlKey("changes", w, slots, v, l);
-    return { face: { icon: "chevrons-up-down", label: "Scroll", sub: w.report?.tab === "changes" ? "press: chat" : "press: changes" }, left: { do: "window", command: "deckScroll:-1" }, right: { do: "window", command: "deckScroll:1" }, ...as(k) };
-  }
-  if (kind === "tabs") return { face: { icon: "message-circle", label: "Chats", sub: "press: write" }, left: { do: "window", command: "prevChat" }, right: { do: "window", command: "nextChat" }, tap: { do: "window", command: "focusComposer", show: true } };
-  if (kind === "light") return { face: { icon: "sun", label: "Brightness" }, left: { do: "brightness", by: -10 }, right: { do: "brightness", by: 10 }, tap: { do: "brightness" } };
-  const k = controlKey("more", w, slots, v, l);
-  return { face: { icon: v.page === "home" ? "ellipsis" : "house", label: v.page === "home" ? "More" : "Home", ...(pages > 1 ? { sub: `${v.at + 1} / ${pages}` } : {}) }, left: { do: "turn", by: -1 }, right: { do: "turn", by: 1 }, ...as(k) };
-}
-
-// ---- A deck as it is now ----
-
-export type DeckNow = {
-  keys: DeckKey[];
-  dials: DeckTurn[];
-  /** The view it shows: a page about a feature no longer open is the home page. */
-  view: DeckView;
-  /** How many pages the page has. */
-  pages: number;
-  /** On the Neo's own small screen. */
-  line?: string;
-};
-
-export function deckNow(w: DeckWorld, slots: DeckSlots, view: DeckView, m: DeckModel): DeckNow {
-  const l = deckLayout(m);
-  const f = openFeature(w);
-  let v = view;
-  // The pages about the open feature go when it does, and Answer when there is nothing to answer any more.
-  if ((v.page === "feature" && !f) || (v.page === "answer" && !f?.ask)) v = HOME;
-  const body = (): { keys: DeckKey[]; at: number; pages: number } => {
-    if (v.page === "feature" && f) return rowsOr(featurePageRows(w, slots, v, f), l, v.at);
-    if (v.page === "answer" && f) {
-      const a = answerRows(w, v, f, l);
-      return a.flat ? paged(a.flat, l.body.length, v.at) : rowsOr(a.rows, l, v.at);
-    }
-    if (v.page === "more") return rowsOr(moreKeys(w, slots, l, m), l, v.at);
-    if (v.page === "off") return paged(offDeck(w, slots).map((x) => featureKey(x, { open: x.id === f?.id, tap: opening(x), hold: { do: "put", id: x.id } })), l.body.length, v.at);
-    return homeKeys(w, slots, v, l);
-  };
-  const b = body();
-  v = { ...v, at: b.at };
-  const keys = Array<DeckKey>(m.cols * m.rows).fill(BLANK);
-  l.body.forEach((key, i) => (keys[key] = b.keys[i]));
-  for (const c of l.controls) keys[c.key] = controlKey(c.id, w, slots, v, l);
-  const dials = (DIALS[m.id] ?? []).map((kind) => dialOf(kind, w, slots, v, l, b.pages));
-  const n = wanting(w).length;
-  return { keys, dials, view: v, pages: b.pages, ...(m.touchPoints ? { line: `${f ? f.label : "Superconductor"} · ${n ? `${n} for you` : "all quiet"}${b.pages > 1 ? ` · ${b.at + 1}/${b.pages}` : ""}` } : {}) };
-}
-
 // ---- Between the main process and the decks' windows ----
 
 /** What a deck shows, as sent to the window that draws it. */
-export type DeckFrame = { model: DeckModelId; keys: { face: DeckFace; tip?: string }[]; dials: DeckDial[]; line?: string; brightness: number };
+export type DeckFrame = { model: DeckModelId; keys: { face: DeckFace; tip?: string }[]; dials: DeckDial[]; strip: { face: DeckStripFace; wide: number }[]; brightness: number };
 export type DeckInput =
   | { t: "down" | "up"; key: number }
   /** The press became something else (dragged off the key). */
@@ -690,6 +323,8 @@ export type DeckInput =
   | { t: "drag"; from: number; to: number }
   | { t: "dialDown" | "dialUp"; dial: number }
   | { t: "dial"; dial: number; by: number }
+  /** The strip touched, so far from its left end (0..1). */
+  | { t: "strip"; at: number }
   /** A touch point (Neo) or a swipe over the strip. */
   | { t: "page"; by: number };
 
@@ -706,7 +341,7 @@ export type DeckSettings = {
 };
 export type DeckStatus = DeckSettings & {
   /** The USB decks connected, and what kept one from being used. */
-  decks: { id: string; label: string; problem?: string }[];
+  decks: { id: string; label: string; model?: DeckModelId; problem?: string }[];
   onKeys: number;
   shown: boolean;
   linux: boolean;

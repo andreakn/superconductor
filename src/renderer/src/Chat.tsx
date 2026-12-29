@@ -349,6 +349,19 @@ function ChatPanel({ chat, ws }: { chat: Chat; ws: Feature }) {
     if (i >= 0) virtualizer.scrollToIndex(i, { align: "center" });
   }, () => (pinned.current = false));
 
+  // The Stream Deck's dial from one of the user's messages to the next; past the last, the end of the chat.
+  useCommand((c) => {
+    const el = scroller.current;
+    if (!c.startsWith("deckMessage:") || !el?.getClientRects().length) return;
+    const by = Number(c.slice("deckMessage:".length));
+    const mine = shown.flatMap((x, i) => (x.kind === "user" ? [i] : []));
+    const top = virtualizer.getVirtualItems().find((r) => r.end > el.scrollTop + 4)?.index ?? 0;
+    const to = by < 0 ? mine.findLast((i) => i < top) : mine.find((i) => i > top);
+    pinned.current = to === undefined && by > 0;
+    if (to !== undefined) virtualizer.scrollToIndex(to, { align: "start" });
+    else if (by > 0) el.scrollTop = el.scrollHeight;
+  });
+
   // Follow new output while the user is at the bottom, and the rows there as they are measured (their estimated
   // heights replaced). A change the user makes (opening a turn's steps or a tool call, Show while reading further up)
   // leaves the scroll position as it is until new output comes or the user scrolls to the bottom, as before.
@@ -1324,6 +1337,14 @@ function Composer(props: { chat: Chat; running: boolean; asking: boolean; disabl
   }, [chat.id]);
   useCommand((c) => {
     if (c === "focusComposer") requestAnimationFrame(() => input.current?.focus());
+    // A prompt of the user's on the Stream Deck: after what is written already, or sent by itself.
+    if (c.startsWith("deckWrite:") && input.current?.getClientRects().length) {
+      const [, how, words] = /^deckWrite:(write|send):([\s\S]*)$/.exec(c) ?? [];
+      if (how === "write") setText((t) => (t.trim() ? `${t.trimEnd()}\n${words}` : words));
+      if (how === "write") requestAnimationFrame(() => input.current?.focus());
+      // To the chat alone: a prompt made for any chat is never posted as the answer to a waiting wish.
+      if (how === "send") void api.sendUser(chat.id, { text: words, attached: [], intent: "chat" }).then((r) => !r.ok && void tell(r.error));
+    }
   });
 
   // Files attached to the message being written (copied into the feature already): their paths.

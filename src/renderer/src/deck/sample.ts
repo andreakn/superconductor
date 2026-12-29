@@ -1,0 +1,40 @@
+// Invented features for the configurator (DeckSetup.tsx): some of everything, so that each kind of key shows something.
+import type { DeckAsk, DeckFeature, DeckWorld } from "../../../shared/deck.ts";
+import type { DeckSituation } from "../../../shared/decksetup.ts";
+import { deckLabel } from "../../../shared/deck.ts";
+
+const pr = (number: number, o: Partial<NonNullable<DeckFeature["repos"][number]["pr"]>> = {}) => ({ number, url: "https://example.com", state: "OPEN" as const, checks: "passing" as const, ...o });
+const f = (id: string, title: string, icon: string, hue: DeckFeature["hue"], o: Partial<DeckFeature> = {}): DeckFeature => ({ id, title, label: deckLabel(title), icon, hue, state: "done", since: 0, repos: [{ name: "shop" }], ...o });
+const ask: DeckAsk = { chat: "c", id: "q", kind: "question", questions: [{ question: "Show the opening hours on every store's page, or only where they change?", options: ["Every store", "Only changes", "Ask me later"], multi: false }] };
+const FEATURES = [
+  f("open", "Checkout with VIPPS", "credit-card", "rose", { stage: 1, busy: true, state: "working", run: { running: 1, total: 2 }, repos: [{ name: "shop", pr: pr(214) }, { name: "api", pr: pr(87, { checks: "failing" }) }, { name: "design" }] }),
+  f("hours", "Shop opening hours", "shopping-cart", "lime", { state: "needs", wants: true, waitingFor: "your answer: every store, or only changes?" }),
+  f("login", "Fingerprint login", "fingerprint-pattern", "lilac", { state: "working", busy: true, stage: 1 }),
+  f("search", "Search is slow", "search", "mint", { state: "failing", wants: true, waitingFor: "you to look at the failing CI", stage: 1 }),
+  f("mail", "Order emails", "mail", "sky", { state: "review", wants: true, waitingFor: "you to read its answer", stage: 2 }),
+  f("stock", "Stock per store", "warehouse", "peach", { stage: 4 }),
+  f("promo", "Promotion codes", "ticket-percent", "sand", { state: "asleep", stage: 3 }),
+  f("logs", "Find the error in the logs", "scroll-text", "peach", { chat: true, repos: [] }),
+  f("off", "Old invoices", "receipt", "sand", {}),
+];
+
+/** The world the preview shows: what the open feature is doing goes with the page and the situation set up. */
+export function sampleWorld(page: string, at: DeckSituation): DeckWorld {
+  const asks = page === "answer" || at === "answer";
+  return {
+    features: FEATURES.map((x) => (x.id === "open" && asks ? { ...x, state: "needs" as const, wants: true as const, ask } : x)),
+    report: {
+      screen: "feature",
+      feature: "open",
+      scope: "feature",
+      tab: at === "changes" ? "changes" : "chat",
+      chat: "c",
+      counts: { agents: 2, auditions: 3, todolist: 5 },
+      offers: { feature: "open", merge: 1, fix: 1, create: 1, autopilot: "can", openPrs: 2, jira: "In review", jiraTab: true, plan: "3 / 5", todos: 2, artifacts: 4, added: 128, deleted: 37 },
+      ...(at === "changes" ? { reading: { file: "src/checkout/Payment.tsx", at: 3, of: 12, change: 2, changes: 5 } } : {}),
+    },
+    windowShown: true,
+    hall: "Home hall",
+    halls: 2,
+  };
+}

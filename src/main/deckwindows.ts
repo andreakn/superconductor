@@ -4,7 +4,7 @@
 import { join } from "node:path";
 import { BrowserWindow, ipcMain, screen, session, type WebContents } from "electron";
 import type { Decks } from "./core/deck.ts";
-import { type DeckInput, type DeckSettings, isDeckModel, modelOfUsb, SCREEN_DECK } from "../shared/deck.ts";
+import { type DeckInput, type DeckModelId, type DeckSettings, isDeckModel, modelOfUsb, SCREEN_DECK } from "../shared/deck.ts";
 
 const ELGATO = 0x0fd9;
 /** A session of its own: only here may a page use HID devices, and only Elgato's. */
@@ -12,7 +12,7 @@ const PARTITION = "deck";
 /** The app does not wait longer than this for the decks to let go when it quits. */
 const DARK_MS = 1_200;
 
-export type UsbDeckInfo = { id: string; label: string; problem?: string };
+export type UsbDeckInfo = { id: string; label: string; model?: DeckModelId; problem?: string };
 
 export class DeckWindows {
   private usb: BrowserWindow | null = null;
@@ -41,7 +41,7 @@ export class DeckWindows {
       const model = who === "screen" ? (isDeckModel(usbModel) ? usbModel : undefined) : modelOfUsb(String(usbModel));
       if (!mine(who, id) || !model) return;
       if (who === "usb") {
-        this.found.set(id, { id, label: String(label) });
+        this.found.set(id, { id, label: String(label), model });
         this.restarts = 0;
       }
       this.decks.attach(id, model, (f) => !sender.isDestroyed() && sender.send("deckwin:frame", id, f));
