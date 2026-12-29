@@ -8,6 +8,7 @@
 // act on the feature open in the window.
 import { type AttentionState } from "./attention.ts";
 import type { DeckIcon } from "./deck-icons.ts";
+import type { InfoBlock, InfoTone, PlanUsage } from "./deckinfo.ts";
 import type { PictureHue } from "./pictures.ts";
 
 // ---- The decks ----
@@ -52,7 +53,10 @@ export function modelOfUsb(id: string): DeckModelId | undefined {
 export type DeckState = AttentionState | "asleep";
 /** A sign on a key: one of the deck's own, or a feature's pictogram ("p:rocket", pictures.ts). */
 export type DeckSign = DeckIcon | `p:${string}`;
+/** A piece of news: a number or a word, what it is of, and how it goes. */
+export type DeckInfoFace = { t: "info"; label: string; value: string; sub?: string; tone?: InfoTone; /** How far, or how full (0..1). */ at?: number };
 export type DeckFace =
+  | DeckInfoFace
   | { t: "blank" }
   | { t: "empty" }
   | {
@@ -70,6 +74,8 @@ export type DeckFace =
       stage?: number;
       /** Open in the window. */
       open?: true;
+      /** Its page is the one shown: the whole key is lit, and a press goes home. */
+      on?: true;
       /** Picked up, to be put on another key. */
       picked?: true;
     }
@@ -77,7 +83,7 @@ export type DeckFace =
   | { t: "text"; text: string; num?: number; tone: "said" | "choice" | "chosen" | "sure"; /** The dial stands on it. */ cur?: true }
   | { t: "repo"; name: string; pr: string; sub: string; tone: "none" | "open" | "waiting" | "failing" | "merged" };
 /** What is on a part of the strip: what the dial under it does, or something to read. */
-export type DeckStripFace = ({ t: "dial" } & DeckDial) | { t: "read"; text: string; sub?: string; /** How far through it one is (0..1). */ at?: number; tone?: "ask" | "dim" };
+export type DeckStripFace = DeckInfoFace | ({ t: "dial" } & DeckDial) | { t: "read"; text: string; sub?: string; /** How far through it one is (0..1). */ at?: number; tone?: "ask" | "dim" };
 export type DeckDial = { icon: DeckSign; label: string; sub?: string; badge?: string; hot?: true; dim?: true };
 
 /** What a press, a hold or a turn does. The first group is the deck's own (its page), the rest is done by the app. */
@@ -92,6 +98,12 @@ export type DeckDo =
   | { do: "put"; id: string; slot?: number }
   | { do: "takeOff"; id: string }
   | { do: "brightness"; by?: number }
+  /** The next of the orchestras, and all of them again. */
+  | { do: "orchestra" }
+  /** The features on home's keys, so many columns to the side; by none, back to the first. */
+  | { do: "slide"; by?: number }
+  /** What the touch-screen shows: the next of its views, or one. */
+  | { do: "stripView"; by?: number; to?: string }
   | { do: "open"; id: string; chat?: string }
   | { do: "step"; by: number }
   | { do: "next" }
@@ -103,6 +115,8 @@ export type DeckDo =
   | { do: "run"; id: string; on: boolean }
   | { do: "stop"; id: string }
   | { do: "url"; url: string }
+  /** Runs a script of the info blocks again. */
+  | { do: "info"; script: string }
   | { do: "hall" }
   /** The dial over the answers: to the next one, and pressing the one it stands on. */
   | { do: "cursor"; by: number }
@@ -142,6 +156,8 @@ export type DeckFeature = {
   icon: string;
   hue: PictureHue;
   chat?: true;
+  /** Its orchestra; none: it belongs to every one. */
+  line?: string;
   /** A wish worked unsupervised: gets no key by itself. */
   wish?: true;
   state: DeckState;
@@ -199,6 +215,17 @@ export type DeckWorld = {
   windowShown: boolean;
   hall?: string;
   halls: number;
+  /** The orchestras with something live in them, and the one the deck is on (none: all of them). */
+  orchestras?: readonly string[];
+  orchestra?: string;
+  /** The features in the parking lot: on no key, and not among those that call for you. */
+  parked?: readonly string[];
+  /** Chats an agent works in now. */
+  agents?: number;
+  /** What the user's scripts found (deckinfo.ts). */
+  info?: readonly InfoBlock[];
+  /** What is used of the agent's plan. Asked for only when something shows it. */
+  usage?(agent: "claude" | "copilot"): PlanUsage | undefined;
 };
 
 /** The app's own pages, or one of the user's (decksetup.ts). */
@@ -207,6 +234,8 @@ export type DeckView = {
   page: DeckPage;
   /** The page's own page, where it does not fit on one. */
   at: number;
+  /** On home: so many columns to the side. */
+  slide?: number;
   /** The slot whose feature is picked up. */
   moving?: number;
   /** The answer the dial stands on (none until it is turned). */
@@ -217,6 +246,9 @@ export type DeckView = {
   chosen?: { ask: string; question: number; picked: Record<number, string[]> };
 };
 export const HOME: DeckView = { page: "home", at: 0 };
+/** The keys' ground says which page it is, faintly: black at home. */
+const GROUND: Record<string, string> = { home: "#000000", feature: "#2b2d31", answer: "#2c0f16", more: "#0e1b30", off: "#2b2008" };
+export const pageGround = (page: DeckPage): string => GROUND[page] ?? "#0d2619";
 
 // ---- Words ----
 
@@ -252,9 +284,19 @@ export function overKeys(text: string, n: number, room = 30): string[] {
 
 export const openFeature = (w: DeckWorld): DeckFeature | undefined => (w.report && !w.report.peer && w.report.screen === "feature" ? w.features.find((f) => f.id === w.report?.feature) : undefined);
 
+/** In the orchestra the deck is on; one of no orchestra is in all of them. */
+const inOrchestra = (w: DeckWorld, f: DeckFeature): boolean => !w.orchestra || !f.line || f.line === w.orchestra;
+const isParked = (w: DeckWorld, f: DeckFeature): boolean => w.parked?.includes(f.id) ?? false;
+/** What the deck is about now: the orchestra's features, without the parked ones. */
+export const inView = (w: DeckWorld): DeckFeature[] => w.features.filter((f) => inOrchestra(w, f) && !isParked(w, f));
+/** The orchestra's parking lot. */
+export const parkedHere = (w: DeckWorld): DeckFeature[] => w.features.filter((f) => inOrchestra(w, f) && isParked(w, f));
+/** Those that want you in an orchestra the deck is not on. */
+export const hiddenWants = (w: DeckWorld): DeckFeature[] => w.features.filter((f) => f.wants && !inOrchestra(w, f) && !isParked(w, f));
+
 const URGENT: Record<DeckState, number> = { needs: 0, failing: 1, review: 2, working: 3, done: 4, asleep: 5 };
 /** The features that want you, the most urgent first, then the one waiting longest. */
-export const wanting = (w: DeckWorld): DeckFeature[] => w.features.filter((f) => f.wants).sort((a, b) => URGENT[a.state] - URGENT[b.state] || a.since - b.since || a.id.localeCompare(b.id));
+export const wanting = (w: DeckWorld): DeckFeature[] => inView(w).filter((f) => f.wants).sort((a, b) => URGENT[a.state] - URGENT[b.state] || a.since - b.since || a.id.localeCompare(b.id));
 /** Where Next goes: the most urgent one, or the one after the open one, so that pressing it again goes through them all. */
 export function nextOf(w: DeckWorld): DeckFeature | undefined {
   const list = wanting(w);
@@ -315,7 +357,7 @@ export function tidySlots(slots: DeckSlots, features: DeckFeature[], auto: boole
 // ---- Between the main process and the decks' windows ----
 
 /** What a deck shows, as sent to the window that draws it. */
-export type DeckFrame = { model: DeckModelId; keys: { face: DeckFace; tip?: string }[]; dials: DeckDial[]; strip: { face: DeckStripFace; wide: number }[]; brightness: number };
+export type DeckFrame = { model: DeckModelId; /** The keys' ground (pageGround). */ ground: string; keys: { face: DeckFace; tip?: string }[]; dials: DeckDial[]; strip: { face: DeckStripFace; wide: number }[]; brightness: number };
 export type DeckInput =
   | { t: "down" | "up"; key: number }
   /** The press became something else (dragged off the key). */
@@ -325,8 +367,10 @@ export type DeckInput =
   | { t: "dial"; dial: number; by: number }
   /** The strip touched, so far from its left end (0..1). */
   | { t: "strip"; at: number }
-  /** A touch point (Neo) or a swipe over the strip. */
-  | { t: "page"; by: number };
+  /** A touch point (Neo). */
+  | { t: "page"; by: number }
+  /** A swipe over the strip. */
+  | { t: "swipe"; by: number };
 
 /** The settings (<data folder>/deck.json). */
 export type DeckSettings = {

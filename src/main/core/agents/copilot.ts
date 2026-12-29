@@ -2,6 +2,8 @@
 // runtime (bundled per OS by npm) under the user's own GitHub login: the
 // Copilot CLI's own, or the GitHub CLI's (gh auth login). One runtime process
 // serves every Copilot chat.
+import { copilotLimits } from "../planusage.ts";
+import type { PlanUsage } from "../../../shared/deckinfo.ts";
 import { addUsage, type TurnUsage } from "../../../shared/linernotes.ts";
 import { parseResetsAt } from "../../../shared/quota.ts";
 import type { CopilotClient, CopilotSession, ModelInfo, PermissionRequest, PermissionRequestResult, SessionConfig, Tool } from "@github/copilot-sdk";
@@ -44,6 +46,11 @@ export class CopilotProvider implements AgentProvider {
     return a.isAuthenticated
       ? { ok: true, detail: `logged in${a.login ? ` as ${a.login}` : ""}${a.authType ? ` (${a.authType})` : ""}` }
       : { ok: false, detail: a.statusMessage ?? "not logged in" };
+  }
+
+  /** What is used of the month's premium requests. */
+  async planUsage(): Promise<PlanUsage> {
+    return copilotLimits(await (await this.getClient()).rpc.account.getQuota({}));
   }
 
   async models(): Promise<ModelOption[]> {

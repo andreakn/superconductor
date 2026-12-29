@@ -7,6 +7,7 @@ import {
   type DeckDo,
   type DeckFace,
   type DeckFeature,
+  type DeckInfoFace,
   type DeckKey,
   type DeckModel,
   type DeckOffers,
@@ -16,11 +17,15 @@ import {
   type DeckStripFace,
   type DeckView,
   type DeckWorld,
+  hiddenWants,
+  inView,
   openFeature,
   overKeys,
+  parkedHere,
   wanting,
 } from "./deck.ts";
-import { BUILTIN_PAGES, type DeckInUse, type DeckItem, isBuiltinPage, item, stripRoom } from "./decksetup.ts";
+import { infoLabel } from "./deckinfo.ts";
+import { BUILTIN_PAGES, type DeckInUse, type DeckItem, item, stripRoom } from "./decksetup.ts";
 
 /** What an entry knows when it is drawn. */
 export type DeckCtx = {
@@ -36,17 +41,21 @@ export type DeckCtx = {
   of: number;
   /** How many pages the page has now. */
   pages: number;
+  /** The place (DeckSlots) this key shows, on home. */
+  place?: number;
+  /** The strip's views (the dials' names first), which one it shows, and how many blocks of each say that something is bad. */
+  strip?: { views: { id: string; name: string; bad: number }[]; at: number };
 };
 export type DeckOption = {
   id: string;
   label: string;
-  kind: "choice" | "text" | "long" | "page";
+  kind: "choice" | "text" | "long" | "page" | "script";
   choices?: readonly { value: string; label: string }[];
   /** Used when nothing is chosen. */
   standard?: string;
   hint?: string;
 };
-export type DeckTurned = { icon: DeckSign; label: string; sub?: string; left: DeckDo; right: DeckDo };
+export type DeckTurned = { icon: DeckSign; label: string; sub?: string; dim?: true; left: DeckDo; right: DeckDo };
 export type DeckStripped = { face: DeckStripFace; tap?: DeckDo };
 export type DeckEntry = {
   id: string;
@@ -71,7 +80,7 @@ const dim = (icon: DeckSign, label: string, tip?: string): DeckKey => ({ face: c
 /** Pulses this long after it began to ask. */
 export const PULSE_MS = 10_000;
 
-export function featureKey(f: DeckFeature, o: { open?: boolean; picked?: boolean; tap?: DeckDo; hold?: DeckDo }): DeckKey {
+export function featureKey(f: DeckFeature, o: { open?: boolean; on?: boolean; picked?: boolean; tap?: DeckDo; hold?: DeckDo }): DeckKey {
   return {
     face: {
       t: "feature",
@@ -84,6 +93,7 @@ export function featureKey(f: DeckFeature, o: { open?: boolean; picked?: boolean
       ...(f.state === "needs" ? { pulse: f.since + PULSE_MS } : {}),
       ...(f.chat ? {} : { stage: f.stage ?? 0 }),
       ...(o.open ? { open: true as const } : {}),
+      ...(o.on ? { on: true as const } : {}),
       ...(o.picked ? { picked: true as const } : {}),
     },
     ...(o.tap ? { tap: o.tap } : {}),
@@ -103,7 +113,47 @@ export const homeRoom = (use: DeckInUse): number => {
   return all.filter((k) => k?.id === "feature").length;
 };
 export const homePages = (slots: DeckSlots, use: DeckInUse): number => Math.max(1, Math.ceil(slots.length / Math.max(1, homeRoom(use))));
-export const offDeck = (w: DeckWorld, slots: DeckSlots): DeckFeature[] => w.features.filter((f) => !slots.includes(f.id));
+/** Those without a key: the parked ones, then the others (a wish worked unsupervised, say). */
+export const offDeck = (w: DeckWorld, slots: DeckSlots): DeckFeature[] => [...parkedHere(w), ...inView(w)].filter((f) => !slots.includes(f.id));
+
+/** Home's keys for features, by the row of the deck they are in: how many each has, and which of them all its first one is. */
+export const homeRows = (use: DeckInUse): { from: number; n: number }[] => {
+  const own = use.pages.home;
+  const cols = use.model.cols;
+  const rows = Array.from({ length: use.model.rows }, (_, r) =>
+    Array.from({ length: cols }, (_, i) => r * cols + i).filter((k) => {
+      const all = use.everywhere[k];
+      return all ? all.id === "feature" : own ? own.keys[k]?.id === "feature" : true;
+    }).length,
+  );
+  return rows.map((n, r) => ({ from: rows.slice(0, r).reduce((a, b) => a + b, 0), n })).filter((r) => r.n > 0);
+};
+/**
+ * The place the n-th of home's feature keys shows. Each row of keys is a window on a row that goes on to the right,
+ * home's pages one beside the other: a dial moves it by a column, the pages by a whole deck.
+ */
+export function placeOf(use: DeckInUse, v: DeckView, n: number): number {
+  const rows = homeRows(use);
+  const row = rows.find((r) => n < r.from + r.n);
+  if (!row) return n;
+  const col = v.at * row.n + (n - row.from) + (v.slide ?? 0);
+  return Math.floor(col / row.n) * homeRoom(use) + row.from + (col % row.n);
+}
+/** How far home's keys can go to the side, from page `at`; and the features out of view, on either side. */
+export function slideOf(use: DeckInUse, slots: DeckSlots, v: DeckView): { max: number; left: number; right: number } {
+  const rows = homeRows(use);
+  const room = homeRoom(use);
+  const out = { max: 0, left: 0, right: 0 };
+  slots.forEach((id, i) => {
+    const row = rows.find((r) => i % room >= r.from && i % room < r.from + r.n);
+    if (!id || !row) return;
+    const col = (Math.floor(i / room) - v.at) * row.n + (i % room) - row.from;
+    out.max = Math.max(out.max, col - row.n + 1);
+    if (col < (v.slide ?? 0)) out.left++;
+    else if (col >= (v.slide ?? 0) + row.n) out.right++;
+  });
+  return out;
+}
 
 // ---- The open feature ----
 
@@ -273,6 +323,43 @@ const steps = (id: string, group: DeckGroup, label: string, icon: DeckSign, hint
 
 const pageName = (use: DeckInUse, id: string): string => use.pages[id]?.name ?? BUILTIN_PAGES.find((p) => p.id === id)?.label ?? "Page";
 
+/** The parking lot's key, wherever it leads there. */
+function lotKey(c: DeckCtx): DeckKey {
+  const [parked, all] = [parkedHere(c.w), offDeck(c.w, c.slots)];
+  if (c.v.page === "off") return { face: control("square-parking", "Parking lot", { on: true, sub: "home" }), tap: { do: "page", page: "home" } };
+  if (!all.length) return dim("square-parking", "Parking lot", "Nothing is parked");
+  const waits = parked.filter((f) => f.wants);
+  const hot = waits.some((f) => f.state === "needs" || f.state === "failing");
+  return {
+    face: control("square-parking", "Parking lot", { sub: parked.length ? `${parked.length} parked` : `${all.length} without a key`, ...(waits.length ? { badge: String(waits.length), ...(hot ? { hot: "badge" as const } : {}) } : {}) }),
+    tap: { do: "page", page: "off" },
+    tip: parked.length ? `Parked: ${parked.map((f) => f.label).join(", ")}` : "Live features and chats without a key",
+  };
+}
+
+/** News: the same on a key as on the strip. */
+const news = (id: string, label: string, icon: DeckSign, hint: string, say: (c: DeckCtx, o: Record<string, string>) => { face: Omit<DeckInfoFace, "t">; tap?: DeckDo; tip?: string }, opts?: readonly DeckOption[]): DeckEntry => {
+  const of = (c: DeckCtx, o: Record<string, string>) => {
+    const s = say(c, o);
+    return { ...s, face: { t: "info" as const, ...s.face } };
+  };
+  return { id, group: "To read", label, icon, hint, ...(opts ? { opts } : {}), key: of, strip: (c, o) => { const { face, tap } = of(c, o); return { face, ...(tap ? { tap } : {}) }; } };
+};
+const LIMITS = [
+  { value: "five_hour", label: "Claude, 5 hours" },
+  { value: "seven_day", label: "Claude, the week" },
+  { value: "seven_day_opus", label: "Claude, the week for Opus" },
+  { value: "seven_day_sonnet", label: "Claude, the week for Sonnet" },
+  { value: "copilot", label: "Copilot, the month" },
+];
+/** "14:30" today, else "Thu 09:00", or the day when that is far off. */
+export function whenShort(at: number, now = Date.now()): string {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === new Date(now).toDateString()) return time;
+  return at - now < 6.5 * 86_400_000 ? `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${time}` : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
 export const DECK_ENTRIES: readonly DeckEntry[] = [
   // Features
   {
@@ -283,7 +370,7 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
     hint: "The next of your features and chats, in the places you gave them. Fills in order, over more pages when there are more",
     flow: {},
     key(c) {
-      const slot = c.v.page === "home" ? c.v.at * c.of + c.n : c.n;
+      const slot = c.place ?? c.n;
       const f = c.w.features.find((x) => x.id === c.slots[slot]);
       const drop: DeckDo | undefined = c.v.moving !== undefined ? { do: "drop", slot } : undefined;
       if (!f) {
@@ -296,7 +383,7 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
     },
   },
   { id: "wants", group: "Features", label: "One that wants you", icon: "bell", hint: "The most urgent one now, then the next: these keys change by themselves", flow: {}, key: (c) => listed(c, wanting(c.w)[c.n]) },
-  { id: "working", group: "Features", label: "One at work", icon: "bot", hint: "A feature an agent works on now. These keys change by themselves", flow: {}, key: (c) => listed(c, c.w.features.filter((f) => f.busy)[c.n]) },
+  { id: "working", group: "Features", label: "One at work", icon: "bot", hint: "A feature an agent works on now. These keys change by themselves", flow: {}, key: (c) => listed(c, inView(c.w).filter((f) => f.busy)[c.n]) },
   { id: "offdeck", group: "Features", label: "One without a key", icon: "ellipsis", hint: "Features and chats that have no place of their own; hold one to give it a place", flow: { count: (c) => offDeck(c.w, c.slots).length }, key: (c) => { const f = offDeck(c.w, c.slots)[c.n]; return listed(c, f, f && { do: "put", id: f.id }); } },
   {
     id: "next",
@@ -309,11 +396,50 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
       return list.length ? { face: control("bell", "Next", { badge: String(list.length), ...(list[0].state === "needs" || list[0].state === "failing" ? { hot: "badge" as const } : {}) }), tap: { do: "next" }, tip: `Opens the most urgent: ${list[0].title}` } : dim("bell", "Next", "Nothing waits for you");
     },
   },
+  {
+    id: "orchestra",
+    group: "Features",
+    label: "Orchestra",
+    icon: "p:guitar",
+    hint: "Which orchestra the deck shows: each press the next, then all of them. Its badge counts what waits for you in the others",
+    key(c) {
+      if (!c.w.orchestras?.length) return dim("p:guitar", "Orchestra", "Nothing live is in an orchestra");
+      const waits = hiddenWants(c.w);
+      const hot = waits.some((f) => f.state === "needs" || f.state === "failing");
+      return {
+        face: control("p:guitar", c.w.orchestra ?? "All", { sub: "orchestra", ...(waits.length ? { badge: String(waits.length), ...(hot ? { hot: "badge" as const } : {}) } : {}) }),
+        tap: { do: "orchestra" },
+        tip: waits.length ? `Waiting in other orchestras: ${waits.map((f) => f.label).join(", ")}` : c.w.orchestra ? "Shows the next orchestra" : "Every orchestra is shown; a press shows one at a time",
+      };
+    },
+  },
+  {
+    id: "lot",
+    group: "Features",
+    label: "Parking lot",
+    icon: "square-parking",
+    hint: "Shows what you parked, in the orchestra the deck is on; pressed there, home. Its badge counts those that wait for you",
+    key: lotKey,
+  },
+  {
+    id: "slide",
+    group: "Features",
+    label: "Sideways",
+    icon: "chevrons-left-right",
+    hint: "Turned: home's features move to the side, a column at a time, when there are more than fit. Pressed: back to the first",
+    key: (c) => (c.v.page === "home" && (c.v.slide || c.v.at) ? { face: control("arrow-left-to-line", "The first"), tap: { do: "slide" } } : dim("arrow-left-to-line", "The first", "Home shows its first features")),
+    turn(c) {
+      const s = slideOf(c.use, c.slots, c.v);
+      const [left, right]: DeckDo[] = [{ do: "slide", by: -1 }, { do: "slide", by: 1 }];
+      const more = c.v.page === "home" && s.left + s.right > 0;
+      return { icon: "chevrons-left-right", label: "Sideways", sub: more ? `${s.left ? `← ${s.left}` : ""}${s.left && s.right ? "  ·  " : ""}${s.right ? `${s.right} →` : ""}` : c.v.page === "home" ? "all in view" : "on Home", ...(more ? {} : { dim: true as const }), left, right };
+    },
+  },
   { id: "features", group: "Features", label: "Through the features", icon: "bell", hint: "Opens the one before or after, in the order of the keys", turn: (c) => ({ icon: "bell", label: c.f?.label ?? "Features", left: { do: "step", by: -1 }, right: { do: "step", by: 1 } }) },
   { id: "new", group: "Features", label: "New", icon: "plus", hint: "A new feature; held, a wish", key: () => ({ face: control("plus", "New", { sub: "hold: wish" }), tap: command("newFeature"), hold: command("addWish") }) },
   simple("wish", "Features", "Wish", "sparkles", "Adds a wish", command("addWish")),
   // The open feature
-  { id: "self", group: "The open feature", label: "The open feature", icon: "p:compass", hint: "Its key, and between its page and home", key: (c) => (c.f ? featureKey(c.f, { open: true, tap: c.v.page === "home" || !isBuiltinPage(c.v.page) ? { do: "page", page: "feature" } : { do: "page", page: "home" } }) : BLANK) },
+  { id: "self", group: "The open feature", label: "The open feature", icon: "p:compass", hint: "Its key: lit while its page is shown, and then a press goes home; from another page, to its page", key: (c) => (c.f ? featureKey(c.f, { open: true, on: c.v.page === "feature", tap: { do: "page", page: c.v.page === "feature" ? "home" : "feature" } }) : BLANK) },
   { id: "tab", group: "The open feature", label: "One of its tabs", icon: "message-circle", hint: "Shows the tab", opts: [{ id: "tab", label: "Tab", kind: "choice", choices: TABS, standard: "chat" }], key: (c, o) => tabKey(c, o.tab) },
   { id: "repo", group: "The open feature", label: "One of its repos", icon: "layers", hint: "Its PR and CI; opens the repo, held its PR on GitHub. Fills in order", flow: { count: (c) => c.f?.repos.length ?? 0 }, key: (c) => { const r = c.f?.repos[c.n]; return r ? repoKey(r) : BLANK; } },
   {
@@ -330,7 +456,19 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
     },
   },
   onOpen("terminal", "The open feature", "Terminal", "terminal", "Opens and closes the terminal drawer", () => command("toggleTerminal")),
-  { id: "keep", group: "The open feature", label: "On or off the deck", icon: "pin-off", hint: "Gives the open feature a key, or takes its key away", key: (c) => (!c.f ? dim("pin-off", "Take off") : c.slots.includes(c.f.id) ? { face: control("pin-off", "Take off", { sub: "the deck" }), tap: { do: "takeOff", id: c.f.id } } : { face: control("plus", "Give a key", { sub: "on the deck" }), tap: { do: "put", id: c.f.id } }) },
+  {
+    id: "keep",
+    group: "The open feature",
+    label: "Park",
+    icon: "circle-parking",
+    hint: "Sends the open feature to the parking lot: off the deck, and not among those that call for you. Pressed for a parked one, it is back on the keys",
+    key(c) {
+      if (!c.f) return dim("circle-parking", "Park");
+      if (c.w.parked?.includes(c.f.id)) return { face: control("circle-parking-off", "Unpark", { sub: "back on the keys" }), tap: { do: "put", id: c.f.id } };
+      if (!c.slots.includes(c.f.id)) return { face: control("plus", "Give a key", { sub: "hold: park" }), tap: { do: "put", id: c.f.id }, hold: { do: "takeOff", id: c.f.id } };
+      return { face: control("circle-parking", "Park", { sub: c.f.label }), tap: { do: "takeOff", id: c.f.id }, tip: `Parks ${c.f.title}` };
+    },
+  },
   // Its work
   { id: "step", group: "Its work", label: "Next step", icon: "circle-check", hint: "What its header offers now: Create PRs, Fix CI or Merge (pressed twice)", key: stepKey },
   { id: "create", group: "Its work", label: "Create PRs", icon: "git-pull-request-create-arrow", hint: "Creates the PRs there are to create", key: (c) => offered(c, "git-pull-request-create-arrow", "Create PRs", "create", offersOf(c)?.create, true) },
@@ -467,10 +605,7 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
     opts: [{ id: "page", label: "Page", kind: "page", standard: "home" }],
     key(c, o) {
       const at = Number(o.at) || 0;
-      if (o.page === "off") {
-        const n = offDeck(c.w, c.slots).length;
-        return n ? { face: control("ellipsis", "Off deck", { badge: String(n) }), tap: { do: "page", page: "off" }, tip: "Live features and chats without a key" } : dim("ellipsis", "Off deck");
-      }
+      if (o.page === "off") return lotKey(c);
       if (at) return { face: control("eighth-notes", `Keys ${at + 1}`), tap: { do: "page", page: "home", at } };
       if (o.page === "home") return { face: control("house", "Home"), tap: { do: "page", page: "home" } };
       const here = c.v.page === o.page;
@@ -479,6 +614,20 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
   },
   { id: "turn", group: "The deck", label: "More keys", icon: "chevron-right", hint: "The rest of a page that does not fit on one", key: (c) => (c.pages > 1 ? { face: control("chevron-right", "More keys", { sub: `${c.v.at + 1} / ${c.pages}` }), tap: { do: "turn", by: 1 } } : BLANK) },
   { id: "pages", group: "The deck", label: "Through the pages", icon: "layers", hint: "Home's pages, then your own", turn: (c) => ({ icon: "layers", label: "Pages", ...(c.pages > 1 ? { sub: `${c.v.at + 1} / ${c.pages}` } : {}), left: { do: "turn", by: -1 }, right: { do: "turn", by: 1 } }) },
+  {
+    id: "stripView",
+    group: "The deck",
+    label: "The touch-screen",
+    icon: "panel-bottom",
+    hint: "What the strip shows: what the dials do, how Superconductor does, your own scripts. Its badge counts blocks that say something is wrong in a view you do not see",
+    key(c) {
+      const s = c.strip;
+      if (!s || s.views.length < 2) return dim("panel-bottom", "Strip", c.m.strip ? "It has one view" : "This deck has no touch-screen");
+      const bad = s.views.reduce((n, v, i) => n + (i === s.at ? 0 : v.bad), 0);
+      return { face: control("panel-bottom", s.views[s.at].name, { sub: `strip ${s.at + 1} / ${s.views.length}`, ...(bad ? { badge: String(bad), hot: "badge" as const } : {}) }), tap: { do: "stripView", by: 1 }, hold: { do: "stripView", to: s.views[0].id }, tip: `The strip shows: ${s.views[s.at].name}. A press shows ${s.views[(s.at + 1) % s.views.length].name}, held the dials` };
+    },
+    turn: (c) => ({ icon: "panel-bottom", label: c.strip?.views[c.strip.at]?.name ?? "Strip", left: { do: "stripView", by: -1 }, right: { do: "stripView", by: 1 } }),
+  },
   { id: "brightness", group: "The deck", label: "Brightness", icon: "sun", hint: "Brighter and darker", key: () => ({ face: control("sun", "Brightness"), tap: { do: "brightness" } }), turn: () => ({ icon: "sun", label: "Brightness", left: { do: "brightness", by: -10 }, right: { do: "brightness", by: 10 } }) },
   // To read
   { id: "dial", group: "To read", label: "What the dial does", icon: "chevrons-up-down", hint: "The names of the dial under it; touched, the dial is pressed" },
@@ -513,10 +662,49 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
       const list = wanting(c.w);
       const f = list[0];
       if (f) return { face: { t: "read", text: `${f.label}: ${f.waitingFor ?? "wants you"}`, ...(list.length > 1 ? { sub: `and ${list.length - 1} more` } : {}), ...(f.state === "needs" ? { tone: "ask" as const } : {}) }, tap: opening(f) };
-      const busy = c.w.features.filter((x) => x.busy);
+      const busy = inView(c.w).filter((x) => x.busy);
       return { face: busy.length ? { t: "read", text: busy.map((x) => x.label).join(", "), sub: `${busy.length} at work` } : { t: "read", text: "All quiet", tone: "dim" } };
     },
   },
+  news("agents", "Agents at work", "bot", "How many chats an agent works in now; touched, the Agents screen", (c) => {
+    const busy = c.w.features.filter((f) => f.busy);
+    const n = c.w.agents ?? busy.length;
+    return { face: { label: "Agents at work", value: String(n), ...(busy.length ? { sub: busy.map((f) => f.label).join(", ") } : { sub: "all quiet", tone: "off" as const }) }, tap: command("deckScreen:agents") };
+  }),
+  news("waiting", "Waiting for you", "bell", "How many features wait for you, in the orchestra the deck is on; touched, the most urgent opens", (c) => {
+    const list = wanting(c.w);
+    if (!list.length) return { face: { label: "Waiting for you", value: "0", sub: "nothing", tone: "off" } };
+    return { face: { label: "Waiting for you", value: String(list.length), sub: list.map((f) => f.label).join(", "), tone: list[0].state === "needs" || list[0].state === "failing" ? "bad" : "warn" }, tap: { do: "next" } };
+  }),
+  news(
+    "quota",
+    "What is used of your plan",
+    "gauge",
+    "How much of a limit of your Claude or Copilot plan is used, and when it begins again; touched, the Usage screen",
+    (c, o) => {
+      const which = LIMITS.find((l) => l.value === o.which) ?? LIMITS[0];
+      const u = c.w.usage?.(which.value === "copilot" ? "copilot" : "claude");
+      const l = u?.limits.find((x) => x.id === which.value);
+      const label = which.label.replace("Claude, the week for ", "Week, ");
+      const tap = command("deckScreen:usage");
+      if (!l) return { face: { label, value: "–", sub: !u ? "asking…" : u.none ? "your login does not tell" : "no such limit", tone: "off" }, tap };
+      return { face: { label, value: `${Math.round(l.used)} %`, sub: l.resets ? `used, until ${whenShort(l.resets)}` : "used", at: l.used / 100, ...(l.used >= 90 ? { tone: "bad" as const } : l.used >= 75 ? { tone: "warn" as const } : {}) }, tap };
+    },
+    [{ id: "which", label: "Which limit", kind: "choice", choices: LIMITS, standard: "five_hour" }],
+  ),
+  news(
+    "script",
+    "From one of your scripts",
+    "scroll-text",
+    "What a script of yours found (Configure → Stream Deck says how to make one). Touched, the page it names opens, else it runs again",
+    (c, o) => {
+      const b = c.w.info?.find((x) => x.id === o.block);
+      if (!b) return { face: { label: o.block ? infoLabel(o.block) : "A script", value: "–", sub: o.block ? "nothing by that name now" : "choose which", tone: "off" } };
+      return { face: { label: b.label, value: b.value, ...(b.sub ? { sub: b.sub } : {}), ...(b.tone ? { tone: b.tone } : {}), ...(b.at === undefined ? {} : { at: b.at }) }, tap: b.url ? { do: "url", url: b.url } : { do: "info", script: b.script }, tip: b.url ?? `Runs ${b.script} again` };
+    },
+    [{ id: "block", label: "Which block", kind: "script" }],
+  ),
+  { id: "blank", group: "To read", label: "Nothing", icon: "square", hint: "An empty part of the strip", strip: () => ({ face: { t: "read", text: "" } }) },
   { id: "title", group: "To read", label: "The open feature", icon: "p:compass", hint: "Its whole title, and what it waits for", strip: (c) => (c.f ? { face: { t: "read", text: c.f.title, ...(c.f.waitingFor ? { sub: `waiting for: ${c.f.waitingFor}` } : {}) }, tap: { do: "page", page: "feature" } } : { face: { t: "read", text: "No feature open", tone: "dim" } }) },
   {
     id: "status",

@@ -180,15 +180,16 @@ export function startScreen(api: DeckApi): void {
   function draw(): void {
     if (!frame || !model) return;
     const now = Date.now();
+    const { ground } = frame;
     frame.keys.forEach(({ face, tip }, i) => {
       const b = keys[i];
       const c = b?.firstElementChild as HTMLCanvasElement | undefined;
       const moving = moves(face, now);
-      const what = `${JSON.stringify(face)}${moving ? step : ""}`;
+      const what = `${ground}${JSON.stringify(face)}${moving ? step : ""}`;
       if (!c || drawn[i] === what) return;
       drawn[i] = what;
       const ctx = c.getContext("2d");
-      if (ctx) drawKey(ctx, c.width, c.height, face, step, now);
+      if (ctx) drawKey(ctx, c.width, c.height, face, step, now, ground);
       const name = tip ?? keyWords(face);
       if (b.title !== name) b.title = name;
       b.setAttribute("aria-label", keyWords(face, tip));

@@ -18,20 +18,25 @@ import {
   DECK_MODELS,
   deckLabel,
   deckModel,
+  hiddenWants,
   HOME,
   LABEL_MAX,
   modelOfUsb,
   moveSlot,
   nextOf,
   overKeys,
+  pageGround,
+  parkedHere,
   putOnSlot,
   stepOf,
   tidySlots,
   wanting,
 } from "../src/shared/deck.ts";
+import { addView, removeView, setViewParts } from "../src/shared/deckedit.ts";
+import type { InfoBlock } from "../src/shared/deckinfo.ts";
 import { choose, DECK_ENTRIES, deckEntry, DECK_GROUPS, homeRoom, itemName, optionsOf, wholeOnStrip } from "../src/shared/deckitems.ts";
-import { deckNow, ownPages, turnPage } from "../src/shared/deckpages.ts";
-import { type DeckSetup, fitParts, inUse, item, readSetup, readSetups, resizePart, stripRoom } from "../src/shared/decksetup.ts";
+import { deckNow, ownPages, stripViews, turnPage } from "../src/shared/deckpages.ts";
+import { type DeckSetup, fitParts, inUse, item, NOTHING, readSetup, readSetups, resizePart, stripRoom } from "../src/shared/decksetup.ts";
 import { PICTURES } from "../src/shared/pictures-data.ts";
 
 const feature = (id: string, o: Partial<DeckFeature> = {}): DeckFeature => ({ id, title: `Title ${id}`, label: id, icon: "rocket", hue: "sky", state: "done", since: 0, repos: [{ name: "shop" }], ...o });
@@ -61,7 +66,7 @@ test("every deck: each key is a feature's or a control's, once, and the way to e
       assert.ok([...p.keys, ...p.dials].some((k) => k.tap?.do === "page" && k.tap.page === "home"), `${m.id}: home from ${page}`);
     }
   }
-  assert.deepEqual(DECK_MODELS.map((m) => homeRoom(inUse(m))), [4, 6, 8, 10, 24, 30, 24]);
+  assert.deepEqual(DECK_MODELS.map((m) => homeRoom(inUse(m))), [4, 6, 8, 10, 24, 27, 24]);
 });
 
 test("USB models by the library's names", () => {
@@ -234,16 +239,33 @@ function rig(w: DeckWorld, model: DeckModelId = "xl") {
   return { decks, done, frames, state, last, keyOf, down, up, tap, pass, set: (n: DeckWorld) => ((state.w = n), decks.refresh()) };
 }
 
-test("a press opens the feature, at the chat that asks; pressed again, its own page", () => {
+test("one press opens the feature, at the chat that asks, and its own page; its lit key goes home", () => {
   const r = rig(world([feature("a"), feature("b", { state: "needs", wantsChat: "c9", wants: true })]));
   r.tap("b");
   assert.deepEqual(r.done, [{ do: "open", id: "b", chat: "c9" }]);
   // Open at once on the deck, before the window has said so.
-  assert.equal((r.last().keys[1].face as { open?: true }).open, true);
+  assert.ok(r.last().keys.some((k) => words(k) === "Plan"));
+  assert.equal((r.last().keys[0].face as { on?: true }).on, true);
+  assert.notEqual(r.last().ground, "#000000", "and its ground says it is not home");
   r.set(world(r.state.w.features, { feature: "b" }));
+  r.tap("b");
+  assert.equal(r.last().ground, "#000000");
+  assert.equal((r.last().keys[1].face as { open?: true }).open, true);
+  assert.equal((r.last().keys[1].face as { on?: true }).on, undefined);
   r.tap("b");
   assert.ok(r.last().keys.some((k) => words(k) === "Plan"));
   assert.equal(r.done.length, 1, "nothing more was opened");
+});
+
+test("a feature opened from the deck stays the one shown while the window is on its way, not for ever", () => {
+  const r = rig(world([feature("a"), feature("b")], { feature: "a" }));
+  r.tap("b");
+  // Another screen on the way there (its hall is loaded first), then nothing.
+  r.set(world(r.state.w.features, null));
+  assert.equal((r.last().keys[0].face as { on?: true }).on, true);
+  r.pass(4_100);
+  r.decks.refresh();
+  assert.equal(r.last().ground, "#000000");
 });
 
 test("held, a feature is picked up; the next key takes it, and it is saved", () => {
@@ -329,12 +351,13 @@ test("locked, the keys are dark and dead", () => {
   assert.equal(r.done.length, 1);
 });
 
-test("a feature taken off stays off; one that ends leaves its place empty", () => {
+test("a feature parked stays off the deck; one that ends leaves its place empty", () => {
   const fs = [feature("a"), feature("b")];
   const r = rig(world(fs, { feature: "a" }));
   r.tap("a");
-  r.tap("Take off");
+  r.tap("Park");
   assert.deepEqual(r.decks.slots, [null, "b"]);
+  assert.equal(r.last().ground, "#000000", "it is home again");
   r.set(world([...fs, feature("c")], { feature: "a" }));
   assert.deepEqual(r.decks.slots, ["c", "b"]);
   r.set(world([fs[1]]));
@@ -574,6 +597,13 @@ test("parts of the strip always fill it", () => {
   assert.deepEqual(wide(resizePart([p("dial", 1), p("ask", 4), p("dial", 1)], 1, 2, 6)), [1, 2, 1, 1, 1]);
   assert.deepEqual(wide(resizePart([p("dial", 1), p("dial", 1), p("ask", 3), p("dial", 1)], 1, 3, 6)), [1, 3, 1, 1]);
   assert.deepEqual(wide(resizePart([p("dial", 1), p("dial", 1)], 0, 9, 2)), [2]);
+  // On a view of news: empty room is taken first, and what comes free is empty.
+  const view = [p("agents", 2), p("quota", 3), p("blank", 3)];
+  const ids = (l: { item: { id: string }; wide: number }[]) => l.map((x) => `${x.item.id}${x.wide}`).join(" ");
+  assert.equal(ids(resizePart(view, 0, 4, 8, NOTHING)), "agents4 quota3 blank1");
+  assert.equal(ids(resizePart(view, 0, 6, 8, NOTHING)), "agents6 quota2");
+  assert.equal(ids(resizePart(view, 1, 1, 8, NOTHING)), "agents2 quota1 blank2 blank3");
+  assert.equal(ids(resizePart(view, 0, 8, 8, NOTHING)), "agents8");
 });
 
 test("a setup from a file or pasted: what is wrong is left out, what is unknown is kept but empty", () => {
@@ -583,4 +613,172 @@ test("a setup from a file or pasted: what is wrong is left out, what is unknown 
   assert.deepEqual(s, { id: "x", name: "Setup", model: "mini", everywhere: { 5: { id: "more" } }, pages: { home: { keys: [{ id: "fromTheFuture", opt: { b: "c" } }, null, null, null, null, null] } }, dials: { always: [] } });
   assert.equal(deckNow(open(), [], HOME, deckModel("mini"), s).keys[0].face.t, "blank");
   assert.deepEqual(readSetups({ list: [s, s], use: { mini: "x", xl: "x" } }).use, { mini: "x" });
+});
+
+// ---- Orchestras, the parking lot, sideways, and what the strip shows ----
+
+test("the orchestra key goes through them and back to all; its badge counts what waits out of sight", () => {
+  const fs = [feature("a", { line: "Shop" }), feature("b", { line: "Home", wants: true, state: "needs" }), feature("c"), feature("d", { line: "Shop", wants: true, state: "review" })];
+  const r = rig(world(fs), "plus-xl");
+  const key = () => r.last().keys.map((k) => k.face).find((f) => f.t === "control" && f.sub === "orchestra") as { label: string; badge?: string; hot?: string };
+  const press = () => r.tap(key().label);
+  const shown = () => r.last().keys.flatMap((k) => (k.face.t === "feature" ? [k.face.label] : []));
+  assert.deepEqual([key().label, key().badge, shown()], ["All", undefined, ["a", "b", "c", "d"]], "all of them: nothing is hidden");
+  press();
+  assert.deepEqual([key().label, key().badge, shown()], ["Home", "1", ["b", "c"]], "one of no orchestra is in each");
+  press();
+  assert.deepEqual([key().label, key().badge, key().hot, shown()], ["Shop", "1", "badge", ["a", "c", "d"]]);
+  assert.deepEqual(readSaved(JSON.parse(readFileSync(join(dir, "deck.json"), "utf8"))).orchestra, "Shop", "it is there again after a restart");
+  // Moved here, it keeps its place among all.
+  r.decks.input("d", { t: "drag", from: 0, to: 8 });
+  assert.deepEqual(shown(), ["c", "d", "a"]);
+  press();
+  assert.deepEqual([key().label, shown()], ["All", ["a", "b", "c", "d"]]);
+  press();
+  press();
+  assert.deepEqual(shown(), ["c", "d", "a"], "each orchestra has its own places");
+});
+
+test("an orchestra that has nothing live left stays until the key is pressed; its next feature is there at once", () => {
+  const r = rig(world([feature("a", { line: "Shop" }), feature("b", { line: "Home" })]), "plus-xl");
+  r.tap("All");
+  r.set(world([feature("a", { line: "Shop" })]));
+  assert.equal(r.decks.orchestra, "Home");
+  assert.ok(!r.last().keys.some((k) => k.face.t === "feature"));
+  r.set(world([feature("a", { line: "Shop" }), feature("n", { line: "Home" })]));
+  assert.equal(words(r.last().keys[0] as DeckKey), "n");
+  r.set(world([feature("a", { line: "Shop" })]));
+  r.tap("Home");
+  assert.equal(r.decks.orchestra, "Shop");
+  r.tap("Shop");
+  assert.deepEqual((r.last().keys[r.keyOf("All")].face as { sub?: string }).sub, "orchestra");
+});
+
+test("Next and the counts are the shown orchestra's, without what is parked", () => {
+  const fs = [feature("a", { line: "Shop", wants: true, state: "needs" }), feature("b", { line: "Home", wants: true, state: "needs" }), feature("c", { line: "Shop", wants: true, state: "needs" })];
+  const w = { orchestras: ["Home", "Shop"], orchestra: "Shop", parked: ["c"] };
+  assert.deepEqual(wanting(world(fs, null, w)).map((f) => f.id), ["a"]);
+  assert.deepEqual(hiddenWants(world(fs, null, w)).map((f) => f.id), ["b"]);
+  assert.deepEqual(parkedHere(world(fs, null, w)).map((f) => f.id), ["c"]);
+  assert.deepEqual(parkedHere(world(fs, null, { ...w, orchestra: "Home" })), []);
+});
+
+test("the parking lot: its key says how many are there and wait, shows them, and gives them back", () => {
+  const fs = [feature("a"), feature("b", { wants: true, state: "needs" })];
+  const r = rig(world(fs, { feature: "b" }), "plus-xl");
+  const lot = () => r.last().keys[r.keyOf("Parking lot")].face as { sub?: string; badge?: string; hot?: string; dim?: true; on?: true };
+  assert.equal(lot().dim, true);
+  r.tap("Park");
+  assert.deepEqual([lot().sub, lot().badge, lot().hot], ["1 parked", "1", "badge"]);
+  assert.ok(!r.last().keys.some((k) => k.face.t === "feature"  && k.face.label === "b"), "hidden from the deck");
+  assert.equal(r.last().dials[0].badge, undefined, "and Next does not go there");
+  r.tap("Parking lot");
+  assert.equal(lot().on, true);
+  assert.equal(r.last().ground, pageGround("off"));
+  const k = r.keyOf("b");
+  r.down(k);
+  r.pass(HOLD_MS);
+  r.up(k);
+  assert.deepEqual(r.decks.slots, ["a", "b"], "held, it has a key again");
+  r.tap("Parking lot");
+  assert.equal(r.last().ground, "#000000");
+});
+
+test("more features than keys: the dial moves them all to the side, its press goes back", () => {
+  const fs = Array.from({ length: 31 }, (_, i) => feature(`f${i}`));
+  const r = rig(world(fs), "plus-xl");
+  const row = (n: number) => r.last().keys.slice(n * 9, n * 9 + 9).map((k) => (k.face.t === "feature" ? k.face.label : ""));
+  const f = (...n: number[]) => n.map((i) => (i < 0 ? "" : `f${i}`));
+  const turn = (by: number) => r.decks.input("d", { t: "dial", dial: 2, by });
+  assert.deepEqual(row(0), f(0, 1, 2, 3, 4, 5, 6, 7, 8));
+  assert.equal(r.last().dials[2].sub, "4 →");
+  turn(1);
+  assert.deepEqual([row(0), row(1), row(2)], [f(1, 2, 3, 4, 5, 6, 7, 8, 27), f(10, 11, 12, 13, 14, 15, 16, 17, -1), f(19, 20, 21, 22, 23, 24, 25, 26, -1)]);
+  assert.equal(r.last().dials[2].sub, "← 3  ·  3 →");
+  turn(5);
+  turn(5);
+  assert.deepEqual(row(0), f(4, 5, 6, 7, 8, 27, 28, 29, 30), "no further than the last one");
+  // A press on what is seen opens that one; put down, it goes where it is seen.
+  r.decks.input("d", { t: "drag", from: 5, to: 9 + 8 });
+  assert.equal(row(1)[8], "f27");
+  r.decks.input("d", { t: "dialDown", dial: 2 });
+  r.decks.input("d", { t: "dialUp", dial: 2 });
+  assert.deepEqual(row(0), f(0, 1, 2, 3, 4, 5, 6, 7, 8));
+  // Turned to a page that is mostly empty, the first step to the side fills the keys again.
+  r.decks.input("d", { t: "dial", dial: 5, by: 1 });
+  assert.deepEqual(row(0).slice(0, 4), f(-1, 28, 29, 30));
+  turn(-1);
+  assert.deepEqual(row(0), f(4, 5, 6, 7, 8, -1, 28, 29, 30));
+});
+
+test("with room for all of them the sideways dial does nothing", () => {
+  const r = rig(world([feature("a")]), "plus-xl");
+  assert.equal(r.last().dials[2].dim, true);
+  const n = r.frames.length;
+  r.decks.input("d", { t: "dial", dial: 2, by: 3 });
+  assert.equal(r.frames.length, n);
+});
+
+const news = (id: string, o: Partial<InfoBlock> = {}): InfoBlock => ({ id, script: `${id}.1m.sh`, label: id, value: "1", wide: 2, ...o });
+
+test("the touch-screen's key goes through what it can show, and its badge counts what is wrong out of sight", () => {
+  const info = [news("a", { wide: 8, url: "https://example.com/a" }), news("b", { wide: 6, tone: "bad" }), news("c", { orchestra: "Shop" })];
+  const r = rig(world([feature("a", { busy: true })], { screen: "board" }, { info, usage: () => ({ limits: [{ id: "five_hour", label: "5 hours", used: 92 }] }) }), "plus-xl");
+  const key = () => r.last().keys.map((k) => k.face).find((f) => f.t === "control" && f.sub?.startsWith("strip")) as { label: string; sub: string; badge?: string };
+  const faces = () => r.last().strip.map((p) => (p.face.t === "info" ? `${p.face.label}=${p.face.value}` : p.face.t));
+  assert.deepEqual([key().label, key().sub, key().badge], ["Dials", "strip 1 / 4", "1"]);
+  r.tap("Dials");
+  assert.deepEqual([key().label, faces().slice(0, 4)], ["Superconductor", ["Agents at work=1", "Waiting for you=0", "Claude, 5 hours=92 %", "Claude, the week=–"]]);
+  r.tap("Superconductor");
+  assert.deepEqual([key().label, key().badge, faces()], ["Scripts 1", "1", ["a=1", "read"]]);
+  r.decks.input("d", { t: "strip", at: 0.1 });
+  assert.deepEqual(r.done, [{ do: "url", url: "https://example.com/a" }]);
+  r.decks.input("d", { t: "swipe", by: 1 });
+  assert.deepEqual([key().label, key().badge, faces()], ["Scripts 2", undefined, ["b=1", "c=1", "read"]]);
+  r.decks.input("d", { t: "strip", at: 0.1 });
+  assert.deepEqual(r.done.at(-1), { do: "info", script: "b.1m.sh" });
+  // The view is kept while its blocks change, and gone when there are too few of them.
+  r.set({ ...r.state.w, info: info.slice(0, 1) });
+  assert.equal(key().label, "Dials");
+  r.set({ ...r.state.w, info });
+  assert.equal(key().label, "Scripts 2");
+  const k = r.keyOf("Scripts 2");
+  r.down(k);
+  r.pass(HOLD_MS);
+  r.up(k);
+  assert.equal(key().label, "Dials", "held, the dials again");
+});
+
+test("whatever the strip shows, what is asked is read on it while it is answered", () => {
+  const f = [feature("a", { state: "needs", ask: { chat: "c1", id: "p1", kind: "permission", tool: "Bash", text: "git push", whole: true } })];
+  const r = rig(world(f, { feature: "a" }), "plus-xl");
+  r.tap("Dials");
+  assert.equal(r.last().strip[0].face.t, "info");
+  r.tap("Answer");
+  assert.ok(r.last().strip.some((p) => p.face.t === "read" && p.face.text === "Bash: git push"));
+  r.keyOf("Allow");
+});
+
+test("a setup's own views: parts of half a dial, kept when saved, blank where nothing is", () => {
+  const parts = [{ item: item("script", { block: "a" }), wide: 1 }, { item: item("quota", { which: "seven_day" }), wide: 3 }];
+  const own = readSetup(setup({ views: [{ id: "v", name: "Mine", parts }, { id: "s", name: "All", auto: true }, { id: "v", name: "Twice", parts: [] }] }));
+  assert.deepEqual(own?.views, [{ id: "v", name: "Mine", parts }, { id: "s", name: "All", auto: true }]);
+  const w = world([], null, { info: [news("a")] });
+  const now = deckNow(w, [], HOME, plusXl, own, "v");
+  assert.deepEqual([now.views, now.strip.map((p) => p.wide)], [["dials", "v", "s"], [1, 3, 8]]);
+  assert.equal(deckNow(w, [], HOME, plusXl, own, "gone").stripView, "dials");
+  assert.deepEqual(deckNow(w, [], HOME, plusXl, setup({ views: [] })).views, ["dials"]);
+  assert.equal(readSetup(setup({ model: "xl", views: [] }))?.views, undefined, "a deck without a strip has none");
+  // Editing the one that lays itself out fixes it as it is.
+  const s = setViewParts(setup(), "scripts", [{ item: item("script", { block: "a" }), wide: 6 }], w);
+  assert.deepEqual(s.views?.map((v) => [v.id, v.auto ?? false]), [["app", false], ["scripts", false]]);
+  assert.deepEqual(stripViews(inUse(plusXl, s), w)[1].parts.map((p) => p.wide), [6, 6]);
+  assert.deepEqual(removeView(addView(s, "n", "New"), "app").views?.map((v) => v.id), ["scripts", "n"]);
+});
+
+test("a deck.json of before there were orchestras is read as it was", () => {
+  const was = readSaved({ settings: { model: "xl" }, slots: ["a"], off: ["b"] });
+  assert.deepEqual([was.slots, was.off, was.orchestra, was.places, was.strips], [["a"], ["b"], undefined, [], {}]);
+  assert.deepEqual(readSaved({ places: [["Shop", ["a", 3]], "x", [1, []]], strips: { xl: "app", huge: "x", mini: 4 }, orchestra: "" }).places, [["Shop", ["a", null]]]);
+  assert.deepEqual(readSaved({ strips: { xl: "app", huge: "x", mini: 4 } }).strips, { xl: "app" });
 });

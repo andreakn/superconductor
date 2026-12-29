@@ -3270,6 +3270,9 @@ button.dictate.starting, button.dictate.transcribing { color: var(--accent); cur
 /* Configure → Stream Deck */
 .deck-list { margin: 4px 0 10px; padding-left: 26px; }
 .deck-list code { user-select: all; overflow-wrap: anywhere; }
+.deck-scripts li { margin: 4px 0; }
+.deck-scripts li > span { display: block; overflow-wrap: anywhere; }
+.deck-settings h3 { margin: 18px 0 4px; }
 .deck-light { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
 .deck-light input { width: 220px; }
 
@@ -3303,7 +3306,7 @@ button.dictate.starting, button.dictate.transcribing { color: var(--accent); cur
 .deck-face-strip button:hover { background: #ffffff14; }
 .deck-face-dials { display: flex; justify-content: space-around; margin-top: 12px; }
 .deck-face .deck-face-dials button { width: 44px; height: 44px; border-radius: 50%; border: 2px solid #3c3d41; background: radial-gradient(circle at 50% 18%, #8b8c91 0 3px, #2a2b2e 4px); }
-.deck-when { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; }
+.deck-when { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0; }
 .deck-when .check { margin: 0; }
 .deck-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
 .deck-side h2 { margin: 0; font-size: 15px; }
@@ -3316,7 +3319,8 @@ button.dictate.starting, button.dictate.transcribing { color: var(--accent); cur
 .deck-option select, .deck-option input, .deck-option textarea { width: 100%; }
 .deck-words { display: flex; align-items: center; gap: 6px; }
 .deck-words input { flex: 1; min-width: 0; }
-.deck-wide { display: flex; align-items: center; gap: 8px; }
+.deck-wide label { display: flex; align-items: center; gap: 8px; }
+.deck-wide { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .deck-sign { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .deck-signs input { width: 100%; }
 .deck-signs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 2px; max-height: 180px; margin-top: 6px; overflow: auto; }

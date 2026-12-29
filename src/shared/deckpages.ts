@@ -1,8 +1,9 @@
 // A Stream Deck as it is now: a setup (decksetup.ts) filled from the catalogue (deckitems.ts) with what is known. The
 // same for a deck on USB, the one on screen and the configurator's preview.
 import { type DeckDo, type DeckKey, type DeckModel, type DeckSlots, type DeckStripPart, type DeckTurn, type DeckView, type DeckWorld, HOME, openFeature } from "./deck.ts";
-import { answerKeys, BLANK, DECK_SCREENS, type DeckCtx, deckEntry, homePages, offDeck, optionsOf } from "./deckitems.ts";
-import { BUILTIN_PAGES, type DeckDialSetup, type DeckInUse, type DeckItem, type DeckSetup, type DeckSituation, inUse, isBuiltinPage, item, partAt } from "./decksetup.ts";
+import { packInfo } from "./deckinfo.ts";
+import { answerKeys, BLANK, DECK_SCREENS, type DeckCtx, deckEntry, homePages, homeRows, offDeck, optionsOf, placeOf, slideOf } from "./deckitems.ts";
+import { BUILTIN_PAGES, type DeckDialSetup, type DeckInUse, type DeckItem, type DeckPartSetup, type DeckSetup, type DeckSituation, DIALS_VIEW, fitParts, inUse, isBuiltinPage, item, NOTHING, partAt, viewRoom } from "./decksetup.ts";
 
 /** One item as a key. */
 export function keyOf(it: DeckItem | null | undefined, c: DeckCtx): DeckKey {
@@ -21,8 +22,11 @@ function standardRows(page: string, c: DeckCtx): (DeckItem | null)[][] {
   const width = Math.max(...use.rows.map((r) => r.length), 1);
   const many = (id: string, n: number) => Array.from({ length: n }, () => item(id));
   const tab = (t: string) => item("tab", { tab: t });
-  if (page === "feature" && f?.chat) return [[item("self"), tab("chat"), tab("artifacts")], [item("terminal"), item("stop"), item("keep")]];
-  if (page === "feature") return [[item("self"), ...["chat", "plan", "todo", "artifacts", "run", "prs", "jira"].map(tab)], many("repo", f?.repos.length ?? 0), ["autopilot", "fight", "fix", "copilot", "merge", "terminal", "stop", "keep"].map((id) => item(id))];
+  // What this deck has on every page needs no second place.
+  const always = Object.values(use.everywhere).map((x) => x.id);
+  const others = (ids: string) => ids.split(" ").flatMap((id) => (always.includes(id) ? [] : [item(id)]));
+  if (page === "feature" && f?.chat) return [[item("self"), tab("chat"), tab("artifacts")], others("terminal stop keep")];
+  if (page === "feature") return [[item("self"), ...["chat", "plan", "todo", "artifacts", "run", "prs", "jira"].map(tab)], many("repo", f?.repos.length ?? 0), others("autopilot fight fix copilot merge terminal stop keep")];
   if (page === "answer") {
     const keys = many("option", answerKeys(c).length);
     const say = f?.ask?.kind === "question" ? [item("talk")] : [];
@@ -38,12 +42,11 @@ function standardRows(page: string, c: DeckCtx): (DeckItem | null)[][] {
   if (page === "off") return [many("offdeck", offDeck(w, slots).length)];
   // More: the controls this deck has no key or dial for, the screens, and the rest.
   const all = [...Object.values(use.everywhere), ...use.dials("always").flatMap((d) => [d.press, d.turn])].map((x) => x?.id);
-  const missing = ["next", "answer", "talk", "changes", "run", "step", "new"].filter((id) => !all.includes(id)).map((id) => item(id));
+  const missing = ["next", "answer", "talk", "changes", "run", "step", "new", "orchestra", "lot", "keep", ...(m.strip ? ["stripView"] : [])].filter((id) => !all.includes(id)).map((id) => item(id));
   const rest = [
     item("back"),
     item("forward"),
     ...(w.halls > 1 ? [item("hall")] : []),
-    ...(offDeck(w, slots).length ? [item("page", { page: "off" })] : []),
     ...Array.from({ length: homePages(slots, use) - 1 }, (_, i) => item("page", { page: "home", at: String(i + 1) })),
     ...Object.keys(use.pages).filter((id) => !isBuiltinPage(id)).map((id) => item("page", { page: id })),
     ...(all.includes("brightness") ? [] : [item("brightness")]),
@@ -72,13 +75,14 @@ function draw(list: { key: number; it: DeckItem | null }[], c: DeckCtx): Body {
   }
   const at = ((c.v.at % pages) + pages) % pages;
   const v = { ...c.v, at };
+  const home = c.v.page === "home";
   const seen = new Map<string, number>();
   for (const { key, it } of list) {
     const n = it ? (seen.get(it.id) ?? 0) : 0;
     if (it) seen.set(it.id, n + 1);
     const room = it ? per.get(it.id) : undefined;
     const last = room !== undefined && n >= room;
-    keys[key] = keyOf(last ? item("turn") : it, { ...c, v, pages, n: room === undefined ? n : at * room + n, of: (it && of.get(it.id)) ?? 1 });
+    keys[key] = keyOf(last ? item("turn") : it, { ...c, v, pages, ...(home && it?.id === "feature" ? { place: placeOf(c.use, v, n) } : {}), n: room === undefined ? n : at * room + n, of: (it && of.get(it.id)) ?? 1 });
   }
   return { keys, at, pages };
 }
@@ -118,7 +122,7 @@ export function dialOf(s: DeckDialSetup, c: DeckCtx): DeckTurn {
   const calls = { ...(face?.badge ? { badge: face.badge } : {}), ...(face?.hot ? { hot: true as const } : {}) };
   const turnName = s.turn?.label ?? turn?.label;
   if (turn && s.named !== "press")
-    return { face: { icon: (s.turn?.icon as typeof turn.icon | undefined) ?? turn.icon, label: turnName ?? "", ...(turn.sub ? { sub: turn.sub } : words && press?.tap ? { sub: `press: ${words.toLowerCase()}` } : {}), ...calls }, ...does };
+    return { face: { icon: (s.turn?.icon as typeof turn.icon | undefined) ?? turn.icon, label: turnName ?? "", ...(turn.sub ? { sub: turn.sub } : words && press?.tap ? { sub: `press: ${words.toLowerCase()}` } : {}), ...calls, ...(turn.dim ? { dim: true as const } : {}) }, ...does };
   if (press && words !== undefined)
     return { face: { icon: face?.icon ?? "circle-check", label: words, ...(turn ? { sub: turn.sub ?? `turn: ${(turnName ?? "").toLowerCase()}` } : face?.sub ? { sub: face.sub } : {}), ...calls, ...(!press.tap ? { dim: true as const } : {}) }, ...does };
   return { face: { icon: "chevrons-up-down", label: "", dim: true }, ...does };
@@ -135,38 +139,84 @@ export type DeckNow = {
   situation: DeckSituation;
   /** Everything that answers what is asked, in order: a dial goes through them. */
   answers: DeckKey[];
+  /** What the strip can show, and which of it it does (its id). */
+  views: string[];
+  stripView: string;
 };
+
+/** What the strip can show beside the dials' names: a setup's views, those laid out by themselves over as many as they take. */
+export function stripViews(use: DeckInUse, w: DeckWorld): { id: string; name: string; parts: DeckPartSetup[] }[] {
+  const room = viewRoom(use.model);
+  return use.views.flatMap((v) => {
+    if (!v.auto) return [{ id: v.id, name: v.name, parts: fitParts(v.parts, room, NOTHING) }];
+    const blocks = (w.info ?? []).filter((b) => !w.orchestra || !b.orchestra || b.orchestra === w.orchestra);
+    return packInfo(blocks, room).map((some, i, all) => ({
+      id: i ? `${v.id}-${i + 1}` : v.id,
+      name: all.length > 1 ? `${v.name} ${i + 1}` : v.name,
+      parts: fitParts(some.map(({ block, wide }) => ({ item: item("script", { block: block.id }), wide })), room, NOTHING),
+    }));
+  });
+}
 
 /** What is being done, as far as the dials and the strip go. */
 export const situationOf = (w: DeckWorld, v: DeckView): DeckSituation => (v.page === "answer" ? "answer" : openFeature(w) && w.report?.tab === "changes" ? "changes" : "always");
 
 const leads = (d: DeckDo | undefined): boolean => d?.do === "page";
-export function deckNow(w: DeckWorld, slots: DeckSlots, view: DeckView, m: DeckModel, own?: DeckSetup): DeckNow {
+/** `strip`: which of its views the strip shows (the dials' names, when it has none by that name). */
+export function deckNow(w: DeckWorld, slots: DeckSlots, view: DeckView, m: DeckModel, own?: DeckSetup, strip: string = DIALS_VIEW): DeckNow {
   const use = inUse(m, own);
   const f = openFeature(w);
   let v = view;
   // The pages about the open feature go when it does, and Answer when there is nothing to answer any more; so does a page that was removed.
   if ((v.page === "feature" && !f) || (v.page === "answer" && !f?.ask) || (!isBuiltinPage(v.page) && !use.pages[v.page])) v = HOME;
-  const c: DeckCtx = { w, slots, v, use, m, ...(f ? { f } : {}), n: 0, of: 1, pages: v.page === "home" ? homePages(slots, use) : 1 };
-  if (v.page === "home") c.v = v = { ...v, at: Math.min(v.at, c.pages - 1) };
+  const situation = situationOf(w, v);
+  const views = stripViews(use, w);
+  // What is asked is read on the strip while it is answered (Allow counts on it), whatever else it shows.
+  const news = situation === "answer" ? undefined : views.find((x) => x.id === strip);
+  const bad = new Set(w.info?.filter((b) => b.tone === "bad").map((b) => b.id));
+  const all = [
+    { id: DIALS_VIEW, name: m.dials ? "Dials" : "In short", bad: 0 },
+    ...views.map((x) => ({ id: x.id, name: x.name, bad: x.parts.filter((p) => p.item.id === "script" && bad.has(p.item.opt?.block ?? "")).length })),
+  ];
+  const c: DeckCtx = { w, slots, v, use, m, ...(f ? { f } : {}), n: 0, of: 1, pages: v.page === "home" ? homePages(slots, use) : 1, ...(m.strip ? { strip: { views: all, at: news ? all.findIndex((x) => x.id === news.id) : 0 } } : {}) };
+  if (v.page === "home") {
+    const { slide, ...still } = v;
+    const at = Math.min(v.at, c.pages - 1);
+    const by = Math.min(slide ?? 0, slideOf(use, slots, { ...still, at }).max);
+    c.v = v = { ...still, at, ...(by > 0 ? { slide: by } : {}) };
+  }
   const fixed = Object.entries(use.everywhere).map(([k, it]) => ({ key: Number(k), it }));
   const page = use.pages[v.page];
   const body = page ? draw(page.keys.map((it, key) => ({ key, it: use.everywhere[key] ?? it })), c) : standard(v.page, c, fixed);
   v = { ...v, at: body.at };
   const now: DeckCtx = { ...c, v, pages: body.pages };
-  const situation = situationOf(w, v);
   const dials = use.dials(situation).map((d) => dialOf(d, now));
   // However it is set up, no page is a trap: with no way off it, the last key goes home.
   if (v.page !== "home" && ![...body.keys, ...dials].some((k) => leads(k.tap) || leads((k as DeckKey).hold))) body.keys[body.keys.length - 1] = keyOf(item("more"), now);
-  const parts = use.strip(situation);
-  const strip = parts.map((p, i): DeckStripPart => {
+  const parts = news?.parts ?? use.strip(situation);
+  const shown = parts.map((p, i): DeckStripPart => {
     const e = deckEntry(p.item.id);
     const s = e?.strip?.(now, optionsOf(e, p.item));
     if (s) return { face: s.face, wide: p.wide, ...(s.tap ? { tap: s.tap } : {}) };
-    const d = dials[partAt(parts, i)];
+    const d = dials[news ? Math.floor(partAt(parts, i) / 2) : partAt(parts, i)];
     return { face: d ? { t: "dial", ...d.face } : { t: "read", text: "" }, wide: p.wide };
   });
-  return { keys: body.keys, dials, strip, view: v, pages: body.pages, situation, answers: v.page === "answer" ? answerKeys(now) : [] };
+  return { keys: body.keys, dials, strip: shown, view: v, pages: body.pages, situation, answers: v.page === "answer" ? answerKeys(now) : [], views: all.map((x) => x.id), stripView: news?.id ?? DIALS_VIEW };
+}
+
+/** Home moved to the side by some columns (none: back to its first): on through its pages as one row. */
+export function slideBy(v: DeckView, use: DeckInUse, slots: DeckSlots, by?: number): DeckView {
+  const { slide = 0, ...still } = v;
+  if (!by) return { ...still, at: 0 };
+  // From a page of its own, back over the one before it.
+  const rows = homeRows(use).map((r) => r.n);
+  const wide = Math.max(1, ...rows);
+  let [at, to] = [v.at, slide + by];
+  while (to < 0 && at > 0) [at, to] = [at - 1, to + wide];
+  // A whole deck further is the next page (where the rows are as long as each other: else that would jump).
+  if (rows.every((n) => n === wide)) while (to >= wide && at + 1 < homePages(slots, use)) [at, to] = [at + 1, to - wide];
+  to = Math.max(0, Math.min(to, slideOf(use, slots, { ...still, at }).max));
+  return { ...still, at, ...(to ? { slide: to } : {}) };
 }
 
 /** Where a turn through the pages goes: along the page's own pages; from home and from the user's pages, on through them all. */

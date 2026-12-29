@@ -53,7 +53,7 @@ export class UsbDeck {
     deck.on("lcdShortPress", (_c, at) => {
       api.input(id, { t: "strip", at: at.x / (model.strip?.w ?? 1) });
     });
-    deck.on("lcdSwipe", (_c, from, to) => api.input(id, { t: "page", by: from.x > to.x ? 1 : -1 }));
+    deck.on("lcdSwipe", (_c, from, to) => api.input(id, { t: "swipe", by: from.x > to.x ? 1 : -1 }));
     deck.on("error", (e) => lost(e));
     this.timer = setInterval(() => this.tick(), STEP_MS);
   }
@@ -61,7 +61,7 @@ export class UsbDeck {
   show(frame: DeckFrame): void {
     this.frame = frame;
     frame.keys.forEach(({ face }, i) => {
-      const f = JSON.stringify(face);
+      const f = frame.ground + JSON.stringify(face);
       if (this.keys[i]?.face === f) return;
       this.keys[i] = { face: f, made: new Map(), moving: moves(face, Date.now()) };
       this.dirty.add(i);
@@ -109,12 +109,13 @@ export class UsbDeck {
   private async sendKey(i: number): Promise<void> {
     const face = this.frame?.keys[i]?.face;
     const k = this.keys[i];
+    const ground = this.frame?.ground;
     if (!face || !k) return;
     const step = k.moving ? this.step : -1;
     let made = k.made.get(step);
     if (!made) {
       const { w, h } = this.model.key;
-      const data = pixels(w, h, (c) => drawKey(c, w, h, face, Math.max(0, step), Date.now()));
+      const data = pixels(w, h, (c) => drawKey(c, w, h, face, Math.max(0, step), Date.now(), ground));
       made = await this.deck.prepareFillKeyBuffer(i, data, { format: "rgba" });
       k.made.set(step, made);
     }

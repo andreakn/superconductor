@@ -221,7 +221,7 @@ Deliberately not on the list, so `/api/invoke` refuses them:
   `artifacts:open`, file pickers, `linernotes:openFolder`.
 - The instance's own switches: `radio:*`, `remote:*` (pairing itself), `spotify:*`, `halls:*`, `app:update`,
   `app:updateWhenIdle`, `azure:login`. So is its Stream Deck: `deck:status`, `deck:set`, `deck:show`, `deck:deal`, `deck:setups`,
-  `deck:saveSetups`, `deck:page`.
+  `deck:saveSetups`, `deck:page`, and its info scripts: `deck:info`, `deck:infoRun`, `deck:infoOpen`.
 - Reading or probing the machine's disk: `config:checkRepo`, `config:scanRepos`, `config:previewLocalFiles`,
   `config:repoRules`, `conductor:import`.
 - Settings: `config:save` (it sets the bash path and repo scripts, so a caller could run code), `config:setJiraToken`,

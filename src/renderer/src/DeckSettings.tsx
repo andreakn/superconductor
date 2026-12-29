@@ -1,12 +1,64 @@
 // Configure → Stream Deck: take over the decks on USB, open one on screen, and how the keys are dealt out. Applied at once.
 import { useEffect, useState } from "react";
 import type { DeckSettings as Settings, DeckStatus } from "../../shared/deck.ts";
+import { infoEvery, type InfoStatus } from "../../shared/deckinfo.ts";
 import { dispatch } from "./commands.ts";
-import { askConfirm } from "./Dialog.tsx";
+import { askConfirm, tell } from "./Dialog.tsx";
 
 const api = window.superconductor;
 /** Without it a Linux user may not open the device (the site's page says where it goes). */
 const UDEV = 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"';
+
+/** The user's scripts for the touch-screen: what is there, what each said last, and what went wrong. */
+function InfoSettings() {
+  const [i, setI] = useState<InfoStatus | null>(null);
+  useEffect(() => {
+    const ask = () => void api.deckInfo().then(setI);
+    const off = api.onDeckChanged(ask);
+    // Files come and go without a word.
+    const t = setInterval(ask, 5_000);
+    ask();
+    return () => {
+      off();
+      clearInterval(t);
+    };
+  }, []);
+  if (!i) return null;
+  const open = () => void api.deckInfoOpen().then(setI, (e: Error) => tell(e.message));
+  return (
+    <>
+      <h3>Info scripts</h3>
+      <p className="muted">
+        Scripts of yours that find something out every so often (errors in the logs, the length of a queue) and show it on the deck's touch-screen, or on a key. A file's name says how often it runs: <code>prod-errors.30s.sh</code>. It prints a value, or JSON with a label,
+        a state, a page to open when it is touched, and how wide it is; the README in the folder says it all, for you or an agent.
+      </p>
+      <div className="row">
+        <button onClick={open}>{i.made ? "Open the folder" : "Make the folder, with an example"}</button>
+        <code className="muted small">{i.dir}</code>
+      </div>
+      {i.made && (
+        <ul className="deck-list deck-scripts">
+          {i.scripts.length === 0 && <li className="muted">No scripts in it yet.</li>}
+          {i.scripts.map((s) => (
+            <li key={s.file}>
+              <span>
+                <b>{s.file}</b> <span className="muted">every {infoEvery(s.everyMs)}</span>{" "}
+                <button className="link" disabled={s.running} onClick={() => void api.deckInfoRun(s.file).then(setI)}>
+                  {s.running ? "Running…" : "Run now"}
+                </button>
+              </span>
+              {s.error ? (
+                <span className="del small">{s.error}</span>
+              ) : (
+                <span className="muted small">{s.at === undefined ? "Not run yet: scripts run while a deck is in use." : s.blocks.length ? s.blocks.map((b) => `${b.label}: ${b.value}`).join(" · ") : "It printed nothing."}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
 
 export function DeckSettings() {
   const [s, setS] = useState<DeckStatus | null>(null);
@@ -76,6 +128,7 @@ export function DeckSettings() {
           Deal the keys out again…
         </button>
       </p>
+      <InfoSettings />
     </section>
   );
 }
