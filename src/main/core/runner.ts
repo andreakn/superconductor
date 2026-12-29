@@ -3,6 +3,7 @@
 // of iTerm tabs. Stop is Ctrl-C, a grace period, then a hang-up; programs
 // listening from a worktree that the Run tab did not start are shown so they
 // can be stopped too.
+import type { DeckProgram } from "../../shared/deck.ts";
 import type { Feature, PortHolder, RepoEntry, RepoScripts, RunOverview, RunScript, RunSummary, Terminal } from "../../shared/types.ts";
 import { type Listener, listeners, type Proc, readSystem, runsFrom, stopPids } from "./listeners.ts";
 import { monikersOf, readMonikers, runnables } from "./runscripts.ts";
@@ -43,6 +44,9 @@ function localPort(url: string): number | undefined {
 export class Runner {
   private deps: RunnerDeps;
   private cache: { at: number; value: Promise<Listener[]> } | null = null;
+  /** Terminals whose program was told to stop and has not yet. */
+  private stopping = new Set<string>();
+  private turning = new Set<string>();
 
   constructor(deps: RunnerDeps) {
     this.deps = deps;
@@ -139,16 +143,45 @@ export class Runner {
 
   /** Every live feature's programs: how many run, of how many. Cheap: a directory listing per repo. */
   summary(): Record<string, RunSummary> {
-    const running = this.deps.terminals.list().filter((t) => t.kind === "run" && t.exitCode === undefined);
+    return this.glance().runs;
+  }
+
+  /** The same, and each program by itself for the Stream Deck. */
+  glance(): { runs: Record<string, RunSummary>; programs: Record<string, DeckProgram[]> } {
+    const terms = this.deps.terminals.list().filter((t) => t.kind === "run");
+    const running = terms.filter((t) => t.exitCode === undefined);
     const out: Record<string, RunSummary> = {};
+    const all: Record<string, DeckProgram[]> = {};
     for (const f of this.deps.features().filter((x) => !x.archived)) {
       let total = 0;
-      for (const r of f.repos) total += runnables(r.path, this.deps.scriptsFor(r.name, r.source).run).length;
+      for (const r of f.repos) {
+        const list = runnables(r.path, this.deps.scriptsFor(r.name, r.source).run);
+        total += list.length;
+        for (const s of list) {
+          const t = terms.find((x) => x.featureId === f.id && x.repo === r.name && x.script === s.id);
+          const state = !t || t.exitCode === 0 ? "stopped" : this.stopping.has(t.id) ? "stopping" : t.exitCode === undefined ? "running" : "failed";
+          (all[f.id] ??= []).push({ repo: r.name, script: s.id, label: s.label, state, ...(state === "failed" ? { code: t?.exitCode } : {}) });
+        }
+      }
       const mine = running.filter((t) => t.featureId === f.id);
       const programs = [...new Set(mine.map((t) => t.title))];
       if (total || programs.length) out[f.id] = { running: programs.length, total: Math.max(total, programs.length), programs };
     }
-    return out;
+    return { runs: out, programs: all };
+  }
+
+  /** Starts or stops one program, as its key on a deck asks; once more while that is under way does nothing. */
+  async turn(featureId: string, repo: string, script: string, on: boolean): Promise<void> {
+    const key = JSON.stringify([featureId, repo, script]);
+    if (this.turning.has(key)) return;
+    this.turning.add(key);
+    try {
+      if (on) return void (await this.start(featureId, repo, script));
+      const t = this.deps.terminals.list(featureId).find((x) => x.kind === "run" && x.repo === repo && x.script === script);
+      if (t) await this.stop(t.id);
+    } finally {
+      this.turning.delete(key);
+    }
   }
 
   /** Starts one script (absent: the repo's first) in a terminal; a running one is left alone. */
@@ -183,7 +216,12 @@ export class Runner {
 
   /** Ctrl-C, wait, hang up; then the terminal is closed (an exited one just closes). */
   async stop(terminalId: string, graceMs?: number): Promise<void> {
-    await this.deps.terminals.stop(terminalId, graceMs);
+    this.stopping.add(terminalId);
+    try {
+      await this.deps.terminals.stop(terminalId, graceMs);
+    } finally {
+      this.stopping.delete(terminalId);
+    }
     void this.deps.terminals.close(terminalId);
     this.cache = null;
   }

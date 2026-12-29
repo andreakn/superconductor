@@ -9,6 +9,7 @@
 import { type AttentionState } from "./attention.ts";
 import type { DeckIcon } from "./deck-icons.ts";
 import type { InfoBlock, InfoTone, PlanUsage } from "./deckinfo.ts";
+import { type OrchestraLook, tintColor } from "./instruments.ts";
 import type { PictureHue } from "./pictures.ts";
 
 // ---- The decks ----
@@ -51,8 +52,8 @@ export function modelOfUsb(id: string): DeckModelId | undefined {
 
 /** A feature's state on its key: the five of attention.ts, and "asleep" (paused, or waiting for a deploy). */
 export type DeckState = AttentionState | "asleep";
-/** A sign on a key: one of the deck's own, or a feature's pictogram ("p:rocket", pictures.ts). */
-export type DeckSign = DeckIcon | `p:${string}`;
+/** A sign on a key: one of the deck's own, a feature's pictogram ("p:rocket", pictures.ts), or an instrument ("i:violin", instruments.ts). */
+export type DeckSign = DeckIcon | `p:${string}` | `i:${string}`;
 /** A piece of news: a number or a word, what it is of, and how it goes. */
 export type DeckInfoFace = { t: "info"; label: string; value: string; sub?: string; tone?: InfoTone; /** How far, or how full (0..1). */ at?: number };
 export type DeckFace =
@@ -79,7 +80,7 @@ export type DeckFace =
       /** Picked up, to be put on another key. */
       picked?: true;
     }
-  | { t: "control"; icon: DeckSign; label: string; sub?: string; badge?: string; /** The badge (or, "all", the key) calls for you. */ hot?: "badge" | "all"; on?: true; dim?: true }
+  | { t: "control"; icon: DeckSign; label: string; sub?: string; badge?: string; /** The badge (or, "all", the key) calls for you. */ hot?: "badge" | "all"; on?: true; dim?: true; /** The sign's own colour. */ tint?: string }
   | { t: "text"; text: string; num?: number; tone: "said" | "choice" | "chosen" | "sure"; /** The dial stands on it. */ cur?: true }
   | { t: "repo"; name: string; pr: string; sub: string; tone: "none" | "open" | "waiting" | "failing" | "merged" };
 /** What is on a part of the strip: what the dial under it does, or something to read. */
@@ -89,6 +90,8 @@ export type DeckDial = { icon: DeckSign; label: string; sub?: string; badge?: st
 /** What a press, a hold or a turn does. The first group is the deck's own (its page), the rest is done by the app. */
 export type DeckDo =
   | { do: "page"; page: DeckPage; at?: number }
+  /** Out of a feature's page: to where it was opened from; from its programs, to its page. */
+  | { do: "back" }
   | { do: "turn"; by: number }
   | { do: "pick"; slot: number }
   | { do: "drop"; slot: number }
@@ -113,6 +116,8 @@ export type DeckDo =
   | { do: "allow"; chat: string; ask: string; allow: boolean }
   | { do: "answer"; chat: string; ask: string; answers: Record<string, string> }
   | { do: "run"; id: string; on: boolean }
+  /** Starts or stops one of its programs. */
+  | { do: "program"; id: string; repo: string; script: string; on: boolean }
   | { do: "stop"; id: string }
   | { do: "url"; url: string }
   /** Runs a script of the info blocks again. */
@@ -173,7 +178,11 @@ export type DeckFeature = {
   stage?: number;
   repos: DeckRepo[];
   run?: { running: number; total: number };
+  /** What there is to run, repo by repo. */
+  programs?: DeckProgram[];
 };
+/** `failed`: it ended by itself, with this code. */
+export type DeckProgram = { repo: string; script: string; label: string; state: "stopped" | "running" | "stopping" | "failed"; code?: number };
 /** What the window tells of itself: what is on screen, and what it offers for the feature open there. */
 export type DeckReport = {
   screen: string;
@@ -218,6 +227,8 @@ export type DeckWorld = {
   /** The orchestras with something live in them, and the one the deck is on (none: all of them). */
   orchestras?: readonly string[];
   orchestra?: string;
+  /** Each orchestra's instrument and tint. */
+  looks?: readonly OrchestraLook[];
   /** The features in the parking lot: on no key, and not among those that call for you. */
   parked?: readonly string[];
   /** Chats an agent works in now. */
@@ -244,11 +255,35 @@ export type DeckView = {
   armed?: string;
   /** The answers chosen so far, to the ask they are for. */
   chosen?: { ask: string; question: number; picked: Record<number, string[]> };
+  /** On the pages about a feature: where the deck was before them. */
+  from?: { page: DeckPage; at: number; slide?: number };
 };
 export const HOME: DeckView = { page: "home", at: 0 };
-/** The keys' ground says which page it is, faintly: black at home. */
-const GROUND: Record<string, string> = { home: "#000000", feature: "#2b2d31", answer: "#2c0f16", more: "#0e1b30", off: "#2b2008" };
-export const pageGround = (page: DeckPage): string => GROUND[page] ?? "#0d2619";
+/** The pages one is on for a feature, each a step further in. */
+const ABOUT: readonly DeckPage[] = ["feature", "programs", "answer"];
+/** Where the deck was before it went into a feature: kept while it goes from one of those pages to another. */
+export function placeBefore(v: DeckView): NonNullable<DeckView["from"]> {
+  if (ABOUT.includes(v.page)) return v.from ?? { page: "home", at: 0 };
+  return { page: v.page, at: v.at, ...(v.slide ? { slide: v.slide } : {}) };
+}
+/** Another page, knowing the way back where it is about a feature. */
+export const goTo = (v: DeckView, page: DeckPage, at = 0): DeckView => ({ page, at, ...(ABOUT.includes(page) ? { from: placeBefore(v) } : {}) });
+/** One step out. */
+export const goBack = (v: DeckView): DeckView => (v.page === "programs" ? goTo(v, "feature") : { ...placeBefore(v) });
+
+/** The keys' ground says which page it is, faintly: black at home, lighter with each step into a feature. */
+const GROUND: Record<string, string> = { home: "#000000", feature: "#2b2d31", programs: "#373a40", answer: "#2c0f16", more: "#0e1b30", off: "#2b2008" };
+/** How much of an orchestra's tint is in it, on the pages that have no colour of their own: less where the ground is light already. */
+const TINTED: Record<string, number> = { home: 0.11, feature: 0.06, programs: 0.06 };
+export function pageGround(page: DeckPage, tint?: string): string {
+  const ground = GROUND[page] ?? "#0d2619";
+  const much = TINTED[page];
+  if (!tint || !much) return ground;
+  const part = (hex: string, i: number) => Number.parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  return `#${[0, 1, 2].map((i) => Math.round(part(ground, i) * (1 - much) + part(tint, i) * much).toString(16).padStart(2, "0")).join("")}`;
+}
+/** The tint of the orchestra the deck is on; none on all of them. */
+export const tintOf = (w: DeckWorld): string | undefined => (w.orchestra === undefined ? undefined : tintColor(w.looks?.find((l) => l.name === w.orchestra)));
 
 // ---- Words ----
 
@@ -382,6 +417,8 @@ export type DeckSettings = {
   /** The deck on screen: its size, and whether it stays in front. */
   model: DeckModelId;
   onTop: boolean;
+  /** Each orchestra's instrument and tint, as given out or chosen. */
+  looks: OrchestraLook[];
 };
 export type DeckStatus = DeckSettings & {
   /** The USB decks connected, and what kept one from being used. */

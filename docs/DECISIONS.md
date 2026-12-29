@@ -56,7 +56,7 @@ to this index, under every area it is about.
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
   360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
-  408
+  408, 409
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
@@ -4528,3 +4528,13 @@ The first round of wishes after the user tried it. What changed, and why it is s
 - **The plans' limits are asked of the agents' own SDKs** (`core/planusage.ts`): Claude's usage call, which sends no message, and Copilot's quota; no login is read. Only while the strip or a key shows them, every 5 minutes. Claude's call is marked experimental, so nothing in its answer is taken for granted, and "your login does not tell" is an answer.
 - Not seen yet: real numbers from either plan, and this round on a real deck.
 - **OS note:** `.sh` needs Git's bash on Windows, `.py` a python3 of one's own (often `python` on Windows). **Linux** has no lock-screen event, so scripts go on there behind a locked screen. Windows and Linux are untested.
+
+## 409. Stream Deck: the way back, programs on keys, and an instrument per orchestra
+
+- **A page about a feature knows where the deck was before it** (`DeckView.from`): the lit key and the first dial's press go back there, to the same page and as far to the side; so does the deck once a question is answered. One place, not a history: from the programs a step back is the feature's page. It is the deck that goes back, not the window.
+- **The first dial's press is a new entry** (`nextBack`), Next everywhere but on those pages. `next` stays as it was, for a key of its own. The deck's own setups of a user who changed the dials keep what they had.
+- **Programs are a page of their own** (`programs`), a step in from Run tab. Its keys go through `Runner.turn`, which starts and stops as the Run tab does. A program that is stopping says so and takes no press: Ctrl-C is given time. One press is enough, as for Run.
+- **Each orchestra gets an instrument and a tint** (`shared/instruments.ts`, `looks` in `deck.json`), kept from when the deck first sees it. Given out by the app so that no two are the same, and the user can choose. On this machine's deck only, not in the orchestra's settings: nothing else shows them yet.
+- **The tint is mixed into Home, a feature's page and its programs only** (about a tenth, less on the gray ones). The other pages' ground says which page it is and stays. The tints are none of the colours that call for you.
+- **Six instruments are drawn for this**, in Lucide's manner: it has guitars, a drum and pianos.
+- **OS note:** nothing new.

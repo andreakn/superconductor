@@ -8,7 +8,7 @@ const pr = (number: number, o: Partial<NonNullable<DeckFeature["repos"][number][
 const f = (id: string, title: string, icon: string, hue: DeckFeature["hue"], o: Partial<DeckFeature> = {}): DeckFeature => ({ id, title, label: deckLabel(title), icon, hue, state: "done", since: 0, repos: [{ name: "shop" }], ...o });
 const ask: DeckAsk = { chat: "c", id: "q", kind: "question", questions: [{ question: "Show the opening hours on every store's page, or only where they change?", options: ["Every store", "Only changes", "Ask me later"], multi: false }] };
 const FEATURES = [
-  f("open", "Checkout with VIPPS", "credit-card", "rose", { stage: 1, busy: true, state: "working", run: { running: 1, total: 2 }, repos: [{ name: "shop", pr: pr(214) }, { name: "api", pr: pr(87, { checks: "failing" }) }, { name: "design" }] }),
+  f("open", "Checkout with VIPPS", "credit-card", "rose", { stage: 1, busy: true, state: "working", run: { running: 1, total: 3 }, programs: [{ repo: "shop", script: "run.sh", label: "run", state: "running" }, { repo: "api", script: "run_orders.sh", label: "orders", state: "stopped" }, { repo: "api", script: "run_stock.sh", label: "stock", state: "failed", code: 1 }], repos: [{ name: "shop", pr: pr(214) }, { name: "api", pr: pr(87, { checks: "failing" }) }, { name: "design" }] }),
   f("hours", "Shop opening hours", "shopping-cart", "lime", { state: "needs", wants: true, waitingFor: "your answer: every store, or only changes?" }),
   f("login", "Fingerprint login", "fingerprint-pattern", "lilac", { state: "working", busy: true, stage: 1 }),
   f("search", "Search is slow", "search", "mint", { state: "failing", wants: true, waitingFor: "you to look at the failing CI", stage: 1 }),
@@ -46,6 +46,7 @@ export function sampleWorld(page: string, at: DeckSituation, info: readonly Info
     halls: 2,
     orchestras: ["At home", "Webshop"],
     orchestra: "Webshop",
+    looks: [{ name: "Webshop", instrument: "violin", tint: "teal" }, { name: "At home", instrument: "trumpet", tint: "violet" }],
     parked: ["off"],
     agents: 3,
     info,

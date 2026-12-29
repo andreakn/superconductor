@@ -5,7 +5,7 @@ import type { AttentionLine } from "../../shared/attention.ts";
 import { chatAttention, featureAttention } from "../../shared/attention.ts";
 import { type Chat, type ChatItem } from "../../shared/chat.ts";
 import { describeAsk } from "../../shared/asks.ts";
-import { type DeckAsk, type DeckFeature, type DeckRepo, deckLabel } from "../../shared/deck.ts";
+import { type DeckAsk, type DeckFeature, type DeckProgram, type DeckRepo, deckLabel } from "../../shared/deck.ts";
 import { shownPicture } from "../../shared/pictures.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { deployProgress, stageKind } from "../../shared/stages.ts";
@@ -55,6 +55,7 @@ export type DeckSources = {
   unread: ReadonlyMap<string, { ok: boolean; text?: string }>;
   overview(id: string): FeatureOverview | undefined;
   runs: Record<string, RunSummary>;
+  programs: Record<string, DeckProgram[]>;
 };
 
 /** Whether a feature may be on a deck: a live one of the user's, not one the app works in behind the scenes. */
@@ -111,6 +112,7 @@ export class DeckWatch {
         ...(isChat(f) ? {} : { stage: deckStage(ov) }),
         repos: reposOf(f, ov),
         ...(run ? { run: { running: run.running, total: run.total } } : {}),
+        ...(s.programs[f.id]?.length ? { programs: s.programs[f.id] } : {}),
       };
     });
   }

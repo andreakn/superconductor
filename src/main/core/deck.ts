@@ -16,20 +16,25 @@ import {
   type DeckWorld,
   clearSlot,
   deckModel,
+  goBack,
+  goTo,
   HOME,
   isDeckModel,
   moveSlot,
   nextOf,
   openFeature,
   pageGround,
+  placeBefore,
   putOnSlot,
   SLOTS_MAX,
   stepOf,
   tidySlots,
+  tintOf,
 } from "../../shared/deck.ts";
 import { choose } from "../../shared/deckitems.ts";
 import { type DeckNow, deckNow, slideBy, turnPage } from "../../shared/deckpages.ts";
 import { type DeckInUse, type DeckSetups, DIALS_VIEW, inUse, NO_SETUPS, partAt, readSetups, setupFor, stripRoom } from "../../shared/decksetup.ts";
+import { readLooks, withLooks } from "../../shared/instruments.ts";
 
 export const HOLD_MS = 500;
 /** What was pressed once waits this long for the second press; one sooner than a hand means it (a bounce) does not count. */
@@ -54,7 +59,7 @@ type Saved = {
   /** What each model's strip shows, where that is not the dials. */
   strips: Partial<Record<DeckModelId, string>>;
 };
-const FRESH: Saved = { settings: { usb: false, auto: true, brightness: 70, model: "plus-xl", onTop: true }, slots: [], off: [], setups: NO_SETUPS, places: [], strips: {} };
+const FRESH: Saved = { settings: { usb: false, auto: true, brightness: 70, model: "plus-xl", onTop: true, looks: [] }, slots: [], off: [], setups: NO_SETUPS, places: [], strips: {} };
 const PLACES_MAX = 100;
 
 function readSlots(raw: unknown): DeckSlots {
@@ -74,6 +79,7 @@ export function readSaved(raw: unknown): Saved {
       brightness: typeof s.brightness === "number" && s.brightness >= 5 && s.brightness <= 100 ? Math.round(s.brightness) : FRESH.settings.brightness,
       model: isDeckModel(s.model) ? s.model : FRESH.settings.model,
       onTop: s.onTop !== false,
+      looks: readLooks(s.looks),
     },
     slots: readSlots(o.slots),
     off: (Array.isArray(o.off) ? o.off : []).filter((x): x is string => typeof x === "string"),
@@ -236,6 +242,8 @@ export class Decks {
   refresh(): void {
     if (!this.active) return;
     const w = this.world();
+    // One not seen before has got its instrument: it keeps it.
+    if (w.looks && w.looks !== this.settings.looks) this.save({ settings: { ...this.settings, looks: [...w.looks] } });
     const { slots, off, places } = this.tidied(w.features);
     if (JSON.stringify([slots, places]) !== JSON.stringify([this.saved.slots, this.saved.places])) this.save({ slots, places, off: off.filter((id) => w.features.some((f) => f.id === id)) });
     for (const s of this.sessions.values()) this.show(s, w);
@@ -259,7 +267,7 @@ export class Decks {
     const at = this.saved.orchestra;
     // The one shown stays, also when its last feature ended.
     const orchestras = [...new Set([...base.features.flatMap((f) => (f.line ? [f.line] : [])), ...(at === undefined ? [] : [at])])].sort((a, b) => a.localeCompare(b));
-    const w: DeckWorld = { ...base, orchestras, parked: this.saved.off, ...(at === undefined ? {} : { orchestra: at }) };
+    const w: DeckWorld = { ...base, orchestras, looks: withLooks(this.settings.looks, orchestras), parked: this.saved.off, ...(at === undefined ? {} : { orchestra: at }) };
     const o = this.opening;
     if (!o) return w;
     const now = openFeature(w)?.id;
@@ -286,7 +294,7 @@ export class Decks {
     if (ask !== s.ask?.id || allow !== s.ask?.allow) s.ask = ask ? { id: ask, allow, at: Date.now() } : undefined;
     const frame: DeckFrame = this.locked
       ? { model: s.model, ground: "#000000", keys: now.keys.map(() => ({ face: { t: "blank" } })), dials: [], strip: now.strip.length ? [{ face: { t: "read", text: "" }, wide: stripRoom(m) }] : [], brightness: this.settings.brightness }
-      : { model: s.model, ground: pageGround(now.view.page), keys: now.keys.map((k) => ({ face: k.face, ...(k.tip ? { tip: k.tip } : {}) })), dials: now.dials.map((d) => d.face), strip: now.strip.map((p) => ({ face: p.face, wide: p.wide })), brightness: this.settings.brightness };
+      : { model: s.model, ground: pageGround(now.view.page, tintOf(w)), keys: now.keys.map((k) => ({ face: k.face, ...(k.tip ? { tip: k.tip } : {}) })), dials: now.dials.map((d) => d.face), strip: now.strip.map((p) => ({ face: p.face, wide: p.wide })), brightness: this.settings.brightness };
     const text = JSON.stringify(frame);
     if (text === s.sent) return;
     s.sent = text;
@@ -415,8 +423,12 @@ export class Decks {
         // Read whole in the window, answered here.
         const f = d.page === "answer" ? openFeature(this.world()) : undefined;
         if (f?.ask) this.deps.run({ do: "open", id: f.id, chat: f.ask.chat }, s.id);
-        return this.setView(s, { page: d.page, at: d.at ?? 0 });
+        // The window shows them too, with what they print.
+        if (d.page === "programs") this.deps.run({ do: "window", command: "deckTab:run", show: true }, s.id);
+        return this.setView(s, goTo(v, d.page, d.at));
       }
+      case "back":
+        return this.setView(s, goBack(v));
       case "turn": {
         if (!s.now) return;
         const { slide: _s, ...still } = v;
@@ -438,6 +450,8 @@ export class Decks {
         this.save({ orchestra: next });
         // The keys are others: what was half done on them is dropped, and where it was pressed they are shown.
         for (const x of this.sessions.values()) if (x === s || x.view.page === "home" || x.view.page === "off") x.view = x.view.page === "off" ? { page: "off", at: 0 } : HOME;
+          // The way back leads to the same page, from its beginning.
+          else if (x.view.from) x.view = { ...x.view, from: { page: x.view.from.page, at: 0 } };
         return this.refresh();
       }
       case "cursor": {
@@ -480,17 +494,17 @@ export class Decks {
         const r = choose(ask, v, d.question, d.do === "choose" ? d.option : undefined);
         if ("view" in r) return this.setView(s, r.view);
         this.deps.run({ do: "answer", chat: ask.chat, ask: ask.id, answers: r.answers }, s.id);
-        return this.setView(s, HOME);
+        return this.setView(s, placeBefore(v));
       }
       case "allow":
         if (!this.askShown(s, d.ask)) return;
         this.deps.run(d, s.id);
-        return this.setView(s, HOME);
+        return this.setView(s, placeBefore(v));
       case "put":
         return this.put(d.id, d.slot);
       case "takeOff":
         // Out of sight: the page about it goes too.
-        if (s.view.page !== "home") s.view = HOME;
+        if (s.view.page !== "home") s.view = s.view.from ?? HOME;
         return this.park(d.id);
       case "brightness": {
         const now = this.settings.brightness;
@@ -521,7 +535,7 @@ export class Decks {
     const { armed: _a, ...still } = s.view;
     // To read in the window what is answered here: the answers stay.
     const keep = stay ? s.view.page !== "answer" : s.view.page === "answer" && was === d.id;
-    this.setView(s, keep ? still : { page: "feature", at: 0 });
+    this.setView(s, keep ? still : goTo(s.view, "feature"));
     for (const other of this.sessions.values()) if (other !== s) this.show(other, this.world());
   }
 

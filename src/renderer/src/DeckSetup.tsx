@@ -1,18 +1,18 @@
 // The Stream Deck's setup: what is on each key, what each dial does and what the strip shows, for each model. Drawn as
 // the deck itself draws it, from invented features so every kind of key has something on it; saved at each change, and
 // on the decks at once. What there is to choose from is the catalogue (shared/deckitems.ts).
-import { createElement, type DragEvent, useEffect, useMemo, useRef, useState } from "react";
-import { DECK_MODELS, type DeckFace, type DeckModel, type DeckModelId, type DeckSign, type DeckStatus, type DeckStripFace, deckModel, HOME, isDeckModel, pageGround } from "../../shared/deck.ts";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { DECK_MODELS, type DeckFace, type DeckModel, type DeckModelId, type DeckSign, type DeckStatus, type DeckStripFace, deckModel, HOME, isDeckModel, pageGround, tintOf } from "../../shared/deck.ts";
 import { addPage, addView, itemAt, movePart, removePage, removeView, renamePage, renameView, setDial, setEverywhere, setKey, setOwn, setParts, setViewParts, standardViews, swapKeys, viewOf } from "../../shared/deckedit.ts";
 import type { InfoBlock } from "../../shared/deckinfo.ts";
-import { DECK_ICONS } from "../../shared/deck-icons.ts";
 import { DECK_ENTRIES, DECK_GROUPS, type DeckEntry, deckEntry, type DeckOption, itemName, optionsOf } from "../../shared/deckitems.ts";
 import { deckNow, ownPages, stripViews } from "../../shared/deckpages.ts";
 import { BUILTIN_PAGES, type DeckDialSetup, type DeckItem, type DeckSetup, type DeckSetups, type DeckSituation, DIALS_VIEW, fitParts, hasOwn, inUse, isBuiltinPage, NOTHING, readSetup, resizePart, setupFor, SITUATIONS, stripRoom, viewRoom } from "../../shared/decksetup.ts";
-import { findPictures, pictureName, pictureNodes } from "../../shared/pictures.ts";
+import { findPictures, pictureName } from "../../shared/pictures.ts";
 import { PICTURES } from "../../shared/pictures-data.ts";
 import { drawKey, drawStrip, keyWords } from "./deck/draw.ts";
 import { SAMPLE_INFO, sampleSlots, sampleWorld as invented } from "./deck/sample.ts";
+import { Sign } from "./DeckSign.tsx";
 import { askConfirm, askText, tell } from "./Dialog.tsx";
 import { MenuButton, type MenuItem } from "./Menu.tsx";
 
@@ -37,15 +37,6 @@ function Drawn({ w, h, what, draw }: { w: number; h: number; what: string; draw:
 }
 const Key = ({ face, ground, w, h }: { face: DeckFace; ground: string; w: number; h: number }) => <Drawn w={w} h={h} what={ground + JSON.stringify(face)} draw={(c, x, y) => drawKey(c, x, y, face, 0, Date.now(), ground)} />;
 const Strip = ({ parts, w, h }: { parts: { face: DeckStripFace; wide: number }[]; w: number; h: number }) => <Drawn w={w} h={h} what={JSON.stringify(parts)} draw={(c, x, y) => drawStrip(c, x, y, parts)} />;
-
-function Sign({ name }: { name: DeckSign }) {
-  const nodes = name.startsWith("p:") ? pictureNodes(name.slice(2)) : (DECK_ICONS[name as keyof typeof DECK_ICONS] ?? []);
-  return (
-    <svg viewBox="0 0 24 24" className="deck-sign" aria-hidden="true">
-      {nodes.map(([tag, attrs], i) => createElement(tag, { key: i, ...attrs }))}
-    </svg>
-  );
-}
 
 export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
   const [setups, setSetups] = useState<DeckSetups | null>(null);
@@ -388,7 +379,7 @@ export function DeckSetupScreen({ onSettings }: { onSettings: () => void }) {
           </div>
 
           <Face
-            ground={pageGround(shownPage)}
+            ground={pageGround(shownPage, tintOf(sample))}
             units={shownView ? viewRoom(m) : stripRoom(m)}
             m={m}
             faces={keys}
