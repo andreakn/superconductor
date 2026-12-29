@@ -1232,6 +1232,7 @@ div.working-row { cursor: default; }
 .info-wrap > button.active { border-color: var(--accent); }
 .popover-backdrop { position: fixed; inset: 0; z-index: 40; }
 .popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 41; width: min(560px, 80vw); max-height: 60vh; overflow: auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3); padding: 10px 14px; font-size: 12.5px; }
+.popover.fixed { position: fixed; top: auto; right: auto; }
 .popover .facts { margin: 6px 0 0; }
 .repo-popover { display: grid; gap: 6px; }
 
@@ -1706,7 +1707,7 @@ button.copilot-review { white-space: nowrap; }
 .platform-chip.superseded { opacity: 0.55; text-decoration: line-through; }
 .platform-chip.next { color: var(--accent); border-style: dashed; }
 .platform-goal { color: var(--muted); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-.platform-popover { left: 0; right: auto; width: min(560px, 80vw); font-weight: 400; }
+.platform-popover { font-weight: 400; }
 .platform-repos { margin: 8px 0; border-collapse: collapse; width: 100%; }
 .platform-repos td { padding: 2px 8px 2px 0; vertical-align: top; }
 .platform-stage { margin-right: 8px; white-space: nowrap; opacity: 0.6; }
@@ -1754,7 +1755,7 @@ button.copilot-review { white-space: nowrap; }
 .repo-chip.add { border-style: dashed; color: var(--accent); }
 .repo-chip .chip-x { padding: 0 2px; font-size: 13px; line-height: 1; color: var(--muted); text-decoration: none; }
 .repo-chip .chip-x:hover { color: var(--text); }
-.add-repo-popover { position: fixed; top: auto; right: auto; left: auto; display: flex; flex-direction: column; gap: 6px; }
+.add-repo-popover { display: flex; flex-direction: column; gap: 6px; }
 .add-repo-popover input { width: 100%; }
 .add-repo-list { display: flex; flex-direction: column; max-height: 260px; min-height: 0; overflow: auto; }
 .add-repo-item { display: flex; align-items: baseline; gap: 8px; text-align: left; background: transparent; border: 0; border-radius: 6px; padding: 5px 8px; color: var(--text); }
@@ -1856,7 +1857,6 @@ button.attachment-chip:hover { border-color: var(--accent); }
 .link-chip .chip-x { color: var(--muted); padding: 0 2px; }
 .link-add { font-size: 12px; padding: 1px 8px; border-radius: 10px; border: 1px dashed var(--border); background: transparent; color: var(--muted); }
 .link-add:hover { color: var(--text); border-color: var(--accent); }
-.link-popover { left: 0; right: auto; }
 
 /* The repertoire: a link in the sidebar, and its search page. */
 .repertoire-link { display: block; width: 100%; text-align: left; margin-top: 6px; padding: 4px 10px; font-size: 13px; color: var(--muted); background: none; border: none; border-radius: 6px; }
