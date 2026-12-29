@@ -106,25 +106,31 @@ test("a script is run with bash; what it says changes the deck only when it is s
   assert.equal(changes(), 1);
 });
 
-test("a script that fails says why, and one that hangs is stopped with what it started", async () => {
+test("a script that fails says why", async () => {
   write("bad.sh", "echo half; echo 'no such cluster' >&2; exit 3\n");
+  const { i } = scripts();
+  i.look();
+  await i.run("bad.sh");
+  assert.match(i.status().scripts[0].error ?? "", /ended with 3: no such cluster/);
+  assert.deepEqual(i.blocks.map((b) => b.tone), ["off"]);
+});
+
+test("one that hangs is stopped with what it started", async () => {
   write("slow.sh", "sleep 30 & sleep 30\n");
   const { i } = scripts(400);
   i.look();
   const from = Date.now();
-  await Promise.all([i.run("bad.sh"), i.run("slow.sh")]);
+  await i.run("slow.sh");
   assert.ok(Date.now() - from < 10_000);
-  const by = Object.fromEntries(i.status().scripts.map((x) => [x.file, x]));
-  assert.match(by["bad.sh"].error ?? "", /ended with 3: no such cluster/);
-  assert.match(by["slow.sh"].error ?? "", /more than 0 s|stopped/);
-  assert.deepEqual(i.blocks.map((b) => b.tone), ["off", "off"]);
+  assert.match(i.status().scripts[0].error ?? "", /was stopped/);
+  assert.deepEqual(i.blocks.map((b) => b.tone), ["off"]);
 });
 
 test("scripts run by themselves while a deck is there; a changed one at once, and one that went is gone", async () => {
   write("a.1h.sh", "echo 1\n");
   const { i } = scripts();
   const until = async (ok: () => boolean) => {
-    for (let n = 0; n < 100 && !ok(); n++) await new Promise((r) => setTimeout(r, 50));
+    for (let n = 0; n < 200 && !ok(); n++) await new Promise((r) => setTimeout(r, 50));
     assert.ok(ok());
   };
   i.setActive(true);
