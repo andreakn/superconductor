@@ -74,7 +74,12 @@ export const NO_SETUPS: DeckSetups = { list: [], use: {} };
 export const setupFor = (s: DeckSetups, model: DeckModelId): DeckSetup | undefined => s.list.find((x) => x.model === model && x.id === s.use[model]);
 
 export const item = (id: string, opt?: Record<string, string>): DeckItem => ({ id, ...(opt ? { opt } : {}) });
-const items = (ids: string): DeckItem[] => ids.split(" ").map((id) => item(id));
+/** "screen:tuning" is the entry with its option of the same name. */
+const items = (ids: string): DeckItem[] =>
+  ids.split(" ").map((x) => {
+    const [id, opt] = x.split(":");
+    return item(id, opt ? { [id]: opt } : undefined);
+  });
 const d = (turn: string, press?: DeckItem | string, named?: "press"): DeckDialSetup => ({ turn: item(turn), ...(press ? { press: typeof press === "string" ? item(press) : press } : {}), ...(named ? { named } : {}) });
 const label = (n = 1): DeckPartSetup[] => Array.from({ length: n }, () => ({ item: item("dial"), wide: 1 }));
 const part = (id: string, wide: number): DeckPartSetup => ({ item: item(id), wide });
@@ -90,7 +95,7 @@ const LAST: Record<DeckModelId, string> = {
   plus: "",
   mk2: "next answer talk step more",
   xl: "next answer talk changes run step new more",
-  "plus-xl": "orchestra lot keep answer changes run step new stripView",
+  "plus-xl": "screen:planning screen:playbill screen:auditions screen:coda screen:tuning orchestra lot keep answer changes run step new stripView",
   studio: "",
 };
 const last = (m: DeckModel): Record<string, DeckItem> => {

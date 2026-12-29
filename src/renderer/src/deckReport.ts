@@ -27,7 +27,7 @@ if (!api.browser)
   places.onPlace((p) => p && tellDeck({ screen: p.screen, feature: p.feature, scope: p.scope, tab: p.tab, chat: p.chat }));
 
 /** Tells the deck this part while the component is there. */
-export function useDeckPart<K extends "peer" | "counts" | "offers" | "talk" | "reading">(key: K, value: DeckReport[K]): void {
+export function useDeckPart<K extends "peer" | "counts" | "tallies" | "offers" | "talk" | "reading">(key: K, value: DeckReport[K]): void {
   const text = JSON.stringify(value);
   useEffect(() => {
     if (!api.browser) tellDeck({ [key]: value });

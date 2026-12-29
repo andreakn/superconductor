@@ -53,9 +53,11 @@ export function muteInForce(mute: TuningMute | undefined, now: number): TuningMu
   return Number.isFinite(t) && t > now ? mute : undefined;
 }
 
+const urgentOf = (r: RepoTuning) => r.alerts.filter((a) => a.severity === "critical" || a.severity === "high").length;
 /** What needs the user in the sidebar's count: the critical and high alerts of the repos not muted. */
-export const urgentCount = (v: TuningOverview | null) =>
-  v?.repos.reduce((n, r) => (r.muted ? n : n + r.alerts.filter((a) => a.severity === "critical" || a.severity === "high").length), 0) ?? 0;
+export const urgentCount = (v: TuningOverview | null) => v?.repos.reduce((n, r) => (r.muted ? n : n + urgentOf(r)), 0) ?? 0;
+/** The same by repo, without those whose alerts could not be read (they count as none). */
+export const urgentByRepo = (v: TuningOverview): Record<string, number> => Object.fromEntries(v.repos.filter((r) => !r.muted && !r.error).map((r) => [r.repo, urgentOf(r)]));
 
 /** The mute for `days` days from `now`, or for good (null). */
 export const muteFor = (days: number | null, now: number): TuningMute => (days === null ? {} : { until: new Date(now + days * 86_400_000).toISOString() });

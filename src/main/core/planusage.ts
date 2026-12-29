@@ -4,17 +4,22 @@
 import type { PlanLimit, PlanUsage } from "../../shared/deckinfo.ts";
 
 const STALE_MS = 5 * 60_000;
-/** A failure is asked about again sooner, one that has no limits to tell of later. */
+/** A failure is asked about again sooner (then less and less often), one that has no limits to tell of later. */
 const FAILED_MS = 60_000;
+const FAILED_MOST_MS = 10 * 60_000;
 const NONE_MS = 30 * 60_000;
 
 const NAMES: Record<string, string> = { five_hour: "5 hours", seven_day: "Week", seven_day_opus: "Week, Opus", seven_day_sonnet: "Week, Sonnet" };
 const num = (x: unknown): number | undefined => (typeof x === "number" && Number.isFinite(x) ? x : undefined);
 const percent = (x: number): number => Math.max(0, Math.min(100, x));
 
-/** The SDK's answer about the plan (its type says it may change: nothing in it is taken for granted). */
+/**
+ * The SDK's answer about the plan (its type says it may change: nothing in it is taken for granted). Throws where there
+ * are limits but Claude Code could not fetch them just now: that is not a login without any.
+ */
 export function claudeLimits(raw: unknown): PlanUsage {
   const r = (raw && typeof raw === "object" ? raw : {}) as { rate_limits_available?: unknown; rate_limits?: unknown };
+  if (r.rate_limits_available === true && !r.rate_limits) throw new Error("Claude Code could not fetch the plan's limits now");
   const windows = (r.rate_limits && typeof r.rate_limits === "object" ? r.rate_limits : {}) as Record<string, { utilization?: unknown; utilization_precise?: unknown; resets_at?: unknown } | null>;
   const limits = Object.entries(NAMES).flatMap(([id, label]): PlanLimit[] => {
     const w = windows[id];
@@ -23,7 +28,13 @@ export function claudeLimits(raw: unknown): PlanUsage {
     const resets = typeof w?.resets_at === "string" ? Date.parse(w.resets_at) : NaN;
     return [{ id, label, used: percent(used), ...(Number.isNaN(resets) ? {} : { resets }) }];
   });
-  return limits.length ? { limits } : { limits, none: true };
+  // What is bought beside the plan, or all there is where a login pays by use.
+  const extra = windows.extra_usage as { is_enabled?: unknown; utilization?: unknown } | null | undefined;
+  const bought = extra?.is_enabled === true ? num(extra.utilization) : undefined;
+  if (bought !== undefined) limits.push({ id: "extra_usage", label: "Extra usage", used: percent(bought) });
+  if (limits.length) return { limits };
+  const told = Object.keys(windows).filter((k) => windows[k]);
+  return { limits, none: true, why: r.rate_limits_available === true ? `Claude Code tells of no limit known here (${told.join(", ") || "nothing"})` : "Claude Code says that plan limits do not apply to this login" };
 }
 /** One limit, as a session tells of it while it works (used: a share of 1). */
 export function claudeLimitEvent(info: { rateLimitType?: string; utilization?: number; resetsAt?: number; status?: string }): PlanLimit | undefined {
@@ -48,6 +59,8 @@ type Agent = "claude" | "copilot";
 export class PlanWatch {
   private known = new Map<Agent, { usage?: PlanUsage; next: number }>();
   private asking = new Set<Agent>();
+  /** How many times in a row it failed. */
+  private failures = new Map<Agent, number>();
   private ask: Record<Agent, () => Promise<PlanUsage>>;
   private changed: () => void;
   private failed: (agent: string, e: unknown) => void;
@@ -71,6 +84,8 @@ export class PlanWatch {
     const had = this.known.get(agent)?.usage;
     try {
       const said = await this.ask[agent]();
+      this.failures.delete(agent);
+      if (said.why) this.failed(agent, said.why);
       // What a session told stands where the plan itself cannot be asked about.
       const heard = this.known.get(agent)?.usage;
       const usage = said.none && heard?.limits.length ? heard : said;
@@ -78,7 +93,10 @@ export class PlanWatch {
       this.known.set(agent, { usage, next: now + (said.none ? NONE_MS : usage.limits.some((l) => l.resets !== undefined && l.resets < now) ? FAILED_MS : STALE_MS) });
     } catch (e) {
       this.failed(agent, e);
-      this.known.set(agent, { usage: had ?? { limits: [], none: true }, next: Date.now() + FAILED_MS });
+      const n = (this.failures.get(agent) ?? 0) + 1;
+      this.failures.set(agent, n);
+      const heard = this.known.get(agent)?.usage ?? had;
+      this.known.set(agent, { usage: heard?.limits.length ? heard : { limits: [], failed: true }, next: Date.now() + Math.min(FAILED_MOST_MS, FAILED_MS * 2 ** (n - 1)) });
     } finally {
       this.asking.delete(agent);
       this.changed();

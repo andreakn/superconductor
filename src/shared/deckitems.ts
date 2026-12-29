@@ -25,6 +25,7 @@ import {
   parkedHere,
   wanting,
 } from "./deck.ts";
+import type { FadingScreen } from "./deckfresh.ts";
 import { infoLabel } from "./deckinfo.ts";
 import { tintColor } from "./instruments.ts";
 import { BUILTIN_PAGES, type DeckInUse, type DeckItem, item, stripRoom } from "./decksetup.ts";
@@ -366,6 +367,7 @@ const LIMITS = [
   { value: "seven_day", label: "Claude, the week" },
   { value: "seven_day_opus", label: "Claude, the week for Opus" },
   { value: "seven_day_sonnet", label: "Claude, the week for Sonnet" },
+  { value: "extra_usage", label: "Claude, extra usage" },
   { value: "copilot", label: "Copilot, the month" },
 ];
 /** "14:30" today, else "Thu 09:00", or the day when that is far off. */
@@ -599,12 +601,17 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
     group: "The window",
     label: "A screen",
     icon: "layout-grid",
-    hint: "Shows the screen, and pressed again the feature",
+    hint: "Shows the screen, and pressed again the feature. With its count; when that goes up for Planning, Auditions or Tuning, the key is in a colour that fades",
     opts: [{ id: "screen", label: "Screen", kind: "choice", choices: DECK_SCREENS, standard: "board" }],
     key(c, o) {
       const s = DECK_SCREENS.find((x) => x.value === o.screen) ?? DECK_SCREENS[0];
       const n = c.w.report?.counts?.[s.value];
-      return { face: control(s.icon, s.label, { ...(n ? { badge: String(n) } : {}), ...(c.w.report?.screen === s.value ? { on: true as const } : {}) }), tap: command(`deckScreen:${s.value}`) };
+      const on = c.w.report?.screen === s.value;
+      const fresh = n ? c.w.fresh?.[s.value as FadingScreen] : undefined;
+      return {
+        face: control(s.icon, s.label, { ...(n ? { badge: String(n) } : {}), ...(on ? { on: true as const } : fresh ? { sub: `${fresh.by} new`, glow: fresh.glow } : {}) }),
+        tap: command(`deckScreen:${s.value}`),
+      };
     },
   },
   simple("back", "The window", "Back", "arrow-left", "Where you were before", command("back")),
@@ -721,7 +728,7 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
       const l = u?.limits.find((x) => x.id === which.value);
       const label = which.label.replace("Claude, the week for ", "Week, ");
       const tap = command("deckScreen:usage");
-      if (!l) return { face: { label, value: "–", sub: !u ? "asking…" : u.none ? "your login does not tell" : "no such limit", tone: "off" }, tap };
+      if (!l) return { face: { label, value: "–", sub: !u ? "asking…" : u.failed ? "no answer, asks again" : u.none ? "your login does not tell" : "no such limit", tone: "off" }, tap, ...(u?.why ? { tip: u.why } : {}) };
       return { face: { label, value: `${Math.round(l.used)} %`, sub: l.resets ? `used, until ${whenShort(l.resets)}` : "used", at: l.used / 100, ...(l.used >= 90 ? { tone: "bad" as const } : l.used >= 75 ? { tone: "warn" as const } : {}) }, tap };
     },
     [{ id: "which", label: "Which limit", kind: "choice", choices: LIMITS, standard: "five_hour" }],

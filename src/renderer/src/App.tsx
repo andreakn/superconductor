@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useAgentsOverview, useAuditions, useAutomations, useCoda, useTodoList, useTuning } from "./screenData.ts";
-import { urgentCount } from "../../shared/tuning.ts";
+import { urgentByRepo, urgentCount } from "../../shared/tuning.ts";
 import { auditionCount } from "../../shared/auditions.ts";
 import { isHeavy } from "../../shared/agentsview.ts";
 import { localDay, markBecame, type TodoNode } from "../../shared/todolist.ts";
@@ -686,10 +686,18 @@ export function App() {
   // one gh call per repo: on start, when a wish is added, when an unsupervised run changes stage, every 5 min.
   const repoCount = (config?.config.repos ?? []).length;
   // Tuning's count in the sidebar: the critical and high alerts of every repo (kept 30 min in the main process).
-  const tuningUrgent = urgentCount(useTuning(repoCount > 0));
+  const tuning = useTuning(repoCount > 0);
+  const tuningUrgent = urgentCount(tuning);
   // Auditions' count: PRs requested of you or your teams waiting for a review, and reviews ready to post.
   const auditions = useAuditions(repoCount > 0);
   const auditionsWaiting = auditionCount(auditions.view?.list ?? null, auditions.view?.runs ?? [], auditions.view?.posted ?? [], auditions.view?.postponed ?? []);
+  // For the Stream Deck, which says when these go up: only what is really known, so that nothing "goes up" by being read.
+  const list = auditions.view?.list;
+  useDeckPart("tallies", {
+    planning: { all: planningNew.length },
+    ...(list && !list.error ? { auditions: { all: auditionsWaiting } } : {}),
+    ...(tuning ? { tuning: urgentByRepo(tuning) } : {}),
+  });
   const automations = useAutomations();
   const stagesKey = useAppState((s) => (s.wishRuns ?? []).map((r) => `${r.repo}#${r.number}:${r.stage}`).join(","));
   const tallySeq = useRef(0);

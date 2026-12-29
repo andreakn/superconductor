@@ -34,6 +34,7 @@ import {
   wanting,
 } from "../src/shared/deck.ts";
 import { addView, removeView, setViewParts } from "../src/shared/deckedit.ts";
+import { FADES, freshNow, FULL_MS, readSeen, seeTallies } from "../src/shared/deckfresh.ts";
 import type { InfoBlock } from "../src/shared/deckinfo.ts";
 import { choose, DECK_ENTRIES, deckEntry, DECK_GROUPS, homeRoom, itemName, optionsOf, wholeOnStrip } from "../src/shared/deckitems.ts";
 import { deckNow, ownPages, stripViews, turnPage } from "../src/shared/deckpages.ts";
@@ -69,7 +70,7 @@ test("every deck: each key is a feature's or a control's, once, and the way to e
       assert.ok([...p.keys, ...p.dials].some((k) => k.tap?.do === "page" && k.tap.page === "home"), `${m.id}: home from ${page}`);
     }
   }
-  assert.deepEqual(DECK_MODELS.map((m) => homeRoom(inUse(m))), [4, 6, 8, 10, 24, 27, 24]);
+  assert.deepEqual(DECK_MODELS.map((m) => homeRoom(inUse(m))), [4, 6, 8, 10, 24, 22, 24]);
 });
 
 test("USB models by the library's names", () => {
@@ -690,6 +691,9 @@ test("the parking lot: its key says how many are there and wait, shows them, and
 test("more features than keys: the dial moves them all to the side, its press goes back", () => {
   const fs = Array.from({ length: 31 }, (_, i) => feature(`f${i}`));
   const r = rig(world(fs), "plus-xl");
+  // Three whole rows for features.
+  const everywhere = Object.fromEntries(Object.entries(inUse(deckModel("plus-xl")).everywhere).filter(([k]) => Number(k) >= 27));
+  r.decks.setSetups({ list: [{ id: "s", name: "S", model: "plus-xl", everywhere }], use: { "plus-xl": "s" } });
   const row = (n: number) => r.last().keys.slice(n * 9, n * 9 + 9).map((k) => (k.face.t === "feature" ? k.face.label : ""));
   const f = (...n: number[]) => n.map((i) => (i < 0 ? "" : `f${i}`));
   const turn = (by: number) => r.decks.input("d", { t: "dial", dial: 2, by });
@@ -712,6 +716,23 @@ test("more features than keys: the dial moves them all to the side, its press go
   assert.deepEqual(row(0).slice(0, 4), f(-1, 28, 29, 30));
   turn(-1);
   assert.deepEqual(row(0), f(4, 5, 6, 7, 8, -1, 28, 29, 30));
+});
+
+test("sideways where the last row has keys for screens too: every feature can be reached", () => {
+  const fs = Array.from({ length: 31 }, (_, i) => feature(`f${i}`));
+  const r = rig(world(fs), "plus-xl");
+  const seen = new Set<string>();
+  const look = () => r.last().keys.forEach((k) => k.face.t === "feature" && seen.add(k.face.label));
+  look();
+  assert.deepEqual(r.last().keys.slice(22, 27).map(words), ["Planning", "Playbill", "Auditions", "Coda", "Tuning"]);
+  assert.equal(r.last().dials[2].sub, "9 →");
+  for (let i = 0; i < 20; i++) {
+    r.decks.input("d", { t: "dial", dial: 2, by: 1 });
+    look();
+    assert.deepEqual(r.last().keys.slice(22, 27).map(words), ["Planning", "Playbill", "Auditions", "Coda", "Tuning"]);
+  }
+  assert.equal(seen.size, 31);
+  assert.match(r.last().dials[2].sub ?? "", /^← \d+$/, "nothing more to the right");
 });
 
 test("with room for all of them the sideways dial does nothing", () => {
@@ -909,4 +930,109 @@ test("instruments: all different while there are enough; what is saved wrongly i
   assert.deepEqual(readLooks([looks[0], looks[0], { name: "x", instrument: "kazoo", tint: "teal" }, null, 3]), [looks[0]]);
   for (const t of TINTS) for (const page of ["home", "feature", "programs"]) assert.match(pageGround(page, t.color), /^#[0-9a-f]{6}$/);
   assert.equal(pageGround("answer", TINTS[0].color), pageGround("answer"), "a page with a colour of its own keeps it");
+});
+
+// ---- Auditions and Tuning, when their count goes up ----
+
+const MIN = 60_000;
+
+test("a count that goes up is news, one first seen or read again after a failure is not", () => {
+  const first = seeTallies({}, { auditions: { all: 3 }, tuning: { shop: 5, api: 1 } }, 1000);
+  assert.deepEqual(freshNow(first, 1000), {}, "the first look");
+  assert.equal(seeTallies(first, { auditions: { all: 3 }, tuning: { shop: 5, api: 1 } }, 2000), first, "the same object when nothing changed");
+  // The shop's alerts could not be read, then could again.
+  const gone = seeTallies(first, { tuning: { api: 1 } }, 2000);
+  assert.deepEqual(freshNow(seeTallies(gone, { tuning: { shop: 5, api: 1 } }, 3000), 3000), {});
+  // One repo's goes up while another's goes down.
+  const up = seeTallies(first, { tuning: { shop: 3, api: 2 } }, 4000);
+  assert.equal(freshNow(up, 4000).tuning?.by, 1);
+  assert.equal(freshNow(up, 4000).auditions, undefined);
+  // More of it: from the beginning again, and all that is new is counted.
+  const more = seeTallies(up, { tuning: { shop: 5 } }, 4000 + 60 * MIN);
+  assert.deepEqual([more.tuning?.up?.by, freshNow(more, 4000 + 60 * MIN).tuning?.glow.level], [3, 1]);
+  // Fewer: still news, never more of it than there is; none left: over.
+  assert.equal(seeTallies(more, { tuning: { shop: 1, api: 0 } }, 4000 + 61 * MIN).tuning?.up?.by, 1);
+  assert.equal(seeTallies(more, { tuning: { shop: 0, api: 0 } }, 4000 + 61 * MIN).tuning?.up, undefined);
+  assert.deepEqual(readSeen(JSON.parse(JSON.stringify(more))), more);
+  assert.deepEqual(readSeen({ auditions: { from: { all: "x" }, up: { at: 1 } }, tuning: 4, board: {} }), { auditions: { from: {} } });
+});
+
+test("the colour is whole and blinks for three minutes, and is gone after 15 minutes for auditions, an hour for planning, 4 hours for tuning", () => {
+  for (const [s, ms] of [["auditions", 15 * MIN], ["planning", 60 * MIN], ["tuning", 240 * MIN]] as const) {
+    const seen = seeTallies(seeTallies({}, { [s]: { a: 1 } }, 0), { [s]: { a: 2 } }, 0);
+    const at = (t: number) => freshNow(seen, t)[s]?.glow;
+    assert.deepEqual(at(0), { color: FADES[s].color, level: 1, blink: FULL_MS });
+    assert.equal(at(FULL_MS - 1)?.level, 1);
+    assert.deepEqual(at(FULL_MS), { color: FADES[s].color, level: 1 }, "no more blinking");
+    const half = at((ms + FULL_MS) / 2)?.level ?? 0;
+    assert.ok(Math.abs(half - 0.5) < 0.05, `${s}: half way ${half}`);
+    let was = 1;
+    for (let t = 0; t < ms; t += MIN / 2) {
+      const l = at(t)?.level ?? 0;
+      assert.ok(l > 0 && l <= was, `${s} at ${t}`);
+      was = l;
+    }
+    assert.equal(at(ms), undefined);
+  }
+});
+
+test("the keys for Auditions and Tuning: their count, news in colour on every page, remembered over a restart", () => {
+  const w = (auditions: number, tuning: number, o: Partial<DeckReport> = {}) => world([feature("a")], { feature: "a", counts: { auditions, tuning }, tallies: { auditions: { all: auditions }, tuning: { shop: tuning } }, ...o });
+  const r = rig(w(0, 4), "plus-xl");
+  const key = (label: string) => named(r.last().keys as DeckKey[], label).face as { badge?: string; sub?: string; on?: true; glow?: { level: number; blink?: number } };
+  assert.deepEqual([key("Auditions").badge, key("Tuning").badge, key("Tuning").glow], [undefined, "4", undefined]);
+  r.set(w(2, 4));
+  assert.deepEqual([key("Auditions").badge, key("Auditions").sub, key("Auditions").glow?.level], ["2", "2 new", 1]);
+  assert.equal(key("Tuning").glow, undefined);
+  r.tap("a");
+  assert.equal(key("Auditions").glow?.level, 1, "on a feature's page too");
+  r.tap("Auditions");
+  assert.deepEqual(r.done.at(-1), { do: "window", command: "deckScreen:auditions", show: true });
+  r.set(w(2, 4, { screen: "auditions" }));
+  assert.deepEqual([key("Auditions").on, key("Auditions").glow], [true, undefined], "lit while its screen is shown");
+  r.set(w(2, 5));
+  r.pass(16 * MIN);
+  r.decks.refresh();
+  assert.deepEqual([key("Auditions").badge, key("Auditions").glow, key("Auditions").sub], ["2", undefined, undefined]);
+  // Another start: what was news still is, for as long as was left; what came meanwhile is news now.
+  const again = new Decks(join(dir, "deck.json"), { world: () => w(3, 5), run: () => {} });
+  const frames: DeckFrame[] = [];
+  again.attach("d", "plus-xl", (f) => frames.push(f));
+  r.last().keys = frames.at(-1)?.keys ?? [];
+  assert.equal(key("Auditions").glow?.level, 1);
+  assert.ok((key("Tuning").glow?.level ?? 0) > 0.9);
+  assert.equal(key("Tuning").glow?.blink, undefined);
+});
+
+test("what goes up while the screen is locked is news once it is unlocked; a peer's counts never are", () => {
+  const w = (n: number, o: Partial<DeckReport> = {}) => world([feature("a")], { screen: "board", counts: { auditions: n }, tallies: { auditions: { all: n } }, ...o });
+  const r = rig(w(1), "plus-xl");
+  const glow = () => (named(r.last().keys as DeckKey[], "Auditions").face as { glow?: { level: number } }).glow;
+  r.decks.lock(true);
+  r.set(w(2));
+  r.pass(60 * MIN);
+  r.decks.lock(false);
+  assert.equal(glow()?.level, 1);
+  r.pass(16 * MIN);
+  r.set(w(9, { peer: true }));
+  assert.equal(glow(), undefined);
+  r.set(w(2));
+  assert.equal(glow(), undefined);
+});
+
+test("More leaves out the screens that have a key on every page", () => {
+  const at = (m: DeckModelId) => {
+    const now = deckNow(world([]), [], { page: "more", at: 0 }, deckModel(m));
+    return now.keys.filter((k) => words(k) === "Tuning").length;
+  };
+  assert.deepEqual([at("plus-xl"), at("xl")], [1, 1]);
+});
+
+test("a feature's page keeps its rows where the last one has fewer free keys", () => {
+  const now = deckNow(world([feature("a")], { feature: "a" }), ["a"], { page: "feature", at: 0 }, deckModel("plus-xl"));
+  const row = (n: number) => now.keys.slice(n * 9, n * 9 + 9).map(words);
+  assert.deepEqual(row(0), ["a", "Chat", "Plan", "To do", "Artifacts", "Run tab", "PRs", "Jira", ""]);
+  assert.deepEqual(row(1), ["shop", "", "", "", "", "", "Merge", "Terminal", "Stop agent"]);
+  assert.deepEqual(row(2), ["Autopilot", "Fight", "Fix CI", "Ask Copilot", "Planning", "Playbill", "Auditions", "Coda", "Tuning"]);
+  assert.equal(now.pages, 1);
 });

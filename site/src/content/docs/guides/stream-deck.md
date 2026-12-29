@@ -5,7 +5,7 @@ description: Every feature on a key of its own, with its state, and a row of key
 
 Superconductor drives an [Elgato Stream Deck](https://www.elgato.com/stream-deck) itself, over USB. Each feature and chat has a key that shows how it is and opens it. Elgato's own app is not needed.
 
-![The deck on screen, in the + XL's size: features and chats on the upper keys, the control keys on the bottom row, and the touch strip with what each dial does](../../../assets/screenshots/stream-deck.png)
+![The deck on screen, in the + XL's size: features and chats on the upper keys, five screens at the end of the third row (three with something new), the control keys on the bottom row, and the touch strip with what each dial does](../../../assets/screenshots/stream-deck.png)
 
 ## Turn it on
 
@@ -63,6 +63,22 @@ The **Orchestra** key goes through your [orchestras](../repositories/#orchestras
 
 Each orchestra has an instrument of its own on the key, and a tint that shows faintly behind the keys while the deck is on it. They are given out by themselves; choose others in Configure → **Deck** → **Orchestras**.
 
+### Planning, Playbill, Auditions, Coda and Tuning
+
+On the + XL these screens have keys of their own, at the end of the third row on every page. Press one to show the screen, and again to go back to the feature. The number is the same as in the left pane.
+
+When the number goes up for one of these, its key fills with a colour, shows the number large and says how many are new. It blinks for three minutes, then fades to an ordinary key:
+
+| Key | Colour | Ordinary again after |
+| --- | --- | --- |
+| **Auditions** | Purple | 15 minutes |
+| **Planning** | Turquoise | 1 hour |
+| **Tuning** | Yellow | 4 hours |
+
+![Three keys on the + XL that just got something new: Planning, Auditions and Tuning, each in its colour](../../../assets/screenshots/stream-deck-news.png)
+
+One more in the meantime starts it again. What comes while the screen is locked counts from when you unlock it (macOS and Windows). On the other decks these keys are under **More**, and do the same there; [give them a place](#set-it-up-your-way) with **A screen**.
+
 ### The parking lot
 
 **Park** takes the open feature off the deck's Home, and Next passes it by. **Parking lot** shows what you parked, in the orchestra the deck is on, and after that what has no key; its badge is how many of the parked ones want you. Press one there to open it, and **Unpark** to give it a key again (or hold it there).
@@ -109,7 +125,7 @@ The strip names them; touching a name is pressing its dial. Brightness is under 
 The **Touch strip** key, or a swipe along the strip, goes through its views. The dials do the same in all of them.
 
 - **Dials:** what each dial does.
-- **Superconductor:** how many agents work, how many features wait for you, how much of your Claude plan's 5-hour and weekly limits is used, and the most urgent thing. Copilot's monthly requests can be put there too. The limits show only for a login that has them.
+- **Superconductor:** how many agents work, how many features wait for you, how much of your Claude plan's 5-hour and weekly limits is used, and the most urgent thing. Copilot's monthly requests can be put there too. The limits show only for a login that has them; when they cannot be read just then, the part says so and asks again.
 - **Scripts:** what [your own scripts](#show-your-own-numbers) found. The number on the key is how many of them say something is bad.
 
 A question that waits for your answer is on the strip whichever view it is in.
