@@ -728,7 +728,7 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
       const l = u?.limits.find((x) => x.id === which.value);
       const label = which.label.replace("Claude, the week for ", "Week, ");
       const tap = command("deckScreen:usage");
-      if (!l) return { face: { label, value: "–", sub: !u ? "asking…" : u.failed ? "no answer, asks again" : u.none ? "your login does not tell" : "no such limit", tone: "off" }, tap, ...(u?.why ? { tip: u.why } : {}) };
+      if (!l) return { face: { label, value: "–", sub: !u ? "asking…" : u.failed ? "no answer, asks again" : u.login ? "run: claude auth login" : u.none ? "your login does not tell" : "no such limit", tone: "off" }, tap, ...(u?.why ? { tip: u.why } : {}) };
       return { face: { label, value: `${Math.round(l.used)} %`, sub: l.resets ? `used, until ${whenShort(l.resets)}` : "used", at: l.used / 100, ...(l.used >= 90 ? { tone: "bad" as const } : l.used >= 75 ? { tone: "warn" as const } : {}) }, tap };
     },
     [{ id: "which", label: "Which limit", kind: "choice", choices: LIMITS, standard: "five_hour" }],
