@@ -56,7 +56,7 @@ to this index, under every area it is about.
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
   360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
-  408, 409, 410
+  408, 409, 410, 411
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
@@ -4548,3 +4548,12 @@ The first round of wishes after the user tried it. What changed, and why it is s
 - **A plan whose limits could not be fetched is not a plan without limits** (`core/planusage.ts`): Claude Code answers "available" with nothing in it when its own request fails. That was taken for a login that has none, said so, and was not asked again for 30 minutes. Now it is asked again after a minute, then less and less often, and the log says why. Extra usage can be shown too.
 - **A long-lived token is not told the limits** (`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`: it lacks the profile scope). The question is then put to Claude Code's own login, by starting that one short session without the variable; agents keep the token. No login there: the deck says to run `claude auth login`. Never a request of our own with either.
 - **OS note:** Linux does not tell of a locked screen, so there the time runs from when it came.
+
+## 411. Stream Deck: a feature is on one key of a page
+
+- **The kinds of keys share the features between them** (`onceOf` in `shared/deckitems.ts`): those that want you first, then those at work, the rest in their places. Each took its own list before, so a page with all three showed a busy feature that asked three times. The user asked for the room.
+- **Only for the keys there are**: one more than the keys for those that want you is among those at work, or in its place. Nothing that calls is left out.
+- **The other features close up**, rather than leave holes. So on such a page a feature's key can move; on a page without those keys (the standard) all stay where they are. A place the user left empty stays empty.
+- **The places themselves do not change**: a key knows which place it stands for, so moving a feature and putting one on an empty key go by the places, and one that is done comes back to its own.
+- The open feature's own key and Next are not counted: they are controls.
+- **OS note:** nothing new.

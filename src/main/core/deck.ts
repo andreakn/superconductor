@@ -446,12 +446,12 @@ export class Decks {
       case "turn": {
         if (!s.now) return;
         const { slide: _s, ...still } = v;
-        const to = turnPage(s.now, this.useOf(s), this.here, d.by);
+        const to = turnPage(s.now, this.useOf(s), d.by);
         return this.setView(s, { ...still, ...to }, v.moving !== undefined ? PICK_MS : undefined);
       }
       case "slide":
         // Something picked up stays so: it may go to a place that is out of view.
-        return v.page === "home" ? this.setView(s, slideBy(v, this.useOf(s), this.here, d.by), v.moving !== undefined ? PICK_MS : undefined) : undefined;
+        return v.page === "home" ? this.setView(s, slideBy(v, this.useOf(s), s.now?.shelf ?? this.here, d.by), v.moving !== undefined ? PICK_MS : undefined) : undefined;
       case "stripView": {
         const views = s.now?.views ?? [];
         const here = Math.max(0, views.indexOf(s.now?.stripView ?? ""));

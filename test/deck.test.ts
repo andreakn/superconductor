@@ -510,7 +510,7 @@ test("the pages: home's, then the user's own, round again", () => {
   const own = setup({ pages: { p1: { name: "One", keys: Array(36).fill(null) } } });
   const use = inUse(plusXl, own);
   const slots = Array.from({ length: 31 }, (_, i) => `f${i}`);
-  const go = (page: string, at: number, by: number) => turnPage({ view: { page, at }, pages: page === "home" ? 2 : 1 }, use, slots, by);
+  const go = (page: string, at: number, by: number) => turnPage({ view: { page, at }, pages: page === "home" ? 2 : 1, shelf: slots }, use, by);
   assert.deepEqual([go("home", 0, 1), go("home", 1, 1), go("p1", 0, 1), go("home", 0, -1)], [{ page: "home", at: 1 }, { page: "p1", at: 0 }, { page: "home", at: 0 }, { page: "p1", at: 0 }]);
 });
 
@@ -733,6 +733,58 @@ test("sideways where the last row has keys for screens too: every feature can be
   }
   assert.equal(seen.size, 31);
   assert.match(r.last().dials[2].sub ?? "", /^← \d+$/, "nothing more to the right");
+});
+
+/** Home with these on its first keys, and nothing on the rest but what is on every page. */
+const homeWith = (ids: string): DeckSetup => setup({ everywhere: { 35: { id: "more" } }, pages: { home: { keys: Array.from({ length: 36 }, (_, i) => { const id = ids.split(" ")[i]; return id ? { id } : null; }) } } });
+const calls = { state: "needs", wants: true } as const;
+const atWork = { state: "working", busy: true } as const;
+
+test("a feature is on one key of a page: as one that wants you, else as one at work, else in its place", () => {
+  const w = world([feature("a"), feature("b", { ...calls, busy: true }), feature("c", atWork), feature("d"), feature("e", calls), feature("f", atWork)]);
+  const slots = ["a", "b", "c", "d", null, "e", "f"];
+  const on = (ids: string, n = 12) => deckNow(w, slots, HOME, plusXl, homeWith(ids)).keys.slice(0, n).map(words);
+  // The others close up, the place the user left empty stays.
+  assert.deepEqual(on("wants wants wants working working working feature feature feature feature"), ["b", "e", "", "c", "f", "", "a", "d", "", "", "", ""]);
+  // What such a key has no room for is on the next kind: nothing that calls is lost.
+  assert.deepEqual(on("wants working feature feature feature feature feature feature", 8), ["b", "c", "a", "d", "", "e", "f", ""]);
+  assert.deepEqual(on("wants working working working", 4), ["b", "c", "f", ""]);
+  assert.deepEqual(on("working working working", 3), ["b", "c", "f"]);
+  // Without such keys every feature is in its own place.
+  assert.deepEqual(on("feature feature feature feature feature feature feature", 7), ["a", "b", "c", "d", "", "e", "f"]);
+  // One without a place of its own, too.
+  const loose = deckNow(w, ["a"], HOME, plusXl, homeWith("wants working offdeck offdeck offdeck offdeck")).keys.slice(0, 6).map(words);
+  assert.deepEqual(loose, ["b", "c", "d", "e", "f", ""]);
+});
+
+test("a feature shown elsewhere keeps its place: moving goes by the places, and it comes back to its own", () => {
+  const quiet = [feature("a"), feature("b"), feature("c"), feature("d")];
+  const r = rig(world(quiet), "plus-xl");
+  r.decks.setSetups({ list: [homeWith("wants feature feature feature feature feature feature")], use: { "plus-xl": "s" } });
+  const row = () => r.last().keys.slice(0, 7).map(words);
+  assert.deepEqual(row(), ["", "a", "b", "c", "d", "", ""]);
+  r.set(world([quiet[0], feature("b", calls), quiet[2], quiet[3]]));
+  assert.deepEqual(row(), ["b", "a", "c", "d", "", "", ""]);
+  // c is in the third place, d in the fourth, whatever keys they are on now.
+  r.decks.input("d", { t: "drag", from: 2, to: 3 });
+  assert.deepEqual(r.decks.slots, ["a", "b", "d", "c"]);
+  r.down(1);
+  r.pass(HOLD_MS);
+  r.up(1);
+  r.tap(4);
+  assert.deepEqual(r.decks.slots, [null, "b", "d", "c", "a"], "the first free place after them all");
+  assert.deepEqual(row(), ["b", "", "d", "c", "a", "", ""]);
+  r.set(world(quiet));
+  assert.deepEqual(row(), ["", "", "b", "d", "c", "a", ""]);
+});
+
+test("pages and the way to the side count only what has no other key", () => {
+  const fs = Array.from({ length: 6 }, (_, i) => feature(`f${i}`, i < 2 ? calls : {}));
+  const slots = fs.map((f) => f.id);
+  const own = homeWith("wants wants feature feature feature feature");
+  const now = deckNow(world(fs), slots, HOME, plusXl, own);
+  assert.deepEqual([now.keys.slice(0, 6).map(words), now.pages, now.dials[2].face.dim], [["f0", "f1", "f2", "f3", "f4", "f5"], 1, true]);
+  assert.equal(deckNow(world(slots.map((id) => feature(id))), slots, HOME, plusXl, own).pages, 2);
 });
 
 test("with room for all of them the sideways dial does nothing", () => {

@@ -33,7 +33,10 @@ import { BUILTIN_PAGES, type DeckInUse, type DeckItem, item, stripRoom } from ".
 /** What an entry knows when it is drawn. */
 export type DeckCtx = {
   w: DeckWorld;
+  /** Every feature's place, also of those the page shows on another key. */
   slots: DeckSlots;
+  /** Which feature is on which kind of the page's keys. */
+  once: DeckOnce;
   v: DeckView;
   use: DeckInUse;
   m: DeckModel;
@@ -44,7 +47,7 @@ export type DeckCtx = {
   of: number;
   /** How many pages the page has now. */
   pages: number;
-  /** The place (DeckSlots) this key shows, on home. */
+  /** The place on the page's shelf (DeckOnce) this key shows, on home. */
   place?: number;
   /** The strip's views (the dials' names first), which one it shows, and how many blocks of each say that something is bad. */
   strip?: { views: { id: string; name: string; bad: number }[]; at: number };
@@ -118,6 +121,30 @@ export const homeRoom = (use: DeckInUse): number => {
 export const homePages = (slots: DeckSlots, use: DeckInUse): number => Math.max(1, Math.ceil(slots.length / Math.max(1, homeRoom(use))));
 /** Those without a key: the parked ones, then the others (a wish worked unsupervised, say). */
 export const offDeck = (w: DeckWorld, slots: DeckSlots): DeckFeature[] => [...parkedHere(w), ...inView(w)].filter((f) => !slots.includes(f.id));
+
+/** A page's features, each on one key: those that want you first, then those at work, the rest in their places. */
+export type DeckOnce = {
+  wants: DeckFeature[];
+  working: DeckFeature[];
+  /** The places without those two, closed up; a place the user left empty stays so. */
+  shelf: DeckSlots;
+  /** Which place (DeckSlots) each of the shelf is. */
+  places: number[];
+};
+/** `items`: all of the page's keys. One that such a key has no room for is on the next kind, so none is left out. */
+export function onceOf(w: DeckWorld, slots: DeckSlots, items: readonly (DeckItem | null)[]): DeckOnce {
+  const room = (id: string) => items.filter((x) => x?.id === id).length;
+  const wants = wanting(w).slice(0, room("wants"));
+  const working = inView(w).filter((f) => f.busy && !wants.includes(f)).slice(0, room("working"));
+  const taken = new Set([...wants, ...working].map((f) => f.id));
+  const left = slots.flatMap((id, place) => (id && taken.has(id) ? [] : [{ id, place }]));
+  return { wants, working, shelf: left.slice(0, left.findLastIndex((x) => x.id) + 1).map((x) => x.id), places: left.map((x) => x.place) };
+}
+/** The place behind one of the shelf's; past its end, the free ones after all places. */
+const placeBehind = (c: DeckCtx, n: number): number => c.once.places[n] ?? c.slots.length + n - c.once.places.length;
+const elsewhere = (c: DeckCtx, f: DeckFeature): boolean => c.once.wants.includes(f) || c.once.working.includes(f);
+/** Those without a key of any kind on this page. */
+export const keyless = (c: DeckCtx): DeckFeature[] => offDeck(c.w, c.slots).filter((f) => !elsewhere(c, f));
 
 /** Home's keys for features, by the row of the deck they are in: how many each has, and which of them all its first one is. */
 export const homeRows = (use: DeckInUse): { from: number; n: number }[] => {
@@ -390,24 +417,25 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
     group: "Features",
     label: "A feature",
     icon: "p:rocket",
-    hint: "The next of your features and chats, in the places you gave them. Fills in order, over more pages when there are more",
+    hint: "The next of your features and chats, in the places you gave them, without those a key for one that wants you or is at work shows on the same page. Fills in order, over more pages when there are more",
     flow: {},
     key(c) {
-      const slot = c.place ?? c.n;
-      const f = c.w.features.find((x) => x.id === c.slots[slot]);
+      const n = c.place ?? c.n;
+      const slot = placeBehind(c, n);
+      const f = c.w.features.find((x) => x.id === c.once.shelf[n]);
       const drop: DeckDo | undefined = c.v.moving !== undefined ? { do: "drop", slot } : undefined;
       if (!f) {
         // An empty key takes the feature open in the window.
-        const put: DeckDo | undefined = c.f && !c.slots.includes(c.f.id) ? { do: "put", id: c.f.id, slot } : undefined;
+        const put: DeckDo | undefined = c.f && !c.slots.includes(c.f.id) && !elsewhere(c, c.f) ? { do: "put", id: c.f.id, slot } : undefined;
         return { face: { t: "empty" }, slot, ...(drop || put ? { tap: drop ?? put } : {}), tip: drop ? "Put it here" : put && c.f ? `Put ${c.f.title} here` : "An empty key" };
       }
       const open = f.id === c.f?.id;
       return { ...featureKey(f, { open, picked: c.v.moving === slot, tap: drop ?? (open ? { do: "page", page: "feature" } : opening(f)), ...(drop ? {} : { hold: { do: "pick", slot } }) }), slot };
     },
   },
-  { id: "wants", group: "Features", label: "One that wants you", icon: "bell", hint: "The most urgent one now, then the next: these keys change by themselves", flow: {}, key: (c) => listed(c, wanting(c.w)[c.n]) },
-  { id: "working", group: "Features", label: "One at work", icon: "bot", hint: "A feature an agent works on now. These keys change by themselves", flow: {}, key: (c) => listed(c, inView(c.w).filter((f) => f.busy)[c.n]) },
-  { id: "offdeck", group: "Features", label: "One without a key", icon: "ellipsis", hint: "Features and chats that have no place of their own; hold one to give it a place", flow: { count: (c) => offDeck(c.w, c.slots).length }, key: (c) => { const f = offDeck(c.w, c.slots)[c.n]; return listed(c, f, f && { do: "put", id: f.id }); } },
+  { id: "wants", group: "Features", label: "One that wants you", icon: "bell", hint: "The most urgent one now, then the next: these keys change by themselves. It has no second key on the page", flow: {}, key: (c) => listed(c, c.once.wants[c.n]) },
+  { id: "working", group: "Features", label: "One at work", icon: "bot", hint: "A feature an agent works on now, unless a key shows it as one that wants you. These keys change by themselves", flow: {}, key: (c) => listed(c, c.once.working[c.n]) },
+  { id: "offdeck", group: "Features", label: "One without a key", icon: "ellipsis", hint: "Features and chats that have no place of their own; hold one to give it a place", flow: { count: (c) => keyless(c).length }, key: (c) => { const f = keyless(c)[c.n]; return listed(c, f, f && { do: "put", id: f.id }); } },
   {
     id: "next",
     group: "Features",
@@ -464,7 +492,7 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
     hint: "Turned: home's features move to the side, a column at a time, when there are more than fit. Pressed: back to the first",
     key: (c) => (c.v.page === "home" && (c.v.slide || c.v.at) ? { face: control("arrow-left-to-line", "The first"), tap: { do: "slide" } } : dim("arrow-left-to-line", "The first", "Home shows its first features")),
     turn(c) {
-      const s = slideOf(c.use, c.slots, c.v);
+      const s = slideOf(c.use, c.once.shelf, c.v);
       const [left, right]: DeckDo[] = [{ do: "slide", by: -1 }, { do: "slide", by: 1 }];
       const more = c.v.page === "home" && s.left + s.right > 0;
       return { icon: "chevrons-left-right", label: "Sideways", sub: more ? `${s.left ? `← ${s.left}` : ""}${s.left && s.right ? "  ·  " : ""}${s.right ? `${s.right} →` : ""}` : c.v.page === "home" ? "all in view" : "on Home", ...(more ? {} : { dim: true as const }), left, right };
