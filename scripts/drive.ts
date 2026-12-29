@@ -1,10 +1,10 @@
 // Drives a running Superconductor over the Chrome DevTools protocol, to check UI changes for real.
 // Start the app with: SUPERCONDUCTOR_DATA=<dir> npx electron . --remote-debugging-port=9333
-// Then: node scripts/drive.ts 9333 steps.json
+// Then: node scripts/drive.ts 9333 steps.json [deck]   (deck: the Stream Deck on screen's window instead of the app's)
 // script: [{ "eval": "js" } | { "wait": ms } | { "shot": "file.png" } | { "until": "js", "timeout": ms } | { "mouse": "back" | "forward" } | { "hover": "css selector" }]
 import { readFileSync, writeFileSync } from "node:fs";
 
-const [port, scriptFile] = process.argv.slice(2);
+const [port, scriptFile, page = "index"] = process.argv.slice(2);
 const steps = JSON.parse(readFileSync(scriptFile, "utf8"));
 let targets: { type: string; url: string; webSocketDebuggerUrl: string }[] = [];
 for (let i = 0; i < 100 && !targets.some((t) => t.type === "page"); i++) {
@@ -13,8 +13,9 @@ for (let i = 0; i < 100 && !targets.some((t) => t.type === "page"); i++) {
   } catch {}
   await new Promise((r) => setTimeout(r, 200));
 }
-// The app's own window, not the agents' hidden page browser (src/main/pagebrowser.ts), which is a page too.
-const own = (t: { url: string }) => t.url.startsWith("file:") || Boolean(process.env.ELECTRON_RENDERER_URL && t.url.startsWith(process.env.ELECTRON_RENDERER_URL));
+// The app's own window, not the agents' hidden page browser (src/main/pagebrowser.ts) or the Stream Deck's windows, which are pages too.
+const kind = (url: string) => (!url.includes("/deck.html") ? "index" : url.endsWith("#usb") ? "usb" : "deck");
+const own = (t: { url: string }) => (t.url.startsWith("file:") || Boolean(process.env.ELECTRON_RENDERER_URL && t.url.startsWith(process.env.ELECTRON_RENDERER_URL))) && kind(t.url) === page;
 const pages = targets.filter((t) => t.type === "page");
 const ws = new WebSocket((pages.find(own) ?? pages[0]).webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener("open", r));

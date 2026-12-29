@@ -4,12 +4,14 @@ import type { Chat } from "../../shared/chat.ts";
 import { type Feature, featureTheme, type Terminal } from "../../shared/types.ts";
 import { ChatArea } from "./Chat.tsx";
 import { useCommand } from "./commands.ts";
+import { useReportPlace, useRestorePlace } from "./viewHistory.ts";
 import { OpenAppButton } from "./Menu.tsx";
 import { tell } from "./Dialog.tsx";
 import { TerminalPanel, useTerminalDrawer } from "./Terminals.tsx";
 import { ArtifactsView, AttachmentsView, useArtifacts, useAttachments } from "./Artifacts.tsx";
 import { SongName } from "./SongName.tsx";
 import { FeatureTitle } from "./FeatureView.tsx";
+import { PlateButton } from "./Picture.tsx";
 
 const api = window.superconductor;
 
@@ -31,7 +33,14 @@ export function StandaloneChatView(props: {
   const artifacts = useArtifacts(f, tab === "artifacts");
   const attachments = useAttachments(f, tab === "attachments");
   const drawer = useTerminalDrawer(f);
+  // Its tab is part of the place on screen: for back and forward, and for the Stream Deck's keys.
+  useReportPlace("view", { feature: f.id, scope: "feature", tab });
+  useRestorePlace((p) => {
+    if (p.screen === "feature" && p.feature === f.id && (p.tab === "chat" || p.tab === "artifacts" || p.tab === "attachments")) setTab(p.tab);
+  });
   useCommand(async (c) => {
+    if (c === "deckTab:chat" || c === "showChat") setTab("chat");
+    if (c === "deckTab:artifacts") setTab("artifacts");
     if (c === "toggleTerminal") drawer.setOpen(!drawer.open);
     if (c === "newTerminal") {
       const r = await api.openShell(f.id);
@@ -44,7 +53,7 @@ export function StandaloneChatView(props: {
       <header className="ws-header">
         <div>
           <h1>
-            <SongName name={f.name} />
+            <PlateButton f={f} /> <SongName name={f.name} />
             <span className={`standalone-sub${f.title ? "" : " no-title"}`}>
               {" · "}
               <FeatureTitle f={f} placeholder="What is this chat about?" />

@@ -27,6 +27,14 @@ A feature is named after a song, picked from your **favourite year** first (Conf
 
 Agents keep a feature's, wish's or chat's **title** current. Rename one by double-clicking it in the left pane (or right-click → Rename…), or click the title in its header; your title stays until you clear it.
 
+## Pictures
+
+Each feature and chat has a **picture**, a pictogram of what it is about on a tinted plate, in the left pane and in its header: you find it by its picture before you have read its title. A chat's plate is round. No two live ones are given the same pictogram (you may still pick one twice). The dot on the plate's corner is its state.
+
+The words of its title choose the picture at first; its agent then names a better one once it knows what the work is about. **Update blurb** asks for a fresh one with the title. To choose yourself, click the picture in the header, or right-click the row → **Picture…**; yours stays until you press **Let the agent choose** there.
+
+![The left pane: features told apart by their pictures](../../../assets/screenshots/pictures-dark.png)
+
 ## Status
 
 A feature's status follows its work: **planning** → **active** once it has changes → **review** once a PR is open → **done** once merged. A wish follows its stage. **Paused** (𝄐) and **waiting** stay yours.

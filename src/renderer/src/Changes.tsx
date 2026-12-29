@@ -6,6 +6,8 @@ import { sendableThread, threadsForFile } from "../../shared/prthreads.ts";
 import type { Feature, FeatureRepo, FileContent, Result } from "../../shared/types.ts";
 import { ContentView, VsCodeButton } from "./Files.tsx";
 import { highlightLines, languageFor } from "./highlight.ts";
+import { useCommand } from "./commands.ts";
+import { useDeckPart } from "./deckReport.ts";
 import { typingIn } from "./viewHistory.ts";
 import { askConfirm, tell } from "./Dialog.tsx";
 
@@ -135,6 +137,26 @@ export function ChangesView(props: {
   const pathsKey = files.map((f) => f.path).join("\n");
   const tree = useMemo(() => (listMode === "tree" ? changesTree(pathsKey ? pathsKey.split("\n") : []) : null), [listMode, pathsKey]);
 
+  // The Stream Deck: which file is read, and its dial from file to file, in the order the list shows them.
+  const root = useRef<HTMLDivElement>(null);
+  const flat = (d: ChangesDir): string[] => [...d.dirs.flatMap(flat), ...d.files.map((f) => f.path)];
+  const order = tree ? flat(tree) : files.map((f) => f.path);
+  const fileAt = file ? order.indexOf(file.path) : -1;
+  useCommand((c) => {
+    if (!c.startsWith("deckFile:") || !order.length || !root.current?.getClientRects().length) return;
+    // A file being edited here is left by its own buttons only.
+    if (root.current.querySelector(".file-editor")) return;
+    const by = Number(c.slice("deckFile:".length));
+    // From the latest one chosen, so steps faster than a render each count.
+    setSelected((was) => {
+      const at = Math.max(0, order.indexOf(was ?? "") >= 0 ? order.indexOf(was ?? "") : fileAt);
+      const path = order[(((at + by) % order.length) + order.length) % order.length];
+      setCollapsed((s) => new Set([...s].filter((d) => !path.startsWith(`${d}/`))));
+      return path;
+    });
+    requestAnimationFrame(() => root.current?.querySelector(".changes-files .active")?.scrollIntoView({ block: "nearest" }));
+  });
+
   function startResize(e: React.MouseEvent) {
     e.preventDefault();
     const startX = e.clientX;
@@ -223,7 +245,7 @@ export function ChangesView(props: {
   if (ws.archived) return <div className="changes-empty muted">This feature is archived.</div>;
 
   return (
-    <div className="changes">
+    <div className="changes" ref={root}>
       <div className="changes-bar">
         <span>
           {files.length} file{files.length === 1 ? "" : "s"} changed <span className="add">+{totals.add}</span>{" "}
@@ -270,6 +292,7 @@ export function ChangesView(props: {
             repo={repo.name}
             file={file}
             changes={changes}
+            place={{ at: fileAt + 1, of: order.length }}
             comments={comments.filter((c) => c.file === file.path)}
             refresh={props.refresh}
             prThreads={prThreads.filter((t) => t.path === file.path)}
@@ -296,6 +319,8 @@ function FileDiff(props: {
   repo: string;
   file: FileChange;
   changes: WorkspaceChanges;
+  /** Which of the changed files it is. */
+  place: { at: number; of: number };
   comments: DiffComment[];
   refresh: () => void;
   prThreads: PrThread[];
@@ -415,6 +440,11 @@ function FileDiff(props: {
   }, [jump]);
   const goRef = useRef(go);
   goRef.current = go;
+  // The Stream Deck: where one is, for its strip, and its dial from change to change.
+  useDeckPart("reading", { file: file.path, ...props.place, ...(targets.length ? { change: cur + 1, changes: targets.length } : {}) });
+  useCommand((c) => {
+    if (c.startsWith("deckChange:") && rootRef.current?.getClientRects().length) go(Number(c.slice("deckChange:".length)) < 0 ? -1 : 1);
+  });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || typingIn(document.activeElement)) return;

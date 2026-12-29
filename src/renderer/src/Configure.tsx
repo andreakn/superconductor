@@ -34,6 +34,7 @@ import { RadioStation } from "./Radio.tsx";
 import { ThisInstance } from "./Instance.tsx";
 import { SpotifyPlaylist } from "./Spotify.tsx";
 import { SpeechSettings } from "./SpeechSettings.tsx";
+import { DeckSettings } from "./DeckSettings.tsx";
 import { useCommand } from "./commands.ts";
 import {
   playSound,
@@ -75,7 +76,7 @@ const TERMINAL_FIELDS: { key: "shellPath" | "bashPath" | "terminalFont" | "monik
 /** The orchestras collapsed under Repositories ("" = repos in none). */
 const COLLAPSED_GROUPS = "superconductor-repo-groups-collapsed";
 
-type ConfigTab = "agents" | "repos" | "lines" | "slack" | "features" | "tools" | "look" | "system";
+type ConfigTab = "agents" | "repos" | "lines" | "slack" | "features" | "tools" | "look" | "deck" | "system";
 const CONFIG_TABS: { key: ConfigTab; label: string }[] = [
   { key: "agents", label: "Agents" },
   { key: "repos", label: "Repositories" },
@@ -85,6 +86,7 @@ const CONFIG_TABS: { key: ConfigTab; label: string }[] = [
   { key: "features", label: "Music & Jira" },
   { key: "tools", label: "Apps" },
   { key: "look", label: "Look & sound" },
+  { key: "deck", label: "Deck" },
   { key: "system", label: "System" },
 ];
 
@@ -904,6 +906,16 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
           {!window.superconductor.browser && <SpeechSettings />}
         </>
       )}
+
+      {shownTab === "deck" &&
+        (peer || window.superconductor.browser ? (
+          <section>
+            <h2>Stream Deck</h2>
+            <p className="muted">A Stream Deck belongs to the machine it is plugged in to: set it up in the window there.</p>
+          </section>
+        ) : (
+          <DeckSettings />
+        ))}
 
       {shownTab === "system" && (
         <>

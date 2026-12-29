@@ -128,7 +128,9 @@ export function createNavigator(settleMs = SETTLE_MS) {
     else if (place) history = pushView(history, place, samePlace);
     changed();
   };
+  const toldTo = new Set<(p: Place | null) => void>();
   const schedule = () => {
+    for (const l of toldTo) l(composePlace(parts));
     clearTimeout(timer);
     timer = setTimeout(settle, settleMs);
   };
@@ -171,6 +173,11 @@ export function createNavigator(settleMs = SETTLE_MS) {
       restorers.add(fn);
       if (pending) fn(pending);
       return () => restorers.delete(fn);
+    },
+    /** What is on screen, at every change, before it has settled into a place of the history (the Stream Deck). */
+    onPlace(fn: (p: Place | null) => void): () => void {
+      toldTo.add(fn);
+      return () => toldTo.delete(fn);
     },
     subscribe(fn: () => void): () => void {
       listeners.add(fn);

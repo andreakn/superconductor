@@ -22,6 +22,7 @@ import { NowPlaying } from "./NowPlaying.tsx";
 import { ChatRowOf, FeatureRowOf, WorkingInd } from "./SidebarRows.tsx";
 import { UpdateHint } from "./UpdateHint.tsx";
 import { shallowEqual, useAppState } from "./store.ts";
+import { useDeckPart } from "./deckReport.ts";
 import type { useAgentsOverview, useCoda } from "./screenData.ts";
 import type { Screen } from "./Router.tsx";
 
@@ -114,6 +115,17 @@ export function AppSidebar(props: {
   const wishesWorking = workingCount(liveWishes.map((f) => f.id), state.chats, isRunning);
   const chatsWant = liveChats.reduce((n, f) => n + wants(f), 0);
   const wishesWant = liveWishes.reduce((n, f) => n + wants(f), 0);
+
+  // The same counts on the Stream Deck's keys for these screens.
+  useDeckPart("counts", {
+    planning: planningNew.length,
+    coda: coda?.proposals.length ?? 0,
+    tuning: tuningUrgent,
+    auditions: auditionsWaiting,
+    automations: automationsWaiting,
+    agents: agentRows?.length ?? 0,
+    wishlist: tally?.needsHuman ?? 0,
+  });
 
   /** The Wishlist link with its tally and the Add-a-wish button: in Wishes when that tab is shown, else under Music. */
   const wishlistLink = (config.config.repos ?? []).length > 0 && (

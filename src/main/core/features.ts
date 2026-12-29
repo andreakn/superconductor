@@ -63,6 +63,7 @@ import type { PullRequest } from "../../shared/github.ts";
 import { discardWorktree, keepReason, trashDir } from "./retire.ts";
 import { runScript } from "./scripts.ts";
 import { pickSong } from "../../shared/songs.ts";
+import { findPictures, freeHue, isPictureHue, isPictureIcon, pictureFor, pictureName, takenIcons } from "../../shared/pictures.ts";
 import type { StateStore } from "./hallstores.ts";
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
@@ -220,6 +221,7 @@ export class Features {
         ...(concert && level !== "off" ? { jiraConcert: concert.name } : {}),
       };
       this.store.update((s) => ({ ...s, features: [...s.features, feature] }));
+      this.paint(feature.id);
       for (const repo of repos) {
         const r = await this.addRepo(feature.id, repo.name, input.from?.[repo.name], carry.startAt?.[repo.name]);
         if (!r.ok) return fail(`${repo.name}: ${r.error}`);
@@ -1248,6 +1250,8 @@ export class Features {
       const off = f.repos.filter((r) => !servesLine(this.config.repos.find((x) => x.name === r.name) ?? {}, line));
       if (off.length) return fail(`${off.map((r) => r.name).join(", ")} ${off.length === 1 ? "plays" : "play"} in another orchestra.`);
     }
+    const picture = details.picture;
+    if (picture && (!isPictureIcon(picture.icon) || !isPictureHue(picture.hue))) return fail("There is no such picture.");
     const waitingFor = details.waitingFor === undefined ? undefined : details.waitingFor.replace(/\s+/g, " ").trim();
     if (waitingFor !== undefined && (details.status ?? f.status) !== "waiting") return fail("Only a feature that is waiting for deploy can say what it waits for.");
     this.patch(featureId, (f) => {
@@ -1260,7 +1264,10 @@ export class Features {
         ...(details.title !== undefined && by === "refresh" ? { titleByUser: undefined } : {}),
         ...(details.status && details.status !== f.status ? { status: details.status, statusLog: withStatus(f, details.status, by === "user" ? "you" : "auto").statusLog } : {}),
         ...(details.size ? { size: details.size } : {}),
+        ...(picture ? { picture: { icon: picture.icon, hue: picture.hue, by: "user" as const } } : {}),
       };
+      // Handed back: its title's words choose again (paint, below), in the tint it had.
+      if (picture === null && next.picture) next.picture = { ...next.picture, by: "title" };
       // The note belongs to the waiting status only: any other status drops it, and an empty one clears it.
       if (next.status !== "waiting" || waitingFor === "") delete next.waitingFor;
       if (next.status === "waiting" && waitingFor) next.waitingFor = waitingFor;
@@ -1275,7 +1282,43 @@ export class Features {
       }
       return next;
     });
+    if (details.title !== undefined || picture === null) this.paint(featureId);
     return ok(undefined);
+  }
+
+  /** The live features a picture must differ from, in every hall (background runs are never listed). */
+  private pictured(but: string): Feature[] {
+    return this.store.get().features.filter((f) => f.id !== but && !f.archived && !f.codaFor && !f.auditionFor);
+  }
+
+  /** Lets a feature's title choose its picture (shared/pictures.ts), unless its agent or the user has. */
+  private paint(featureId: string): void {
+    const f = this.get(featureId);
+    if (!f || f.archived || f.codaFor || f.auditionFor) return;
+    const picture = pictureFor(f, this.pictured(featureId));
+    if (picture && picture !== f.picture) this.patch(featureId, (x) => ({ ...x, picture }));
+  }
+
+  /** Every live feature without a picture gets the one its title names (features from before there were pictures). */
+  paintAll(): void {
+    for (const f of this.store.get().features) if (!f.picture) this.paint(f.id);
+  }
+
+  /**
+   * The agents' picture for a feature, in words ("shop", "fingerprint"): the best fit no other live feature has. Never
+   * over one the user chose. Answers with what it looks like.
+   */
+  setPicture(featureId: string, words: string): Result<string> {
+    const f = this.get(featureId);
+    if (!f) return fail("Unknown feature.");
+    if (f.picture?.by === "user") return fail(`The user chose its picture (${pictureName(f.picture.icon)}); it stays.`);
+    const others = this.pictured(featureId);
+    const taken = takenIcons(others);
+    const found = findPictures(words);
+    const icon = found.find((i) => !taken.has(i));
+    if (!icon) return fail(found.length ? `Other features have the pictures of "${words}"; name another thing.` : `No picture of "${words}"; name a common, concrete thing.`);
+    this.patch(featureId, (x) => ({ ...x, picture: { icon, hue: x.picture?.hue ?? freeHue(others), by: "agent" } }));
+    return ok(pictureName(icon));
   }
 
   /**
@@ -1293,7 +1336,8 @@ export class Features {
       mkdirSync(join(folder, ".context"), { recursive: true });
       const chat: Feature = { id: randomUUID(), ...(hall ? { hall } : {}), kind: "chat", name, folder, status: "active", createdAt: new Date().toISOString(), archived: false, port: this.freePort(), repos: [], ...rest };
       this.store.update((s) => ({ ...s, features: [...s.features, chat] }));
-      return ok(chat);
+      this.paint(chat.id);
+      return ok(this.get(chat.id)!);
     } catch (e) {
       return fail((e as Error).message);
     }
@@ -1317,6 +1361,7 @@ export class Features {
       ...(typed ? { title: typed, ...(typed !== x.title ? { titleByUser: true } : {}) } : {}),
       ...(opts.size && opts.size !== "piece" ? { size: opts.size } : {}),
     }));
+    this.paint(id);
     return ok(this.get(id)!);
   }
 

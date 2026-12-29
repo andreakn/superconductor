@@ -893,6 +893,40 @@ test("a title the user types wins over the agents' until they clear it; promotin
   assert.equal(features.get(third.value.id)!.titleByUser, true);
 });
 
+test("pictures: the title's, then the agent's, then the user's; no two live features share one", () => {
+  const store = new Store(join(tmp, "s-picture", "state.json"));
+  const features = new Features(store, config({ chatsRoot: join(tmp, "chats-picture") }), join(tmp, "s-picture", "logs"));
+  const make = (title?: string) => {
+    const r = features.createChat(title ? { title } : {});
+    assert.ok(r.ok, !r.ok ? r.error : "");
+    return r.value;
+  };
+  const a = make("Keyboard shortcuts");
+  assert.equal(a.picture?.icon, "keyboard");
+  const b = make("More keyboard shortcuts");
+  assert.notEqual(b.picture?.icon, "keyboard");
+  assert.equal(make().picture, undefined);
+  // The agent names one in words; the title no longer changes it.
+  const set = features.setPicture(a.id, "a rocket");
+  assert.ok(set.ok && set.value === "rocket");
+  assert.ok(features.setDetails(a.id, { title: "Webhook retries" }, "agent").ok);
+  assert.equal(features.get(a.id)!.picture?.icon, "rocket");
+  const again = features.setPicture(b.id, "rocket");
+  assert.ok(!again.ok || again.value !== "rocket", "it is taken");
+  assert.match((features.setPicture(b.id, "qwertyuiop") as { error: string }).error, /No picture of/);
+  // The user's stays, whatever the agent asks; handed back, the title chooses again.
+  assert.equal(features.setDetails(a.id, { picture: { icon: "nope", hue: "sky" } }).ok, false);
+  assert.ok(features.setDetails(a.id, { picture: { icon: "anchor", hue: "mint" } }).ok);
+  assert.deepEqual(features.get(a.id)!.picture, { icon: "anchor", hue: "mint", by: "user" });
+  assert.equal(features.setPicture(a.id, "rocket").ok, false);
+  assert.ok(features.setDetails(a.id, { picture: null }).ok);
+  assert.deepEqual(features.get(a.id)!.picture, { icon: "webhook", hue: "mint", by: "title" });
+  // Features from before there were pictures get one at the start.
+  store.update((s) => ({ ...s, features: s.features.map(({ picture: _p, ...f }) => f) }));
+  features.paintAll();
+  assert.equal(features.get(a.id)!.picture?.icon, "webhook");
+});
+
 test("autopilot steps (✈️/🧞 menu): merged per step, kept across restarts and autopilot off/on; all on again drops the setting", async () => {
   const file = join(tmp, "s-auto", "state.json");
   const store = new Store(file);

@@ -39,6 +39,11 @@ import { normalize as normalizeSidebar, statusOf } from "../shared/sidebar.ts";
 import { agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProfileName, emptyView, localIdOf, type ModelChoice, profileModel, toolFlavor } from "../shared/chat.ts";
 import { type Ask, describeAsk, openAsk } from "../shared/asks.ts";
 import { type AttentionLine, chatAttention, featureAttention } from "../shared/attention.ts";
+import { Decks } from "./core/deck.ts";
+import { deckAsk, DeckWatch, overviewDue } from "./core/deckworld.ts";
+import { DeckWindows } from "./deckwindows.ts";
+import type { DeckSetups } from "../shared/decksetup.ts";
+import type { DeckAsk, DeckDo, DeckModelId, DeckReport, DeckSettings, DeckStatus, DeckWorld } from "../shared/deck.ts";
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
@@ -144,7 +149,7 @@ import { listDir, listFiles, readFileAt, readRepoFile, writeRepoFile } from "./c
 import { ARTIFACTS_DIR, type AttachmentInput, artifactPath, listArtifacts, listAttachments, saveAttachments } from "./core/artifacts.ts";
 import { doctor } from "./core/doctor.ts";
 import { checkRepo, Features, movePath, type RekeyOptions, scanRepos } from "./core/features.ts";
-import { blurbPrompt, cleanBlurb, promptsOf } from "./core/blurb.ts";
+import { blurbPicture, blurbPrompt, cleanBlurb, promptsOf } from "./core/blurb.ts";
 import { GitHub } from "./core/github.ts";
 import { Jira } from "./core/jira.ts";
 import { archivedFeature, closeSubtasks, findEmptySubtasks, liveFeature as cleanupFeature, mentionsKey, prSearchArgs } from "./core/subtaskcleanup.ts";
@@ -363,6 +368,7 @@ const github = new GitHub();
 const features = new Features(store, localConfig, store.paths(store.active).logsDir, jira, github);
 features.onJiraMoved = jiraMoved;
 features.useHalls({ active: () => store.active, config: configOf, logDir: (hall) => store.paths(hall).logsDir, hallOf: (id) => store.hallOf(id), has: (id) => store.has(id), move: (id, hall) => store.move(id, hall) });
+if (stateOk) features.paintAll();
 // Worktrees and features thrown away while Superconductor was quitting (in any hall): finish deleting them.
 for (const root of new Set(store.ids().flatMap((h) => featureRoots(configOf(h))))) void rm(join(root, ".superconductor-trash"), { recursive: true, force: true }).catch((e) => appLog.debug("main.rm", "failed (ignored)", e));
 /** The app's icon (assets/icon.svg, rendered by scripts/make-icon.mjs). */
@@ -372,6 +378,12 @@ const featureById = (id: string) => store.get().features.find((f) => f.id === id
 let win: BrowserWindow | null = null;
 /** The hall dropdown's pending refresh (hallsChanged); declared early, since a chat can report before the halls' section loads. */
 let hallsTimer: NodeJS.Timeout | undefined;
+/** Chats that finished or stopped while the user looked elsewhere, in every hall (the window knows its own hall's only, activity.ts): for the Stream Deck. */
+const unreadChats = new Map<string, { ok: boolean; text?: string }>();
+/** What each waiting chat waits for, for the deck: read from its transcript once per change. */
+const deckAsks = new Map<string, DeckAsk | undefined>();
+/** The chat on screen in the window (it says so). */
+let seenChat: string | null = null;
 const comments = new Comments(store);
 
 // Terminal output is batched per frame: a busy dev server can print thousands of chunks a second.
@@ -585,6 +597,7 @@ const chats = new Chats(
     else if (e.t === "status") hallsChanged();
     notifyRemote(chatId);
     publishRemote({ kind: "chat", chatId, event: e });
+    deckHears(chatId, e);
     // A Coda run that stops working is done: its proposals stay, the run itself goes.
     if (e.t === "status" && !e.running && !e.queued.length) {
       const host = featureById(store.get().chats.find((c) => c.id === chatId)?.featureId ?? "");
@@ -620,6 +633,7 @@ const coordinator = new Coordinator({
   repos: (featureId) => addable(featureId),
   addRepo: (featureId, repo) => features.addRepo(featureId, repo),
   setTitle: (featureId, title) => features.setDetails(featureId, { title }, "agent"),
+  setPicture: (featureId, words) => features.setPicture(featureId, words),
   components: (featureId, repo) => lastComponents.get(`${featureId}\0${repo}`),
   sites,
   facts: async (r) => {
@@ -676,7 +690,20 @@ function createWindow() {
     },
   });
   // The hidden page browser would keep the app alive (window-all-closed) and the Dock's activate from making a window.
-  win.on("closed", () => pageBrowser.destroy());
+  win.on("closed", () => {
+    pageBrowser.destroy();
+    deckReport = null;
+    // So would the Stream Deck's windows; on macOS the app stays, and so do the decks.
+    if (process.platform !== "darwin") deckWindows.closeAll();
+    decks.soon();
+  });
+  for (const e of ["minimize", "restore", "show", "hide"] as const) win.on(e as "show", () => decks.soon());
+  // Loaded again (another hall): it says anew what it shows, and hears nothing until then.
+  win.webContents.on("did-start-navigation", (d) => {
+    if (!d.isMainFrame || d.isSameDocument) return;
+    deckReport = null;
+    decks.soon();
+  });
   // A background start never comes in front of the user's windows: on macOS the window stays hidden (it still renders,
   // and screenshots over the DevTools protocol work; the Dock icon shows it), elsewhere showInactive() shows it without
   // activating the app (core/background.ts). second-instance and window:focus still raise it.
@@ -1049,7 +1076,8 @@ handle("halls:remove", (_e, id: string) =>
     return hallsView();
   }),
 );
-handle("halls:switch", (_e, id: string) =>
+handle("halls:switch", (_e, id: string) => switchHall(id));
+const switchHall = (id: string) =>
   attempt(() => {
     if (store.active === id) return;
     if (!store.has(id)) throw new Error("That hall is gone.");
@@ -1062,8 +1090,7 @@ handle("halls:switch", (_e, id: string) =>
     // hall, so every view reads its features, archive, Coda and liner notes afresh.
     watching.report(null);
     setTimeout(() => win?.webContents.reload(), 100);
-  }),
-);
+  });
 /**
  * Moves a feature or standalone chat to another hall (features.moveToHall: its folder with its worktrees, its setup
  * logs and its record in the hall's state), with its chats' transcripts and its looking time. Refused while any of its
@@ -1176,10 +1203,14 @@ handle("feature:updateBlurb", (_e, featureId: string) =>
     const conductor = mine.find((c) => !c.repo && !c.lessons && !c.coda);
     const provider = providerOf(conductor ? (conductor.agent ?? "claude") : localConfig.defaultAgent);
     if (!provider?.ask) throw new Error("Its agent cannot be asked for a blurb.");
-    const title = cleanBlurb(await provider.ask(blurbPrompt(f, prompts), f.folder));
+    const answer = await provider.ask(blurbPrompt(f, prompts), f.folder);
+    const title = cleanBlurb(answer);
     if (!title) throw new Error("The agent gave no blurb.");
     const r = features.setDetails(featureId, { title }, "refresh");
     if (!r.ok) throw new Error(r.error);
+    // Its picture too, unless the user chose one (or nothing fits: then its title's words choose).
+    const picture = blurbPicture(answer);
+    if (picture) features.setPicture(featureId, picture);
     return title;
   }),
 );
@@ -3129,6 +3160,9 @@ const trackedNow = (featureId: string, repo: string) => lastComponents.get(`${fe
 const lastPrs = new Map<string, RemotePrSummary[]>();
 /** Per feature, what its repos' PRs and reports say (shared/attention.ts), as overviews saw them: the phone's state for it. */
 const lastRepoAttention = new Map<string, AttentionLine>();
+/** Per feature, its last overview and when it was made: the Stream Deck shows every feature's, not only the open one's. */
+const lastOverviews = new Map<string, FeatureOverview>();
+const overviewsAt = new Map<string, number>();
 /** Per repo and PR number ("repo#12"), the live feature whose PR it is, as overviews saw them (the Playbill names a change's feature). */
 const prFeature = new Map<string, string>();
 /** A repo's release stages: its own, else its line's, else everyone's. */
@@ -3142,6 +3176,9 @@ const overviewOf = (featureId: string, fresh = false) =>
     for (const r of ov.repos) if (r.componentInfo) lastComponents.set(`${featureId}\0${r.name}`, r.componentInfo);
     lastPrs.set(featureId, ov.repos.flatMap((r) => (r.pr ? [{ repo: r.name, state: r.pr.state, checks: r.pr.checks.state }] : [])));
     lastRepoAttention.set(featureId, featureAttention({ chats: [], repos: ov.repos }));
+    lastOverviews.set(featureId, ov);
+    overviewsAt.set(featureId, Date.now());
+    decks.soon();
     for (const r of ov.repos) if (r.pr) prFeature.set(`${r.name}#${r.pr.number}`, featureId);
     // The sidebar knows the feature by its Jira task: keep its key and summary current.
     features.noteTask(featureId, ov.task ? { key: ov.task.key, ...("summary" in ov.task ? { summary: ov.task.summary } : {}) } : null);
@@ -4068,6 +4105,170 @@ handle("run:browse", (_e, featureId: string, repo: string, script: string, url: 
 
 store.subscribe(() => win?.webContents.send("state:changed", shownState()));
 
+// --- the Stream Deck (docs/DECISIONS.md, 406): core/deck.ts holds the keys and what a press does, deckwindows.ts the
+// windows that draw them. What the open feature offers (Create PRs, Merge…) comes from the window, whose own buttons a
+// press then uses.
+/** What the window last said it shows; null while it is closed or loading. */
+let deckReport: DeckReport | null = null;
+/** Commands for a window that is not up yet: sent once it says what it shows. */
+let forWindow: string[] = [];
+const deckWatch = new DeckWatch();
+let deckRuns: { at: number; runs: ReturnType<typeof runner.summary> } | undefined;
+const deckFeatures = () => {
+  // Reads each repo's scripts: not at every change.
+  if (!deckRuns || Date.now() - deckRuns.at > 5_000) deckRuns = { at: Date.now(), runs: runner.summary() };
+  const s = store.get();
+  // As the window counts them (chat:activity): a question a crash left open has no agent behind it to hear the answer.
+  const live = new Set(chats.workingIds().map((x) => x.chatId));
+  return deckWatch.features({
+    features: [...s.features].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    chats: s.chats,
+    chat: (id) => {
+      const st = chats.state(id);
+      return { running: st.running, waiting: st.waiting && live.has(id) };
+    },
+    ask: (id) => {
+      if (!deckAsks.has(id)) deckAsks.set(id, deckAsk(id, chats.events(id).reduce(applyEvent, emptyView()).items));
+      return deckAsks.get(id);
+    },
+    unread: unreadChats,
+    overview: (id) => lastOverviews.get(id),
+    runs: deckRuns.runs,
+  });
+};
+const decks = new Decks(join(dataDir, "deck.json"), {
+  world: (): DeckWorld => {
+    const halls = hallsView();
+    return {
+      features: deckFeatures(),
+      report: deckReport,
+      // A check's window is never shown on macOS (core/background.ts), but its page is there to read.
+      windowShown: Boolean(win && !win.isDestroyed() && (inBackground || (win.isVisible() && !win.isMinimized()))),
+      hall: halls.halls.find((h) => h.id === halls.active)?.name,
+      halls: halls.halls.length,
+    };
+  },
+  run: (d) => runDeck(d),
+  changed: () => deckChanged(),
+  failed: (what, e) => appLog.error("main.deck", what, e),
+});
+const deckWindows = new DeckWindows(decks, {
+  background: inBackground,
+  hidden: inBackground && hidesBackgroundWindow(process.platform),
+  ...(process.platform !== "darwin" ? { icon: APP_ICON } : {}),
+  changed: () => deckChanged(),
+  log: (what, e) => appLog.warn("main.deck", what, e),
+});
+const deckStatus = (): DeckStatus => ({ ...decks.settings, decks: deckWindows.list, onKeys: decks.slots.filter(Boolean).length, shown: deckWindows.shown, linux: process.platform === "linux" });
+function deckChanged(): void {
+  if (win && !win.isDestroyed()) win.webContents.send("deck:changed", deckStatus());
+}
+/** A chat's event: what it waits for changed, or it finished while nobody looked. */
+function deckHears(chatId: string, e: ChatEvent): void {
+  if (!/^(status|permission|question|proposal|site|result)/.test(e.t)) return;
+  deckAsks.delete(chatId);
+  if (e.t === "result" && !(seenChat === chatId && win && !win.isDestroyed() && win.isFocused())) {
+    const text = e.ok ? chats.state(chatId).lastText?.split("\n").find((l) => l.trim())?.trim() : (e.error ?? "it failed");
+    unreadChats.set(chatId, { ok: e.ok, ...(text ? { text } : {}) });
+  }
+  decks.soon();
+}
+/** The window comes to the front, made again when it was closed. Never in a background start (core/background.ts). */
+function raiseWindow(): void {
+  if (!win || win.isDestroyed()) return createWindow();
+  if (inBackground) return;
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  if (win.isFocused()) return;
+  if (process.platform === "darwin") app.focus({ steal: true });
+  win.focus();
+}
+/** A command for the window from the deck; kept while the window loads. `show`: it comes to the front. */
+function tellWindow(command: string, show = false): void {
+  if (show || !win || win.isDestroyed()) raiseWindow();
+  if (deckReport) win?.webContents.send("menu:command", command);
+  else forWindow = [...forWindow, command].slice(-5);
+}
+const deckFailed = (e: unknown) => tellWindow(`deckSay:${e instanceof Error ? e.message : String(e)}`);
+/** Does what a press asks for that is not the deck's own (shared/deck.ts DeckDo). */
+function runDeck(d: DeckDo): void {
+  switch (d.do) {
+    case "open": {
+      if (!featureById(d.id)) return;
+      const hall = store.hallOf(d.id);
+      return tellWindow(`deckOpen:${d.id}|${hall}|${d.chat ?? ""}`, true);
+    }
+    case "window":
+      return tellWindow(d.command, d.show);
+    case "talk":
+      return tellWindow(d.on ? "deckTalk:on" : "deckTalk:off");
+    case "allow":
+      return answerPermission(d.chat, d.ask, d.allow ? "allow" : "deny");
+    case "answer":
+      return answerQuestion(d.chat, d.ask, d.answers);
+    case "run":
+      deckRuns = undefined;
+      return void Promise.resolve(d.on ? runner.startAll(d.id) : runner.stopAll(d.id))
+        .catch(deckFailed)
+        .finally(() => ((deckRuns = undefined), decks.soon()));
+    case "stop":
+      for (const c of store.get().chats) if (c.featureId === d.id && chats.state(c.id).running) void chats.interrupt(c.id);
+      return;
+    case "url":
+      if (/^https:\/\//.test(d.url)) void shell.openExternal(d.url);
+      return;
+    case "hall": {
+      const ids = hallsView().halls.map((h) => h.id);
+      const next = ids[(ids.indexOf(store.active) + 1) % ids.length];
+      if (next) void switchHall(next).then((r) => !r.ok && deckFailed(r.error));
+    }
+  }
+}
+store.subscribe(() => decks.soon());
+// The keys show every feature's PRs; the window asks for the open one's only, and only while it is on screen.
+let lookingAt: string | undefined;
+setInterval(() => {
+  if (!decks.active || lookingAt) return;
+  // Also what changes without a word: a program that ended, a pulse that is over.
+  decks.soon();
+  const id = overviewDue(deckFeatures(), new Set(decks.slots.filter((x) => x !== null)), (x) => overviewsAt.get(x));
+  if (!id) return;
+  lookingAt = id;
+  // Also when it fails: its turn comes again with the others'.
+  overviewsAt.set(id, Date.now());
+  void overviewOf(id)
+    .catch((e) => appLog.debug("main.deck", `no overview of ${id}`, e))
+    .finally(() => (lookingAt = undefined));
+}, 5_000).unref();
+ipcMain.on("deck:report", (_e, r: DeckReport) => {
+  deckReport = r;
+  const waiting = forWindow;
+  forWindow = [];
+  for (const c of waiting) win?.webContents.send("menu:command", c);
+  decks.soon();
+});
+ipcMain.on("deck:seen", (_e, visible: string | null, read: string[]) => {
+  seenChat = remoteTarget ? null : visible;
+  let changed = false;
+  for (const id of read) changed = unreadChats.delete(id) || changed;
+  if (changed) decks.soon();
+});
+handle("deck:status", () => deckStatus());
+handle("deck:set", async (_e, change: Partial<DeckSettings>) => {
+  decks.set(change);
+  if (change.usb !== undefined) await deckWindows.setUsb(decks.settings.usb);
+  deckWindows.settings();
+  return deckStatus();
+});
+handle("deck:show", () => deckWindows.show());
+handle("deck:deal", () => decks.dealAgain());
+handle("deck:setups", () => decks.setups);
+handle("deck:saveSetups", (_e, setups: DeckSetups) => {
+  decks.setSetups(setups);
+  return decks.setups;
+});
+handle("deck:page", (_e, model: DeckModelId, page: string) => decks.showPage(model, page));
+
 // (The registry, handle() and remoteTarget are declared above the first registration: see "Every IPC channel".)
 function routed(channel: string, local: () => unknown, args: unknown[]): unknown {
   const target = remoteTarget;
@@ -4840,6 +5041,11 @@ app.whenReady().then(async () => {
   installMenu(() => win);
   guardPreviewSession(() => sites.allAllowed());
   createWindow();
+  if (decks.settings.usb) void deckWindows.setUsb(true);
+  // A locked screen: the keys say nothing and do nothing (no such event on Linux). After sleep they are drawn afresh.
+  powerMonitor.on("lock-screen", () => decks.lock(true));
+  powerMonitor.on("unlock-screen", () => decks.lock(false));
+  powerMonitor.on("resume", () => decks.redraw());
   // Coda runs under way when Superconductor quit carry on in the background.
   setTimeout(resumeCodaRuns, 5000);
   setTimeout(resumeAuditions, 5000);
@@ -4888,11 +5094,12 @@ app.on("before-quit", (e) => {
   // Turns under way are marked cut short; queued messages and open hand-overs are kept for the next start.
   chats.quitAll();
   quotaResumer.stop();
-  if (terminalsClosed || !terminals.anyRunning()) return;
-  // Let the terminals' processes end first (a ConPTY closing during exit can hang it on Windows).
+  if (terminalsClosed || (!terminals.anyRunning() && !deckWindows.drivesUsb)) return;
+  // Let the terminals' processes end first (a ConPTY closing during exit can hang it on Windows), and the Stream Deck
+  // show its own logo again, not the features as they last were.
   e.preventDefault();
   terminalsClosed = true;
-  void terminals.closeAll().finally(() => app.quit());
+  void Promise.allSettled([terminals.anyRunning() ? terminals.closeAll() : undefined, deckWindows.dark()]).then(() => app.quit());
 });
 
 app.on("window-all-closed", () => {

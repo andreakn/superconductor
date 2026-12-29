@@ -64,9 +64,9 @@ export function remoteAllowed(channel: string): boolean {
   return !localChannel(channel) && REMOTE_ALLOWED.has(channel);
 }
 
-/** Local to this window: the radio station's own controls, the remote-access switch, this machine's halls, Spotify playlist, microphone and speech models, never sent. */
+/** Local to this window: the radio station's own controls, the remote-access switch, this machine's halls, Spotify playlist, microphone, speech models and Stream Deck, never sent. */
 export function localChannel(channel: string): boolean {
-  return channel.startsWith("radio:") || channel.startsWith("remote:") || channel.startsWith("spotify:") || channel.startsWith("halls:") || channel.startsWith("speech:");
+  return channel.startsWith("radio:") || channel.startsWith("remote:") || channel.startsWith("spotify:") || channel.startsWith("halls:") || channel.startsWith("speech:") || channel.startsWith("deck:");
 }
 
 /**

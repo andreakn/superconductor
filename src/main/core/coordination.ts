@@ -30,6 +30,8 @@ export type CoordinatorDeps = {
   repos?: (featureId: string) => RepoEntry[];
   addRepo?: (featureId: string, repo: string) => Promise<Result<void>>;
   setTitle?: (featureId: string, title: string) => Result<void>;
+  /** The agent's picture for it, in words; answers with the picture it got. */
+  setPicture?: (featureId: string, words: string) => Result<string>;
   /** A repo's components as the last overview saw them (which count, who chose, the suggestion). */
   components?: (featureId: string, repo: string) => RepoComponents | undefined;
   /** The external sites agents may open (core/sites.ts): where an answered site ask is stored. */
@@ -238,6 +240,10 @@ export class Coordinator {
 
   setTitle(featureId: string, title: string): Result<void> {
     return this.d.setTitle?.(featureId, title) ?? fail("Not available.");
+  }
+
+  setPicture(featureId: string, words: string): Result<string> {
+    return this.d.setPicture?.(featureId, words) ?? fail("Not available.");
   }
 
   /** A note from the user: logged, and sent to the chats it is for (a repo's, else the central one; "all" = every chat). */

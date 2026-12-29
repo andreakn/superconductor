@@ -1,4 +1,6 @@
 // Shapes shared by the main process, the preload bridge and the renderer.
+import type { DeckModelId, DeckReport, DeckSettings, DeckStatus } from "./deck.ts";
+import type { DeckSetups } from "./decksetup.ts";
 import type { Automation, AutomationInput, AutomationRun, AutomationsOverview } from "./automations.ts";
 import type { CodaOverview, Lesson } from "./coda.ts";
 import type { TuningMute, TuningOverview } from "./tuning.ts";
@@ -16,6 +18,7 @@ import type { WorkedMusic } from "./worklog.ts";
 import type { TurnUsage } from "./linernotes.ts";
 import type { SpeechModelId, SpeechModelStatus } from "./speech.ts";
 import type { UsageRow } from "./usage.ts";
+import type { Picture } from "./pictures.ts";
 import type { AllowedSite, SiteScope } from "./pageurls.ts";
 
 export type SetupState = "none" | "running" | "ok" | "failed";
@@ -236,6 +239,8 @@ export type Feature = {
   title?: string;
   /** The user typed the title by hand: the agents' SetChatTitle/SetFeatureTitle leave it alone. */
   titleByUser?: boolean;
+  /** The picture it is told apart by (shared/pictures.ts); absent until its title or its agent names one. */
+  picture?: Picture;
   /** Absent = active. */
   status?: FeatureStatus;
   /** Every status change, by the user or by itself (autoStatus in shared/linernotes.ts), oldest first; the liner notes' phases come from it. */
@@ -1385,6 +1390,8 @@ export type FeatureJira = { task?: string; subtasks: Record<string, string> };
 /** What can be changed about a feature after it is made. `line: null` takes it off its line. */
 export type FeatureDetails = {
   title?: string;
+  /** The user's picture for it; null hands it back to its title and agents. */
+  picture?: Pick<Picture, "icon" | "hue"> | null;
   status?: FeatureStatus;
   /** What it waits for; only while the status is (or becomes) "waiting". Empty clears it. */
   waitingFor?: string;
@@ -1660,7 +1667,9 @@ export type MenuCommand =
   | "prevFeature"
   | "back"
   | "forward"
-  | "nextUnread";
+  | "nextUnread"
+  /** From the Stream Deck (shared/deck.ts, main's runDeck). */
+  | `deck${string}:${string}`;
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -1876,6 +1885,21 @@ export type SuperconductorApi = {
   onLinerNotes(listener: (e: { done: number; total: number } | null) => void): () => void;
   /** Which feature the window shows now: null when none, or the window is hidden or not focused (looking time, core/watching.ts). */
   reportWatching(featureId: string | null): void;
+  /** The Stream Deck (shared/deck.ts): its settings and the decks there are, changed, the one on screen opened, every key dealt out again. */
+  deckStatus(): Promise<DeckStatus>;
+  deckSet(change: Partial<DeckSettings>): Promise<DeckStatus>;
+  deckShow(): Promise<void>;
+  deckDeal(): Promise<void>;
+  /** What is on its keys, dials and strip (shared/decksetup.ts); saving them shows on the decks at once. */
+  deckSetups(): Promise<DeckSetups>;
+  deckSaveSetups(setups: DeckSetups): Promise<DeckSetups>;
+  /** Shows a page on the decks of a model: the one being set up. */
+  deckPage(model: DeckModelId, page: string): Promise<void>;
+  onDeckChanged(listener: (s: DeckStatus) => void): () => void;
+  /** What the window shows and offers, for the deck's keys (deckReport.ts). */
+  reportDeck(report: DeckReport): void;
+  /** The chat on screen, and those just read: main knows then what finished unseen, also in halls not shown. */
+  reportSeen(visible: string | null, read: string[]): void;
   /** An archived chat's events, and the archived feature's own files. */
   archivedChat(folder: string, chatId: string): Promise<ChatEvent[]>;
   archivedDocs(folder: string): Promise<{ name: string; text: string }[]>;

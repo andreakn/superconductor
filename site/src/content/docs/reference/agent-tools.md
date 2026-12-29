@@ -33,7 +33,7 @@ An external site (http or https) needs your OK first. The first time an agent as
 | `ReportStatus`, `Log` | Where a repo's work stands, and notes to the feature's log |
 | `AddTodo`, `CompleteTodo`, `RemoveTodo` | Steps only you can do, on your to-do list |
 | `GetFeatureStatus` | Every repo's status, chat, git state and PR |
-| `SetFeatureTitle`, `SetChatTitle` | Keep titles current |
+| `SetFeatureTitle`, `SetChatTitle` | Keep titles current, and give the feature or chat its [picture](../../guides/features/#pictures) |
 | `SetComponents` | Which of a repo's components the feature touches |
 | `LinkJira` | Links a repo to its Jira issue |
 | `LinkedFeatureChats` | The chats of linked features, for context |

@@ -159,6 +159,24 @@ test("SetFeatureTitle: trimmed and capped at the blurb's length", () => {
   assert.equal(t.setFeatureTitle({ title: "   " }), "Give a title: a few words.");
 });
 
+test("the title tools give a picture too, also when the title is the user's", () => {
+  let f: Feature = { ...feature };
+  const asked: string[] = [];
+  const coord = {
+    setTitle: (_id: string, title: string) => ((f = { ...f, title }), { ok: true, value: undefined }),
+    setPicture: (_id: string, words: string) => (asked.push(words), words === "unicorn" ? { ok: false, error: 'No picture of "unicorn"; name a common, concrete thing.' } : { ok: true, value: words }),
+  } as unknown as Coordinator;
+  const t = superconductorHandlers(() => f, comments, undefined, { coord });
+  assert.equal(t.setFeatureTitle({ title: "Stream Deck support", picture: "keyboard" }), "Title set: Stream Deck support\nPicture: keyboard");
+  assert.match(t.setFeatureTitle({ title: "Stream Deck support", picture: "unicorn" }), /^Title set: .*\nPicture not set: No picture of/);
+  assert.equal(t.setFeatureTitle({ title: "Stream Deck" }), "Title set: Stream Deck");
+  f = { ...f, titleByUser: true };
+  assert.match(t.setFeatureTitle({ title: "x", picture: "rocket" }), /user chose the title.*\nPicture: rocket/s);
+  assert.deepEqual(asked, ["keyboard", "unicorn", "rocket"]);
+  assert.match(superconductorInstructions(f, "claude", central), /The user titled this feature\. .*picture/);
+  assert.doesNotMatch(superconductorInstructions({ ...f, picture: { icon: "rocket", hue: "sky", by: "agent" } }, "claude", central), /The user titled this feature/);
+});
+
 test("SetChatTitle: trimmed, capped, never empty, and never over the user's own title", () => {
   let chat: Feature = { ...standalone };
   const calls: [string, string][] = [];

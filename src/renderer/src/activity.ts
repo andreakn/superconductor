@@ -141,6 +141,7 @@ window.addEventListener("focus", () => {
 
 /** The user has looked at the chat: it is no longer unread, and its inbox entries are read. */
 function markRead(id: string): void {
+  window.superconductor.reportSeen(visibleChat, [id]);
   const was = inbox;
   inbox = markChatRead(inbox, id);
   if (chats.get(id)?.unread) get(id).unread = false;
@@ -152,6 +153,7 @@ function markRead(id: string): void {
 export function setVisibleChat(id: string | null): void {
   visibleChat = id;
   if (id) markRead(id);
+  else window.superconductor.reportSeen(null, []);
 }
 
 export function onActivityNotice(fn: (n: Notice) => void): void {
@@ -221,6 +223,7 @@ export function readChat(chatId: string): void {
 /** Marks every entry read. */
 export function readAll(): void {
   if (!inbox.some((e) => !e.read)) return;
+  window.superconductor.reportSeen(visibleChat, [...new Set(inbox.flatMap((e) => (e.read ? [] : [e.chatId])))]);
   inbox = inbox.map((e) => ({ ...e, read: true }));
   changed();
 }
