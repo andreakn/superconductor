@@ -176,6 +176,7 @@ Configure → **Deck** → **Set up keys and dials…** shows the deck, with inv
 - **Move things** by dragging a key onto another (they swap), or something from the list onto a key, dial or part of the strip. Delete empties the key you are on.
 - **A key's options** are under its name: which screen it opens, which page it leads to. Give it your own name and sign too.
 - **A prompt** is a key with your own words to the agent: written in the message box, or sent (after a second press).
+- **One that wants you** and **One at work** are keys that fill by themselves. A feature is on one key of a page only: as one that wants you, else as one at work, else in its own place. Meanwhile the others close up, and it comes back to its place afterwards. When there are more than such keys, the rest are where they would otherwise be.
 - **The same on every page** keeps a key where it is whichever page you are on.
 - **Pages:** change the app's own (Home, A feature, Programs, Answer, More, Parking lot), or add yours with **+ Page** and lead to it with a **Go to a page** key. **Back to the standard** undoes your changes to one of the app's.
 - **Dials and strip** can be others **In Changes** and when **Answering**: tick **Different here**.

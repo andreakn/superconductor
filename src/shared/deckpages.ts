@@ -2,7 +2,7 @@
 // same for a deck on USB, the one on screen and the configurator's preview.
 import { type DeckDo, type DeckKey, type DeckModel, type DeckSlots, type DeckStripPart, type DeckTurn, type DeckView, type DeckWorld, HOME, openFeature } from "./deck.ts";
 import { packInfo } from "./deckinfo.ts";
-import { answerKeys, BLANK, DECK_SCREENS, type DeckCtx, deckEntry, homePages, homeRows, offDeck, optionsOf, placeOf, slideOf } from "./deckitems.ts";
+import { answerKeys, BLANK, DECK_SCREENS, type DeckCtx, deckEntry, homePages, homeRows, keyless, onceOf, optionsOf, placeOf, slideOf } from "./deckitems.ts";
 import { BUILTIN_PAGES, type DeckDialSetup, type DeckInUse, type DeckItem, type DeckPartSetup, type DeckSetup, type DeckSituation, DIALS_VIEW, fitParts, inUse, isBuiltinPage, item, NOTHING, partAt, viewRoom } from "./decksetup.ts";
 
 /** One item as a key. */
@@ -18,7 +18,7 @@ export function keyOf(it: DeckItem | null | undefined, c: DeckCtx): DeckKey {
 
 /** The items of one of the app's pages that the user has not made their own. By rows; a small deck gets them one after another. */
 function standardRows(page: string, c: DeckCtx): (DeckItem | null)[][] {
-  const { w, f, m, use, slots } = c;
+  const { w, f, m, use, once } = c;
   const width = Math.max(...use.rows.map((r) => r.length), 1);
   const many = (id: string, n: number) => Array.from({ length: n }, () => item(id));
   const tab = (t: string) => item("tab", { tab: t });
@@ -43,7 +43,7 @@ function standardRows(page: string, c: DeckCtx): (DeckItem | null)[][] {
     else if (say.length) rows.push(say);
     return [[item("self"), ...many("said", Math.min(width - 1, 11))], ...rows];
   }
-  if (page === "off") return [many("offdeck", offDeck(w, slots).length)];
+  if (page === "off") return [many("offdeck", keyless(c).length)];
   // More: the controls this deck has no key or dial for, the screens, and the rest.
   const all = [...Object.values(use.everywhere), ...use.dials("always").flatMap((d) => [d.press, d.turn])].map((x) => (x?.id === "nextBack" ? "next" : x?.id));
   const missing = ["next", "answer", "talk", "changes", "run", "step", "new", "orchestra", "lot", "keep", ...(m.strip ? ["stripView"] : [])].filter((id) => !all.includes(id)).map((id) => item(id));
@@ -52,7 +52,7 @@ function standardRows(page: string, c: DeckCtx): (DeckItem | null)[][] {
     item("back"),
     item("forward"),
     ...(w.halls > 1 ? [item("hall")] : []),
-    ...Array.from({ length: homePages(slots, use) - 1 }, (_, i) => item("page", { page: "home", at: String(i + 1) })),
+    ...Array.from({ length: homePages(once.shelf, use) - 1 }, (_, i) => item("page", { page: "home", at: String(i + 1) })),
     ...Object.keys(use.pages).filter((id) => !isBuiltinPage(id)).map((id) => item("page", { page: id })),
     ...(all.includes("brightness") ? [] : [item("brightness")]),
   ];
@@ -154,6 +154,8 @@ export type DeckNow = {
   /** How many pages the page has. */
   pages: number;
   situation: DeckSituation;
+  /** Home's features as the page has them (DeckOnce): what the pages and the way to the side count. */
+  shelf: DeckSlots;
   /** Everything that answers what is asked, in order: a dial goes through them. */
   answers: DeckKey[];
   /** What the strip can show, and which of it it does (its id). */
@@ -197,16 +199,19 @@ export function deckNow(w: DeckWorld, slots: DeckSlots, view: DeckView, m: DeckM
     { id: DIALS_VIEW, name: m.dials ? "Dials" : "In short", bad: 0 },
     ...views.map((x) => ({ id: x.id, name: x.name, bad: x.parts.filter((p) => p.item.id === "script" && bad.has(p.item.opt?.block ?? "")).length })),
   ];
-  const c: DeckCtx = { w, slots, v, use, m, ...(f ? { f } : {}), n: 0, of: 1, pages: v.page === "home" ? homePages(slots, use) : 1, ...(m.strip ? { strip: { views: all, at: news ? all.findIndex((x) => x.id === news.id) : 0 } } : {}) };
+  const fixed = Object.entries(use.everywhere).map(([k, it]) => ({ key: Number(k), it }));
+  const page = use.pages[v.page];
+  const placed = page?.keys.map((it, key) => ({ key, it: use.everywhere[key] ?? it }));
+  const once = onceOf(w, slots, (placed ?? fixed).map((x) => x.it));
+  const { shelf } = once;
+  const c: DeckCtx = { w, slots, once, v, use, m, ...(f ? { f } : {}), n: 0, of: 1, pages: v.page === "home" ? homePages(shelf, use) : 1, ...(m.strip ? { strip: { views: all, at: news ? all.findIndex((x) => x.id === news.id) : 0 } } : {}) };
   if (v.page === "home") {
     const { slide, ...still } = v;
     const at = Math.min(v.at, c.pages - 1);
-    const by = Math.min(slide ?? 0, slideOf(use, slots, { ...still, at }).max);
+    const by = Math.min(slide ?? 0, slideOf(use, shelf, { ...still, at }).max);
     c.v = v = { ...still, at, ...(by > 0 ? { slide: by } : {}) };
   }
-  const fixed = Object.entries(use.everywhere).map(([k, it]) => ({ key: Number(k), it }));
-  const page = use.pages[v.page];
-  const body = page ? draw(page.keys.map((it, key) => ({ key, it: use.everywhere[key] ?? it })), c) : standard(v.page, c, fixed);
+  const body = placed ? draw(placed, c) : standard(v.page, c, fixed);
   v = { ...v, at: body.at };
   const now: DeckCtx = { ...c, v, pages: body.pages };
   const dials = use.dials(situation).map((d) => dialOf(d, now));
@@ -220,11 +225,11 @@ export function deckNow(w: DeckWorld, slots: DeckSlots, view: DeckView, m: DeckM
     const d = dials[news ? Math.floor(partAt(parts, i) / 2) : partAt(parts, i)];
     return { face: d ? { t: "dial", ...d.face } : { t: "read", text: "" }, wide: p.wide };
   });
-  return { keys: body.keys, dials, strip: shown, view: v, pages: body.pages, situation, answers: v.page === "answer" ? answerKeys(now) : [], views: all.map((x) => x.id), stripView: news?.id ?? DIALS_VIEW };
+  return { keys: body.keys, dials, strip: shown, view: v, pages: body.pages, shelf, situation, answers: v.page === "answer" ? answerKeys(now) : [], views: all.map((x) => x.id), stripView: news?.id ?? DIALS_VIEW };
 }
 
 /** Home moved to the side by some columns (none: back to its first): on through its pages as one row. */
-export function slideBy(v: DeckView, use: DeckInUse, slots: DeckSlots, by?: number): DeckView {
+export function slideBy(v: DeckView, use: DeckInUse, shelf: DeckSlots, by?: number): DeckView {
   const { slide = 0, ...still } = v;
   if (!by) return { ...still, at: 0 };
   // From a page of its own, back over the one before it.
@@ -233,18 +238,18 @@ export function slideBy(v: DeckView, use: DeckInUse, slots: DeckSlots, by?: numb
   let [at, to] = [v.at, slide + by];
   while (to < 0 && at > 0) [at, to] = [at - 1, to + wide];
   // A whole deck further is the next page (where the rows are as long as each other: else that would jump).
-  if (rows.every((n) => n === wide)) while (to >= wide && at + 1 < homePages(slots, use)) [at, to] = [at + 1, to - wide];
-  to = Math.max(0, Math.min(to, slideOf(use, slots, { ...still, at }).max));
+  if (rows.every((n) => n === wide)) while (to >= wide && at + 1 < homePages(shelf, use)) [at, to] = [at + 1, to - wide];
+  to = Math.max(0, Math.min(to, slideOf(use, shelf, { ...still, at }).max));
   return { ...still, at, ...(to ? { slide: to } : {}) };
 }
 
 /** Where a turn through the pages goes: along the page's own pages; from home and from the user's pages, on through them all. */
-export function turnPage(now: Pick<DeckNow, "view" | "pages">, use: DeckInUse, slots: DeckSlots, by: number): { page: string; at: number } {
+export function turnPage(now: Pick<DeckNow, "view" | "pages" | "shelf">, use: DeckInUse, by: number): { page: string; at: number } {
   const { page, at } = now.view;
   const mine = Object.keys(use.pages).filter((id) => !isBuiltinPage(id));
   if (page !== "home" && !mine.includes(page)) return { page, at: (((at + by) % now.pages) + now.pages) % now.pages };
   if (page !== "home" && at + by >= 0 && at + by < now.pages) return { page, at: at + by };
-  const stops = [...Array.from({ length: homePages(slots, use) }, (_, i) => ({ page: "home", at: i })), ...mine.map((id) => ({ page: id, at: 0 }))];
+  const stops = [...Array.from({ length: homePages(now.shelf, use) }, (_, i) => ({ page: "home", at: i })), ...mine.map((id) => ({ page: id, at: 0 }))];
   const here = stops.findIndex((s) => s.page === page && (page !== "home" || s.at === at));
   return stops[(((here + by) % stops.length) + stops.length) % stops.length];
 }
@@ -265,7 +270,7 @@ export function ownPages(page: string, m: DeckModel, own: DeckSetup | undefined,
   if (page === "home" || page === "off") return { [page]: { keys: put(free.map((key) => ({ key, it: item(page === "home" ? "feature" : "offdeck") }))) } };
   const f = openFeature(w);
   // As if none had a key: More then leads to those that have none, also when there are none today.
-  const c: DeckCtx = { w, slots: [], v: { page, at: 0 }, use, m, ...(f ? { f } : {}), n: 0, of: 1, pages: 1 };
+  const c: DeckCtx = { w, slots: [], once: onceOf(w, [], []), v: { page, at: 0 }, use, m, ...(f ? { f } : {}), n: 0, of: 1, pages: 1 };
   const width = Math.max(...use.rows.map((r) => r.length), 1);
   // What fills in order gets the room its row has left: there may be more of it another time.
   const filled = (list: (DeckItem | null)[][]) =>
