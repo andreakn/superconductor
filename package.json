@@ -19,7 +19,7 @@
     "@github/copilot-sdk": "^1.0.34",
     "@huggingface/transformers": "^4.3.2",
     "@lydell/node-pty": "^1.2.0-beta.19",
-    "@noble/curves": "^2.5.1",
+    "@noble/curves": "^2.5.2",
     "@tanstack/react-virtual": "^3.15.4",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
@@ -38,11 +38,11 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "electron": "^45.8.2",
     "electron-vite": "^6.0.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "ws": "^8.23.4"
   },
   "overrides": {
