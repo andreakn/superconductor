@@ -56,7 +56,7 @@ to this index, under every area it is about.
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
   360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
-  408, 409, 410, 411
+  408, 409, 410, 411, 412
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
@@ -4556,4 +4556,15 @@ The first round of wishes after the user tried it. What changed, and why it is s
 - **The other features close up**, rather than leave holes. So on such a page a feature's key can move; on a page without those keys (the standard) all stay where they are. A place the user left empty stays empty.
 - **The places themselves do not change**: a key knows which place it stands for, so moving a feature and putting one on an empty key go by the places, and one that is done comes back to its own.
 - The open feature's own key and Next are not counted: they are controls.
+- **OS note:** nothing new.
+
+## 412. Stream Deck: a plan's limit is coloured by how it will end
+
+- **Green under 75 % at the end of its window, yellow up to 100, red when it runs out before** (`planForecast` in `shared/deckinfo.ts`), as the user asked. Before, it went by what was used: 80 % ten minutes before the end was a warning, 30 % on a week's first day was not.
+- **The pace is the average since the window began**: 5 hours, 7 days or a calendar month before its reset. No history is kept, and nights and weekends count as other hours.
+- **At least half an hour of the 5 hours, and a day of a week or month, count as gone**: a few minutes' work is no pace for the whole.
+- **Reckoned from when the number was read** (`PlanLimit.at`): one that cannot be read again must not turn green by the clock.
+- What is bought beside the plan has no window: by what is used, as before.
+- The number itself is in the colour too: a thin line is not seen from the chair.
+- **A line that shows how full is in its colour also when that is green**, for the user's own scripts too.
 - **OS note:** nothing new.

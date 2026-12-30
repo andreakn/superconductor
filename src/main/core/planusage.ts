@@ -83,7 +83,9 @@ export class PlanWatch {
     this.asking.add(agent);
     const had = this.known.get(agent)?.usage;
     try {
-      const said = await this.ask[agent]();
+      const answer = await this.ask[agent]();
+      const read = Date.now();
+      const said: PlanUsage = { ...answer, limits: answer.limits.map((l) => ({ ...l, at: read })) };
       this.failures.delete(agent);
       if (said.why) this.failed(agent, said.why);
       // What a session told stands where the plan itself cannot be asked about.
@@ -107,7 +109,7 @@ export class PlanWatch {
   heard(l: PlanLimit): void {
     const k = this.known.get("claude");
     const rest = k?.usage?.limits.filter((x) => x.id !== l.id) ?? [];
-    this.known.set("claude", { usage: { limits: [...rest, l] }, next: k?.next ?? 0 });
+    this.known.set("claude", { usage: { limits: [...rest, { ...l, at: Date.now() }] }, next: k?.next ?? 0 });
     this.changed();
   }
 }

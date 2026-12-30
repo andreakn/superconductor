@@ -56,7 +56,7 @@ export type DeckState = AttentionState | "asleep";
 /** A sign on a key: one of the deck's own, a feature's pictogram ("p:rocket", pictures.ts), or an instrument ("i:violin", instruments.ts). */
 export type DeckSign = DeckIcon | `p:${string}` | `i:${string}`;
 /** A piece of news: a number or a word, what it is of, and how it goes. */
-export type DeckInfoFace = { t: "info"; label: string; value: string; sub?: string; tone?: InfoTone; /** How far, or how full (0..1). */ at?: number };
+export type DeckInfoFace = { t: "info"; label: string; value: string; sub?: string; tone?: InfoTone; /** The value itself is in the tone's colour. */ lit?: true; /** How far, or how full (0..1). */ at?: number };
 export type DeckFace =
   | DeckInfoFace
   | { t: "blank" }

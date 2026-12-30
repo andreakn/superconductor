@@ -1,13 +1,14 @@
 // Picking repos from a searchable popup, for features with dozens of repos to
 // choose from: in New feature, and in a feature's Musicians tab.
 import { useAgentChoices } from "./agents.ts";
-import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { type Agent, type AgentProfile, type Effort, EFFORTS, profileModel } from "../../shared/chat.ts";
 import type { Feature, RepoEntry, StartFrom } from "../../shared/types.ts";
 import { StartFromPicker } from "./StartFrom.tsx";
 import { repoLabel } from "./labels.ts";
 import { choiceLabel, ModelOptions, useAgentModels } from "./Profiles.tsx";
 import { DialogTitle } from "./Dialog.tsx";
+import { usePopover } from "./popover.ts";
 
 const api = window.superconductor;
 
@@ -18,15 +19,7 @@ const api = window.superconductor;
  */
 export function AddRepo({ repos, onAdd, label = "+ Add musician", title }: { repos: RepoEntry[]; onAdd: (name: string) => void | Promise<unknown>; label?: string; title?: string }) {
   const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const [pos, setPos] = useState<CSSProperties | null>(null);
-  // Fixed to the window, not the dialog it sits in: an absolute popover would stretch the
-  // dialog's scroll area (scrollbars). Follows the button, which moves as picked chips are added.
-  useLayoutEffect(() => {
-    if (!open || !button.current) return;
-    const next = popoverAt(button.current.getBoundingClientRect());
-    if (JSON.stringify(next) !== JSON.stringify(pos)) setPos(next);
-  });
+  const [button, place] = usePopover(open, 380);
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const [adding, setAdding] = useState<string | null>(null);
@@ -51,7 +44,7 @@ export function AddRepo({ repos, onAdd, label = "+ Add musician", title }: { rep
       {open && (
         <>
           <div className="popover-backdrop" onClick={() => setOpen(false)} />
-          <div className="popover add-repo-popover" style={pos ?? { visibility: "hidden" }}>
+          <div className="popover fixed add-repo-popover" style={place}>
             <input
               autoFocus
               value={query}
@@ -83,20 +76,6 @@ export function AddRepo({ repos, onAdd, label = "+ Add musician", title }: { rep
       )}
     </span>
   );
-}
-
-const POPOVER_WIDTH = 380;
-const MARGIN = 8;
-
-/** Where the add-musician popover goes: under its button, or above it when there is more room there; inside the window. */
-function popoverAt(r: DOMRect): CSSProperties {
-  const width = Math.min(POPOVER_WIDTH, window.innerWidth - 2 * MARGIN);
-  const left = Math.max(MARGIN, Math.min(r.left, window.innerWidth - width - MARGIN));
-  const below = window.innerHeight - r.bottom - 6 - MARGIN;
-  const above = r.top - 6 - MARGIN;
-  return below >= 240 || below >= above
-    ? { left, width, top: r.bottom + 6, maxHeight: below }
-    : { left, width, bottom: window.innerHeight - r.top + 6, maxHeight: above };
 }
 
 /**

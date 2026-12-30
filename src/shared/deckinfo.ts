@@ -154,7 +154,37 @@ export function packInfo(blocks: readonly InfoBlock[], room: number): { block: I
 
 // ---- What is left of a plan ----
 
-/** A limit of the agent's plan: how much of it is used (0..100), and when it begins again (epoch ms). */
-export type PlanLimit = { id: string; label: string; used: number; resets?: number };
+/** A limit of the agent's plan: how much of it is used (0..100), when it begins again and when that was read (epoch ms). */
+export type PlanLimit = { id: string; label: string; used: number; resets?: number; at?: number };
 /** Undefined while it is not known; `none`: this login has no such limits, or does not tell; `failed`: it could not be read, and is asked for again. */
 export type PlanUsage = { limits: PlanLimit[]; none?: true; failed?: true; /** Its limits are told only to a login of Claude Code itself, and there is none. */ login?: true; /** Why there are none, for the log and the key's words. */ why?: string };
+
+const HOUR = 3_600_000;
+/**
+ * How long a limit's window lasts, and how much of it counts as gone at least: a pace is not known from its first
+ * minutes, and one day's work is no pace for a week.
+ */
+function windowOf(id: string, resets: number): { from: number; least: number } | undefined {
+  if (id === "five_hour") return { from: resets - 5 * HOUR, least: HOUR / 2 };
+  if (id.startsWith("seven_day")) return { from: resets - 7 * 24 * HOUR, least: 24 * HOUR };
+  if (id !== "copilot") return undefined;
+  // From the same day a month before.
+  const d = new Date(resets);
+  return { from: d.setUTCMonth(d.getUTCMonth() - 1), least: 24 * HOUR };
+}
+export type PlanForecast = { tone: Extract<InfoTone, "ok" | "warn" | "bad">; /** Percent used when the window ends, at the pace so far. */ end: number; /** When it is used up, where that is before the window ends (epoch ms). */ out?: number };
+/**
+ * Whether a limit lasts its window at the pace so far: green under 75 % at its end, yellow up to 100, red over. From
+ * when it was read, not from now: an old number must not look better by the hour. Undefined where the window is not known.
+ */
+export function planForecast(l: PlanLimit, now = Date.now()): PlanForecast | undefined {
+  if (l.used <= 0) return { tone: "ok", end: 0 };
+  if (l.used >= 100) return { tone: "bad", end: 100, out: Math.min(l.at ?? now, now) };
+  const w = l.resets === undefined || l.resets <= now ? undefined : windowOf(l.id, l.resets);
+  if (!w || l.resets === undefined) return undefined;
+  const at = Math.min(l.at ?? now, now);
+  const left = l.resets - at;
+  const pace = l.used / Math.max(w.least, at - w.from);
+  const end = l.used + pace * left;
+  return { tone: end < 75 ? "ok" : end <= 100 ? "warn" : "bad", end, ...(end > 100 ? { out: at + (100 - l.used) / pace } : {}) };
+}

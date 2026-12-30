@@ -6,6 +6,7 @@ import { nameLabel } from "../../shared/songs.ts";
 import type { ArchivedFeature, Feature, FeatureLink } from "../../shared/types.ts";
 import { dispatch } from "./commands.ts";
 import { tell } from "./Dialog.tsx";
+import { usePopover } from "./popover.ts";
 
 const api = window.superconductor;
 
@@ -13,6 +14,7 @@ type Candidate = FeatureLink & { archived?: string; folder?: string };
 
 export function LinkedFeatures({ f }: { f: Feature }) {
   const [open, setOpen] = useState(false);
+  const [button, place] = usePopover(open, 380);
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [archived, setArchived] = useState<ArchivedFeature[]>([]);
   const [query, setQuery] = useState("");
@@ -61,14 +63,14 @@ export function LinkedFeatures({ f }: { f: Feature }) {
         </span>
       ))}
       {!f.archived && (
-        <button className="link-add" title="Link another feature (live or archived) for context: the agents read its brief, plan, log, artifacts and chats" onClick={() => void show()}>
+        <button ref={button} className="link-add" title="Link another feature (live or archived) for context: the agents read its brief, plan, log, artifacts and chats" onClick={() => void show()}>
           🔗 link
         </button>
       )}
       {open && (
         <>
           <div className="popover-backdrop" onClick={() => setOpen(false)} />
-          <div className="popover add-repo-popover link-popover">
+          <div className="popover fixed add-repo-popover" style={place}>
             <input
               autoFocus
               value={query}

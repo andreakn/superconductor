@@ -7,7 +7,7 @@ import { infoCommand, InfoScripts } from "../src/main/core/deckinfo.ts";
 import { ClaudeProvider, type QueryFn } from "../src/main/core/agents/claude.ts";
 import { claudeLimitEvent, claudeLimits, copilotLimits, PlanWatch } from "../src/main/core/planusage.ts";
 import { findBash } from "../src/main/core/scripts.ts";
-import { failedInfo, type InfoBlock, infoEvery, infoFile, packInfo, parseInfo, type PlanUsage } from "../src/shared/deckinfo.ts";
+import { failedInfo, type InfoBlock, infoEvery, infoFile, packInfo, parseInfo, planForecast, type PlanUsage } from "../src/shared/deckinfo.ts";
 
 const s = { file: "prod-errors.30s.sh", name: "prod-errors" };
 
@@ -187,6 +187,32 @@ test("the plan is asked about only when something shows it, and not again and ag
   assert.equal(w.get("claude")?.limits[0].used, 80);
 });
 
+test("a limit's colour is what it comes to at this pace: green under 75 % at the end, yellow to 100, red when it runs out", () => {
+  const H = 3_600_000;
+  const now = Date.UTC(2026, 11, 30, 12);
+  const at = (id: string, used: number, left: number, read = now) => planForecast({ id, label: "", used, resets: now + left * H, at: read }, now);
+  // Half of the five hours gone.
+  assert.deepEqual(at("five_hour", 37, 2.5), { tone: "ok", end: 74 });
+  assert.deepEqual(at("five_hour", 37.5, 2.5), { tone: "warn", end: 75 });
+  assert.deepEqual(at("five_hour", 50, 2.5), { tone: "warn", end: 100 });
+  assert.deepEqual(at("five_hour", 80, 2.5), { tone: "bad", end: 160, out: now + 0.625 * H });
+  // Much used is no trouble when the window is nearly over; little is, when it has just begun.
+  assert.equal(at("five_hour", 95, 0.1)?.tone, "warn");
+  assert.equal(at("seven_day", 30, 6 * 24)?.tone, "bad");
+  // The first minutes, and the first day of a week, are not taken for the pace of the whole.
+  assert.equal(at("five_hour", 2, 4.95)?.tone, "ok");
+  assert.equal(at("seven_day", 9, 7 * 24 - 3)?.tone, "ok");
+  // The month of Copilot's requests: from the first to the first.
+  assert.equal(planForecast({ id: "copilot", label: "", used: 40, resets: Date.UTC(2027, 0, 1), at: Date.UTC(2026, 11, 16, 12) }, now)?.end, 80);
+  // Read an hour ago: as it was then.
+  assert.equal(at("five_hour", 45, 1.5, now - H)?.end, 90);
+  assert.deepEqual([at("five_hour", 0, 5)?.tone, at("five_hour", 100, 1)?.tone], ["ok", "bad"]);
+  // Not known: no reset told, a window that is over, a limit without one.
+  assert.equal(planForecast({ id: "five_hour", label: "", used: 40 }, now), undefined);
+  assert.equal(at("five_hour", 40, -1), undefined);
+  assert.equal(at("extra_usage", 40, 5), undefined);
+});
+
 test("a plan that could not be read is asked about again soon, then less often; it is not a plan without limits", async () => {
   mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   try {
@@ -207,7 +233,7 @@ test("a plan that could not be read is asked about again soon, then less often; 
     assert.equal((await look(61_000))[0], 2);
     assert.equal((await look(60_000))[0], 3, "then after two");
     answer = async () => ({ limits: [{ id: "five_hour", label: "5 hours", used: 9 }] });
-    assert.deepEqual(await look(4 * 60_000), [4, { limits: [{ id: "five_hour", label: "5 hours", used: 9 }] }]);
+    assert.deepEqual(await look(4 * 60_000), [4, { limits: [{ id: "five_hour", label: "5 hours", used: 9, at: Date.now() }] }]);
     // Failing again: what was known stands.
     answer = async () => Promise.reject(new Error("timed out"));
     assert.equal((await look(6 * 60_000))[1]?.limits[0].used, 9);

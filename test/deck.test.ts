@@ -797,6 +797,17 @@ test("with room for all of them the sideways dial does nothing", () => {
 
 const news = (id: string, o: Partial<InfoBlock> = {}): InfoBlock => ({ id, script: `${id}.1m.sh`, label: id, value: "1", wide: 2, ...o });
 
+test("a plan's limit on a key: its colour and words say how it ends at this pace", () => {
+  const key = (used: number, resets?: number) => {
+    const w = world([], null, { usage: () => ({ limits: [{ id: "five_hour", label: "5 hours", used, ...(resets ? { resets } : {}) }] }) });
+    const f = deckNow(w, [], HOME, plusXl, homeWith("quota")).keys[0].face;
+    return f.t === "info" ? [f.value, f.tone, f.sub?.replace(/(at|out|until) .*/, "$1")] : [];
+  };
+  const half = Date.now() + 2.5 * 3_600_000;
+  assert.deepEqual([key(20, half), key(45, half), key(60, half), key(100, half)], [["20 %", "ok", "→ 40 % at"], ["45 %", "warn", "→ 90 % at"], ["60 %", "bad", "runs out"], ["100 %", "bad", "used up, until"]]);
+  assert.deepEqual([key(20), key(80)], [["20 %", undefined, "used"], ["80 %", "warn", "used"]], "without its end: by what is used");
+});
+
 test("the touch-screen's key goes through what it can show, and its badge counts what is wrong out of sight", () => {
   const info = [news("a", { wide: 8, url: "https://example.com/a" }), news("b", { wide: 6, tone: "bad" }), news("c", { orchestra: "Shop" })];
   const r = rig(world([feature("a", { busy: true })], { screen: "board" }, { info, usage: () => ({ limits: [{ id: "five_hour", label: "5 hours", used: 92 }] }) }), "plus-xl");

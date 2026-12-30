@@ -8,6 +8,7 @@ import type { CurrentPlatform, Feature, FeatureOverview, PastPlatform } from "..
 import { movementName, roman } from "../../shared/movements.ts";
 import { repoLabel } from "./labels.ts";
 import { DialogTitle, tell } from "./Dialog.tsx";
+import { usePopover } from "./popover.ts";
 
 const api = window.superconductor;
 
@@ -56,17 +57,18 @@ export function PlatformStrip({ f, ov, onNext }: { f: Feature; ov: FeatureOvervi
 
 function PastChip({ f, p }: { f: Feature; p: PastPlatform }) {
   const [open, setOpen] = useState(false);
+  const [button, place] = usePopover(open, 560);
   const shipped = (p.releases ?? []).every((r) => r.stages.every((s) => r.release.some((x) => x.stage === s && x.tags.length)));
   return (
     <span className="info-wrap">
-      <button className={`platform-chip${p.superseded ? " superseded" : ""}`} onClick={() => setOpen(!open)} title={`${movementName(p.n, p.goal)}${p.superseded ? " (cut)" : ""}`}>
+      <button ref={button} className={`platform-chip${p.superseded ? " superseded" : ""}`} onClick={() => setOpen(!open)} title={`${movementName(p.n, p.goal)}${p.superseded ? " (cut)" : ""}`}>
         {roman(p.n)}
         {p.superseded ? " ✗" : p.releases?.length ? (shipped ? " ✓" : " …") : ""}
       </button>
       {open && (
         <>
           <div className="popover-backdrop" onClick={() => setOpen(false)} />
-          <div className="popover platform-popover">
+          <div className="popover fixed platform-popover" style={place}>
             <div>
               <b>{movementName(p.n, p.goal)}</b>
               {p.superseded && <span className="muted"> · cut</span>}
@@ -112,7 +114,7 @@ function PastChip({ f, p }: { f: Feature; p: PastPlatform }) {
             {!f.archived && (
               <div className="row">
                 <span className="muted small">
-                  {p.superseded ? "Cut: its releases no longer count." : p.releases?.length ? "Its releases are followed until they reach every stage." : "Nothing of it was merged."}
+                  {p.superseded ? "Cut: its releases no longer count." : p.releases?.length ? "Its releases are followed until they reach every stage." : p.repos.some((r) => r.pr?.state === "MERGED") ? "Merged. It has no releases to follow." : "Nothing of it was merged."}
                 </span>
                 <span className="spacer" />
                 <button
