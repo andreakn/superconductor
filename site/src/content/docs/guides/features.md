@@ -55,6 +55,8 @@ What the agents make besides code to check in (reports, analyses, diagrams, expo
 
 When adding a repo (Make music, or a feature's "+"), "⎇ new from master ▾" picks an existing branch or open PR instead, by name, number or title. A branch checked out in another worktree on this machine is moved in, uncommitted work and all; someone else's PR is worked on in place.
 
+In someone else's PR, the agent settings the branch carries are not used: Claude Code takes the project's settings, hooks and MCP servers from the repo's main checkout instead, and Copilot runs none of the branch's `.github/hooks/`. Their `CLAUDE.md` is still read. Setup and run scripts always come from the main checkout.
+
 ## Archive or delete
 
 **Archive…** closes the feature's open PRs and deletes its branches, here and on GitHub, then either moves its folder and chat logs to `<archive>/yyyy-mm-dd_hh-mm_<song>/` or deletes them. It shows first what would be lost. Archived features are the **Repertoire**; **Encore…** plays one again as a new feature with its history. To copy a live feature as it was at one of its chats' turns, use **Fork…** in its header (see [Turns](../chats/#turns-rewind-a-chat-fork-a-feature)).

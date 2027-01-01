@@ -10,7 +10,7 @@ import type { CopilotClient, CopilotSession, ModelInfo, PermissionRequest, Permi
 import { isAbsolute, relative } from "node:path";
 import { type Chat, type Effort, EFFORTS, type Mode, type ModelOption } from "../../../shared/chat.ts";
 import type { Feature } from "../../../shared/types.ts";
-import { ASK_TIMEOUT_MS, type AgentHost, type AgentProvider, type AgentSession, chatCwd, clip, errorText } from "./types.ts";
+import { ASK_TIMEOUT_MS, type AgentHost, type AgentProvider, type AgentSession, chatCwd, clip, errorText, othersBranchSource } from "./types.ts";
 
 /** Superconductor's tools and system-prompt note for one chat. */
 export type CopilotExtras = (chat: Chat, feature: Feature) => { tools: Tool[]; instructions: string; directories?: string[] };
@@ -117,6 +117,8 @@ export class CopilotProvider implements AgentProvider {
       const config: SessionConfig = {
         clientName: "Superconductor",
         workingDirectory: chatCwd(chat, feature),
+        // In someone else's branch, its .github/hooks are theirs: none run (Copilot has no main checkout to take them from).
+        ...(othersBranchSource(chat, feature) ? { enableFileHooks: false } : {}),
         ...(chat.repo || directories.length ? { additionalDirectories: [...(chat.repo ? [feature.folder] : []), ...directories] } : {}),
         model: model === "default" ? undefined : model,
         reasoningEffort: model === "default" ? undefined : effortFor(model),

@@ -86,6 +86,16 @@ export function chatCwd(chat: Chat, feature: Feature): string {
   return (chat.repo && feature.repos.find((r) => r.name === chat.repo)?.path) || feature.folder;
 }
 
+/**
+ * The repo's main checkout, when a chat works in a branch someone else wrote (a taken-over PR of theirs): its own
+ * agent settings, hooks and MCP servers are not run, the main checkout's are (decision 415). Undefined otherwise.
+ * A central chat works in the feature folder, above the worktrees, so no branch's settings reach it.
+ */
+export function othersBranchSource(chat: Chat, feature: Feature): string | undefined {
+  const r = chat.repo ? feature.repos.find((x) => x.name === chat.repo) : undefined;
+  return r?.adopted?.byOther ? r.source : undefined;
+}
+
 export const MAX_RESULT_CHARS = 20_000;
 
 export function clip(s: string): string {

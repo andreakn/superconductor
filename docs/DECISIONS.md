@@ -46,7 +46,7 @@ to this index, under every area it is about.
   363, 366, 371, 377, 379, 387, 394, 414
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
-  383, 400, 402, 408
+  383, 400, 402, 408, 415
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
@@ -58,7 +58,7 @@ to this index, under every area it is about.
   360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
   408, 409, 410, 411, 412
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
-  331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408
+  331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408, 415
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
   356, 378, 394, 396, 404
@@ -4591,3 +4591,15 @@ Rewind (#112) restored a turn's checkpoint and deleted every later one, so the s
 - **In the window**: a bar at the top of Turns ("Rewound to turn n at … Undo rewind"), disabled while the agent works; Rewind's confirm says it can be undone from there.
 - Not done: undo after the next message; undo from the chat's rewind marker or Offstage's phone layout (the channel is there).
 - **OS note:** plain `git` through `execFile` and Node's fs, the same on every OS.
+
+## 415. Someone else's branch runs the main checkout's agent settings, not its own
+
+Claude Code loads `.claude/settings.json`, `settings.local.json` and `.mcp.json` from its working folder when `settingSources` is left unset, as `ClaudeProvider.start` leaves it, and the hooks and MCP servers there run commands without asking. A repo chat works in its worktree, so in a taken-over PR someone else wrote (`FeatureRepo.adopted.byOther`), whatever that branch carries ran under the user's login as soon as the chat started. Copilot's runtime does the same with `.github/hooks/`. The repo's own scripts were already safe (`features.ts` reads setup and run scripts from the main checkout). Found in the January 2027 competitor re-scan (recommendation 3): Grok Build made repo hooks ask and Emdash stopped fork-PR scripts in December, and April's SAP npm compromise planted a `SessionStart` hook in a repo's `.claude/settings.json`.
+
+- **Where it reached, checked in the code:** only repo chats. The central chat works in the feature folder, above the worktrees, and Claude Code looks in and above its working folder, never below. An audition works in its run folder, with the PR's checkout below it, and has no shell either (`AUDITION_DISALLOWED`). Setup and run scripts come from the main checkout.
+- **Claude** (`othersBranchSource`, `agents/types.ts`): in someone else's branch the session gets `projectConfigRoot` = the repo's main checkout, the SDK's option for exactly this: project settings, hooks, permissions, `.mcp.json`, the `.claude` commands, agents and skills, and `CLAUDE_PROJECT_DIR` come from there, so the user's own repo setup still works in their branch. `settingSources` stays unset: the user's own settings load, and so does the branch's CLAUDE.md. It is text the agent reads, not a command that runs, like the PR's own code.
+- **Copilot:** `enableFileHooks: false` for the same chats. Its runtime has no option for taking them from the main checkout, so none run there.
+- **Your own branches** (a new feature, your own PR, a branch you name) are unchanged: their settings are yours.
+- **Claude Code 2.1.347's Bash change** (a read-only command with `$` or brackets now needs the app's permission): checked. In Ask and Accept edits it reaches `canUseTool` and is asked like any other command. Coda runs and auditions already deny Bash (`codaAnswer`, `AUDITION_DISALLOWED`), and Bypass asks nothing, so nothing that worked before stops.
+- Not done (the rest of recommendation 3): Claude's auto mode (the classifier) as an orchestra setting for unattended runs, measured in the verdict log first. It is Claude's alone, so it needs a word about Copilot chats in the same orchestra.
+- **OS note:** options passed to the two SDKs, the same on every OS.
