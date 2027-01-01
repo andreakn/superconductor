@@ -1,5 +1,6 @@
 // This machine's config (superconductor.local.json in the Superconductor checkout,
 // gitignored) and each repo's .devtools/config.json.
+import { type QuietHours, quietHoursOf } from "../../shared/snooze.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -121,6 +122,7 @@ export type ResolvedLocalConfig = {
   lines: Record<string, LineSettings>;
   localLlms?: LocalLlm[];
   acpAgents?: AcpAgentConfig[];
+  quietHours?: QuietHours;
   remote?: LocalConfig["remote"];
   radio?: LocalConfig["radio"];
   instance?: LocalConfig["instance"];
@@ -205,6 +207,7 @@ export function loadLocalConfig(superconductorDir: string): ResolvedLocalConfig 
     favouriteYear: favouriteYear(c.favouriteYear),
     localLlms: c.localLlms ?? [],
     ...(c.acpAgents?.length ? { acpAgents: acpAgentsOf(c.acpAgents) } : {}),
+    ...(quietHoursOf(c.quietHours) ? { quietHours: quietHoursOf(c.quietHours) } : {}),
     remote: c.remote,
     radio: c.radio,
     instance: c.instance,
@@ -446,6 +449,11 @@ export function applyConfigInput(stored: LocalConfig, input: ConfigInput, codec:
   // A form without Commissions (an older one) keeps them as stored.
   const saved = commissions ? commissionsOf(commissions, stored.commissions, codec) : stored.commissions;
   if (saved) out.commissions = saved;
+  if (out.quietHours !== undefined) {
+    const q = quietHoursOf(out.quietHours);
+    if (q) out.quietHours = q;
+    else delete out.quietHours;
+  }
   if (out.acpAgents) {
     out.acpAgents = acpAgentsOf(out.acpAgents);
     if (!out.acpAgents.length) delete out.acpAgents;

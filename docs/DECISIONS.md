@@ -51,12 +51,12 @@ to this index, under every area it is about.
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
 - **Notifications, sounds and attention**: 47, 48, 94, 98, 137, 155, 177, 184, 217, 218,
-  252, 254, 287, 322, 340, 385, 389, 406
+  252, 254, 287, 322, 340, 385, 389, 406, 418
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
   360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
-  408, 409, 410, 411, 412, 413
+  408, 409, 410, 411, 412, 413, 418
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408, 416
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
@@ -4632,3 +4632,16 @@ Orca installs agents from the ACP registry and Conductor runs six harnesses, whi
 - **Checked for real**: OpenCode 1.19.6, with a free Zen model: tools over HTTP MCP, resume, the chat in the app. Copilot CLI 1.0.129: `initialize` and the sign-in message (it was not signed in here). Not tried: Gemini CLI and Codex (no plan).
 - Not done: question cards through ACP elicitation, steering a running turn, subagents, the ACP registry, `terminal` and `fs` client capabilities (the agents use their own tools).
 - **OS note:** `spawn` with an argument array, plus the Windows shell case above, untested on Windows and Linux. The bridge is Electron as Node on every OS. No native modules.
+
+## 418. Snooze, Mark done and quiet hours: rationing the user's attention
+
+With several features running at once, each one that finishes or asks rings, notifies, lights its key and pages the phone, whether or not the user can deal with it now. Orca added snooze and mark-as-done in December, Multica quiet hours, and T3 holds phone alerts while you are at the desk. Found in the January 2027 competitor re-scan (recommendation 5).
+
+- **Snooze is the feature's** (`Feature.snooze`: `at`, then `until` or `untilChange`, in `state.json`, so it outlives a restart; `shared/snooze.ts`; `feature:snooze`, also from Offstage). A standalone chat is snoozed through its feature. The row menu offers one hour, tomorrow at 08:00 (`MORNING_HOUR`), and until it changes. The menu has no submenus, so these are three items, and **Wake up** replaces them while it is snoozed.
+- **What it holds**: the "done" sound and notification, the 🔔 inbox and the Dock badge (`AppSidebar`'s attention list leaves its chats out), the pager's entry, and the Stream Deck key (`deckworld`: asleep and not calling). The work itself goes on, and the row still shows its state dot, with 💤 beside it.
+- **What wakes it** (`liftsSnooze`, in `deckHears` in main): a new permission request, question, proposal or site question always does, since snoozing must never hide a new question. "Until it changes" also ends with the next turn's end. An expired one is taken off within a minute by a timer in main, so the row and the deck call again.
+- **Mark done** marks every chat of the feature read (`readChat`), which clears its review state, its inbox entries and its key.
+- **Quiet hours are the machine's** (`quietHours` in `superconductor.local.json`, "HH:MM" local time, `to` before `from` spans midnight; `quietHoursOf` drops a bad setting). Sounds and notifications live in the window (`quiet.ts`: `quietNow`, `notifyingNow`), and the pager in main. Badges still count: they are read, not pushed.
+- **The pager holds rather than drops** (`PagerDeps.hold`): while held, a report carries only what it has sent before, so an answered question still disappears from the phone. What is new is sent once the hold ends, looked at every minute. It is held in quiet hours and while the desktop is in use (`powerMonitor.getSystemIdleTime()` under `AT_DESK_SECONDS`, two minutes): the phone is for when you are away.
+- Not done: snoozing from the 🔔 inbox's own rows (the sidebar row does it), snoozing a single chat of a feature, a snooze chosen to the minute, and per-orchestra quiet hours.
+- **OS note:** `powerMonitor.getSystemIdleTime` is Electron's on all three OSes. On Linux it needs an X11 or Wayland idle source (untested), and when it is missing it reads 0. So the desktop counts as in use only once its idle time has been seen above 0 (`atDesk` in `index.ts`), or the pager would be held for good.

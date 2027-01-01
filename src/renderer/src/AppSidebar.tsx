@@ -1,6 +1,7 @@
 // The left pane: the instance and hall switchers, the brand icons (screens), the Music / Chats / Wishes tabs with
 // their rows, and the foot (Configure, the update hint, unsupervised work, remote access). The rows read their own
 // slices of the state (SidebarRows.tsx), so a push that changes one feature renders that feature's row only.
+import { snoozedNow } from "../../shared/snooze.ts";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect } from "react";
 import { RemoteIndicator } from "./Remote.tsx";
@@ -97,7 +98,9 @@ export function AppSidebar(props: {
 
   // Chats that want the user: waiting for an answer, or finished unseen (in live features only).
   const liveChatList = state.chats.filter((c) => state.features.some((f) => f.id === c.featureId && !f.archived && !hiding.has(f.id)));
-  const attention = liveChatList.filter((c) => attentionOf(c.id));
+  // A snoozed feature's chats wait with it (shared/snooze.ts): not in the 🔔, the badge or the row's count.
+  const snoozed = new Set(state.features.filter((f) => snoozedNow(f.snooze, Date.now())).map((f) => f.id));
+  const attention = liveChatList.filter((c) => !snoozed.has(c.featureId) && attentionOf(c.id));
   // Dock/taskbar badge: how many; the 🔔 in the sidebar says which.
   useEffect(() => {
     const count = attention.length;

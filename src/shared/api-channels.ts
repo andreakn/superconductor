@@ -30,6 +30,7 @@ export const INVOKE_CHANNELS = {
   setJiraToken: "config:setJiraToken",
   testLocalLlm: "localLlm:test",
   testAcpAgent: "acp:test",
+  snoozeFeature: "feature:snooze",
   remoteStatus: "remote:status",
   remotePairingCode: "remote:pair",
   remoteRevoke: "remote:revoke",

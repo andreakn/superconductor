@@ -48,6 +48,7 @@ import { DeckWindows } from "./deckwindows.ts";
 import type { DeckSetups } from "../shared/decksetup.ts";
 import type { DeckAsk, DeckDo, DeckModelId, DeckReport, DeckSettings, DeckStatus, DeckWorld } from "../shared/deck.ts";
 import { CopilotClient } from "@github/copilot-sdk";
+import { AT_DESK_SECONDS, inQuietHours, liftsSnooze, SNOOZE_FOR, snoozedNow, snoozeFor, type SnoozeFor } from "../shared/snooze.ts";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
 import { AcpProvider, probeAcp } from "./core/agents/acp.ts";
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
@@ -2660,6 +2661,25 @@ chats.onQuotaStop = (chatId) => {
   }
 };
 setTimeout(() => quotaResumer.plan(), 5_000);
+// Snooze (shared/snooze.ts): kept on the feature; the window, the pager and the Stream Deck read it from the state.
+handle("feature:snooze", (_e, featureId: string, kind: SnoozeFor | null) => {
+  const r = features.setSnooze(featureId, kind && SNOOZE_FOR.includes(kind) ? snoozeFor(kind, new Date()) : undefined);
+  if (r.ok) {
+    decks.soon();
+    pager.changed();
+  }
+  return r;
+});
+// A snooze that has run out is taken off, so the row, the 🔔 and the deck call for the feature again.
+setInterval(() => {
+  const now = Date.now();
+  const woke = store.get().features.filter((f) => f.snooze && !snoozedNow(f.snooze, now));
+  for (const f of woke) features.setSnooze(f.id, undefined);
+  if (woke.length) {
+    decks.soon();
+    pager.changed();
+  }
+}, 60_000);
 handle("feature:setQuotaResumes", (_e, featureId: string, n: number) => {
   const r = features.setQuotaResumes(featureId, n);
   if (r.ok) quotaResumer.plan();
@@ -4320,6 +4340,9 @@ function deckChanged(): void {
 }
 /** A chat's event: what it waits for changed, or it finished while nobody looked. */
 function deckHears(chatId: string, e: ChatEvent): void {
+  // A new question (or, snoozed until it changes, its end) wakes a snoozed feature: it calls for you again.
+  const snoozed = featureById(store.get().chats.find((c) => c.id === chatId)?.featureId ?? "");
+  if (snoozed?.snooze && (liftsSnooze(snoozed.snooze, e.t) || !snoozedNow(snoozed.snooze, Date.now()))) features.setSnooze(snoozed.id, undefined);
   if (e.t === "result" && e.paused) {
     // An answer from before it is old by now: the one to read comes when it is resumed.
     unreadChats.delete(chatId);
@@ -4889,13 +4912,24 @@ const remote = new RemoteServer({
     status: () => updateRun ?? null,
   },
 });
+// At the desk: input within AT_DESK_SECONDS. Where the OS gives no idle time (Electron reads 0 then, as on Linux without
+// an idle source) it never counts, or the pager would be held for good: only once the idle time has been seen to run.
+let idleRuns = false;
+const atDesk = (): boolean => {
+  const idle = powerMonitor.getSystemIdleTime();
+  idleRuns ||= idle > 0;
+  return idleRuns && idle < AT_DESK_SECONDS;
+};
 // Made before anything that tells it of changes (notifyRemote): see core/pager.ts.
 const pager = new Pager({
   url: () => localConfig.radio?.pagerUrl,
   station: radioStation,
   instance: () => ({ id: pagerInstanceId(dataDir), label: instanceLabel, url: remote.url ?? null }),
+  // Held in quiet hours, and while the desktop is in use: the phone gets nothing new meanwhile (see Pager.send).
+  hold: () => inQuietHours(localConfig.quietHours, new Date()) || atDesk(),
   waiting: () => {
-    const live = store.get().features.filter((f) => !f.archived);
+    // A snoozed feature's questions wait with it.
+    const live = store.get().features.filter((f) => !f.archived && !snoozedNow(f.snooze, Date.now()));
     return store.get().chats.flatMap((c) => {
       const f = live.find((x) => x.id === c.featureId);
       if (!f || !chats.state(c.id).waiting) return [];

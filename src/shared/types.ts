@@ -8,6 +8,7 @@ import type { CodaOverview, Lesson } from "./coda.ts";
 import type { TuningMute, TuningOverview } from "./tuning.ts";
 import type { PlaybillRepo } from "./playbill.ts";
 import type { AuditionAutopilot, AuditionDraft, AuditionList, AuditionPostpone, AuditionPosting, AuditionRun, AuditionTally, AuditionVerdict, PostedAudition, RepoAuditions } from "./auditions.ts";
+import type { QuietHours, Snooze, SnoozeFor } from "./snooze.ts";
 import type { Agent, AgentProfile, BuiltinAgent, Chat, ChatCommand, ChatEvent, Effort, Mode, Model, ModelChoice, ModelOption } from "./chat.ts";
 import type { CommitList, DiffComment, FileChange, WorkspaceChanges } from "./diff.ts";
 import type { GitHubStatus, MergeMethod, MergeOutcome, PrDetails, ReviewerEntity, SyncWay } from "./github.ts";
@@ -305,6 +306,8 @@ export type Feature = {
    * Muted there instead. Only Offstage: the window (and Offstage's Desktop layout) and the feature's work go on as before.
    */
   offstageMuted?: boolean;
+  /** Snoozed (shared/snooze.ts): it works on, but does not call for you until then, until it changes, or until it asks. */
+  snooze?: Snooze;
   /**
    * Which steps autopilot (or a wish worked unsupervised) may do by itself (absent step: on). A step that is
    * off is left to the user: it waits on it instead. Kept on the feature, so it outlives autopilot going off and on.
@@ -1063,6 +1066,8 @@ export type LocalConfig = {
    * kept here.
    */
   acpAgents?: AcpAgentConfig[];
+  /** Quiet hours (shared/snooze.ts): no sounds, notifications or pager reports from `from` to `to`; badges still count. */
+  quietHours?: QuietHours;
   /**
    * Remote access: this Superconductor on a phone or another computer (off unless enabled). `bind` is the medium
    * (it carries the radio too): Tailscale, the local network, or ether (a relay at `etherUrl`, your own deploy of
@@ -1715,6 +1720,8 @@ export type SuperconductorApi = {
   testLocalLlm(input: { id?: string; baseUrl: string; apiKey?: string }): Promise<Result<{ models: string[]; anthropic: boolean }>>;
   /** Starts an ACP agent, asks what it can do, and stops it (no session: nothing is used). */
   testAcpAgent(spec: AcpAgentConfig): Promise<Result<AcpProbe>>;
+  /** Snoozes a feature or standalone chat (an hour, until tomorrow morning, until it changes), or wakes it (null). */
+  snoozeFeature(featureId: string, kind: SnoozeFor | null): Promise<Result<void>>;
   /** Remote access: whether it runs and where, and the paired devices. */
   remoteStatus(): Promise<RemoteStatus>;
   /** A one-time code for pairing a device (5 minutes). */

@@ -37,6 +37,7 @@ Configure writes `superconductor.local.json` in the clone. It is gitignored and 
 | `defaultProfile` | The profile Make music opens on, and wishes' features get |
 | `localLlms[]` | Local LLM servers, each an agent of its own |
 | `acpAgents[]` | ACP agents (Copilot CLI, OpenCode, Gemini CLI, Codex): the command that starts each ([ACP agents](../../guides/acp-agents/)) |
+| `quietHours` | `from`, `to` (`"22:00"`, `"07:00"`, local time): no sounds, notifications or phone pages then ([Sounds and notifications](../../guides/chats/#sounds-and-notifications)) |
 
 ## Pull requests and reviews
 

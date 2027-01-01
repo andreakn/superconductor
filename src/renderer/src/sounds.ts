@@ -2,6 +2,7 @@
 // Synthesised with Web Audio, so they play the same on macOS, Windows and
 // Linux; the baton and the marimba are short recordings bundled with the app.
 
+import { quietNow } from "./quiet.ts";
 import BATON from "./assets/baton.wav?inline";
 import MARIMBA from "./assets/marimba.wav?inline";
 
@@ -59,7 +60,7 @@ export function setSoundsInBackgroundOnly(on: boolean): void {
 /** Plays the sound chosen for `kind`, if any (and if allowed right now). */
 export function notifySound(kind: SoundKind): void {
   const choice = soundFor(kind);
-  if (choice === "off" || (soundsInBackgroundOnly() && document.hasFocus())) return;
+  if (choice === "off" || quietNow() || (soundsInBackgroundOnly() && document.hasFocus())) return;
   playSound(choice, soundVolume());
 }
 

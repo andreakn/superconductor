@@ -4,8 +4,9 @@ import { AutopilotWaiting } from "./AutopilotWaiting.tsx";
 import { featureLine, WaitingLine } from "./attentionUi.tsx";
 import type { Chat } from "../../shared/chat.ts";
 import { copilotPending, type Feature, type FeatureOverview, type VisitRelease, type RepoOverview, type RunSummary, FEATURE_SIZES, sizeGlyph, featureTheme, sizeOf, type Hall, type HallsView, type WishRun } from "../../shared/types.ts";
-import { type Activity, activityOf, attentionOf, chatLine, useActivitySelect } from "./activity.ts";
-import { deepEqual, sameItems, shallowEqual, useAppState } from "./store.ts";
+import { type Activity, activityOf, attentionOf, chatLine, readChat, useActivitySelect } from "./activity.ts";
+import { appState, deepEqual, sameItems, shallowEqual, useAppState } from "./store.ts";
+import { MORNING_HOUR, snoozedNow, snoozeLabel, type SnoozeFor } from "../../shared/snooze.ts";
 import { dispatch } from "./commands.ts";
 import { type MenuAt, type MenuItem, MenuPopup } from "./Menu.tsx";
 import { allMerged, useOverview } from "./Overview.tsx";
@@ -83,6 +84,16 @@ async function moveToHall(f: Feature, hall: Hall) {
   if (!s.ok) await askChoice({ title: "Could not switch", body: s.error, buttons: [ok] });
 }
 
+/** Snoozes a feature or standalone chat, or wakes it (null). */
+async function snooze(f: Feature, kind: SnoozeFor | null): Promise<void> {
+  const r = await api.snoozeFeature(f.id, kind);
+  if (!r.ok) await askChoice({ title: "Could not snooze it", body: r.error, buttons: [{ id: "ok", label: "OK", primary: true }] });
+}
+/** Mark done: every chat of it counts as read (out of the 🔔, the badge and the Stream Deck's count). */
+function markDone(f: Feature): void {
+  for (const c of appState().chats) if (c.featureId === f.id) readChat(c.id);
+}
+
 /**
  * A left-pane row's gestures: double-click renames; right-click opens Rename…, Picture…, Update blurb, Note to self… and, when
  * there are other halls, Move to «hall» for each of them (the halls are read as the menu opens). None for archived features.
@@ -110,6 +121,15 @@ function useRowMenu(f: Feature) {
       title: "Ask the agent for a fresh short title, and a picture, from every prompt given in it (replaces a title you typed)",
       onClick: () => void (!updating && updateBlurb()),
     },
+    "separator",
+    ...(snoozedNow(f.snooze, Date.now())
+      ? [{ label: `Wake up (snoozed ${snoozeLabel(f.snooze!, new Date())})`, title: "It calls for you again: sounds, notifications, the 🔔", onClick: () => void snooze(f, null) }]
+      : [
+          { label: "Snooze 1 hour", title: "No sounds, notifications or 🔔 for it for an hour, or until it asks something", onClick: () => void snooze(f, "hour") },
+          { label: `Snooze until tomorrow ${String(MORNING_HOUR).padStart(2, "0")}:00`, title: "Until tomorrow morning, or until it asks something", onClick: () => void snooze(f, "tomorrow") },
+          { label: "Snooze until it changes", title: "Until its next answer or question", onClick: () => void snooze(f, "change") },
+        ]),
+    { label: "Mark done", title: "Its finished chats count as read: out of the 🔔 and the badge", onClick: () => markDone(f) },
     "separator",
     {
       label: "Note to self…",
@@ -142,6 +162,16 @@ function useRowMenu(f: Feature) {
   };
 }
 
+/** 💤 on a snoozed row (shared/snooze.ts), with until when. */
+function SnoozeMark({ f }: { f: Feature }) {
+  if (!snoozedNow(f.snooze, Date.now())) return null;
+  return (
+    <span className="snooze-ind" title={`Snoozed ${snoozeLabel(f.snooze!, new Date())}: no sounds or notifications, not in the 🔔, until then or until it asks something (right-click: Wake up)`}>
+      💤
+    </span>
+  );
+}
+
 /** A standalone chat in the left pane's Chats tab: what it is about (or its song), and its song. */
 function ChatRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; wants?: number; active: boolean; onClick: () => void; onClose: () => void }) {
   const { f, activity: a } = props;
@@ -164,6 +194,7 @@ function ChatRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; wants
         <span className="ws-name">
           {f.title ? <span className="ws-title">{f.title}</span> : <span className="ws-title untitled">{nameLabel(f.name)}</span>}
           {(props.wants ?? 0) > 0 && <span className={`wants-ind${a?.waiting ? " needs" : ""}`}>{props.wants}</span>}
+          <SnoozeMark f={f} />
         </span>
         {line && <WaitingLine line={line} />}
         <PausedLine id={f.id} />
@@ -280,6 +311,7 @@ function FeatureRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; ru
             ⏸
           </span>
         )}
+        <SnoozeMark f={f} />
         {(props.wants ?? 0) > 0 && (
           <span className={`wants-ind${a?.waiting ? " needs" : ""}`} title={`${props.wants} chat${props.wants === 1 ? "" : "s"} ${a?.waiting ? "need you or finished" : "finished while you were away"} (the 🔔 lists them)`}>
             {props.wants}

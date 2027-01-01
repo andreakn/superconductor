@@ -1,3 +1,4 @@
+import { loadQuietHours } from "./quiet.ts";
 import { useEffect, useState } from "react";
 import { ConcertsEditor, concertsReady } from "./Concerts.tsx";
 import {
@@ -225,6 +226,7 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
     setMessage("Saved.");
     await load();
     forgetLocalModels();
+    loadQuietHours();
     onSaved?.();
     return true;
   }
@@ -915,6 +917,24 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
               />
               Notify me when an agent finishes or needs me while Superconductor is in the background
             </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={Boolean(form.quietHours)}
+                onChange={(e) => setForm({ ...form, quietHours: e.target.checked ? { from: "22:00", to: "07:00" } : undefined })}
+              />
+              Quiet hours
+            </label>
+            {form.quietHours && (
+              <div className="quiet-hours">
+                from <input type="time" value={form.quietHours.from} onChange={(e) => e.target.value && setForm({ ...form, quietHours: { ...form.quietHours!, from: e.target.value } })} /> to{" "}
+                <input type="time" value={form.quietHours.to} onChange={(e) => e.target.value && setForm({ ...form, quietHours: { ...form.quietHours!, to: e.target.value } })} />
+              </div>
+            )}
+            <p className="muted">
+              In quiet hours no sound plays, no notification shows, and the pager sends nothing new (it sends once they end). The
+              pager also waits while you are at this machine. To quiet a single feature, right-click it in the sidebar and snooze it.
+            </p>
           </section>
 
           <Sounds />

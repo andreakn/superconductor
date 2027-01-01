@@ -130,6 +130,10 @@ Password, number and date fields, fields that hold a secret, the terminal and th
 
 A sound (Configure → Sounds) plays when an agent is done or needs you; a wish worked unsupervised only gets a very subtle tick as it moves between steps.
 
+**Snooze** a feature or a standalone chat to stop it calling for you while it works on: right-click its row → **Snooze 1 hour**, **Snooze until tomorrow 08:00** or **Snooze until it changes**. While snoozed (💤 on the row) it plays no sound, shows no notification, is left out of the 🔔 and the Dock badge, is not paged to your phone, and its Stream Deck key sleeps. A new question or permission request wakes it at once; "until it changes" also wakes it when a turn ends. **Wake up** ends it early. **Mark done** marks every chat of the feature read.
+
+**Quiet hours** (Configure → Look & sound) hold every sound, notification and phone page for the night, for this machine; `to` before `from` spans midnight. What waits is paged once they end. The phone is also not paged while you are using the desktop (any input in the last two minutes).
+
 ## Attention and the inbox
 
 Every chat and every feature is in one of five states: **needs you** (a question or permission request waits for an answer), **failing** (a turn stopped on an error you have not seen, or a PR has failing checks, conflicts or requested changes), **ready for review** (a chat finished while you were away, or a PR waits for a review or your merge), **working**, or **done**. With the first three comes a line, **waiting for: …**: the question the chat asks, the error it stopped on, or what the PR waits for. The sidebar rows, the Board and Offstage's phone page show the same state and line, because one function decides them.
