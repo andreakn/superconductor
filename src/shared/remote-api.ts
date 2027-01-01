@@ -56,6 +56,7 @@ const REMOTE_ALLOWED_LIST = [
   "sites:list",
   "run:overview", "run:summary", "run:start", "run:startAll", "run:stop", "run:stopAll", "run:stopHolder",
   "azure:status", "azure:subscribe",
+  "pause:status", "pause:set", "pause:resume",
 ] as const;
 export const REMOTE_ALLOWED: ReadonlySet<string> = new Set<string>(REMOTE_ALLOWED_LIST);
 

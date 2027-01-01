@@ -183,7 +183,7 @@ export type LastingEvent =
   | { t: "site_answer"; id: string; scope: SiteScope | null }
   /** A turn's end, with what it used when the agent says (this turn's share, not the session's running total). */
   /** `quota`: it ended on the agent's usage limit, which resets then (ISO) when the agent said (see shared/quota.ts). */
-  | ({ t: "result"; id: string; ok: boolean; durationMs: number; turns: number; error?: string; quota?: { resetsAt?: string }; at?: string } & TurnUsage)
+  | ({ t: "result"; id: string; ok: boolean; durationMs: number; turns: number; error?: string; /** The user paused everything: it is told to carry on later. */ paused?: true; quota?: { resetsAt?: string }; at?: string } & TurnUsage)
   | { t: "error"; id: string; text: string }
   /**
    * Above here: the conversation in the archived feature this one continues; the agent starts a new session.
@@ -236,7 +236,7 @@ export type ChatItem =
       answer?: { added: string[]; declined: string[]; failed?: string[] };
     }
   | { kind: "site_ask"; id: string; site: string; url: string; answered?: boolean; answer?: SiteScope | null }
-  | { kind: "result"; id: string; ok: boolean; durationMs: number; turns: number; error?: string }
+  | { kind: "result"; id: string; ok: boolean; durationMs: number; turns: number; error?: string; paused?: true }
   | { kind: "error"; id: string; text: string };
 
 export type ChatView = {
@@ -311,7 +311,7 @@ export function applyEvent(v: ChatView, e: ChatEvent): ChatView {
         draft: undefined,
         items: [
           ...v.items,
-          { kind: "result", id: e.id, ok: e.ok, durationMs: e.durationMs, turns: e.turns, ...(e.error ? { error: e.error } : {}) },
+          { kind: "result", id: e.id, ok: e.ok, durationMs: e.durationMs, turns: e.turns, ...(e.error ? { error: e.error } : {}), ...(e.paused ? { paused: true as const } : {}) },
         ],
       };
     case "error":
@@ -474,6 +474,7 @@ export function noticeBody(e: LastingEvent, lastText?: string): string {
     case "site_ask":
       return `Asks to open ${e.site}`;
     case "result":
+      if (e.paused) return "Paused.";
       if (!e.ok) return `Stopped: ${firstLine(e.error ?? "it failed")}`;
       return lastText ? firstLine(lastText) : "Done.";
     default:

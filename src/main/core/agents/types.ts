@@ -88,7 +88,7 @@ export function chatCwd(chat: Chat, feature: Feature): string {
 
 /**
  * The repo's main checkout, when a chat works in a branch someone else wrote (a taken-over PR of theirs): its own
- * agent settings, hooks and MCP servers are not run, the main checkout's are (decision 415). Undefined otherwise.
+ * agent settings, hooks and MCP servers are not run, the main checkout's are (decision 416). Undefined otherwise.
  * A central chat works in the feature folder, above the worktrees, so no branch's settings reach it.
  */
 export function othersBranchSource(chat: Chat, feature: Feature): string | undefined {

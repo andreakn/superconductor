@@ -11,6 +11,8 @@ const LONGEST_WAIT_MS = 24 * 3600_000;
 export type QuotaResumeDeps = {
   state(): { features: Feature[]; chats: Chat[] };
   send(chatId: string, text: string): Result<void>;
+  /** Everything is paused, this feature too (core/pause.ts): the reset does not resume it. */
+  held?(featureId: string): boolean;
   /** Sets a feature's budget left. */
   setBudget(featureId: string, n: number): void;
   log(featureId: string, text: string): void;
@@ -45,7 +47,7 @@ export class QuotaResumer {
     for (const c of chats) {
       if (!c.quotaStop) continue;
       const f = features.find((x) => x.id === c.featureId);
-      if (!f || f.archived || !(f.quotaResumes && f.quotaResumes > 0)) continue;
+      if (!f || f.archived || this.d.held?.(f.id) || !(f.quotaResumes && f.quotaResumes > 0)) continue;
       out.set(f.id, Math.max(out.get(f.id) ?? 0, resumeAt(c.quotaStop)));
     }
     return out;

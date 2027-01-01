@@ -56,7 +56,8 @@ test("a stopped chat resumes a minute after the reset, or half an hour after the
   assert.equal(words.resets, "the agent did not say when it resets");
 });
 
-function world(budget: number | undefined, opts: { archived?: boolean } = {}) {
+function world(budget: number | undefined, opts: { archived?: boolean; held?: boolean } = {}) {
+  let held = Boolean(opts.held);
   const features: Feature[] = [
     { id: "f1", name: "lonely-day", folder: "/x", createdAt: "", archived: Boolean(opts.archived), port: 1, repos: [], ...(budget !== undefined ? { quotaResumes: budget } : {}) },
   ];
@@ -71,6 +72,7 @@ function world(budget: number | undefined, opts: { archived?: boolean } = {}) {
   const logs: string[] = [];
   const r = new QuotaResumer({
     state: () => ({ features, chats }),
+    held: () => held,
     send: (chatId, text) => {
       sent.push([chatId, text]);
       const c = chats.find((x) => x.id === chatId)!;
@@ -99,7 +101,7 @@ function world(budget: number | undefined, opts: { archived?: boolean } = {}) {
       t.fn();
     }
   };
-  return { r, features, chats, sent, logs, live, advance, setNow: (t: number) => (now = t) };
+  return { r, features, chats, sent, logs, live, advance, release: () => void (held = false), setNow: (t: number) => (now = t) };
 }
 
 test("with budget, one reset resumes all the feature's stopped chats and uses one", () => {
@@ -160,4 +162,15 @@ test("Resume now resumes the stopped chats without using budget", () => {
   assert.deepEqual(r.value, ["“Conductor”", "“api”"]);
   assert.equal(w.features[0].quotaResumes, 3);
   assert.equal(w.r.resumeNow("f1").ok, false, "none left waiting");
+});
+
+test("while everything is paused a reset resumes nothing and uses no budget; once the feature is resumed it does", () => {
+  const w = world(1, { held: true });
+  w.r.plan();
+  w.advance(at("2026-12-20T03:00:00Z"));
+  assert.deepEqual([w.sent, w.features[0].quotaResumes], [[], 1]);
+  w.release();
+  w.r.plan();
+  w.advance(at("2026-12-20T03:00:00Z"));
+  assert.deepEqual([w.sent.length, w.features[0].quotaResumes], [2, 0]);
 });

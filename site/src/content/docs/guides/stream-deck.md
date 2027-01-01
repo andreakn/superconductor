@@ -39,6 +39,7 @@ The plate in the middle is the feature's [picture](../features/#pictures): it sa
 | Black, a light running around it | An agent is working |
 | Black, the picture in outline | Nothing is going on |
 | Dimmed | Paused or waiting |
+| A yellow badge with two bars | Stopped by [Pause all](#pause-everything) |
 
 The four bars at the bottom fill as its work comes along: a PR is open, merged, in test, in prod. A white name is the one open in the window. A round plate is a chat.
 
@@ -79,6 +80,18 @@ When the number goes up for one of these, its key fills with a colour, shows the
 
 One more in the meantime starts it again. What comes while the screen is locked counts from when you unlock it (macOS and Windows). On the other decks these keys are under **More**, and do the same there; [give them a place](#set-it-up-your-way) with **A screen**.
 
+### Pause everything
+
+**Pause all** stops every agent, in every hall, and starts none by itself, [to save what is left of your plan](../usage/#pause-everything). It needs two presses; the number is how many are at work. The features it stopped get a yellow badge with two bars.
+
+- **One that cannot wait**: open it and press **Resume** on its page (where Stop agent was). The rest stays paused.
+- **All of them**: the key is lit and says **Resume all** meanwhile. One press, and each carries on where it was.
+- **Hold** it to pause again what you have resumed.
+
+The key is under **More**; [give it a place](#set-it-up-your-way) with **Pause everything**.
+
+![The deck while everything is paused: Resume all is lit, and the stopped features have a yellow badge](../../../assets/screenshots/stream-deck-paused.png)
+
 ### The parking lot
 
 **Park** takes the open feature off the deck's Home, and Next passes it by. **Parking lot** shows what you parked, in the orchestra the deck is on, and after that what has no key; its badge is how many of the parked ones want you. Press one there to open it, and **Unpark** to give it a key again (or hold it there).
@@ -96,6 +109,7 @@ The control keys stay the same on every page and act on the open feature. The + 
 | **Changes** | Shows the changes, and the chat again |
 | **Run** | Starts the feature's programs, and stops them |
 | **Next step** | What the feature's header offers now: Create PRs, Fix CI or Merge |
+| **Pause all** | Stops every agent, and lets them carry on |
 | **New** | A new feature; hold it for a wish |
 | **Touch strip** | What the strip shows: [the dials, Superconductor, your scripts](#what-the-strip-shows) |
 | **More** | Every screen (Board, Planning, Playbill…), back and forward, the next hall, brightness |
@@ -187,7 +201,7 @@ You only keep what you change: the rest follows the standard as it gets better.
 
 ## What it will not do by mistake
 
-- **Merge** needs two presses.
+- **Merge** and **Pause all** need two presses.
 - **Allow** is there only while the window shows the request, or while the strip shows all of a short command.
 - A prompt that is sent needs two presses.
 - A question answers only after it has been on the deck for a moment, so a press meant for the key that was there before does nothing.

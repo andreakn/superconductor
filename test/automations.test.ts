@@ -627,3 +627,20 @@ test("automations are kept across a restart; a state saved before them loads and
   assert.ok(r.ok);
   assert.deepEqual(new Store(file).get().automations, [r.value]);
 });
+
+test("while everything is paused none starts by itself; a time that passed meanwhile starts once after, and by hand it starts", async () => {
+  let paused = true;
+  const { w, auto, made } = world({ paused: () => paused });
+  const id = made();
+  w.now = TOMORROW + 3_600_000;
+  await auto.tick();
+  assert.equal(w.created.length, 0);
+  paused = false;
+  await auto.tick();
+  await auto.tick();
+  assert.equal(w.created.length, 1);
+  paused = true;
+  w.chats.set(w.features[0].id, IDLE);
+  w.features = [];
+  assert.ok((await auto.runNow(id)).ok);
+});

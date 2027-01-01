@@ -121,6 +121,8 @@ export type WishIssue = {
 
 export type SupervisorDeps = {
   now(): number;
+  /** Everything is paused (core/pause.ts), this feature too: its wish waits. Without a feature: whether new ones may start. */
+  held?(featureId?: string): boolean;
   /** This instance: its name in claims, its tags, how long a holder may be quiet. */
   me(): InstanceIdentity;
   /** The tags every wish in a repo needs (its Configure default). */
@@ -226,9 +228,9 @@ const PR_LEFT = "you to open the PR (auto-create is off)";
 /** How a wish's waiting text starts while merging its PR is left to the user (held for its risk, or merging off). */
 const YOU_TO_MERGE = "you to merge PR #";
 
-/** Whether a wish only waits for the user: to merge its PR (held for its risk, in a shadow trial, or merging left to them), or to open it. */
+/** Whether a wish only waits for the user: to merge its PR (held for its risk, in a shadow trial, or merging left to them), to open it, or to resume it (everything paused). */
 export function waitsForUser(r: Pick<WishRun, "riskNoted" | "prLeft" | "waitingFor">): boolean {
-  return Boolean(r.riskNoted || r.prLeft || r.waitingFor === PR_LEFT || r.waitingFor?.startsWith(YOU_TO_MERGE));
+  return Boolean(r.riskNoted || r.prLeft || r.waitingFor === PR_LEFT || r.waitingFor === PAUSE_WAIT || r.waitingFor?.startsWith(YOU_TO_MERGE));
 }
 
 /** The time a wish has worked since it (last) started: less the time it only waited for the user, which Max hours does not count. */
@@ -237,6 +239,7 @@ export function workedMs(r: Pick<WishRun, "startedAt" | "heldSince" | "heldMs">,
   return now - Date.parse(r.startedAt) - (r.heldMs ?? 0) - waiting;
 }
 /** What a wish waits for while one of its chats is stopped by the agent's usage limit. */
+const PAUSE_WAIT = "you to resume it (everything is paused)";
 const QUOTA_WAIT = "the usage limit to reset (or to be resumed)";
 const ACTIVE: WishStage[] = ["triaging", "implementing", "verifying", "pr"];
 export const isActive = (r: WishRun) => ACTIVE.includes(r.stage) && !r.handedOff;
@@ -518,6 +521,15 @@ export class Supervisor {
       for (const r of this.d.runs()) {
         try {
           if (isHeld(r) && !(await withTimeout(this.hold(r), "Looking at the claim"))) continue;
+          // Its claim is kept alive, and that is all.
+          if (r.featureId && this.d.held?.(r.featureId)) {
+            // Paused is a wait for the user: Max hours does not count it.
+            if (isActive(r)) {
+              this.waiting(this.run(r.key) ?? r, PAUSE_WAIT);
+              this.trackHold(this.run(r.key) ?? r);
+            }
+            continue;
+          }
           if (isActive(r)) await withTimeout(this.advance(this.run(r.key) ?? r), "This step");
           else if (r.stage === "needs-human" && !r.handedOff) await withTimeout(this.resumeIfAnswered(r), "Looking at the issue");
         } catch (e) {
@@ -529,6 +541,7 @@ export class Supervisor {
           }
         }
       }
+      if (this.d.held?.()) return;
       // Each blocker is looked up once per tick, however many wishes name it.
       const blockers = new Map<string, Promise<boolean>>();
       for (const o of this.d.orchestras()) await withTimeout(this.startNew(o, blockers), "Looking for new wishes").catch(this.swallow("startNew"));

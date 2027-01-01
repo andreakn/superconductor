@@ -127,3 +127,8 @@ test("PRs are looked at in turn: only of features on a key, the longest ago firs
   assert.equal(due({ a: now - 1000, b: now - 1000, c: now - 1_000_000 }), "c");
   assert.equal(due({ a: now, b: now }), "c");
 });
+
+test("a feature with something a pause holds back says so", () => {
+  const s = sources([feature("a"), feature("b")], [chat("c1", "a"), chat("c2", "b")], {}, { held: { a: { cut: 1, queued: 0 } } });
+  assert.deepEqual(new DeckWatch().features(s).map((f) => f.held), [true, undefined]);
+});

@@ -71,6 +71,12 @@ window.superconductor.onChatEvent((chatId, e) => {
       inbox = markChatRead(inbox, chatId);
       break;
     case "result": {
+      // Paused by the user: no news, and what it said before is old by now.
+      if (e.paused) {
+        c.unread = false;
+        inbox = markChatRead(inbox, chatId);
+        break;
+      }
       const body = noticeBody(e, c.lastText);
       c.ended = { ok: e.ok, text: e.ok ? c.lastText?.split("\n").find((l) => l.trim())?.trim() : (e.error ?? "it failed") };
       if (!seen(chatId)) {

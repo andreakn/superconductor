@@ -78,6 +78,8 @@ When the agent's usage limit (Claude's 5-hour window, a weekly limit, a Copilot 
 
 Each feature, and each standalone chat, has a budget of such automatic resumes: the **auto-resume** chip in its header (none by default). Set it before you walk away, or from the banner after a stop. One reset resumes all the feature's stopped chats and uses one. A wish worked unsupervised waits while one of its chats is stopped, instead of moving on.
 
+To stop everything before the limit does, and choose what goes on, use [Pause everything](../usage/#pause-everything).
+
 ## The Plan tab
 
 The feature's plan is plain files in the feature folder, which both you and the agents edit:

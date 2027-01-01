@@ -19,6 +19,7 @@ import { workingCount } from "../../shared/working.ts";
 import { FeatureTree, type SidebarGroup } from "./Sidebar.tsx";
 import { overviewOf } from "./overviewCache.ts";
 import { NowPlaying } from "./NowPlaying.tsx";
+import { PauseStrip } from "./Pause.tsx";
 import { ChatRowOf, FeatureRowOf, WorkingInd } from "./SidebarRows.tsx";
 import { UpdateHint } from "./UpdateHint.tsx";
 import { shallowEqual, useAppState } from "./store.ts";
@@ -306,6 +307,7 @@ export function AppSidebar(props: {
           />
           <Inbox chats={liveChatList} features={state.features} wanting={attention.length} onOpen={(c) => openChatAnywhere(c.featureId, c.id)} onNext={openNextUnread} />
         </div>
+        <PauseStrip />
         <div className="pane-tabs" role="tablist">
           <button role="tab" className={shownPane === "features" ? "active" : ""} onClick={() => setPane("features")} title="Music: features, work in repos named after songs">
             Music <span className="pane-count">{liveFeatures.length || ""}</span>

@@ -14,6 +14,8 @@ import { type AgentHost, type AgentProvider, type AgentSession, chatCwd, type Pe
 import type { Handover } from "./handovers.ts";
 import type { StateStore } from "./hallstores.ts";
 import { log } from "./log.ts";
+import type { HeldChat, Pause } from "./pause.ts";
+import { PAUSE_RESUME_TEXT } from "../../shared/pause.ts";
 import * as checkpoints from "./checkpoints.ts";
 import { slug, transcriptMarkdown } from "./retire.ts";
 
@@ -45,6 +47,8 @@ type Live = {
   questions: Map<string, (a: QuestionAnswer) => void>;
   /** MCP servers this session says need signing in. */
   mcpAuth: McpSignIn[];
+  /** Its turn is being stopped by a pause. */
+  pausing?: boolean;
   /** The subagents this session started, by id (their own messages are not in the transcript). */
   subagents: Map<string, Subagent>;
   /** End the session when this turn is over (restartAfterTurn): its next message starts a fresh one. */
@@ -53,6 +57,8 @@ type Live = {
 
 /** How long a sign-in page is waited on before its button is offered again. */
 const SIGN_IN_WAIT_MS = 5 * 60_000;
+/** A turn that was paused and has not ended after this long has its session ended. */
+const PAUSE_WAIT_MS = 15_000;
 
 const DEFAULTS = { model: "default", effort: "high" as Effort };
 
@@ -108,6 +114,8 @@ export class Chats {
   budgetFor?: (featureId: string) => number | undefined;
   /** A chat's turn ended on the agent's usage limit (Chat.quotaStop is set): core/quotaresume.ts plans its resume. */
   onQuotaStop?: (chatId: string) => void;
+  /** "Pause everything" (core/pause.ts): what may not reach an agent now waits there. Set by the app. */
+  pause?: Pause;
   /** The folders holding chats/ when there is only one (a fixed dataDir): what restorePending reads by default. */
   private dataDirs: string[];
   /** Each chat's queue as pending.json last got it (JSON; none: no entry), so an unchanged queue is not written again. */
@@ -455,6 +463,7 @@ export class Chats {
 
   settleProposal(chatId: string, id: string, answer: { added: string[]; declined: string[]; failed?: string[] }): void {
     this.record(chatId, { t: "proposal_answer", id, ...answer });
+    this.answered(chatId);
   }
 
   /**
@@ -479,6 +488,7 @@ export class Chats {
 
   settleSiteAsk(chatId: string, id: string, scope: SiteScope | null): void {
     this.record(chatId, { t: "site_answer", id, scope });
+    this.answered(chatId);
   }
 
   mainAgent(): Agent {
@@ -523,9 +533,10 @@ export class Chats {
 
   /**
    * What a chat is doing, from its transcript's summary and live state. `quota`: its last turn ended on the usage limit, and it waits for the limit to
-   * reset (Chat.quotaStop). `lastEventAt`: when its live session last showed any sign of life (epoch ms; none: no live session).
+   * reset (Chat.quotaStop), or for the user to resume it (`held`: core/pause.ts). `lastEventAt`: when its live session last showed any sign of life (epoch ms; none: no live session).
    */
-  state(chatId: string): { running: boolean; waiting: boolean; lastText?: string; lastEventAt?: number; turns: number; quota?: boolean } {
+  state(chatId: string): { running: boolean; waiting: boolean; lastText?: string; lastEventAt?: number; turns: number; quota?: boolean; held?: boolean } {
+    const held = this.pause?.has(chatId);
     const s = this.summary(chatId).s;
     const live = this.live.get(chatId);
     return {
@@ -534,7 +545,9 @@ export class Chats {
       lastText: s.lastText,
       turns: s.turns,
       ...(live?.lastEventAt !== undefined ? { lastEventAt: live.lastEventAt } : {}),
-      ...(this.chat(chatId)?.quotaStop ? { quota: true } : {}),
+      // Stopped by a pause it waits as it does for the limit: it is not done, and is not to be nudged.
+      ...(this.chat(chatId)?.quotaStop || held ? { quota: true } : {}),
+      ...(held ? { held: true } : {}),
     };
   }
 
@@ -569,11 +582,31 @@ export class Chats {
     return saved;
   }
 
-  /** `by`: "you" from the user's own paths (the composer, the remote page, a note to the feature); anything else is a cue. */
-  send(chatId: string, text: string, by: SentBy = "superconductor"): Result<void> {
+  /**
+   * `by`: "you" from the user's own paths (the composer, the remote page, a note to the feature); anything else is a cue.
+   * While everything is paused a cue waits; the user writing in a feature resumes it (not what is sent `again` after a restart).
+   */
+  send(chatId: string, text: string, by: SentBy = "superconductor", again = false): Result<void> {
     const chat = this.chat(chatId);
     if (!chat) return { ok: false, error: "Unknown chat." };
     if (!text.trim()) return { ok: true, value: undefined };
+    if (this.pause?.holds(chat.featureId)) {
+      if (by !== "you" || again) {
+        this.pause.hold(chatId, chat.featureId, { text, by });
+        return { ok: true, value: undefined };
+      }
+      // First this message, then what waited in the chat.
+      this.writing = { chatId, text };
+      try {
+        this.pause.resume(chat.featureId, chatId);
+      } finally {
+        if (this.writing) {
+          this.writing = undefined;
+          this.send(chatId, text, by);
+        }
+      }
+      return { ok: true, value: undefined };
+    }
     let live = this.live.get(chatId);
     if (!live) {
       const started = this.start(chat);
@@ -645,6 +678,71 @@ export class Chats {
     await live.session.interrupt().catch(() => {});
   }
 
+  // ---- Everything paused (core/pause.ts) ----
+
+  /**
+   * Stops the turns in the features that are held. One that waits for the user's answer uses nothing and is left as it
+   * is; a session whose subagents work on behind it is ended, or their news would start a turn.
+   */
+  stopTurns(): void {
+    const { pause } = this;
+    if (!pause) return;
+    for (const [chatId, live] of [...this.live]) {
+      const featureId = this.chat(chatId)?.featureId;
+      if (!featureId || !pause.holds(featureId)) continue;
+      if (live.running) {
+        if (this.state(chatId).waiting) continue;
+        this.pauseTurn(chatId, featureId, live);
+      } else if ([...live.subagents.values()].some((s) => s.status === "running")) {
+        pause.cut(chatId, featureId, live.queue.splice(0));
+        this.stop(chatId);
+        this.emit(chatId, { t: "status", running: false, queued: [] });
+      }
+    }
+  }
+  private pauseTurn(chatId: string, featureId: string, live: Live): void {
+    this.pause?.cut(chatId, featureId, live.queue.splice(0));
+    live.pausing = true;
+    // The session goes with the turn: a command or subagent still at work behind it would start one with its news.
+    live.endAfterTurn = true;
+    this.status(chatId, live);
+    void live.session.interrupt().catch(() => {});
+    setTimeout(() => {
+      // The agent did not end it when asked to.
+      if (this.live.get(chatId) !== live || !live.running) return;
+      this.record(chatId, { t: "result", id: randomUUID(), ok: false, paused: true, durationMs: live.startedAt ? Date.now() - live.startedAt : 0, turns: 0, at: new Date().toISOString() });
+      this.endAndResend(chatId, live);
+    }, PAUSE_WAIT_MS).unref?.();
+  }
+  /** The message the user resumes a feature with: sent in place of "carry on" in its chat. */
+  private writing?: { chatId: string; text: string };
+  /** A chat goes on after a pause: told to (or with what the user writes), then what waited for it. */
+  carryOn(chatId: string, held: HeldChat, writing: boolean): void {
+    const chat = this.chat(chatId);
+    if (!chat) return;
+    const all: Queued[] = [];
+    if (writing && this.writing) {
+      all.push({ text: this.writing.text, by: "you" });
+      this.writing = undefined;
+    } else if (held.cut) {
+      // Stopped before its session had begun: nothing remembers what it was asked.
+      const asked = chat.sessionId ? undefined : this.readSaved(chatId).events.findLast((e) => e.t === "user");
+      all.push({ text: asked?.t === "user" ? asked.text : PAUSE_RESUME_TEXT, by: "superconductor" });
+    }
+    all.push(...held.queued);
+    for (const [i, q] of all.entries()) {
+      const r = this.send(chatId, q.text, q.by);
+      if (r.ok) continue;
+      this.keepUndelivered(chatId, all.slice(i), `it could not be resumed after the pause (${r.error.replace(/\.$/, "")}).`);
+      break;
+    }
+  }
+  /** The user answered a chat: its feature is what they want to go on. */
+  private answered(chatId: string): void {
+    const featureId = this.chat(chatId)?.featureId;
+    if (featureId && this.pause?.holds(featureId)) this.pause.resume(featureId);
+  }
+
   /**
    * One of Superconductor's own tools asks the user before it acts (Push, CreatePr), whatever the chat's permission
    * mode. "deny" without a running session, and in a chat nobody answers (a Coda run, an audition).
@@ -677,6 +775,7 @@ export class Chats {
     if (!live || !resolve) return;
     live.permissions.delete(id);
     this.record(chatId, { t: "permission_answer", id, allowed: answer !== "deny" });
+    this.answered(chatId);
     resolve(answer);
   }
 
@@ -685,6 +784,7 @@ export class Chats {
     const resolve = live?.questions.get(id);
     if (!live || !resolve) return;
     this.settleQuestion(chatId, live, id, answers);
+    this.answered(chatId);
     resolve(answers);
   }
 
@@ -808,11 +908,11 @@ export class Chats {
    */
   quitAll(): void {
     const now = Date.now();
-    const running = [...this.live].filter(([, l]) => l.running).map(([id, l]) => ({ id, durationMs: l.startedAt ? now - l.startedAt : 0 }));
+    const running = [...this.live].filter(([, l]) => l.running).map(([id, l]) => ({ id, paused: l.pausing, durationMs: l.startedAt ? now - l.startedAt : 0 }));
     for (const id of this.live.keys()) this.saveQueue(id);
     this.quitting = true;
     for (const id of [...this.live.keys()]) this.stop(id);
-    for (const r of running) this.record(r.id, { t: "result", id: randomUUID(), ok: false, durationMs: r.durationMs, turns: 0, error: CUT_SHORT, at: new Date().toISOString() });
+    for (const r of running) this.record(r.id, { t: "result", id: randomUUID(), ok: false, durationMs: r.durationMs, turns: 0, ...(r.paused ? { paused: true as const } : { error: CUT_SHORT }), at: new Date().toISOString() });
   }
 
   /**
@@ -837,7 +937,7 @@ export class Chats {
           continue;
         }
         for (const [i, q] of queued.entries()) {
-          const r = this.send(chatId, q.text, q.by);
+          const r = this.send(chatId, q.text, q.by, true);
           if (r.ok) continue;
           this.keepUndelivered(chatId, queued.slice(i), `Superconductor quit before ${queued.length - i > 1 ? "they were" : "it was"} sent, and the chat can no longer be resumed (${r.error.replace(/\.$/, "")}).`);
           break;
@@ -928,6 +1028,19 @@ export class Chats {
     return { ok: true, value: live };
   }
 
+  /** Ends a chat's session between turns; what was queued goes to a new one. */
+  private endAndResend(chatId: string, live: Live): void {
+    const queued = live.queue.splice(0);
+    this.stop(chatId);
+    this.emit(chatId, { t: "status", running: false, queued: [] });
+    for (const [i, q] of queued.entries()) {
+      const sent = this.send(chatId, q.text, q.by);
+      if (sent.ok) continue;
+      this.keepUndelivered(chatId, queued.slice(i), `the session could not restart (${sent.error})`);
+      break;
+    }
+  }
+
   /** The callbacks one live session reports through. Ignored once the session is replaced. */
   private host(chatId: string, live: Live): AgentHost {
     const current = () => this.live.get(chatId) === live;
@@ -962,7 +1075,10 @@ export class Chats {
         const usage = { ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(models && Object.keys(models).length ? { models } : {}) };
         const resetsAt = quota?.resetsAt && Number.isFinite(quota.resetsAt) ? new Date(quota.resetsAt).toISOString() : undefined;
         const at = new Date().toISOString();
-        this.record(chatId, { t: "result", id: randomUUID(), ok, durationMs, turns, ...(error ? { error } : {}), ...(quota ? { quota: resetsAt ? { resetsAt } : {} } : {}), ...usage, at });
+        // Cut short by a pause: that is no failure. One that was done just before has nothing to carry on with.
+        const paused = !ok && !quota && live.pausing;
+        if (ok && ![...live.subagents.values()].some((s) => s.status === "running")) this.pause?.finished(chatId);
+        this.record(chatId, { t: "result", id: randomUUID(), ok, durationMs, turns, ...(paused ? { paused: true as const } : error ? { error } : {}), ...(quota ? { quota: resetsAt ? { resetsAt } : {} } : {}), ...usage, at });
         this.checkpoint(chatId, this.summary(chatId).s.results);
         // Stopped by the usage limit: kept on the chat (it outlives a restart) until something is sent to it.
         if (quota) {
@@ -972,18 +1088,7 @@ export class Chats {
         live.running = false;
         // A foreground subagent cannot outlive its turn: one still shown as running was cut short.
         for (const [id, s] of live.subagents) if (s.status === "running" && !s.background) live.subagents.set(id, { ...s, status: "stopped", endedAt: Date.now() });
-        if (live.endAfterTurn) {
-          const queued = live.queue.splice(0);
-          this.stop(chatId);
-          this.emit(chatId, { t: "status", running: false, queued: [] });
-          for (const [i, q] of queued.entries()) {
-            const sent = this.send(chatId, q.text, q.by);
-            if (sent.ok) continue;
-            this.keepUndelivered(chatId, queued.slice(i), `the session could not restart (${sent.error})`);
-            break;
-          }
-          return;
-        }
+        if (live.endAfterTurn) return this.endAndResend(chatId, live);
         const next = live.queue.shift();
         const chat = this.chat(chatId);
         if (next !== undefined && chat) this.deliver(chat, live, next.text, next.by);
@@ -1051,6 +1156,9 @@ export class Chats {
       live.running = true;
       live.startedAt = Date.now();
       this.status(chatId, live);
+      // Nor does a background command's news start one while it is paused.
+      const featureId = this.chat(chatId)?.featureId;
+      if (featureId && this.pause?.holds(featureId)) this.pauseTurn(chatId, featureId, live);
     }
     if (live.draft) {
       live.draft = undefined;

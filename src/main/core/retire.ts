@@ -277,7 +277,7 @@ export function transcriptMarkdown(c: Chat, events: ChatEvent[], opts: { tools?:
         lines.push(`> ⚠ ${item.text}`, "");
         break;
       case "result":
-        if (!item.ok) lines.push(`> ✗ ${item.error ?? "failed"}`, "");
+        if (!item.ok && !item.paused) lines.push(`> ✗ ${item.error ?? "failed"}`, "");
         break;
     }
   }

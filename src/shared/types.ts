@@ -1,5 +1,6 @@
 // Shapes shared by the main process, the preload bridge and the renderer.
 import type { DeckModelId, DeckReport, DeckSettings, DeckStatus } from "./deck.ts";
+import type { PauseStatus } from "./pause.ts";
 import type { InfoStatus } from "./deckinfo.ts";
 import type { DeckSetups } from "./decksetup.ts";
 import type { Automation, AutomationInput, AutomationRun, AutomationsOverview } from "./automations.ts";
@@ -1891,6 +1892,11 @@ export type SuperconductorApi = {
   /** Which feature the window shows now: null when none, or the window is hidden or not focused (looking time, core/watching.ts). */
   reportWatching(featureId: string | null): void;
   /** The Stream Deck (shared/deck.ts): its settings and the decks there are, changed, the one on screen opened, every key dealt out again. */
+  /** Everything paused or not (core/pause.ts); pausing and resuming it, and resuming one feature. */
+  pauseStatus(): Promise<PauseStatus>;
+  setPause(on: boolean): Promise<PauseStatus>;
+  resumeFeature(featureId: string): Promise<PauseStatus>;
+  onPauseChanged(listener: (s: PauseStatus) => void): () => void;
   deckStatus(): Promise<DeckStatus>;
   deckSet(change: Partial<DeckSettings>): Promise<DeckStatus>;
   deckShow(): Promise<void>;

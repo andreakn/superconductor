@@ -18,7 +18,7 @@ to this index, under every area it is about.
   340–342, 344, 346, 348, 353, 362, 365, 382, 389, 403
 - **Wishes, Commissions and Slack**: 241–245, 253, 255, 259, 260, 269, 270a, 270b, 271b,
   272a, 275, 280, 294, 309, 334, 337, 338, 344, 345, 347, 349–352, 357, 367, 375, 380,
-  383, 388, 391, 393, 399, 413
+  383, 388, 391, 393, 399, 414
 - **Autopilot and revisions**: 222, 257, 271b, 279, 281, 284, 289, 314, 329, 343, 363,
   366, 372, 378
 - **Jira, Planning, to-dos and notes**: 71–74, 78, 87, 90, 91, 95, 102, 169, 179–181,
@@ -40,13 +40,13 @@ to this index, under every area it is about.
 - **Repo config, local files, scripts, Run and terminals**: 4, 31–38, 69, 70, 79–86, 88,
   117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393, 395
 - **Changes, files and diffs**: 26–30, 129, 135, 136, 149, 172, 187, 224, 298, 369, 373,
-  374, 387, 414
+  374, 387, 415
 - **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
   170, 198, 214, 219, 256, 261, 262, 264, 271a, 272a, 276, 280, 293, 294, 316, 321, 358,
-  363, 366, 371, 377, 379, 387, 394, 414
+  363, 366, 371, 377, 379, 387, 394, 415
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
-  383, 400, 402, 408, 415
+  383, 400, 402, 408, 413, 416
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
@@ -56,9 +56,9 @@ to this index, under every area it is about.
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
   360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
-  408, 409, 410, 411, 412
+  408, 409, 410, 411, 412, 413
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
-  331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408, 415
+  331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408, 416
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
   356, 378, 394, 396, 404
@@ -4569,18 +4569,32 @@ The first round of wishes after the user tried it. What changed, and why it is s
 - **A line that shows how full is in its colour also when that is green**, for the user's own scripts too.
 - **OS note:** nothing new.
 
-## 413. Max hours counts a wish's work, not its wait for you; a hand merge after the feature is gone is a merge
+## 413. Pause everything, and resume what cannot wait
+
+- **What for**: the plan runs low. Everything stops, the user resumes the few features that cannot wait, and the rest when they leave for the day. A key on the Stream Deck, a button on the Agents screen.
+- **One gate: `Chats.send`** (`core/pause.ts`, `core/chats.ts`). All that reaches an agent goes through it, so a cue for a paused feature waits there, whoever sends it. Besides, what starts work by itself looks first: wishes, automations, autopilot and the hand-overs, auditions, a live feature's Coda, and resumes after the usage limit. A wish's claim is kept alive, and its clock stands still.
+- **A paused turn is not a failed one**: its result says `paused`, so it is no news, colours nothing red and ends no run. To the rest of the app the chat waits as for the usage limit (`state().quota`), which they all knew already.
+- **The session ends with the turn**: a subagent or a background command left at work behind it would start a turn with its news. So on resuming the agent is told to start again those it still needs. A chat that was idle is told nothing: each message costs.
+- **The user's own act resumes the feature**: writing in it, answering it, Create PRs, Autopilot. Held back instead, it would look broken. What they write is sent first, in place of "carry on".
+- **One that waits for an answer is left alone**: it uses nothing, and stopping it would lose the question.
+- **It lasts over a restart** (`pause.json`), or an update in the meantime would set everything going.
+- **Two presses to pause, one to resume**: stopping ten agents halfway costs something to put right.
+- **All halls**: they share the plan. Not other instances, nor Claude Code in a terminal. The small questions the app itself asks (a title, a liner note's summary) still go.
+- **OS note:** nothing new.
+
+## 414. Max hours counts a wish's work, not its wait for you; a hand merge after the feature is gone is a merge
 
 A wish held for its risk (or in a shadow trial, or with merging or opening the PR left to the user) was escalated after Max hours (default 2) counted from `startedAt`, as if it had stalled: "needs you" for something that already waited for you. And once the user merged the held PR by hand, the sketch archived itself and was forgotten, so the next tick said "Its feature or repo is gone." (`Supervisor.advance`), or, paused, logged the issue closed by the merge as `issue-closed`. Found in the January 2027 competitor re-scan (recommendation 1).
 
 - **A wait for the user is not the wish's time** (`waitsForUser`, `workedMs`, `Supervisor.trackHold`): `riskNoted`, `prLeft`, or a waiting text that starts with `YOU_TO_MERGE` (auto-merge or merging off). `WishRun.heldSince` is set at the first tick that sees the wait, and the wait's length goes to `heldMs` at the first tick that no longer does; Max hours compares `workedMs` (since `startedAt`, less both). Reckoned as the run stood after the last tick, so a wait is counted up to 30 s late at either end. Carrying on after the user (`clockAfresh`) clears both with `startedAt`.
+- **Everything paused (413) is such a wait too**: a wish kept at "you to resume it" is not advanced, so the paused branch of `tick` starts its `heldSince` itself.
 - **The budget and Max turns already skipped a held run** (`!r.riskNoted`); their counts do not grow while it waits, so nothing changes there.
 - **A feature that is gone (or archived) asks GitHub for its PR by number** (`SupervisorDeps.prState`, `gh pr view --repo`) before asking the user: merged, by anyone, is `merged-by-you` in `verdicts.jsonl`, with the usual 🎉 comment. Also when the wish was paused (`resumeIfAnswered`), before the issue-closed check, since the merge closes the issue. GitHub not answering throws: the tick shows the trouble and tries again, rather than asking the user about a feature that is simply archived.
 - **`merged()` keeps the run's usage when the feature is gone**: `refreshUsage` would read its forgotten chats as nothing.
 - Not done: a PR closed (not merged) after the feature went still asks the user, as before.
 - **OS note:** `gh` through `execFile`, the same on every OS.
 
-## 414. Undo rewind, until the chat's next message
+## 415. Undo rewind, until the chat's next message
 
 Rewind (#112) restored a turn's checkpoint and deleted every later one, so the state it replaced (the later turns, and the work since the last turn that no checkpoint held) was gone for good, and so was the conversation it cut. Found in the January 2027 competitor re-scan (recommendation 2); Conductor keeps its checkpoints outside git for the same reason.
 
@@ -4592,7 +4606,7 @@ Rewind (#112) restored a turn's checkpoint and deleted every later one, so the s
 - Not done: undo after the next message; undo from the chat's rewind marker or Offstage's phone layout (the channel is there).
 - **OS note:** plain `git` through `execFile` and Node's fs, the same on every OS.
 
-## 415. Someone else's branch runs the main checkout's agent settings, not its own
+## 416. Someone else's branch runs the main checkout's agent settings, not its own
 
 Claude Code loads `.claude/settings.json`, `settings.local.json` and `.mcp.json` from its working folder when `settingSources` is left unset, as `ClaudeProvider.start` leaves it, and the hooks and MCP servers there run commands without asking. A repo chat works in its worktree, so in a taken-over PR someone else wrote (`FeatureRepo.adopted.byOther`), whatever that branch carries ran under the user's login as soon as the chat started. Copilot's runtime does the same with `.github/hooks/`. The repo's own scripts were already safe (`features.ts` reads setup and run scripts from the main checkout). Found in the January 2027 competitor re-scan (recommendation 3): Grok Build made repo hooks ask and Emdash stopped fork-PR scripts in December, and April's SAP npm compromise planted a `SessionStart` hook in a repo's `.claude/settings.json`.
 

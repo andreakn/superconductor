@@ -39,6 +39,7 @@ import { setChatShow, useChatShow } from "./prefs.ts";
 import { askConfirm, askText, tell } from "./Dialog.tsx";
 import { MenuButton } from "./Menu.tsx";
 import { repoLabel } from "./labels.ts";
+import { PauseBanner } from "./Pause.tsx";
 import { QuotaBanner } from "./Quota.tsx";
 import { hasTurns, TurnsPanel } from "./Turns.tsx";
 import { ModelOptions } from "./Profiles.tsx";
@@ -502,6 +503,7 @@ function ChatPanel({ chat, ws }: { chat: Chat; ws: Feature }) {
       </div>
       {view.mcpAuth && view.mcpAuth.length > 0 && <McpSignInStrip chatId={chat.id} servers={view.mcpAuth} />}
       <WishBanner ws={ws} wish={wish} chatId={chat.id} />
+      <PauseBanner ws={ws} />
       <QuotaBanner chat={chat} ws={ws} />
       {turns && turnsOpen && <TurnsPanel chat={chat} running={view.running} onClose={() => setTurnsOpen(false)} onRewound={() => setReloads((n) => n + 1)} />}
       <Composer
@@ -767,8 +769,8 @@ export function Item(props: { item: ChatItem; chatId: string; agent: string; rel
       return <SiteAskCard item={item} chatId={chatId} agent={agent} />;
     case "result":
       return (
-        <div className={`turn-end${item.ok ? "" : " failed"}`}>
-          {item.ok ? "Done" : `Stopped: ${item.error ?? "error"}`} · {(item.durationMs / 1000).toFixed(1)} s
+        <div className={`turn-end${item.ok || item.paused ? "" : " failed"}`}>
+          {item.ok ? "Done" : item.paused ? "Paused" : `Stopped: ${item.error ?? "error"}`} · {(item.durationMs / 1000).toFixed(1)} s
         </div>
       );
     case "error":

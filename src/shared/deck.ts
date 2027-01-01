@@ -70,6 +70,8 @@ export type DeckFace =
       state: DeckState;
       /** An agent works on it: the light runs round the key, whatever its state. */
       busy?: true;
+      /** Stopped with everything else, until it is resumed. */
+      held?: true;
       /** Pulses until then (epoch ms): it asked just now. */
       pulse?: number;
       /** How far it has come: 0 no PR, 1 PR open, 2 merged, 3 in test, 4 in prod. Absent for a chat. */
@@ -120,6 +122,9 @@ export type DeckDo =
   /** Starts or stops one of its programs. */
   | { do: "program"; id: string; repo: string; script: string; on: boolean }
   | { do: "stop"; id: string }
+  /** Everything paused, or resumed; and one feature resumed while the rest stays paused. */
+  | { do: "pause"; on: boolean }
+  | { do: "resume"; id: string }
   | { do: "url"; url: string }
   /** Runs a script of the info blocks again. */
   | { do: "info"; script: string }
@@ -168,6 +173,8 @@ export type DeckFeature = {
   wish?: true;
   state: DeckState;
   busy?: true;
+  /** Everything is paused, and something in it waits to carry on. */
+  held?: true;
   waitingFor?: string;
   /** Since when it is in that state (epoch ms). */
   since: number;
@@ -238,6 +245,8 @@ export type DeckWorld = {
   fresh?: Partial<Record<FadingScreen, Fresh>>;
   /** Chats an agent works in now. */
   agents?: number;
+  /** Everything is paused: how many features were stopped, and how many carry on all the same. */
+  pause?: { stopped: number; going: number };
   /** What the user's scripts found (deckinfo.ts). */
   info?: readonly InfoBlock[];
   /** What is used of the agent's plan. Asked for only when something shows it. */

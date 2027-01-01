@@ -87,7 +87,8 @@ import { type AutomationInput, type AutomationOutcome, runAsk } from "../shared/
 import { Automations, type RunChats, worktreeChanges } from "./core/automations.ts";
 import { muteFor, muteInForce, packageKey, type TuningOverview, tuneUpPrompt, tuneUpTitle } from "../shared/tuning.ts";
 import { identity } from "../shared/claims.ts";
-import { agentsFor, FROM_CHAT, isHeld, Supervisor } from "./core/supervisor.ts";
+import { Pause } from "./core/pause.ts";
+import { agentsFor, FROM_CHAT, isActive, isHeld, Supervisor } from "./core/supervisor.ts";
 import { runnables } from "./core/runscripts.ts";
 import { appendVerdict, nextShadow, readVerdicts, verdictStats } from "./core/verdictlog.ts";
 import { type ComposerMessage, sendFromComposer } from "./core/wishreply.ts";
@@ -606,7 +607,8 @@ const chats = new Chats(
     notifyRemote(chatId);
     publishRemote({ kind: "chat", chatId, event: e });
     deckHears(chatId, e);
-    // A Coda run that stops working is done: its proposals stay, the run itself goes.
+    // A Coda run that stops working is done: its proposals stay, the run itself goes. (Not one that is paused.)
+    if (e.t === "status" && !e.running && !e.queued.length && pause.has(chatId)) return;
     if (e.t === "status" && !e.running && !e.queued.length) {
       const host = featureById(store.get().chats.find((c) => c.id === chatId)?.featureId ?? "");
       if (host?.codaFor) setImmediate(() => finishCoda(host.id));
@@ -634,6 +636,52 @@ const chats = new Chats(
     },
   }),
 );
+/** "Pause everything" (docs/DECISIONS.md, 413): `chats` asks it before anything reaches an agent. */
+const pause = new Pause(join(dataDir, "pause.json"), {
+  stopTurns: () => chats.stopTurns(),
+  carryOn: (chatId, held, writing) => chats.carryOn(chatId, held, writing),
+  has: (chatId) => store.get().chats.some((c) => c.id === chatId),
+  changed: () => {
+    toWindow("pause:changed", pause.status());
+    decks.soon();
+    // A limit that reset meanwhile resumes nothing that is held, and what is not held any more.
+    quotaResumer.plan();
+  },
+  // The time a wish may take does not run while it is held.
+  waited: (was, ms) =>
+    void store.update((s) => ({
+      ...s,
+      wishRuns: s.wishRuns?.map((r) => (r.featureId && was(r.featureId) && isActive(r) ? { ...r, startedAt: new Date(Date.parse(r.startedAt) + ms).toISOString() } : r)),
+    })),
+  failed: (what, e) => appLog.error("main.pause", what, e),
+});
+chats.pause = pause;
+const notePause = (featureIds: string[], text: string) => {
+  for (const id of featureIds) {
+    const f = featureById(id);
+    if (f) appendLog(f.folder, { from: "superconductor", text });
+  }
+};
+/** Pauses everything, or resumes all that is still held. */
+function setPause(on: boolean): void {
+  const before = pause.status().held;
+  if (on) pause.pauseAll();
+  else pause.resumeAll();
+  if (on) notePause(Object.entries(pause.status().held).flatMap(([id, h]) => (h.cut ? [id] : [])), "Everything was paused: its chats were stopped, and carry on when you resume it.");
+  else notePause(Object.keys(before), "Everything was resumed: it carries on.");
+}
+/** A feature carries on while the rest stays paused: the user says so, or does something in it that needs its agents. */
+function goOn(featureId: string | undefined): void {
+  if (!featureId || !pause.holds(featureId)) return;
+  const waited = pause.status().held[featureId];
+  pause.resume(featureId);
+  if (waited) notePause([featureId], "Resumed while the rest stays paused.");
+}
+/** A feature the user started just now. */
+const goingOn = <T extends { id: string }>(r: Result<T>): Result<T> => {
+  if (r.ok) goOn(r.value.id);
+  return r;
+};
 const coordinator = new Coordinator({
   store,
   chats,
@@ -1191,6 +1239,7 @@ handle("feature:details", (_e, featureId: string, details: FeatureDetails) => {
   const out = features.setDetails(featureId, details);
   // Un-pausing a feature whose wish waits for the user is the same as Carry on in 🔁.
   const run = wasPaused && details.status && details.status !== "paused" ? (store.get().wishRuns ?? []).find((r) => r.featureId === featureId && r.stage === "needs-human" && !r.handedOff) : undefined;
+  if (run) goOnWish(run.key);
   if (run) void supervisor.answer(run.key, [], true, "Superconductor (the feature un-paused)").catch((e) => appLog.debug("main.answer", "failed (ignored)", e));
   return out;
 });
@@ -1492,6 +1541,7 @@ async function startFeatureFrom(fromId: string, input: StartFeatureInput): Promi
       },
     },
   );
+  goingOn(r);
   if (r.ok) appendLog(from.folder, { from: "superconductor", text: `Started the feature ${r.value.name}${r.value.title ? ` (${r.value.title})` : ""} from this one, as you asked; it is linked to this one.` });
   return r;
 }
@@ -2026,11 +2076,18 @@ async function makeAudition(repoName: string, number: number, hall: string): Pro
     throw new Error(`Audition of #${number} in ${repoName}: ${(e as Error).message}`);
   }
 }
-handle("auditions:start", (_e, repo: string, number: number) => attempt(() => startAudition(repo, Number(number))));
+handle("auditions:start", (_e, repo: string, number: number) => attempt(() => startAuditionNow(repo, Number(number))));
+/** By a click: also while everything is paused. */
+async function startAuditionNow(repo: string, number: number): Promise<AuditionRun> {
+  const made = await startAudition(repo, number);
+  goOn(auditionHosts().find((f) => f.auditionFor!.repo === made.repo && f.auditionFor!.number === made.number)?.id);
+  return made;
+}
 /** Auditions that start by themselves where the repo says so (RepoAuditions.start), window or not. */
 const auditionStarter = new AutoAuditions(join(dataDir, "auditions-auto.json"), {
   now: () => Date.now(),
   on: () => localConfig.repos.filter(startsItself).map((r) => r.name),
+  paused: () => pause.on,
   found: async (names) => {
     await auditionRepoOf();
     return localConfig.repos.filter((r) => names.includes(r.name) && repoSlugs.get(r.path)).map((r) => r.name);
@@ -2140,6 +2197,7 @@ async function auditionTurnEnded(id: string): Promise<void> {
 function resumeAuditions(): void {
   for (const host of auditionHosts()) {
     const chat = auditionChat(host.id);
+    if (chat && pause.has(chat.id)) continue;
     if (chat && !runOutcome(chats.events(chat.id)).ended && chats.send(chat.id, AUDITION_RESUME).ok) continue;
     void auditionTurnEnded(host.id);
   }
@@ -2264,6 +2322,7 @@ async function repoPr(r: FeatureRepo): Promise<PrDetails | null> {
 }
 const supervisor = new Supervisor({
   now: () => Date.now(),
+  held: (featureId) => (featureId ? pause.holds(featureId) : pause.on),
   me,
   repoNeeds,
   runs: () => store.get().wishRuns ?? [],
@@ -2501,6 +2560,7 @@ const automations = new Automations({
     };
   },
   changed: automationsChanged,
+  paused: () => pause.on,
 });
 if (stateOk) {
   setTimeout(() => void automations.tick(), 15_000);
@@ -2524,7 +2584,11 @@ store.subscribe(() => {
 handle("automations:overview", () => attempt(() => automations.overview()));
 handle("automations:save", (_e, input: AutomationInput) => automations.save(input));
 handle("automations:remove", (_e, id: string) => automations.remove(id));
-handle("automations:run", (_e, id: string) => automations.runNow(id));
+handle("automations:run", async (_e, id: string) => {
+  const r = await automations.runNow(id);
+  if (r.ok) goOn(r.value);
+  return r;
+});
 handle("automations:dismissError", (_e, id: string) => automations.dismissError(id));
 handle("automations:approve", (_e, featureId: string) => automations.approve(featureId));
 handle("automations:revise", (_e, featureId: string, text: string) => automations.revise(featureId, text));
@@ -2542,6 +2606,7 @@ chats.budgetFor = (featureId) => {
 const quotaResumer = new QuotaResumer({
   state: () => store.get(),
   send: (chatId, text) => chats.send(chatId, text),
+  held: (featureId) => pause.holds(featureId),
   setBudget: (featureId, n) => void features.setQuotaResumes(featureId, n),
   log: (featureId, text) => {
     const f = featureById(featureId);
@@ -2564,7 +2629,10 @@ handle("feature:setQuotaResumes", (_e, featureId: string, n: number) => {
   if (r.ok) quotaResumer.plan();
   return r;
 });
-handle("feature:resumeQuotaNow", (_e, featureId: string) => quotaResumer.resumeNow(featureId));
+handle("feature:resumeQuotaNow", (_e, featureId: string) => {
+  goOn(featureId);
+  return quotaResumer.resumeNow(featureId);
+});
 // A chat's request answered (in the window or on the remote page): a wish it paused carries on where it was.
 function answerPermission(chatId: string, id: string, answer: "allow" | "always" | "deny"): void {
   chats.answerPermission(chatId, id, answer);
@@ -2577,23 +2645,28 @@ function answerQuestion(chatId: string, id: string, answers: Record<string, stri
 // Another instance's wish (or one nobody is on) taken by this one, by hand; one of this instance's let go.
 async function takeOverWish(repo: string, number: number, carrier?: WishCarrier): Promise<Result<string>> {
   const r = await supervisor.takeOver(repo, number, carrier === "slack" ? "slack" : undefined).catch((e: Error) => ({ ok: false as const, error: e.message }));
+  for (const run of store.get().wishRuns ?? []) if (run.repo === repo && run.number === number) goOn(run.featureId);
   void supervisor.tick();
   return r;
 }
 const releaseWish = (key: string): Promise<Result<void>> => supervisor.release(key).catch((e: Error) => ({ ok: false as const, error: e.message }));
 handle("supervisor:takeOver", (_e, repo: string, number: number, carrier?: WishCarrier) => takeOverWish(repo, number, carrier));
 handle("supervisor:release", (_e, key: string) => releaseWish(key));
+const goOnWish = (key: string) => goOn((store.get().wishRuns ?? []).find((r) => r.key === String(key))?.featureId);
 // A paused wish answered (or carried on) from the desktop, as the remote page does.
-handle("supervisor:answer", (_e, key: string, answers: string[], fullyAnswered: boolean) =>
-  supervisor.answer(String(key), Array.isArray(answers) ? answers.map(String) : [], Boolean(fullyAnswered), "Superconductor").catch((e: Error) => ({ ok: false as const, error: e.message })),
-);
+handle("supervisor:answer", (_e, key: string, answers: string[], fullyAnswered: boolean) => {
+  goOnWish(key);
+  return supervisor.answer(String(key), Array.isArray(answers) ? answers.map(String) : [], Boolean(fullyAnswered), "Superconductor").catch((e: Error) => ({ ok: false as const, error: e.message }));
+});
 handle("supervisor:acceptRisk", async (_e, key: string) => {
+  goOnWish(key);
   const r = await supervisor.acceptRisk(String(key), "you (Superconductor)").catch((e: Error) => ({ ok: false as const, error: e.message }));
   void supervisor.tick();
   return r;
 });
 // "Would not merge" on a PR held in its orchestra's shadow trial.
 handle("supervisor:rejectShadow", async (_e, key: string) => {
+  goOnWish(key);
   const r = await supervisor.rejectShadow(String(key), "you (Superconductor)").catch((e: Error) => ({ ok: false as const, error: e.message }));
   void supervisor.tick();
   return r;
@@ -2838,7 +2911,7 @@ async function archiveIfDone(f: Feature, ov: FeatureOverview): Promise<void> {
       return st.running || st.waiting;
     })()) || terminals.list(f.id).some((t) => t.kind === "run" && t.exitCode === undefined);
   // Coda first: it gathers what the feature went through into a chat of its own, so archiving can follow.
-  if (codaDue(f, ov, busy)) await codaForFeature(f, ov, true);
+  if (!pause.holds(f.id) && codaDue(f, ov, busy)) await codaForFeature(f, ov, true);
   const reason = autoArchiveReason(f, ov, busy);
   if (!reason) return;
   appendLog(f.folder, { from: "superconductor", text: `Archived by itself: the ${sizeOf(f)} is ${reason}.` });
@@ -3004,6 +3077,7 @@ function finishCoda(hostId: string): void {
 function resumeCodaRuns(): void {
   for (const host of store.get().features.filter((f) => f.codaFor && !f.archived)) {
     const chat = store.get().chats.find((x) => x.featureId === host.id);
+    if (chat && pause.has(chat.id)) continue;
     if (host.codaFor?.startedAt && chat && !runOutcome(chats.events(chat.id)).ended) {
       const sent = chats.send(chat.id, CODA_RESUME);
       if (sent.ok) continue;
@@ -3026,11 +3100,11 @@ async function codaForFeature(f: Feature, ov: FeatureOverview, auto = false): Pr
 handle("coda:run", async (_e, featureId: string): Promise<Result<Feature>> => {
   const f = featureOrThrow(featureId);
   const ov = await overviewOf(f.id).catch(() => null);
-  return ov ? codaForFeature(f, ov) : startCoda(liveCodaSource(f), store.hallOf(f.id));
+  return goingOn(await (ov ? codaForFeature(f, ov) : startCoda(liveCodaSource(f), store.hallOf(f.id))));
 });
 handle("coda:runArchived", (_e, folder: string): Promise<Result<Feature>> => {
   const a = listArchived(archiveRoots()).find((x) => x.folder === folder);
-  return a ? startCoda(archivedCodaSource(a), store.active) : Promise.resolve({ ok: false, error: "That archived feature is gone." });
+  return a ? startCoda(archivedCodaSource(a), store.active).then(goingOn) : Promise.resolve({ ok: false, error: "That archived feature is gone." });
 });
 
 // --- Coda: a repo's lessons (its Lessons tab), and the chat that tweaks them
@@ -3370,7 +3444,8 @@ if (stateOk) void features.matchAdoptedNames().catch((e) => appLog.debug("main.m
 // Revisions (core/revise.ts decides, core/revise-run.ts carries out): Copilot's unanswered comments and failing CI
 // handed to the repo's chat by itself, in the repos that allow it, at most `revisions` rounds each; and autopilot's pass.
 const reviser = new Reviser({
-  features: () => store.get().features,
+  // Nothing is handed over in what is paused, nor taken on by its autopilot.
+  features: () => store.get().features.filter((f) => !pause.holds(f.id)),
   overviewOf: (id, fresh) => overviewOf(id, fresh),
   revisionAllowed: (repo) => {
     const e = localConfig.repos.find((r) => r.name === repo);
@@ -3419,7 +3494,7 @@ function restorePending(): void {
   try {
     const { handovers: open } = chats.restorePending(store.ids().map((id) => dirname(store.paths(id).stateFile)));
     handovers.load(open);
-    for (const h of open) if (!chats.state(h.chatId).running) void handoverFinished(h.chatId, { cutShort: true });
+    for (const h of open) if (!chats.state(h.chatId).running && !pause.has(h.chatId)) void handoverFinished(h.chatId, { cutShort: true });
   } catch (e) {
     appLog.warn("main.restorePending", `failed: ${(e as Error).message}`);
   }
@@ -3481,6 +3556,7 @@ const autopilotRun = new AutopilotRun({
 function startAutopilot(featureId: string, message?: string, opts?: { fight?: boolean }): Result<string | null> {
   const f = featureById(featureId);
   if (!f) return { ok: false, error: "Unknown feature." };
+  goOn(f.id);
   // 🥊 Fight never merges: allowed in every repo, whatever its autopilot setting.
   const fight = Boolean(opts?.fight);
   if (!fight && !featureAutopilotAllowed(f.repos, localConfig.repos, localConfig.lines, f.line, localConfig.autopilotCustomers))
@@ -3524,6 +3600,7 @@ function greenlightAutopilot(featureId: string, repo: string, by: string): Resul
   if (!f?.autopilot) return { ok: false, error: "This feature is not on autopilot." };
   const r = greenlight(f.autopilot, String(repo), by, Date.now());
   if (!r.ok) return r;
+  goOn(f.id);
   const set = features.setAutopilot(f.id, r.state);
   if (!set.ok) return set;
   appendLog(f.folder, { from: "superconductor", text: `Autopilot: ${r.text}` });
@@ -3566,7 +3643,10 @@ function openAskIds(chatId: string): string[] {
     .items.flatMap((i) => ((i.kind === "permission" && i.answer === undefined) || (i.kind === "question" && !i.answered) || (i.kind === "site_ask" && !i.answered) ? [i.id] : []));
 }
 // The window's buttons that send a message they built (Fix CI, a to-do done, PR messages): cues, not the user's prompts.
-handle("chat:send", (_e, chatId: string, text: string) => chats.send(chatId, text));
+handle("chat:send", (_e, chatId: string, text: string) => {
+  goOn(store.get().chats.find((c) => c.id === chatId)?.featureId);
+  return chats.send(chatId, text);
+});
 // The composer's own sends (never the programmatic ones above): in a wish feature whose wish waits for
 // the user, "Answer wish" posts on the issue first (core/wishreply.ts, decision 280).
 handle("chat:sendUser", (_e, chatId: string, m: ComposerMessage) =>
@@ -3579,7 +3659,10 @@ handle("chat:sendUser", (_e, chatId: string, m: ComposerMessage) =>
       runs: () => store.get().wishRuns ?? [],
       send: (id, text) => chats.send(id, text, "you"),
       note: (id, text) => chats.note(id, text),
-      answer: (key, text, fully) => supervisor.answer(key, [text], fully, FROM_CHAT),
+      answer: (key, text, fully) => {
+        goOnWish(key);
+        return supervisor.answer(key, [text], fully, FROM_CHAT);
+      },
       sentToChat: (id) => void supervisor.chatAnswered(id).catch((e) => appLog.debug("main.chatAnswered", "failed (ignored)", e)),
     },
     chatId,
@@ -3587,9 +3670,10 @@ handle("chat:sendUser", (_e, chatId: string, m: ComposerMessage) =>
   ),
 );
 // A reply given in a wish's chat before it was posted (or anything else), posted now with Fully answered.
-handle("supervisor:answerFromChat", (_e, key: string, text: string) =>
-  supervisor.answer(key, [text], true, FROM_CHAT).catch((e: Error) => ({ ok: false as const, error: e.message })),
-);
+handle("supervisor:answerFromChat", (_e, key: string, text: string) => {
+  goOnWish(key);
+  return supervisor.answer(key, [text], true, FROM_CHAT).catch((e: Error) => ({ ok: false as const, error: e.message }));
+});
 // Attachments: copied into the feature (.context/attachments/), so the agents can read them; their paths.
 handle("chat:attach", (_e, chatId: string, files: AttachmentInput[]) =>
   attempt(() => {
@@ -4146,6 +4230,7 @@ const deckFeatures = () => {
       return deckAsks.get(id);
     },
     unread: unreadChats,
+    held: pause.status().held,
     overview: (id) => lastOverviews.get(id),
     runs: deckRuns.runs,
     programs: deckRuns.programs,
@@ -4176,6 +4261,7 @@ const decks = new Decks(join(dataDir, "deck.json"), {
       hall: halls.halls.find((h) => h.id === halls.active)?.name,
       halls: halls.halls.length,
       agents: chats.workingIds().filter((x) => !x.queued && !chats.state(x.chatId).waiting).length,
+      ...(pause.on ? { pause: { stopped: Object.keys(pause.status().held).length, going: pause.status().going.filter((id) => featureById(id)).length } } : {}),
       info: infoScripts.blocks,
       usage: (agent) => planWatch.get(agent),
     };
@@ -4198,6 +4284,11 @@ function deckChanged(): void {
 }
 /** A chat's event: what it waits for changed, or it finished while nobody looked. */
 function deckHears(chatId: string, e: ChatEvent): void {
+  if (e.t === "result" && e.paused) {
+    // An answer from before it is old by now: the one to read comes when it is resumed.
+    unreadChats.delete(chatId);
+    return decks.soon();
+  }
   if (!/^(status|permission|question|proposal|site|result)/.test(e.t)) return;
   deckAsks.delete(chatId);
   if (e.t === "result" && !(seenChat === chatId && win && !win.isDestroyed() && win.isFocused())) {
@@ -4254,6 +4345,10 @@ function runDeck(d: DeckDo): void {
     case "stop":
       for (const c of store.get().chats) if (c.featureId === d.id && chats.state(c.id).running) void chats.interrupt(c.id);
       return;
+    case "pause":
+      return setPause(d.on);
+    case "resume":
+      return goOn(d.id);
     case "url":
       // Plain http for what a script names: a dashboard on the user's own network.
       if (/^https?:\/\//.test(d.url)) void shell.openExternal(d.url);
@@ -4296,6 +4391,15 @@ ipcMain.on("deck:seen", (_e, visible: string | null, read: string[]) => {
   let changed = false;
   for (const id of read) changed = unreadChats.delete(id) || changed;
   if (changed) decks.soon();
+});
+handle("pause:status", () => pause.status());
+handle("pause:set", (_e, on: boolean) => {
+  setPause(on === true);
+  return pause.status();
+});
+handle("pause:resume", (_e, featureId: string) => {
+  goOn(featureId);
+  return pause.status();
 });
 handle("deck:status", () => deckStatus());
 handle("deck:set", async (_e, change: Partial<DeckSettings>) => {
@@ -4426,6 +4530,7 @@ function phonePrsMessage(f: Feature, names: string[], draft: boolean): string {
 /** Create PRs without the window (the phone's button, an approved automation run): the feature's chat is asked to open them. */
 async function createPrsNow(id: string, draft: boolean): Promise<void> {
   const f = liveFeature(id);
+  goOn(f.id);
   const names = prsToCreate(prReposOf(f, await overviewOf(id)));
   if (!names) throw new Error("There are no PRs to create now.");
   await subtasksBeforePrs(f, names);
@@ -4666,7 +4771,7 @@ const remote = new RemoteServer({
   // The Auditions view on the phone: the desktop's own functions (and their checks), nothing of its own.
   auditions: {
     overview: (force) => auditionsOverview(force),
-    start: (repo, number) => startAudition(repo, number),
+    start: (repo, number) => startAuditionNow(repo, number),
     edit: (id, patch) => editAudition(id, patch),
     post: (id) => postAudition(id, "you"),
     discard: (id) => discardAudition(id),
@@ -4687,8 +4792,12 @@ const remote = new RemoteServer({
     const w = await supervisor.waitingWish(key);
     return w && { wish: waitingWishOf(w.run), answers: w.answers };
   },
-  answerWish: (key, answers, fullyAnswered) => supervisor.answer(key, answers, fullyAnswered, "the remote page"),
+  answerWish: (key, answers, fullyAnswered) => {
+    goOnWish(key);
+    return supervisor.answer(key, answers, fullyAnswered, "the remote page");
+  },
   acceptWishRisk: async (key) => {
+    goOnWish(key);
     const r = await supervisor.acceptRisk(key, "you (Offstage)");
     void supervisor.tick();
     return r;

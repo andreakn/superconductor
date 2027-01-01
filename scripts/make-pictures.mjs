@@ -345,7 +345,7 @@ clapperboard clock crosshair ellipsis eye git-compare git-merge git-pull-request
 list-todo map message-circle mic octagon-x package pin-off eighth-notes plane play plus rotate-ccw-clock send settings sparkles
 square square-kanban sun swords terminal wrench activity chevrons-up-down square-parking circle-parking circle-parking-off panel-bottom chevrons-left-right
 arrow-left-to-line gauge scroll-text
-clef-treble drum guitar guitar-electric keyboard-music mic-vocal piano`;
+clef-treble drum guitar guitar-electric keyboard-music mic-vocal piano pause`;
 
 const nodes = JSON.parse(readFileSync(join(from, "icon-nodes.json"), "utf8"));
 const tags = JSON.parse(readFileSync(join(from, "tags.json"), "utf8"));

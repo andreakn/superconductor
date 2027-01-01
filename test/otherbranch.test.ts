@@ -1,4 +1,4 @@
-// A chat in someone else's taken-over PR branch runs the main checkout's agent settings, not the branch's (decision 415).
+// A chat in someone else's taken-over PR branch runs the main checkout's agent settings, not the branch's (decision 416).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ClaudeProvider } from "../src/main/core/agents/claude.ts";
