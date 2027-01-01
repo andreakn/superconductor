@@ -17,7 +17,7 @@ Standalone chats (not in a feature) have a folder of their own under the feature
 
 Claude Code runs through the Claude Agent SDK (the official Claude Code binary), GitHub Copilot through GitHub's Copilot SDK (the official Copilot CLI runtime), each under your own login. Configure → Agents picks the **main agent** new chats use; any chat can use the other. Both get the same Superconductor tools (see [Agent tools](../../reference/agent-tools/)), from one table of definitions.
 
-[Local LLMs](../local-llms/) (Ollama and the like) are agents of their own beside these two.
+[Local LLMs](../local-llms/) (Ollama and the like) and [ACP agents](../acp-agents/) (Copilot CLI, OpenCode, Gemini CLI, Codex) are agents of their own beside these two.
 
 ## Profiles
 

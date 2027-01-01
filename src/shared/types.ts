@@ -1058,6 +1058,12 @@ export type LocalConfig = {
    */
   localLlms?: LocalLlm[];
   /**
+   * ACP agents (Agent Client Protocol: Copilot CLI, OpenCode, Gemini CLI, Codex through its adapter…): each is an
+   * agent of its own, a program Superconductor starts and talks to over stdio. It owns its login: nothing of it is
+   * kept here.
+   */
+  acpAgents?: AcpAgentConfig[];
+  /**
    * Remote access: this Superconductor on a phone or another computer (off unless enabled). `bind` is the medium
    * (it carries the radio too): Tailscale, the local network, or ether (a relay at `etherUrl`, your own deploy of
    * ether/, reached by an outbound connection only; no default; see core/ether.ts).
@@ -1159,6 +1165,19 @@ export type LocalLlm = {
   models?: string[];
 };
 export type LocalLlmView = Omit<LocalLlm, "apiKey"> & { hasApiKey: boolean };
+/** An ACP agent: the command that starts it speaking ACP on stdio (e.g. `opencode` with `acp`). */
+/** What Test tells about an ACP agent (core/agents/acp.ts probeAcp). */
+export type AcpProbe = { agent: string; version?: string; resume: boolean; httpMcp: boolean; signIn: string[] };
+export type AcpAgentConfig = {
+  /** Short, stable id (the agent is "acp:<id>"). */
+  id: string;
+  /** Shown in the agent pickers, e.g. "OpenCode". */
+  name: string;
+  /** The program, found on PATH or by its full path. */
+  command: string;
+  /** Its arguments, one per entry (no shell: nothing is split or expanded). */
+  args?: string[];
+};
 /** `apiKey`: a new key to store, null to remove it, absent to keep it. `renamedFrom`: its id when loaded. */
 export type LocalLlmInput = Omit<LocalLlm, "apiKey"> & { apiKey?: string | null; hasApiKey?: boolean; renamedFrom?: string };
 
@@ -1694,6 +1713,8 @@ export type SuperconductorApi = {
   setJiraToken(line: string | null, token: string | null): Promise<Result<void>>;
   /** Tries a local LLM source: the models it lists, and whether it speaks Anthropic's Messages API. No apiKey: the saved one (by id). */
   testLocalLlm(input: { id?: string; baseUrl: string; apiKey?: string }): Promise<Result<{ models: string[]; anthropic: boolean }>>;
+  /** Starts an ACP agent, asks what it can do, and stops it (no session: nothing is used). */
+  testAcpAgent(spec: AcpAgentConfig): Promise<Result<AcpProbe>>;
   /** Remote access: whether it runs and where, and the paired devices. */
   remoteStatus(): Promise<RemoteStatus>;
   /** A one-time code for pairing a device (5 minutes). */

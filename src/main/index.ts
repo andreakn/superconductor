@@ -21,7 +21,7 @@ import { dockActivation, hidesBackgroundWindow, raisesForSecondStart, type Secon
 import { Slack, type SlackDirectoryPerson } from "./core/slack.ts";
 import { reposFor } from "../shared/lines.ts";
 import { copilotPending, type CopilotRequestOutcome, copilotWanted } from "../shared/types.ts";
-import type { AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishList, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureRepo, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, Hall, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
+import type { AcpAgentConfig, AppId, CommissionsStatus, WishCarrier, ArchivedFeature, AuditionsOverview, AzureTenant, BranchChoice, HallsView, LocalConfig, RadioStatus, RemoteStatus, UpdateRun, RepoEntry, Result, Wish, WishAgents, WishList, WishRun, WishVerdict, CheckedOut, ConfigInput, Feature, FeatureRepo, FeatureLink, PrChoice, RepoStarts, StartFrom, FeatureOverview, NextPlatform, RepoComponents, FeatureDetails, FeatureSize, Hall, NewFeature, RetireMode, Sidebar, SpotifyStatus, State, Theme } from "../shared/types.ts";
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_FILE } from "../shared/wishfile.ts";
@@ -36,7 +36,7 @@ import { Reviser } from "./core/revise-run.ts";
 import { auditionAutopilotAllowed, autopilotAllowed, autopilotOffer, autopilotStage, featureAutopilotAllowed, fightOffered } from "../shared/autopilot.ts";
 import { nameLabel } from "../shared/songs.ts";
 import { normalize as normalizeSidebar, statusOf } from "../shared/sidebar.ts";
-import { agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProfileName, emptyView, localIdOf, type ModelChoice, profileModel, toolFlavor } from "../shared/chat.ts";
+import { acpIdOf, agentChoices, agentShortName, applyEvent, DEFAULT_PROFILES, defaultProfileName, emptyView, localIdOf, type ModelChoice, profileModel, toolFlavor } from "../shared/chat.ts";
 import { type Ask, describeAsk, openAsk } from "../shared/asks.ts";
 import { type AttentionLine, chatAttention, featureAttention } from "../shared/attention.ts";
 import { Decks } from "./core/deck.ts";
@@ -49,6 +49,7 @@ import type { DeckSetups } from "../shared/decksetup.ts";
 import type { DeckAsk, DeckDo, DeckModelId, DeckReport, DeckSettings, DeckStatus, DeckWorld } from "../shared/deck.ts";
 import { CopilotClient } from "@github/copilot-sdk";
 import { ClaudeProvider, type ExtraOptions, Inbox } from "./core/agents/claude.ts";
+import { AcpProvider, probeAcp } from "./core/agents/acp.ts";
 import { anthropicBase, listLocalModels, localTarget } from "./core/agents/local.ts";
 import { addresses as remoteAddresses, cleanLook, type RemoteFeatureActions, remotePane, type RemotePrSummary, RemoteServer, type RemoteWaitingWish, withoutMuted } from "./core/remote.ts";
 import { parsePeerAddress, RadioPeers } from "./core/radio-peers.ts";
@@ -126,6 +127,7 @@ import {
   spotifyRefreshToken,
   slackToken,
   localLlmKey,
+  acpAgentsOf,
   linerNotesRootOf,
   loadLocalConfig,
   applyHall,
@@ -571,9 +573,35 @@ const claudeExtras: ExtraOptions = (chat, f) => {
 const claude = new ClaudeProvider(query, claudeExtras);
 // Local LLM sources: Claude Code on each source's server, made again when its settings change.
 const localProviders = new Map<string, { sig: string; provider: ClaudeProvider }>();
+// ACP agents (Configure → Agents): one provider each, reading its entry afresh when a session starts.
+const acpProviders = new Map<string, AcpProvider>();
+/** How an ACP agent starts the stdio bridge to Superconductor's tools: this Electron as plain Node. */
+const mcpBridge = { command: process.execPath, args: [join(import.meta.dirname, "mcpbridge.js")], env: { ELECTRON_RUN_AS_NODE: "1" } };
+function acpProviderOf(id: string): AcpProvider | undefined {
+  if (!localConfig.acpAgents?.some((a) => a.id === id)) return undefined;
+  let p = acpProviders.get(id);
+  if (!p) {
+    p = new AcpProvider(
+      () => localConfig.acpAgents?.find((a) => a.id === id),
+      (chat, f) => {
+        const linked = linkedContext(f);
+        return {
+          instructions: superconductorInstructions(f, "acp", chat, addable(f.id), linked, forLine(localConfig, f.line).prInstructions, lessonsFor(f, chat), lawsInForce(), agentPush.enabled()),
+          tools: () => superconductorMcp(toolContext(chat, f)).instance,
+          directories: linked.map((l) => l.folder),
+        };
+      },
+      mcpBridge,
+    );
+    acpProviders.set(id, p);
+  }
+  return p;
+}
 function providerOf(agent: Agent): AgentProvider | undefined {
   if (agent === "claude") return claude;
   if (agent === "copilot") return copilot;
+  const acp = acpIdOf(agent);
+  if (acp) return acpProviderOf(acp);
   const id = localIdOf(agent);
   const l = id ? localConfig.localLlms?.find((x) => x.id === id) : undefined;
   if (!l) return undefined;
@@ -910,6 +938,14 @@ handle("config:save", (_e, input: ConfigInput) =>
     terminals.setPaths(localConfig.bashPath, localConfig.shellPath);
     // A repo whose auditions start by themselves from now on: what waits already is noted.
     if (stateOk) void auditionStarter.tick();
+  }),
+);
+// An ACP agent, tried: started in the home folder, asked what it can do, stopped. Not for Offstage: it starts a program.
+handle("acp:test", (_e, spec: AcpAgentConfig) =>
+  attempt(() => {
+    const [tidy] = acpAgentsOf([{ ...spec, id: spec.id || "test" }]);
+    if (!tidy) throw new Error("It needs a command.");
+    return probeAcp(tidy, homedir());
   }),
 );
 // A local LLM source, tried: its models, and whether it speaks Anthropic's Messages API (which Claude Code needs).
@@ -4708,6 +4744,7 @@ const remote = new RemoteServer({
     const cfg = hall === store.active ? localConfig : configOf(hall);
     const live = shown.features.filter((f) => !f.archived && !f.codaFor && !f.auditionFor);
     const locals = (cfg.localLlms ?? []).map((l) => ({ id: l.id, name: l.name }));
+    const acps = (cfg.acpAgents ?? []).map((a) => ({ id: a.id, name: a.name }));
     const wishesTab = anyAutoHandled(cfg.repos, cfg.lines);
     // What each chat waits for (shared/attention.ts, the same as the window's): the question it asks, else working or nothing.
     const chatLines = new Map(
@@ -4741,7 +4778,7 @@ const remote = new RemoteServer({
         .map((c) => {
           const st = chats.state(c.id);
           const waitingFor = chatLines.get(c.id)?.waitingFor;
-          return { id: c.id, featureId: c.featureId, title: c.title, ...(c.repo ? { repo: c.repo } : {}), agent: agentShortName(c.agent, locals), running: st.running, waiting: st.waiting, ...(waitingFor ? { waitingFor } : {}) };
+          return { id: c.id, featureId: c.featureId, title: c.title, ...(c.repo ? { repo: c.repo } : {}), agent: agentShortName(c.agent, locals, acps), running: st.running, waiting: st.waiting, ...(waitingFor ? { waitingFor } : {}) };
         }),
       // Waiting for you: with a question, or to merge a PR the verifier called riskier than this orchestra merges by itself.
       wishes: (store.get().wishRuns ?? []).filter((r) => isHeld(r) && (r.stage === "needs-human" || (r.stage === "pr" && r.riskNoted))).map(waitingWishOf),
@@ -4810,7 +4847,7 @@ const remote = new RemoteServer({
   // Same rule as the desktop Add-a-wish dialog without "Show all repos": GitHub, not left out, orchestra works wishes unsupervised.
   wishRepos: async () => listedWishRepos(localConfig.repos, localConfig.lines, await wishOnGitHub()),
   wishAgents: async () => {
-    const choices = agentChoices((localConfig.localLlms ?? []).map((l) => ({ id: l.id, name: l.name })));
+    const choices = agentChoices((localConfig.localLlms ?? []).map((l) => ({ id: l.id, name: l.name })), (localConfig.acpAgents ?? []).map((a) => ({ id: a.id, name: a.name })));
     const models = await Promise.all(choices.map((c) => chats.models(c.value).catch(() => [])));
     return { agents: choices.map((c, i) => ({ ...c, models: models[i].map((m) => ({ value: m.value, label: m.label })) })) };
   },

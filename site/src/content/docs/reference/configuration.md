@@ -36,6 +36,7 @@ Configure writes `superconductor.local.json` in the clone. It is gitignored and 
 | `agentProfiles[]` | Profiles ("easy", "hard", "critical"…): which models a feature's chats start on |
 | `defaultProfile` | The profile Make music opens on, and wishes' features get |
 | `localLlms[]` | Local LLM servers, each an agent of its own |
+| `acpAgents[]` | ACP agents (Copilot CLI, OpenCode, Gemini CLI, Codex): the command that starts each ([ACP agents](../../guides/acp-agents/)) |
 
 ## Pull requests and reviews
 

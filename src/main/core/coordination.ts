@@ -42,6 +42,8 @@ export type CoordinatorDeps = {
 export const TOOL_NAMES = {
   claude: { status: "mcp__superconductor__ReportStatus", log: "mcp__superconductor__Log", ask: "AskUserQuestion", central: "mcp__superconductor__GetCentralChat" },
   copilot: { status: "superconductor_report_status", log: "superconductor_log", ask: "ask_user", central: "superconductor_get_central_chat" },
+  // An ACP agent: the superconductor MCP server's tools by their bare names, and no question tool (it asks in its reply).
+  acp: { status: "ReportStatus", log: "Log", ask: "a question in your reply", central: "GetCentralChat" },
 };
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });

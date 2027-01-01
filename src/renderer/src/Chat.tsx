@@ -5,7 +5,7 @@ import { layoutAt } from "./layout.ts";
 import { isTouchOnly } from "./touch.ts";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { localIdOf,
+import { hasEffort,
   applyEvent,
   type Chat,
   type ChatCommand,
@@ -1460,8 +1460,8 @@ function Composer(props: { chat: Chat; running: boolean; asking: boolean; disabl
         <select value={chat.model} onChange={(e) => api.configureChat(chat.id, { model: e.target.value })}>
           <ModelOptions models={models} current={chat.model} />
         </select>
-        {/* Effort is Claude's and Copilot's: a local model has none. */}
-        {!localIdOf(agentOf(chat)) && (
+        {/* Effort is Claude's and Copilot's: a local model or an ACP agent has none. */}
+        {hasEffort(agentOf(chat)) && (
           <select value={chat.effort} title="Effort" onChange={(e) => api.configureChat(chat.id, { effort: e.target.value as Chat["effort"] })}>
             {(efforts ?? EFFORTS).map((x) => (
               <option key={x} value={x}>

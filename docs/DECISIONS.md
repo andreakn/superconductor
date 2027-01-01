@@ -46,7 +46,7 @@ to this index, under every area it is about.
   363, 366, 371, 377, 379, 387, 394, 415
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
-  383, 400, 402, 408, 413, 416
+  383, 400, 402, 408, 413, 416, 417
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
@@ -4617,3 +4617,18 @@ Claude Code loads `.claude/settings.json`, `settings.local.json` and `.mcp.json`
 - **Claude Code 2.1.347's Bash change** (a read-only command with `$` or brackets now needs the app's permission): checked. In Ask and Accept edits it reaches `canUseTool` and is asked like any other command. Coda runs and auditions already deny Bash (`codaAnswer`, `AUDITION_DISALLOWED`), and Bypass asks nothing, so nothing that worked before stops.
 - Not done (the rest of recommendation 3): Claude's auto mode (the classifier) as an orchestra setting for unattended runs, measured in the verdict log first. It is Claude's alone, so it needs a word about Copilot chats in the same orchestra.
 - **OS note:** options passed to the two SDKs, the same on every OS.
+
+## 417. ACP agents: Copilot CLI, OpenCode, Gemini CLI and Codex as agents of their own (#123)
+
+Orca installs agents from the ACP registry and Conductor runs six harnesses, while Superconductor had only Claude Code and Copilot through their SDKs. Copilot CLI, Gemini CLI and OpenCode speak the Agent Client Protocol on stdio, and Codex does through Zed's adapter. One adapter for the protocol brings them all, and hedges the subscription risk: OpenCode's free models cost nothing. Found in the January 2027 competitor re-scan (recommendation 4).
+
+- **An ACP agent is configured, not built in** (`acpAgents` in `superconductor.local.json`: `id`, `name`, `command`, `args`; Configure → Agents → ACP agents, with presets). It is the agent `acp:<id>` beside `local:<id>`, in every picker (chats, profiles, the main agent, a wish's roles, Offstage's wish dialog). **Test** (`acp:test`, not for Offstage because it starts a program) starts it, reads `initialize` and stops it, opening no session.
+- **The adapter** (`agents/acp.ts`, `@agentclientprotocol/sdk`, ACP v1 stable): it starts the program (an argument array, no shell; on Windows anything but an `.exe` goes through the shell, because Node starts a `.cmd` shim no other way), then runs `initialize`, then `session/resume`, else `session/load` (its replay of the conversation is ignored), else `session/new`. Text and thinking chunks become the transcript's blocks. A tool call is shown once it is under way, because OpenCode sends the command only then. `plan` is shown as a Plan tool, and `usage_update`'s USD cost becomes each turn's share. `session/cancel` interrupts.
+- **Permissions stay the chat's**: the client answers `session/request_permission` by the chat's mode (the same rule as Copilot's `decide`: bypass yes, reads inside the feature yes, edits inside it in Accept edits), else it asks with the usual card, and maps the answer to the agent's own options. An audition decides every request itself, as before.
+- **Superconductor's tools over MCP** (`core/mcphttp.ts`): each session's tool server (the same `superconductorMcp` as Claude's, its `McpServer` instance) is served by Streamable HTTP on 127.0.0.1, a random port, behind a random bearer token, with DNS-rebinding protection. An agent that takes HTTP MCP is given the address and the token. Otherwise it starts the stdio bridge (`src/main/mcpbridge.ts`, a second main entry in `electron.vite.config.ts`), which Electron runs as Node (`ELECTRON_RUN_AS_NODE=1`) with the address and token in its environment, never on its command line. `@modelcontextprotocol/sdk` becomes a direct dependency, where before it was only the Agent SDK's peer.
+- **Instructions**: the third tool flavour, `acp` (`toolFlavor`, `ToolFlavor`). Tools are named by their bare names, with one line saying they are the `superconductor` server's and that questions go at the end of the reply, since there is no question tool. They are given as the session's system prompt where the agent takes one, else once, with the first message of a new session. A resumed session already has them.
+- **The login stays the agent's**: Superconductor never calls `authenticate`. An `auth_required` error tells the user to sign in with the agent in a terminal.
+- **Models**: from the agent's config option of category `model`, once a session has run. The window asks again each time, not from its cache. A chat's model is set with `session/set_config_option`. There is no effort (`hasEffort`, which also hides effort for local models in the profile table).
+- **Checked for real**: OpenCode 1.19.6, with a free Zen model: tools over HTTP MCP, resume, the chat in the app. Copilot CLI 1.0.129: `initialize` and the sign-in message (it was not signed in here). Not tried: Gemini CLI and Codex (no plan).
+- Not done: question cards through ACP elicitation, steering a running turn, subagents, the ACP registry, `terminal` and `fs` client capabilities (the agents use their own tools).
+- **OS note:** `spawn` with an argument array, plus the Windows shell case above, untested on Windows and Linux. The bridge is Electron as Node on every OS. No native modules.

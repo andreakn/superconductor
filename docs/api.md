@@ -225,7 +225,7 @@ Deliberately not on the list, so `/api/invoke` refuses them:
 - Reading or probing the machine's disk: `config:checkRepo`, `config:scanRepos`, `config:previewLocalFiles`,
   `config:repoRules`, `conductor:import`.
 - Settings: `config:save` (it sets the bash path and repo scripts, so a caller could run code), `config:setJiraToken`,
-  and `localLlm:test` (it sends a key to any URL).
+  `localLlm:test` (it sends a key to any URL) and `acp:test` (it starts the program it is given).
 <!-- /local-only -->
 
 ### Every allowed channel, by area

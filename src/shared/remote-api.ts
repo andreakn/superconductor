@@ -12,7 +12,7 @@ export const REMOTE_API_VERSION = 2;
  * spotify:*, halls:*, speech:* (its microphone and models), app:update, app:updateWhenIdle, azure:login), reading or probing this machine's disk
  * (config:checkRepo, config:scanRepos, config:previewLocalFiles, config:repoRules, conductor:import) and settings
  * (config:save sets the bash path and repo scripts: remote code execution; config:setJiraToken; localLlm:test sends
- * a key to any URL). See docs/DECISIONS.md.
+ * a key to any URL; acp:test starts a program). See docs/DECISIONS.md.
  */
 const REMOTE_ALLOWED_LIST = [
   "state:get",

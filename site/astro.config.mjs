@@ -59,6 +59,7 @@ export default defineConfig({
             { label: "Several machines", link: "/guides/several-machines/" },
             { label: "Slack: Commissions and reviewers", link: "/guides/slack/" },
             { label: "Local LLMs", link: "/guides/local-llms/" },
+            { label: "ACP agents", link: "/guides/acp-agents/" },
             { label: "Azure tenants", link: "/guides/azure/" },
             { label: "Spotify playlist", link: "/guides/spotify/" },
           ],
