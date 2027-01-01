@@ -95,7 +95,7 @@ export function featureKey(f: DeckFeature, o: { open?: boolean; on?: boolean; pi
       ...(f.chat ? { chat: true as const } : {}),
       label: f.label,
       state: f.state,
-      ...(f.busy ? { busy: true as const } : {}),
+      ...(f.busy ? { busy: true as const } : f.held ? { held: true as const } : {}),
       ...(f.state === "needs" ? { pulse: f.since + PULSE_MS } : {}),
       ...(f.chat ? {} : { stage: f.stage ?? 0 }),
       ...(o.open ? { open: true as const } : {}),
@@ -104,7 +104,7 @@ export function featureKey(f: DeckFeature, o: { open?: boolean; on?: boolean; pi
     },
     ...(o.tap ? { tap: o.tap } : {}),
     ...(o.hold ? { hold: o.hold } : {}),
-    tip: `${f.title}${f.waitingFor ? `\nwaiting for: ${f.waitingFor}` : ""}`,
+    tip: `${f.title}${f.held ? "\npaused: resume it on its page" : ""}${f.waitingFor ? `\nwaiting for: ${f.waitingFor}` : ""}`,
   };
 }
 /** Opening a feature shows the chat that wants you, else its central one. */
@@ -131,11 +131,11 @@ export type DeckOnce = {
   /** Which place (DeckSlots) each of the shelf is. */
   places: number[];
 };
-/** `items`: all of the page's keys. One that such a key has no room for is on the next kind, so none is left out. */
+/** One that was paused at work stays among those at work. `items`: all of the page's keys. One that such a key has no room for is on the next kind, so none is left out. */
 export function onceOf(w: DeckWorld, slots: DeckSlots, items: readonly (DeckItem | null)[]): DeckOnce {
   const room = (id: string) => items.filter((x) => x?.id === id).length;
   const wants = wanting(w).slice(0, room("wants"));
-  const working = inView(w).filter((f) => f.busy && !wants.includes(f)).slice(0, room("working"));
+  const working = inView(w).filter((f) => (f.busy || f.held) && !wants.includes(f)).slice(0, room("working"));
   const taken = new Set([...wants, ...working].map((f) => f.id));
   const left = slots.flatMap((id, place) => (id && taken.has(id) ? [] : [{ id, place }]));
   return { wants, working, shelf: left.slice(0, left.findLastIndex((x) => x.id) + 1).map((x) => x.id), places: left.map((x) => x.place) };
@@ -381,6 +381,20 @@ function lotKey(c: DeckCtx): DeckKey {
   };
 }
 
+const atWork = (n: number): string => (n ? `${n} at work` : "none at work");
+/** Two presses stop everything; one lets it all carry on. */
+function pauseKey(c: DeckCtx): DeckKey {
+  const p = c.w.pause;
+  const all: DeckDo = { do: "pause", on: true };
+  if (!p) return { ...sure(c.v, "pause", "Pause all?", control("pause", "Pause all", { sub: atWork(c.w.agents ?? c.w.features.filter((f) => f.busy).length) }), all), tip: "Stops every agent until you resume it: a feature at a time, or all with this key" };
+  return {
+    face: control("play", "Resume all", { on: true, sub: `${p.stopped} paused` }),
+    tap: { do: "pause", on: false },
+    hold: all,
+    tip: `Everything is paused${p.going ? `, but for ${p.going} you resumed; held down, those are paused too` : ""}`,
+  };
+}
+
 /** News: the same on a key as on the strip. */
 const news = (id: string, label: string, icon: DeckSign, hint: string, say: (c: DeckCtx, o: Record<string, string>) => { face: Omit<DeckInfoFace, "t">; tap?: DeckDo; tip?: string }, opts?: readonly DeckOption[]): DeckEntry => {
   const of = (c: DeckCtx, o: Record<string, string>) => {
@@ -576,7 +590,8 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
     },
   },
   { id: "program", group: "Its work", label: "One of its programs", icon: "play", hint: "Starts it, and stops it. Fills in order: each repo's", flow: { count: (c) => c.f?.programs?.length ?? 0 }, key: (c) => { const p = c.f?.programs?.[c.n]; return p ? programKey(c, p) : BLANK; } },
-  { id: "stop", group: "Its work", label: "Stop agent", icon: "octagon-x", hint: "Stops the agents working on the open feature", key: (c) => (c.f?.busy ? { face: control("octagon-x", "Stop agent"), tap: { do: "stop", id: c.f.id } } : dim("octagon-x", "Stop agent")) },
+  { id: "stop", group: "Its work", label: "Stop agent", icon: "octagon-x", hint: "Stops the agents working on the open feature; while everything is paused, lets this one carry on", key: (c) => (c.f?.held ? { face: control("play", "Resume", { sub: "this one", tint: "#ffc65c" }), tap: { do: "resume", id: c.f.id }, tip: "Lets this feature carry on; the rest stays paused" } : c.f?.busy ? { face: control("octagon-x", "Stop agent"), tap: { do: "stop", id: c.f.id } } : dim("octagon-x", "Stop agent")) },
+  { id: "pause", group: "Its work", label: "Pause everything", icon: "pause", hint: "Stops every agent, in every hall, and starts none (wishes, automations, autopilot), to save usage. Pressed again, all carry on; one at a time with “Stop agent” on its page", key: pauseKey },
   // Answering
   {
     id: "answer",
@@ -732,13 +747,13 @@ export const DECK_ENTRIES: readonly DeckEntry[] = [
       const f = list[0];
       if (f) return { face: { t: "read", text: `${f.label}: ${f.waitingFor ?? "wants you"}`, ...(list.length > 1 ? { sub: `and ${list.length - 1} more` } : {}), ...(f.state === "needs" ? { tone: "ask" as const } : {}) }, tap: opening(f) };
       const busy = inView(c.w).filter((x) => x.busy);
-      return { face: busy.length ? { t: "read", text: busy.map((x) => x.label).join(", "), sub: `${busy.length} at work` } : { t: "read", text: "All quiet", tone: "dim" } };
+      return { face: busy.length ? { t: "read", text: busy.map((x) => x.label).join(", "), sub: `${busy.length} at work${c.w.pause ? ", the rest is paused" : ""}` } : c.w.pause ? { t: "read", text: "Everything is paused", sub: `${c.w.pause.stopped} to carry on` } : { t: "read", text: "All quiet", tone: "dim" } };
     },
   },
   news("agents", "Agents at work", "bot", "How many chats an agent works in now; touched, the Agents screen", (c) => {
     const busy = c.w.features.filter((f) => f.busy);
     const n = c.w.agents ?? busy.length;
-    return { face: { label: "Agents at work", value: String(n), ...(busy.length ? { sub: busy.map((f) => f.label).join(", ") } : { sub: "all quiet", tone: "off" as const }) }, tap: command("deckScreen:agents") };
+    return { face: { label: "Agents at work", value: String(n), ...(busy.length ? { sub: busy.map((f) => f.label).join(", ") } : { sub: c.w.pause ? "everything is paused" : "all quiet", tone: "off" as const }) }, tap: command("deckScreen:agents") };
   }),
   news("waiting", "Waiting for you", "bell", "How many features wait for you, in the orchestra the deck is on; touched, the most urgent opens", (c) => {
     const list = wanting(c.w);

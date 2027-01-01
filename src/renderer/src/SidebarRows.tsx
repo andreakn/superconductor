@@ -11,6 +11,7 @@ import { type MenuAt, type MenuItem, MenuPopup } from "./Menu.tsx";
 import { allMerged, useOverview } from "./Overview.tsx";
 import { askChoice, askText } from "./Dialog.tsx";
 import { NoteToSelf } from "./NoteToSelf.tsx";
+import { PausedLine } from "./Pause.tsx";
 import { FeaturePlate, PicturePicker } from "./Picture.tsx";
 import { liveState, shippedAll } from "./stationState.ts";
 import { HUMAN_GLYPH, humanAtGlance, humanDecided, humanSummary } from "../../shared/github.ts";
@@ -165,6 +166,7 @@ function ChatRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; wants
           {(props.wants ?? 0) > 0 && <span className={`wants-ind${a?.waiting ? " needs" : ""}`}>{props.wants}</span>}
         </span>
         {line && <WaitingLine line={line} />}
+        <PausedLine id={f.id} />
         {/* The song is only the chat's name: on hover (the row's tooltip), not in the row. */}
         <span className="ws-branch">{menu.updating ? <span className="ws-updating">updating blurb…</span> : new Date(f.createdAt).toLocaleDateString()}</span>
       </button>
@@ -320,6 +322,7 @@ function FeatureRow(props: { f: Feature; activity?: Activity; chats?: Chat[]; ru
         )}
       </span>
       {line && <WaitingLine line={line} />}
+        <PausedLine id={f.id} />
       <span className="ws-branch">
         {menu.updating ? <span className="ws-updating">updating blurb…</span> : f.jiraTask && f.title && f.title !== f.jiraTask.summary ? f.title : repos || "no repos"}
       </span>

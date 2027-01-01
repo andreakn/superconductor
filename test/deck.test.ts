@@ -1099,3 +1099,39 @@ test("a feature's page keeps its rows where the last one has fewer free keys", (
   assert.deepEqual(row(2), ["Autopilot", "Fight", "Fix CI", "Ask Copilot", "Planning", "Playbill", "Auditions", "Coda", "Tuning"]);
   assert.equal(now.pages, 1);
 });
+
+test("Pause all asks once more, then lights up as Resume all, where one press is enough; held down it pauses what was resumed", () => {
+  const w = world([feature("a", { busy: true, state: "working" })], {}, { agents: 2 });
+  const r = rig(w);
+  r.tap("More");
+  const key = () => named(r.last().keys as DeckKey[], "Pause all");
+  assert.equal((key().face as { sub?: string }).sub, "2 at work");
+  const at = r.keyOf("Pause all");
+  r.tap(at);
+  assert.deepEqual(r.done, []);
+  assert.equal(words(r.last().keys[at] as DeckKey), "Pause all? Press again");
+  r.pass(400);
+  r.tap(at);
+  assert.deepEqual(r.done, [{ do: "pause", on: true }]);
+  r.set(world([feature("a", { held: true })], {}, { agents: 0, pause: { stopped: 1, going: 1 } }));
+  const on = named(r.last().keys as DeckKey[], "Resume all").face as { on?: true; sub?: string };
+  assert.deepEqual([on.on, on.sub], [true, "1 paused"]);
+  r.pass(1000);
+  r.tap("Resume all");
+  assert.deepEqual(r.done.at(-1), { do: "pause", on: false });
+  r.pass(1000);
+  r.down(at);
+  r.pass(1000);
+  r.up(at);
+  assert.deepEqual(r.done.at(-1), { do: "pause", on: true });
+});
+
+test("a paused feature keeps its place among those at work, marked, and its page resumes it alone", () => {
+  const f = feature("a", { held: true });
+  const keys = deckNow(world([f, feature("b")], { feature: "a" }, { pause: { stopped: 1, going: 0 } }), ["a", "b"], { page: "feature", at: 0 }, deckModel("xl")).keys;
+  assert.deepEqual(named(keys, "Resume").tap, { do: "resume", id: "a" });
+  const own: DeckSetup = { id: "x", name: "Own", model: "xl", pages: { home: { name: "", keys: [item("working"), item("feature"), item("feature")] } } };
+  const home = deckNow(world([feature("b"), f], {}), ["b", "a"], HOME, deckModel("xl"), own).keys;
+  assert.deepEqual(home.slice(0, 3).map(words), ["a", "b", ""]);
+  assert.equal((home[0].face as { held?: true }).held, true);
+});

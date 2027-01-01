@@ -124,7 +124,9 @@ test("Send my last reply: the user's last message, not Superconductor's prompts,
 
 test("chat:send (programmatic sends) never reaches the supervisor; only the composer's chat:sendUser does", () => {
   const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8");
-  assert.match(main, /handle\("chat:send", \(_e, chatId: string, text: string\) => chats\.send\(chatId, text\)\);/);
+  const handler = /handle\("chat:send", [\s\S]*?\n}\);/.exec(main)?.[0] ?? "";
+  assert.match(handler, /return chats\.send\(chatId, text\);/);
+  assert.ok(!/supervisor/.test(handler));
   const chat = readFileSync(new URL("../src/renderer/src/Chat.tsx", import.meta.url), "utf8");
   assert.ok(!/api\.send\(/.test(chat.slice(chat.indexOf("function Composer("))), "the composer sends through sendUser");
 });

@@ -227,6 +227,8 @@ export function runOutcome(events: ChatEvent[]): { ended: false } | { ended: tru
   const after = events.slice(lastUser + 1);
   const result = after.findLast((e) => e.t === "result");
   const error = after.findLast((e) => e.t === "error");
+  // Paused by the user: it carries on.
+  if (result?.t === "result" && result.paused) return { ended: false };
   // The session ended with an error before its turn did.
   if (!result || result.t !== "result") return error?.t === "error" ? { ended: true, error: error.text } : { ended: false };
   if (!result.ok) return { ended: true, error: result.error || (error?.t === "error" ? error.text : undefined) || "The agent's turn failed." };

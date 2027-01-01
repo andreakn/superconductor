@@ -73,6 +73,7 @@ export function lastEnded(items: ChatItem[]): { ok: boolean; text?: string } | u
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
     if (it.kind === "result") {
+      if (it.paused) return undefined; // not ended: it carries on when it is resumed
       if (!it.ok) return { ok: false, text: it.error ?? "it failed" };
       const text = [...items.slice(0, i)].reverse().find((x): x is Extract<ChatItem, { kind: "text" }> => x.kind === "text");
       return { ok: true, ...(text ? { text: oneLine(text.text) } : {}) };

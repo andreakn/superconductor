@@ -121,6 +121,8 @@ export type WishIssue = {
 
 export type SupervisorDeps = {
   now(): number;
+  /** Everything is paused (core/pause.ts), this feature too: its wish waits. Without a feature: whether new ones may start. */
+  held?(featureId?: string): boolean;
   /** This instance: its name in claims, its tags, how long a holder may be quiet. */
   me(): InstanceIdentity;
   /** The tags every wish in a repo needs (its Configure default). */
@@ -222,6 +224,7 @@ const oneLine = (s: string, max = 300) => {
 /** What a wish waits for while opening its PR is left to the user. */
 const PR_LEFT = "you to open the PR (auto-create is off)";
 /** What a wish waits for while one of its chats is stopped by the agent's usage limit. */
+const PAUSE_WAIT = "you to resume it (everything is paused)";
 const QUOTA_WAIT = "the usage limit to reset (or to be resumed)";
 const ACTIVE: WishStage[] = ["triaging", "implementing", "verifying", "pr"];
 export const isActive = (r: WishRun) => ACTIVE.includes(r.stage) && !r.handedOff;
@@ -503,6 +506,11 @@ export class Supervisor {
       for (const r of this.d.runs()) {
         try {
           if (isHeld(r) && !(await withTimeout(this.hold(r), "Looking at the claim"))) continue;
+          // Its claim is kept alive, and that is all.
+          if (r.featureId && this.d.held?.(r.featureId)) {
+            if (isActive(r)) this.waiting(this.run(r.key) ?? r, PAUSE_WAIT);
+            continue;
+          }
           if (isActive(r)) await withTimeout(this.advance(this.run(r.key) ?? r), "This step");
           else if (r.stage === "needs-human" && !r.handedOff) await withTimeout(this.resumeIfAnswered(r), "Looking at the issue");
         } catch (e) {
@@ -514,6 +522,7 @@ export class Supervisor {
           }
         }
       }
+      if (this.d.held?.()) return;
       // Each blocker is looked up once per tick, however many wishes name it.
       const blockers = new Map<string, Promise<boolean>>();
       for (const o of this.d.orchestras()) await withTimeout(this.startNew(o, blockers), "Looking for new wishes").catch(this.swallow("startNew"));

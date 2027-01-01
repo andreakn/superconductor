@@ -46,7 +46,7 @@ to this index, under every area it is about.
   363, 366, 371, 377, 379, 387, 394
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
-  383, 400, 402, 408
+  383, 400, 402, 408, 413
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
@@ -56,7 +56,7 @@ to this index, under every area it is about.
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
   360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
-  408, 409, 410, 411, 412
+  408, 409, 410, 411, 412, 413
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
@@ -4567,4 +4567,17 @@ The first round of wishes after the user tried it. What changed, and why it is s
 - What is bought beside the plan has no window: by what is used, as before.
 - The number itself is in the colour too: a thin line is not seen from the chair.
 - **A line that shows how full is in its colour also when that is green**, for the user's own scripts too.
+- **OS note:** nothing new.
+
+## 413. Pause everything, and resume what cannot wait
+
+- **What for**: the plan runs low. Everything stops, the user resumes the few features that cannot wait, and the rest when they leave for the day. A key on the Stream Deck, a button on the Agents screen.
+- **One gate: `Chats.send`** (`core/pause.ts`, `core/chats.ts`). All that reaches an agent goes through it, so a cue for a paused feature waits there, whoever sends it. Besides, what starts work by itself looks first: wishes, automations, autopilot and the hand-overs, auditions, a live feature's Coda, and resumes after the usage limit. A wish's claim is kept alive, and its clock stands still.
+- **A paused turn is not a failed one**: its result says `paused`, so it is no news, colours nothing red and ends no run. To the rest of the app the chat waits as for the usage limit (`state().quota`), which they all knew already.
+- **The session ends with the turn**: a subagent or a background command left at work behind it would start a turn with its news. So on resuming the agent is told to start again those it still needs. A chat that was idle is told nothing: each message costs.
+- **The user's own act resumes the feature**: writing in it, answering it, Create PRs, Autopilot. Held back instead, it would look broken. What they write is sent first, in place of "carry on".
+- **One that waits for an answer is left alone**: it uses nothing, and stopping it would lose the question.
+- **It lasts over a restart** (`pause.json`), or an update in the meantime would set everything going.
+- **Two presses to pause, one to resume**: stopping ten agents halfway costs something to put right.
+- **All halls**: they share the plan. Not other instances, nor Claude Code in a terminal. The small questions the app itself asks (a title, a liner note's summary) still go.
 - **OS note:** nothing new.

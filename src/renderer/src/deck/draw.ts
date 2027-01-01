@@ -240,6 +240,18 @@ export function drawKey(c: Ctx, w: number, h: number, f: DeckFace, step: number,
       if (f.state === "review") icon(c, sign("eye"), 68.5, 7.5, 19, mark, 2.8);
       else text(c, f.state === "needs" ? "?" : "!", 78, 23.5, 19, mark, 900, 24);
     }
+    if (f.held && !around) {
+      // Where a call for you would be, which comes first; the picture stays as it is known.
+      c.fillStyle = "#ffc65c";
+      c.beginPath();
+      c.arc(78, 17, 13, 0, 7);
+      c.fill();
+      c.fillStyle = "#000";
+      for (const x of [72.5, 79.5]) {
+        round(c, x, 10.5, 4, 13, 1);
+        c.fill();
+      }
+    }
     if (f.on) text(c, f.label, 48, 80, 13, "#000", 800, 84);
     else if (f.open) {
       c.fillStyle = "#fff";

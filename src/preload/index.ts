@@ -79,6 +79,11 @@ const api: SuperconductorApi = {
   reportWatching: (featureId) => ipcRenderer.send("watch:report", featureId),
   reportDeck: (report) => ipcRenderer.send("deck:report", report),
   reportSeen: (visible, read) => ipcRenderer.send("deck:seen", visible, read),
+  onPauseChanged: (listener) => {
+    const handler = (_e: unknown, status: Parameters<typeof listener>[0]) => listener(status);
+    ipcRenderer.on("pause:changed", handler);
+    return () => ipcRenderer.removeListener("pause:changed", handler);
+  },
   onDeckChanged: (listener) => {
     const handler = (_e: unknown, status: Parameters<typeof listener>[0]) => listener(status);
     ipcRenderer.on("deck:changed", handler);

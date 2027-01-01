@@ -290,6 +290,8 @@ export const AUTO_ATTEMPTS = 3;
 
 /** What AutoAuditions needs from the app (index.ts wires it), so tests run it on fakes. */
 export type AutoAuditionDeps = {
+  /** Everything is paused (core/pause.ts): what comes in is looked at after. */
+  paused?(): boolean;
   now(): number;
   /** The repos whose auditions start by themselves, as configured now. */
   on(): string[];
@@ -325,7 +327,7 @@ export class AutoAuditions {
 
   /** A tick that comes while one is at work does nothing. */
   async tick(): Promise<void> {
-    if (this.ticking) return;
+    if (this.ticking || this.d.paused?.()) return;
     this.ticking = true;
     try {
       await this.look();

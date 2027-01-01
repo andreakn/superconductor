@@ -176,3 +176,4 @@ test("the next-unread key is Cmd+Shift+U on a Mac and Ctrl+Shift+U elsewhere, an
   assert.equal(nextUnreadKey(k({ metaKey: true, altKey: true }), true), false);
   assert.equal(nextUnreadKey(k({ metaKey: true, key: "]" }), true), false);
 });
+test("a turn that was paused has not ended", () => assert.equal(lastEnded([{ kind: "result", id: "r", ok: false, durationMs: 1, turns: 0, paused: true }]), undefined));
