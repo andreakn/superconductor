@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { copy, drop, dropTurns, find, list, refusal, restore, snapshot, TURN_REFS, turnRef } from "../src/main/core/checkpoints.ts";
+import { copy, drop, dropTurns, dropUndo, find, keepForUndo, list, refusal, restore, snapshot, TURN_REFS, turnRef, undoRefusal, undoRewind } from "../src/main/core/checkpoints.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "superconductor-checkpoints-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -155,4 +155,47 @@ test("dropTurns: a feature's chats' checkpoints go in every repo it had (archive
   await dropTurns({ repos: [r(a.dir)], dropped: [{ ...r(b.dir), droppedAt: "" } as never] }, ["chat-1", "chat-2"]);
   assert.equal(a.sh("for-each-ref", TURN_REFS), "");
   assert.deepEqual(b.sh("for-each-ref", "--format=%(refname)", TURN_REFS).split("\n"), [turnRef("other", 1)]);
+});
+
+test("keepForUndo, undoRewind: a rewind undone brings back the branch, the files and the later turns; list and drop(after) ignore what it keeps", async () => {
+  const { dir, sh } = repo("undo");
+  const t1 = await snapshot(dir, "chat-1", 1);
+  writeFileSync(join(dir, "a.txt"), "a2\n");
+  sh("add", "-A");
+  sh("commit", "-q", "-m", "the agent's commit");
+  await snapshot(dir, "chat-1", 2);
+  writeFileSync(join(dir, "new.txt"), "n\n");
+  const head = sh("rev-parse", "HEAD");
+
+  await keepForUndo(dir, "chat-1", 1);
+  assert.deepEqual((await list(dir, "chat-1")).map((c) => c.n), [1], "turn 2 is parked, not listed");
+  assert.equal(await drop(dir, "chat-1", 1), 0, "drop(after) leaves what the undo keeps");
+  await restore(dir, t1);
+  assert.equal(read(dir, "new.txt"), null);
+  assert.equal(read(dir, "a.txt"), "a1\n");
+  assert.equal(await undoRefusal(dir, "chat-1", 1), null);
+
+  await undoRewind(dir, "chat-1");
+  assert.equal(sh("rev-parse", "HEAD"), head, "the branch is back where it was");
+  assert.equal(read(dir, "a.txt"), "a2\n");
+  assert.equal(read(dir, "new.txt"), "n\n");
+  assert.equal(sh("status", "--porcelain"), "?? new.txt", "untracked again");
+  assert.deepEqual((await list(dir, "chat-1")).map((c) => c.n), [1, 2]);
+  assert.equal(sh("for-each-ref", "--format=%(refname)", `${TURN_REFS}/chat-1/`).includes("undo"), false);
+});
+
+test("undoRefusal: nothing kept, a commit or a file changed since the rewind; dropUndo lets it go", async () => {
+  const { dir, sh } = repo("undo-refused");
+  const t1 = await snapshot(dir, "chat-1", 1);
+  writeFileSync(join(dir, "a.txt"), "a2\n");
+  assert.match(String(await undoRefusal(dir, "chat-1", 1)), /not saved/);
+  await keepForUndo(dir, "chat-1", 1);
+  await restore(dir, t1);
+  writeFileSync(join(dir, "b.txt"), "changed by hand\n");
+  assert.match(String(await undoRefusal(dir, "chat-1", 1)), /files changed since the rewind/);
+  sh("add", "-A");
+  sh("commit", "-q", "-m", "by hand");
+  assert.match(String(await undoRefusal(dir, "chat-1", 1)), /commits were made since the rewind/);
+  await dropUndo(dir, "chat-1");
+  assert.equal(sh("for-each-ref", "--format=%(refname)", `${TURN_REFS}/chat-1/`), turnRef("chat-1", 1));
 });

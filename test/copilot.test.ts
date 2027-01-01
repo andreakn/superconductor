@@ -307,3 +307,22 @@ test("Copilot's one-shot answer adds up what its model calls used: tokens only, 
   assert.equal(used.length, 1, "nothing reported, nothing told");
   assert.equal(deleted.length, 3);
 });
+
+test("in someone else's taken-over branch, Copilot runs none of its .github/hooks; in your own it runs them as before", async () => {
+  const rt = fakeRuntime();
+  const provider = new CopilotProvider(() => rt.client as never, () => ({ tools: [], instructions: "" }));
+  const host = { sessionId: () => {} } as never;
+  const repo = (byOther: boolean) => ({ name: "app", source: join(tmp, "main"), path: join(tmp, "wt"), branch: "their-fix", baseRef: "origin/main", setup: "none" as const, adopted: { pr: 7, author: "someone", ...(byOther ? { byOther: true } : {}) } });
+  for (const byOther of [true, false]) {
+    const session = provider.start(
+      { id: `c${byOther}`, featureId: "w1", agent: "copilot", repo: "app", title: "t", model: "default", effort: "high", mode: "default", createdAt: "" },
+      { id: "w1", name: "finse", folder: tmp, createdAt: "", archived: false, port: 41000, repos: [repo(byOther)] },
+      host,
+    );
+    await until(() => rt.calls.configs.length === (byOther ? 1 : 2));
+    session.close();
+  }
+  assert.equal(rt.calls.configs[0].enableFileHooks, false);
+  assert.equal(rt.calls.configs[0].workingDirectory, join(tmp, "wt"));
+  assert.equal("enableFileHooks" in rt.calls.configs[1], false, "your own branch: the runtime's default");
+});

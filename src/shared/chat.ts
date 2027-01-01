@@ -153,6 +153,12 @@ export type Chat = {
    * chat was rewound to a turn or forked from another feature's, so the agent (a new session) can read it.
    */
   history?: string;
+  /**
+   * The chat was rewound, and it can be undone until its next message (Chats.undoRewind): the turn it went back to,
+   * the repos that went back (their state before it is a checkpoint, `undo`), the last event kept, and the session
+   * and history it had before.
+   */
+  rewound?: { turn: number; at: string; repos: string[]; keptId: string; sessionId?: string; history?: string };
 };
 
 /** Events that are saved and replayed. */

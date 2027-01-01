@@ -16,7 +16,7 @@ import type { PlanLimit, PlanUsage } from "../../../shared/deckinfo.ts";
 import { type ModelUse, type TurnUsage, usageDelta } from "../../../shared/linernotes.ts";
 import { isQuotaText, parseResetsAt } from "../../../shared/quota.ts";
 import type { Feature } from "../../../shared/types.ts";
-import { ASK_TIMEOUT_MS, type AgentHost, type AgentProvider, type AgentSession, chatCwd, clip, errorText } from "./types.ts";
+import { ASK_TIMEOUT_MS, type AgentHost, type AgentProvider, type AgentSession, chatCwd, clip, errorText, othersBranchSource } from "./types.ts";
 import { claudeLimitEvent, claudeLimits } from "../planusage.ts";
 import type { LocalTarget } from "./local.ts";
 import { SubagentTracker, type SubagentMessage } from "./subagents.ts";
@@ -231,6 +231,8 @@ export class ClaudeProvider implements AgentProvider {
       options: {
         ...extras,
         cwd: chatCwd(chat, feature),
+        // In someone else's branch, its .claude settings, hooks and .mcp.json are theirs: the main checkout's run instead.
+        ...(othersBranchSource(chat, feature) ? { projectConfigRoot: othersBranchSource(chat, feature) } : {}),
         // Hooks and scripts can tell a Superconductor session (and which feature) from others: SUPERCONDUCTOR=1.
         env: { ...process.env, ...superconductorEnv(feature, chat), ...(localModel ? this.local!.env(localModel) : {}) },
         // A repo chat also reads the feature's files (brief, plan, its brief) one folder up; any chat, its linked features' folders.

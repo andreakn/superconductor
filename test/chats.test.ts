@@ -2,7 +2,7 @@
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -1053,7 +1053,7 @@ test("truncateAfter keeps the events up to the turn and drops the rest; the summ
     ["cp0", "user", "text", "result", "cp1", "status"],
   );
   assert.equal(chats.state(chatId).turns, 1);
-  assert.equal(chats.truncateAfter(chatId, "no-such-event"), false);
+  assert.equal(chats.truncateAfter(chatId, "no-such-event"), null);
 });
 
 test("rewind: the worktree goes back to the turn, the transcript is cut there, later turns go, and the next message starts a fresh session", async () => {
@@ -1080,7 +1080,11 @@ test("rewind: the worktree goes back to the turn, the transcript is cut there, l
       .map((e) => (e.t === "checkpoint" ? `cp${e.n}` : e.t === "continued" ? `${e.t}:${e.how}:${e.turn}` : e.t)),
     ["cp0", "user", "text", "result", "cp1", "continued:rewind:1"],
   );
-  assert.deepEqual(sh("for-each-ref", "--format=%(refname)", `refs/devtools/turns/${chatId}/`).split("\n").sort(), [0, 1].map((n) => `refs/devtools/turns/${chatId}/${n}`));
+  assert.deepEqual(
+    sh("for-each-ref", "--format=%(refname)", `refs/devtools/turns/${chatId}/`).split("\n").sort(),
+    [...[0, 1].map((n) => `refs/devtools/turns/${chatId}/${n}`), `refs/devtools/turns/${chatId}/undo`, `refs/devtools/turns/${chatId}/undo-2`],
+    "later turns are parked for Undo rewind, beside the state from before it",
+  );
   const chat = store.get().chats[0];
   assert.equal(chat.sessionId, undefined, "the session id is dropped");
   assert.equal(chat.history, r.value.history);
@@ -1095,6 +1099,68 @@ test("rewind: the worktree goes back to the turn, the transcript is cut there, l
   assert.equal(fake.calls.starts, starts + 1, "a new session");
   assert.equal(fake.calls.options.resume, undefined, "not a resumed one");
   assert.deepEqual((await chats.turns(chatId)).map((t) => t.n), [0, 1, 2], "the next turn is turn 2 again");
+  assert.equal(store.get().chats[0].rewound, undefined, "the next message gives up the undo");
+  await until(() => !sh("for-each-ref", "--format=%(refname)", `refs/devtools/turns/${chatId}/`).includes("undo"));
+  assert.equal((await chats.undoRewind(chatId)).ok, false, "nothing to undo any more");
+});
+
+test("undo rewind: the worktree, its later turns, the whole transcript and the session come back, until the next message", async () => {
+  const { store, chats, fake, events, chatId, repo, folder, sh } = gitSetup();
+  chats.send(chatId, "cost");
+  await until(() => events.filter((e) => e.t === "result").length === 1);
+  await chats.settled(chatId);
+  writeFileSync(join(repo, "a.txt"), "a2\n");
+  writeFileSync(join(repo, "later.txt"), "l\n");
+  chats.send(chatId, "two");
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  await chats.settled(chatId);
+  // Work after the last turn, not yet in any checkpoint: an undo must bring it back too.
+  writeFileSync(join(repo, "after.txt"), "unsaved\n");
+  const transcript = () => chats.events(chatId).filter((e) => e.t !== "status").map((e) => (e.t === "checkpoint" ? `cp${e.n}` : e.t === "continued" ? `${e.t}:${e.how}` : e.t));
+  const before = transcript();
+
+  const r = await chats.rewind(chatId, 1);
+  assert.ok(r.ok, r.ok ? "" : r.error);
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "a0\n");
+  assert.equal(existsSync(join(repo, "after.txt")), false);
+  assert.deepEqual(store.get().chats[0].rewound?.repos, ["web"]);
+
+  const u = await chats.undoRewind(chatId);
+  assert.ok(u.ok, u.ok ? "" : u.error);
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "a2\n");
+  assert.equal(readFileSync(join(repo, "later.txt"), "utf8"), "l\n");
+  assert.equal(readFileSync(join(repo, "after.txt"), "utf8"), "unsaved\n", "what came after the last turn too");
+  assert.deepEqual(transcript(), before, "the transcript as it was, without the rewind's marker");
+  assert.equal(chats.state(chatId).turns, 2);
+  assert.deepEqual((await chats.turns(chatId)).map((t) => t.n), [0, 1, 2], "its later turn is saved again");
+  assert.equal(sh("for-each-ref", "--format=%(refname)", `refs/devtools/turns/${chatId}/`).includes("undo"), false, "nothing of the undo is left");
+  const chat = store.get().chats[0];
+  assert.equal(chat.sessionId, "sess-1", "its session is back");
+  assert.equal(chat.rewound, undefined);
+  assert.equal(chat.history, undefined, "the rewind's history is gone");
+  assert.equal(existsSync(join(folder, r.value.history)), false);
+
+  chats.send(chatId, "three");
+  await until(() => events.filter((e) => e.t === "result").length === 3);
+  assert.equal(fake.calls.options.resume, "sess-1", "the next message resumes the session it had");
+});
+
+test("undo rewind is refused once the worktree changed after the rewind, and leaves everything as it is", async () => {
+  const { store, chats, events, chatId, repo } = gitSetup();
+  chats.send(chatId, "one");
+  await until(() => events.filter((e) => e.t === "result").length === 1);
+  await chats.settled(chatId);
+  writeFileSync(join(repo, "a.txt"), "a2\n");
+  chats.send(chatId, "two");
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  await chats.settled(chatId);
+  assert.ok((await chats.rewind(chatId, 1)).ok);
+  writeFileSync(join(repo, "mine.txt"), "made by hand\n");
+  const u = await chats.undoRewind(chatId);
+  assert.equal(u.ok, false);
+  assert.match(u.ok ? "" : u.error, /web: files changed since the rewind/);
+  assert.equal(readFileSync(join(repo, "mine.txt"), "utf8"), "made by hand\n");
+  assert.ok(store.get().chats[0].rewound, "it can still be undone once that change is gone");
 });
 
 test("rewind is refused while an agent in the feature is working", async () => {

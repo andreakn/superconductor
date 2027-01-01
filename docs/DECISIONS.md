@@ -18,7 +18,7 @@ to this index, under every area it is about.
   340–342, 344, 346, 348, 353, 362, 365, 382, 389, 403
 - **Wishes, Commissions and Slack**: 241–245, 253, 255, 259, 260, 269, 270a, 270b, 271b,
   272a, 275, 280, 294, 309, 334, 337, 338, 344, 345, 347, 349–352, 357, 367, 375, 380,
-  383, 388, 391, 393, 399
+  383, 388, 391, 393, 399, 414
 - **Autopilot and revisions**: 222, 257, 271b, 279, 281, 284, 289, 314, 329, 343, 363,
   366, 372, 378
 - **Jira, Planning, to-dos and notes**: 71–74, 78, 87, 90, 91, 95, 102, 169, 179–181,
@@ -40,13 +40,13 @@ to this index, under every area it is about.
 - **Repo config, local files, scripts, Run and terminals**: 4, 31–38, 69, 70, 79–86, 88,
   117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393, 395
 - **Changes, files and diffs**: 26–30, 129, 135, 136, 149, 172, 187, 224, 298, 369, 373,
-  374, 387
+  374, 387, 415
 - **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
   170, 198, 214, 219, 256, 261, 262, 264, 271a, 272a, 276, 280, 293, 294, 316, 321, 358,
-  363, 366, 371, 377, 379, 387, 394
+  363, 366, 371, 377, 379, 387, 394, 415
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
-  383, 400, 402, 408, 413
+  383, 400, 402, 408, 413, 416
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
@@ -58,7 +58,7 @@ to this index, under every area it is about.
   360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
   408, 409, 410, 411, 412, 413
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
-  331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408
+  331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408, 416
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
   356, 378, 394, 396, 404
@@ -4581,3 +4581,39 @@ The first round of wishes after the user tried it. What changed, and why it is s
 - **Two presses to pause, one to resume**: stopping ten agents halfway costs something to put right.
 - **All halls**: they share the plan. Not other instances, nor Claude Code in a terminal. The small questions the app itself asks (a title, a liner note's summary) still go.
 - **OS note:** nothing new.
+
+## 414. Max hours counts a wish's work, not its wait for you; a hand merge after the feature is gone is a merge
+
+A wish held for its risk (or in a shadow trial, or with merging or opening the PR left to the user) was escalated after Max hours (default 2) counted from `startedAt`, as if it had stalled: "needs you" for something that already waited for you. And once the user merged the held PR by hand, the sketch archived itself and was forgotten, so the next tick said "Its feature or repo is gone." (`Supervisor.advance`), or, paused, logged the issue closed by the merge as `issue-closed`. Found in the January 2027 competitor re-scan (recommendation 1).
+
+- **A wait for the user is not the wish's time** (`waitsForUser`, `workedMs`, `Supervisor.trackHold`): `riskNoted`, `prLeft`, or a waiting text that starts with `YOU_TO_MERGE` (auto-merge or merging off). `WishRun.heldSince` is set at the first tick that sees the wait, and the wait's length goes to `heldMs` at the first tick that no longer does; Max hours compares `workedMs` (since `startedAt`, less both). Reckoned as the run stood after the last tick, so a wait is counted up to 30 s late at either end. Carrying on after the user (`clockAfresh`) clears both with `startedAt`.
+- **Everything paused (413) is such a wait too**: a wish kept at "you to resume it" is not advanced, so the paused branch of `tick` starts its `heldSince` itself.
+- **The budget and Max turns already skipped a held run** (`!r.riskNoted`); their counts do not grow while it waits, so nothing changes there.
+- **A feature that is gone (or archived) asks GitHub for its PR by number** (`SupervisorDeps.prState`, `gh pr view --repo`) before asking the user: merged, by anyone, is `merged-by-you` in `verdicts.jsonl`, with the usual 🎉 comment. Also when the wish was paused (`resumeIfAnswered`), before the issue-closed check, since the merge closes the issue. GitHub not answering throws: the tick shows the trouble and tries again, rather than asking the user about a feature that is simply archived.
+- **`merged()` keeps the run's usage when the feature is gone**: `refreshUsage` would read its forgotten chats as nothing.
+- Not done: a PR closed (not merged) after the feature went still asks the user, as before.
+- **OS note:** `gh` through `execFile`, the same on every OS.
+
+## 415. Undo rewind, until the chat's next message
+
+Rewind (#112) restored a turn's checkpoint and deleted every later one, so the state it replaced (the later turns, and the work since the last turn that no checkpoint held) was gone for good, and so was the conversation it cut. Found in the January 2027 competitor re-scan (recommendation 2); Conductor keeps its checkpoints outside git for the same reason.
+
+- **Kept before anything moves** (`checkpoints.keepForUndo`): each worktree that goes back is saved as it is now on `refs/devtools/turns/<chat>/undo` (the same temporary-index commit as a checkpoint, parent HEAD), and the checkpoints after the turn are *parked* on `…/undo-<n>`, not deleted. A worktree without that turn's checkpoint only has its later turns parked. Neither name is a number, so `list` and `drop(…, after)` pass them by, and `drop` of all (closing the chat, archiving) takes them. A failure while keeping puts the parked turns back and refuses the rewind.
+- **The cut conversation is kept beside the transcript** (`<chat>.jsonl.rewound`; `truncateAfter` now returns what it cut), and `Chat.rewound` says the turn, the repos that went back, the last event kept, and the session id and history the chat had.
+- **Undo rewind** (`Chats.undoRewind`, `chat:undoRewind`, allow-listed for Offstage with one string argument): refused while any chat in the feature works, and per worktree (`checkpoints.undoRefusal`) when HEAD is no longer the turn's commit or the files differ from the turn's checkpoint: undoing would lose what changed since the rewind. Otherwise each worktree is restored to its `undo` state (the branch forward to where it was, the files, untracked ones untracked again), the parked turns come back, the transcript is cut back to the last kept event (the rewind's marker goes) and the kept part appended, the rewind's `history/` file is deleted, and the old session id and history are put back, so the next message resumes the session as if the rewind never happened.
+- **The next message lets it go** (`forgetRewind`, on any `user` event recorded in the chat): `Chat.rewound` is cleared, the kept file deleted and the undo refs dropped in the background. So an undo can never restore over work the agent did after the rewind.
+- **In the window**: a bar at the top of Turns ("Rewound to turn n at … Undo rewind"), disabled while the agent works; Rewind's confirm says it can be undone from there.
+- Not done: undo after the next message; undo from the chat's rewind marker or Offstage's phone layout (the channel is there).
+- **OS note:** plain `git` through `execFile` and Node's fs, the same on every OS.
+
+## 416. Someone else's branch runs the main checkout's agent settings, not its own
+
+Claude Code loads `.claude/settings.json`, `settings.local.json` and `.mcp.json` from its working folder when `settingSources` is left unset, as `ClaudeProvider.start` leaves it, and the hooks and MCP servers there run commands without asking. A repo chat works in its worktree, so in a taken-over PR someone else wrote (`FeatureRepo.adopted.byOther`), whatever that branch carries ran under the user's login as soon as the chat started. Copilot's runtime does the same with `.github/hooks/`. The repo's own scripts were already safe (`features.ts` reads setup and run scripts from the main checkout). Found in the January 2027 competitor re-scan (recommendation 3): Grok Build made repo hooks ask and Emdash stopped fork-PR scripts in December, and April's SAP npm compromise planted a `SessionStart` hook in a repo's `.claude/settings.json`.
+
+- **Where it reached, checked in the code:** only repo chats. The central chat works in the feature folder, above the worktrees, and Claude Code looks in and above its working folder, never below. An audition works in its run folder, with the PR's checkout below it, and has no shell either (`AUDITION_DISALLOWED`). Setup and run scripts come from the main checkout.
+- **Claude** (`othersBranchSource`, `agents/types.ts`): in someone else's branch the session gets `projectConfigRoot` = the repo's main checkout, the SDK's option for exactly this: project settings, hooks, permissions, `.mcp.json`, the `.claude` commands, agents and skills, and `CLAUDE_PROJECT_DIR` come from there, so the user's own repo setup still works in their branch. `settingSources` stays unset: the user's own settings load, and so does the branch's CLAUDE.md. It is text the agent reads, not a command that runs, like the PR's own code.
+- **Copilot:** `enableFileHooks: false` for the same chats. Its runtime has no option for taking them from the main checkout, so none run there.
+- **Your own branches** (a new feature, your own PR, a branch you name) are unchanged: their settings are yours.
+- **Claude Code 2.1.347's Bash change** (a read-only command with `$` or brackets now needs the app's permission): checked. In Ask and Accept edits it reaches `canUseTool` and is asked like any other command. Coda runs and auditions already deny Bash (`codaAnswer`, `AUDITION_DISALLOWED`), and Bypass asks nothing, so nothing that worked before stops.
+- Not done (the rest of recommendation 3): Claude's auto mode (the classifier) as an orchestra setting for unattended runs, measured in the verdict log first. It is Claude's alone, so it needs a word about Copilot chats in the same orchestra.
+- **OS note:** options passed to the two SDKs, the same on every OS.

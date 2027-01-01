@@ -62,7 +62,7 @@ Every wish's end (merged by itself or by you, marked OK, Would not merge, closed
 
 ## Limits
 
-The cost per wish is shown (🔁 in the sidebar, the feature header, the phone) and can be capped with **Budget $**; **Max turns** beside it caps the agent turns one wish may take, all its chats together (Claude counts its own turns; an agent that does not counts one per reply). Over either, the wish waits for you; raise the cap and carry on, and it counts afresh from there.
+The cost per wish is shown (🔁 in the sidebar, the feature header, the phone) and can be capped with **Budget $**; **Max turns** beside it caps the agent turns one wish may take, all its chats together (Claude counts its own turns; an agent that does not counts one per reply). Over either, the wish waits for you; raise the cap and carry on, and it counts afresh from there. **Hours** caps the time one wish works; the time its PR only waits for you (to merge it, or to open it) does not count, so a PR held for its risk can wait as long as you need. A held PR you merge by hand ends the wish as merged, also when its sketch has already archived itself.
 
 How many wishes run at once is capped three ways, all beside each other in Configure → Orchestras → Unsupervised:
 

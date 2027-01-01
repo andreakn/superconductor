@@ -50,6 +50,14 @@ running, uncommitted changes or an open PR keep it; you get a notification
 when one does, and it is in the repertoire after. Superconductor checks every
 five minutes.
 
+## Permissions and trust
+
+- New chats start in **Bypass permissions** (Configure → Agents → default mode; each chat can change it). The worktree keeps git work apart, not your machine: pick Ask before acting or Accept edits if that matters to you.
+- **Push** and **Create PR** by an agent ask you in every mode.
+- Text other people wrote reaches an agent only once you let it: a wish takes only your own issue text, others' PR comments wait for your blessing, and an external web page waits for your OK for its site. Auditions and Coda runs only read.
+- A repo's setup and run scripts come from its main checkout. In someone else's PR, its own agent settings, hooks and MCP servers do not run (Claude Code uses the main checkout's).
+- Superconductor never reads, stores or forwards the agents' logins.
+
 ## Prerequisites
 
 - Node 22.12+ (developed on Node 26) and npm

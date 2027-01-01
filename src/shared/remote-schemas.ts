@@ -175,6 +175,7 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "chat:events": one,
   "chat:turns": one,
   "chat:rewind": t(s, n),
+  "chat:undoRewind": one,
   "chat:usage": one,
   "chat:activity": none,
   "pause:status": none,

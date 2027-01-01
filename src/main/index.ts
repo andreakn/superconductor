@@ -2387,6 +2387,11 @@ const supervisor = new Supervisor({
   },
   // Just the PR (not the whole feature status: that also fetches, reads tags and runs scripts).
   pr: (featureId) => repoPr(featureOrThrow(featureId).repos[0]),
+  prState: async (path, n) => {
+    const slug = await slugOf(path);
+    if (!slug) throw new Error("its origin is not on GitHub");
+    return (await github.prText(slug, n, path)).state;
+  },
   head: (featureId) => git(featureOrThrow(featureId).repos[0].path, "rev-parse", "HEAD"),
   // An unknown ref rejects (git cannot tell), rather than reading as "not merged".
   isAncestor: async (featureId, ref) => {
@@ -3620,6 +3625,7 @@ handle("chat:remove", (_e, chatId: string) => chats.remove(chatId));
 handle("chat:events", (_e, chatId: string) => chats.events(chatId));
 handle("chat:turns", (_e, chatId: string) => chats.turns(chatId));
 handle("chat:rewind", (_e, chatId: string, n: number) => chats.rewind(chatId, n));
+handle("chat:undoRewind", (_e, chatId: string) => chats.undoRewind(chatId));
 handle("chat:usage", (_e, chatId: string) => chats.usageOf(chatId));
 // What the shown hall's chats are doing now, for a window that (re)loads while they work (a hall switch reloads it):
 // it hears only the events after this. Synchronous for the same reason as chat:events.

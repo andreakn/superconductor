@@ -195,6 +195,7 @@ export const INVOKE_CHANNELS = {
   chatEvents: "chat:events",
   chatTurns: "chat:turns",
   rewindChat: "chat:rewind",
+  undoRewind: "chat:undoRewind",
   forkFeature: "feature:fork",
   chatUsage: "chat:usage",
   chatActivity: "chat:activity",
