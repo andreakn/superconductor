@@ -236,14 +236,14 @@ export class Chats {
     return rows.map((r) => ({ ...r, repos: saved.filter((x) => x.ns.has(r.n)).map((x) => x.name) }));
   }
 
-  /** Cuts the chat's transcript after the event with this id (kept); false when there is no such event. */
-  truncateAfter(chatId: string, eventId: string): boolean {
+  /** Cuts the chat's transcript after the event with this id (kept): the lines cut, or null when there is no such event. */
+  truncateAfter(chatId: string, eventId: string): string | null {
     const file = this.file(chatId);
     let text: string;
     try {
       text = readFileSync(file, "utf8");
     } catch {
-      return false;
+      return null;
     }
     const lines = text.split("\n");
     const at = lines.findIndex((l) => {
@@ -253,12 +253,17 @@ export class Chats {
         return false;
       }
     });
-    if (at < 0) return false;
+    if (at < 0) return null;
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, `${lines.slice(0, at + 1).join("\n")}\n`);
     renameSync(tmp, file);
     this.summaries.delete(chatId);
-    return true;
+    return lines.slice(at + 1).join("\n");
+  }
+
+  /** Where a rewind keeps the part of the transcript it cut, until it is undone or the chat goes on. */
+  private rewoundFile(chatId: string): string {
+    return `${this.file(chatId)}.rewound`;
   }
 
   /** The chat's saved events up to and with its checkpoint of turn `n` (the last one of that number); null without one. */
@@ -333,6 +338,19 @@ export class Chats {
     if (!snaps.length) return { ok: false, error: `Turn ${n} was not saved in any of this chat's worktrees.` };
     const refusals = (await Promise.all(snaps.map(async (t) => checkpoints.refusal(t.path, t.cp!.sha).then((why) => (why ? `${t.name}: ${why}` : null))))).filter(Boolean);
     if (refusals.length) return { ok: false, error: `Not rewound. ${refusals.join(" ")}` };
+    // Kept first, so it can be undone until the chat's next message (undoRewind): each worktree as it is now, the later turns parked.
+    const kept1 = new Set(snaps.map((t) => t.path));
+    const parked: string[] = [];
+    for (const t of trees) {
+      try {
+        if (kept1.has(t.path)) await checkpoints.keepForUndo(t.path, chatId, n);
+        else await checkpoints.park(t.path, chatId, n);
+        parked.push(t.path);
+      } catch (e) {
+        for (const p of parked) await checkpoints.unpark(p, chatId).catch((x) => log.warn("checkpoints", `chat ${chatId}: parked turns not put back: ${String(x)}`));
+        return { ok: false, error: `Not rewound: ${t.name} as it is now could not be saved first (${e instanceof Error ? e.message : String(e)}).` };
+      }
+    }
     const restored: string[] = [];
     for (const t of snaps) {
       try {
@@ -343,18 +361,82 @@ export class Chats {
         return { ok: false, error: `Could not rewind ${t.name}${done}: ${e instanceof Error ? e.message : String(e)}` };
       }
     }
-    for (const t of trees) await checkpoints.drop(t.path, chatId, n).catch((e) => log.warn("checkpoints", `chat ${chatId}: later turns of ${t.name} not dropped: ${String(e)}`));
-    // The session goes, and its id: the next message starts a fresh one (for Claude and Copilot alike).
+    // The session goes, and its id: the next message starts a fresh one (for Claude and Copilot alike). Undo brings it back.
     this.stop(chatId);
-    this.truncateAfter(chatId, kept.events.at(-1)!.id);
+    const keptId = kept.events.at(-1)!.id;
+    const cut = this.truncateAfter(chatId, keptId);
+    writeFileSync(this.rewoundFile(chatId), cut ?? "");
     const history = join("history", `${slug(chat.repo ? `${chat.repo}-${chat.title}` : chat.title)}-turn-${n}.md`);
     mkdirSync(join(feature.folder, "history"), { recursive: true });
     writeFileSync(join(feature.folder, history), transcriptMarkdown(chat, kept.events));
-    this.store.update((s) => ({ ...s, chats: s.chats.map((c) => (c.id === chatId ? { ...withoutSession(c), history } : c)) }));
+    const rewound: NonNullable<Chat["rewound"]> = { turn: n, at: new Date().toISOString(), repos: restored, keptId, ...(chat.sessionId ? { sessionId: chat.sessionId } : {}), ...(chat.history ? { history: chat.history } : {}) };
+    this.store.update((s) => ({ ...s, chats: s.chats.map((c) => (c.id === chatId ? { ...withoutSession(c), history, rewound } : c)) }));
     const at = new Date().toISOString();
     this.record(chatId, { t: "continued", id: randomUUID(), from: feature.name, archivedAt: at, history, how: "rewind", turn: n, at });
     this.emit(chatId, { t: "status", running: false, queued: [] });
     return { ok: true, value: { restored, history } };
+  }
+
+  /**
+   * Undoes the chat's last rewind, until its next message: the worktrees that went back are as they were just before it
+   * (the branch, the files, the untracked ones), its later turns are saved again, the transcript is whole again, and the
+   * next message resumes the session it had. Refused while any chat in the feature is at work, and when a worktree changed
+   * since the rewind (undoing would lose that).
+   */
+  async undoRewind(chatId: string): Promise<Result<{ restored: string[] }>> {
+    const chat = this.chat(chatId);
+    const feature = chat && this.store.get().features.find((f) => f.id === chat.featureId);
+    if (!chat || !feature) return { ok: false, error: "Unknown chat." };
+    const rw = chat.rewound;
+    if (!rw) return { ok: false, error: "This chat has no rewind to undo: it went on since, or was never rewound." };
+    if (feature.archived) return { ok: false, error: "This feature is archived." };
+    const busy = this.busyIds().filter((b) => this.chat(b.chatId)?.featureId === feature.id);
+    if (busy.length) return { ok: false, error: `Agents are working in this feature (${busy.map((b) => this.chat(b.chatId)?.title ?? b.chatId).join(", ")}): stop them, or wait for their turns to end, before undoing the rewind.` };
+    const file = this.rewoundFile(chatId);
+    if (!existsSync(file)) return { ok: false, error: "The conversation the rewind cut is no longer kept." };
+    const trees = this.worktreesOf(chatId);
+    const back = trees.filter((t) => rw.repos.includes(t.name));
+    const lost = rw.repos.filter((name) => !back.some((t) => t.name === name));
+    if (lost.length) return { ok: false, error: `Not undone: ${lost.join(", ")} ${lost.length === 1 ? "is" : "are"} no longer in this feature.` };
+    const refusals = (await Promise.all(back.map(async (t) => checkpoints.undoRefusal(t.path, chatId, rw.turn).then((why) => (why ? `${t.name}: ${why}` : null))))).filter(Boolean);
+    if (refusals.length) return { ok: false, error: `Not undone. ${refusals.join(" ")}` };
+    const restored: string[] = [];
+    for (const t of back) {
+      try {
+        await checkpoints.undoRewind(t.path, chatId);
+        restored.push(t.name);
+      } catch (e) {
+        const done = restored.length ? ` (${restored.join(", ")} already came back)` : "";
+        return { ok: false, error: `Could not undo the rewind in ${t.name}${done}: ${e instanceof Error ? e.message : String(e)}` };
+      }
+    }
+    for (const t of trees.filter((x) => !rw.repos.includes(x.name))) await checkpoints.unpark(t.path, chatId).catch((e) => log.warn("checkpoints", `chat ${chatId}: parked turns of ${t.name} not put back: ${String(e)}`));
+    // The transcript as it was: the rewind's marker goes, the cut part comes back.
+    this.stop(chatId);
+    this.truncateAfter(chatId, rw.keptId);
+    appendFileSync(this.file(chatId), readFileSync(file, "utf8"));
+    rmSync(file, { force: true });
+    this.summaries.delete(chatId);
+    if (chat.history && chat.history !== rw.history) rmSync(join(feature.folder, chat.history), { force: true });
+    this.store.update((s) => ({
+      ...s,
+      chats: s.chats.map((c) => {
+        if (c.id !== chatId) return c;
+        const { rewound: _r, history: _h, ...rest } = withoutSession(c);
+        return { ...rest, ...(rw.sessionId ? { sessionId: rw.sessionId } : {}), ...(rw.history ? { history: rw.history } : {}) };
+      }),
+    }));
+    this.emit(chatId, { t: "status", running: false, queued: [] });
+    return { ok: true, value: { restored } };
+  }
+
+  /** The chat went on after a rewind (a message was sent): the rewind can no longer be undone, and what it kept for that goes. */
+  private forgetRewind(chatId: string): void {
+    const chat = this.chat(chatId);
+    if (!chat?.rewound) return;
+    this.store.update((s) => ({ ...s, chats: s.chats.map((c) => (c.id === chatId ? (({ rewound: _r, ...rest }) => rest)(c) : c)) }));
+    rmSync(this.rewoundFile(chatId), { force: true });
+    for (const t of this.worktreesOf(chatId)) void checkpoints.dropUndo(t.path, chatId).catch((e) => log.warn("checkpoints", `chat ${chatId}: the rewind's undo in ${t.name} not dropped: ${String(e)}`));
   }
 
   /** Shows the agent's repo suggestions as a card in the chat. */
@@ -1071,6 +1153,7 @@ export class Chats {
 
   /** Saves a lasting event (stamped with the time, for the activity feed) and sends it to the window. */
   private record(chatId: string, e: LastingEvent): void {
+    if (e.t === "user") this.forgetRewind(chatId);
     const stamped = { ...e, at: (e as { at?: string }).at ?? new Date().toISOString() } as LastingEvent;
     const kept = this.summary(chatId);
     // A transcript cut off mid-line gets its newline first, so this event is a line of its own and not lost with the torn one.

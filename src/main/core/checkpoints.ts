@@ -12,6 +12,12 @@ import { git, run } from "./run.ts";
 /** Where turn checkpoints live in a repo: under refs/, outside refs/heads and refs/tags (no branch, never pushed). */
 export const TURN_REFS = "refs/devtools/turns";
 export const turnRef = (chatId: string, n: number) => `${TURN_REFS}/${chatId}/${n}`;
+/**
+ * A rewind that can still be undone: the worktree as it was just before it (`undo`), and the turns after the one it
+ * went back to, parked (`undo-<n>`). Not numbers, so `list` and `drop(…, after)` leave them be; `drop` of all takes them.
+ */
+const undoRef = (chatId: string) => `${TURN_REFS}/${chatId}/undo`;
+const parkedRef = (chatId: string, n: number) => `${TURN_REFS}/${chatId}/undo-${n}`;
 
 /** Who the hidden commits are by: fixed, so a machine without git's user.name/user.email can still take them. */
 const IDENTITY = {
@@ -25,11 +31,11 @@ const IDENTITY = {
 export type Checkpoint = { n: number; sha: string; parent: string; at: string };
 
 /**
- * Saves the worktree as it is now as checkpoint `n` of the chat and returns its commit. The temporary index starts
- * as a copy of the real one (its file stamps spare `git add` from hashing every file again), or from HEAD when the
- * worktree has none yet; either way `git add -A` makes it the worktree's content.
+ * The worktree's content now (tracked and untracked files, ignored ones left out) as a tree, through a temporary
+ * index: it starts as a copy of the real one (its file stamps spare `git add` from hashing every file again), or
+ * from HEAD when the worktree has none yet; either way `git add -A` makes it the worktree's content.
  */
-export async function snapshot(worktree: string, chatId: string, n: number): Promise<string> {
+async function treeNow(worktree: string): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "turn-"));
   const index = join(dir, "index");
   try {
@@ -38,14 +44,24 @@ export async function snapshot(worktree: string, chatId: string, n: number): Pro
     if (existsSync(real)) copyFileSync(real, index);
     else await run("git", ["read-tree", "HEAD"], worktree, env);
     await run("git", ["add", "-A"], worktree, env);
-    const tree = (await run("git", ["write-tree"], worktree, env)).trim();
-    const head = await git(worktree, "rev-parse", "HEAD");
-    const sha = (await run("git", ["commit-tree", tree, "-p", head, "-m", `turn ${n}`], worktree, env)).trim();
-    await git(worktree, "update-ref", turnRef(chatId, n), sha);
-    return sha;
+    return (await run("git", ["write-tree"], worktree, env)).trim();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** Saves the worktree as it is now as a commit on `ref`, whose parent is HEAD; returns the commit. */
+async function saveAs(worktree: string, ref: string, message: string): Promise<string> {
+  const tree = await treeNow(worktree);
+  const head = await git(worktree, "rev-parse", "HEAD");
+  const sha = (await run("git", ["commit-tree", tree, "-p", head, "-m", message], worktree, IDENTITY)).trim();
+  await git(worktree, "update-ref", ref, sha);
+  return sha;
+}
+
+/** Saves the worktree as it is now as checkpoint `n` of the chat and returns its commit. */
+export async function snapshot(worktree: string, chatId: string, n: number): Promise<string> {
+  return saveAs(worktree, turnRef(chatId, n), `turn ${n}`);
 }
 
 /** The chat's checkpoints in the worktree's repo, by turn. */
@@ -138,4 +154,63 @@ export async function copy(worktree: string, fromChat: string, toChat: string, n
 export async function dropTurns(f: Pick<Feature, "repos" | "dropped">, chatIds: string[]): Promise<void> {
   const roots = new Set([...f.repos, ...(f.dropped ?? [])].map((r) => r.source).filter((p) => existsSync(p)));
   for (const root of roots) for (const id of chatIds) await drop(root, id).catch(() => {});
+}
+
+/**
+ * Before the chat is rewound to turn `n` here: the worktree as it is now is saved (`undo`), and the checkpoints after
+ * `n` are parked rather than deleted, so `undoRewind` can bring both back. A rewind undone or given up before is gone.
+ */
+export async function keepForUndo(worktree: string, chatId: string, n: number): Promise<void> {
+  await dropUndo(worktree, chatId);
+  await saveAs(worktree, undoRef(chatId), `before rewind to turn ${n}`);
+  await park(worktree, chatId, n);
+}
+
+/** Parks the chat's checkpoints after turn `n` here (a worktree the rewind does not take back keeps its files). */
+export async function park(worktree: string, chatId: string, n: number): Promise<void> {
+  for (const c of await list(worktree, chatId)) {
+    if (c.n <= n) continue;
+    await git(worktree, "update-ref", parkedRef(chatId, c.n), c.sha);
+    await git(worktree, "update-ref", "-d", turnRef(chatId, c.n));
+  }
+}
+
+/**
+ * Why the rewind to turn `n` cannot be undone here, or null when it can: there must be a state from before it, and the
+ * worktree must still be as the rewind left it (turn `n`'s files on its commit), or undoing would lose what changed since.
+ */
+export async function undoRefusal(worktree: string, chatId: string, n: number): Promise<string | null> {
+  const before = await git(worktree, "rev-parse", "--verify", "--quiet", undoRef(chatId)).catch(() => "");
+  if (!before) return "its state from before the rewind was not saved.";
+  const cp = await find(worktree, chatId, n);
+  if (!cp) return `turn ${n} is no longer saved.`;
+  const head = await git(worktree, "rev-parse", "HEAD");
+  if (head !== cp.parent) return "commits were made since the rewind: undoing it would lose them.";
+  if ((await treeNow(worktree)) !== (await git(worktree, "rev-parse", `${cp.sha}^{tree}`))) return "files changed since the rewind: undoing it would lose those changes.";
+  return null;
+}
+
+/** Undoes the rewind here (check `undoRefusal` first): the worktree as it was just before it, and its later turns back. */
+export async function undoRewind(worktree: string, chatId: string): Promise<void> {
+  await restore(worktree, await git(worktree, "rev-parse", undoRef(chatId)));
+  await unpark(worktree, chatId);
+}
+
+/** The parked turns back as the chat's checkpoints, and the state from before the rewind dropped (the worktree is left as it is). */
+export async function unpark(worktree: string, chatId: string): Promise<void> {
+  const out = await git(worktree, "for-each-ref", "--format=%(refname)%09%(objectname)", `${TURN_REFS}/${chatId}/`);
+  for (const line of out.split("\n").filter(Boolean)) {
+    const [ref, sha] = line.split("\t");
+    const m = /\/undo-(\d+)$/.exec(ref);
+    if (!m) continue;
+    await git(worktree, "update-ref", turnRef(chatId, Number(m[1])), sha);
+    await git(worktree, "update-ref", "-d", ref);
+  }
+  await git(worktree, "update-ref", "-d", undoRef(chatId)).catch(() => {});
+}
+
+/** Gives up a rewind's undo here (the chat went on): its saved state and parked turns go. */
+export async function dropUndo(worktree: string, chatId: string): Promise<void> {
+  const out = await git(worktree, "for-each-ref", "--format=%(refname)", `${TURN_REFS}/${chatId}/`);
+  for (const ref of out.split("\n").filter((r) => /\/undo(-\d+)?$/.test(r))) await git(worktree, "update-ref", "-d", ref);
 }

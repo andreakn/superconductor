@@ -47,7 +47,7 @@ export function TurnsPanel({ chat, running, onClose, onRewound }: { chat: Chat; 
       [
         `${where} go${t.repos.length === 1 ? "es" : ""} back to how ${t.repos.length === 1 ? "it was" : "they were"} after turn ${t.n}: changes made since are lost (edits, and commits not pushed). Untracked files made since are deleted; ignored files (.env, node_modules) stay.`,
         later ? `The conversation after turn ${t.n} (${later} turn${later === 1 ? "" : "s"}) is removed from this chat.` : "Nothing in the conversation is removed: this is its last turn.",
-        `${agent} starts a new session with your next message and can read the conversation so far.`,
+        `${agent} starts a new session with your next message and can read the conversation so far. Until then, Undo rewind (here in Turns) brings it all back.`,
       ].join("\n\n"),
       { title: `Rewind to turn ${t.n}?`, ok: "Rewind", danger: true },
     );
@@ -59,6 +59,15 @@ export function TurnsPanel({ chat, running, onClose, onRewound }: { chat: Chat; 
     onRewound();
     load();
   };
+  const undo = async () => {
+    setBusy(true);
+    const r = await api.undoRewind(chat.id);
+    setBusy(false);
+    if (!r.ok) return void tell(r.error, "Rewind not undone");
+    onRewound();
+    load();
+  };
+  const rw = chat.rewound;
   return (
     <div className="turns-panel">
       <div className="turns-head">
@@ -69,6 +78,17 @@ export function TurnsPanel({ chat, running, onClose, onRewound }: { chat: Chat; 
           ✕
         </button>
       </div>
+      {rw && (
+        <div className="turns-undo">
+          <span className="small">
+            Rewound to turn {rw.turn} at {when(rw.at)}. Until your next message, Undo rewind brings back {rw.repos.map(repoLabel).join(", ")} as {rw.repos.length === 1 ? "it was" : "they were"} and the
+            conversation after it.
+          </span>
+          <button disabled={busy || running} onClick={() => void undo()} title={running ? "Not while the agent is working" : "Back to how this chat and its worktrees were just before the rewind"}>
+            Undo rewind
+          </button>
+        </div>
+      )}
       {turns === null ? (
         <div className="muted small">Loading…</div>
       ) : turns.length === 0 ? (

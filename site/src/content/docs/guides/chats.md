@@ -66,6 +66,8 @@ Every turn is saved when it ends: a chat in a feature keeps, per turn, how its w
 
 Rewind is refused while any chat of the feature is working, and when commits made since that turn are already pushed: pushed history is never rewritten.
 
+A rewind can be undone until your next message: it saves the worktrees as they were just before it (uncommitted and untracked work too) and keeps the later turns and the cut conversation. **Undo rewind**, at the top of Turns, brings all of it back, and the agent carries on in the session it had. It is refused when a worktree changed after the rewind (undoing would lose that change); your next message in the chat lets the undo go.
+
 **Fork…** in the feature header makes a new feature as this one was after a turn: pick the chat and the turn, the title and the musicians. Each gets a new branch from where it was at that turn, with that turn's uncommitted work; the chats come along up to then, and the agents read them in `history/`. It plays in the same orchestra, with the same Jira task, brief and plan, as [Encore](../features/#archive-or-delete) does for an archived feature. The feature you forked stays as it is.
 
 ![The Fork… dialog: chat, turn, title and musicians](../../../assets/screenshots/fork-dark.png)

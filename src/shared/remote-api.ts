@@ -41,7 +41,7 @@ const REMOTE_ALLOWED_LIST = [
   "archived:list", "archived:chat", "archived:docs", "archived:continue",
   "platform:next", "platform:supersede",
   "app:logPath", "app:doctor", "app:checkForUpdate", "app:updateStart", "app:updateStatus", "app:agentsWorking", "app:agentsWorkingList", "app:agentsOverview", "app:stopSubagent",
-  "chat:create", "chat:startRepo", "chat:answerProposal", "chat:models", "chat:commands", "chat:remove", "chat:events", "chat:turns", "chat:rewind", "chat:usage", "chat:activity", "chat:send", "chat:sendUser", "chat:attach", "chat:interrupt", "chat:cancelQueued", "chat:steerQueued", "chat:answerPermission", "chat:answerQuestion", "chat:mcpSignIn", "chat:configure",
+  "chat:create", "chat:startRepo", "chat:answerProposal", "chat:models", "chat:commands", "chat:remove", "chat:events", "chat:turns", "chat:rewind", "chat:undoRewind", "chat:usage", "chat:activity", "chat:send", "chat:sendUser", "chat:attach", "chat:interrupt", "chat:cancelQueued", "chat:steerQueued", "chat:answerPermission", "chat:answerQuestion", "chat:mcpSignIn", "chat:configure",
   "docs:get", "docs:write", "docs:writeRepoBrief", "docs:tick", "docs:todo", "docs:addTodo", "docs:note", "docs:status",
   "scratch:list", "scratch:read", "scratch:write", "scratch:create", "scratch:delete", "scratch:noteToSelf",
   "attachments:list",

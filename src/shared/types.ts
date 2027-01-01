@@ -2055,6 +2055,8 @@ export type SuperconductorApi = {
   chatTurns(chatId: string): Promise<ChatTurn[]>;
   /** Rewinds a chat to turn `n`: its worktrees as they were then, its transcript cut there, a fresh agent session next. */
   rewindChat(chatId: string, n: number): Promise<Result<{ restored: string[]; history: string }>>;
+  /** Undoes the chat's last rewind, until its next message (Chats.undoRewind). */
+  undoRewind(chatId: string): Promise<Result<{ restored: string[] }>>;
   /** A new feature forked from this one at turn `n` of one of its chats: its worktrees and chats as they were then. */
   forkFeature(featureId: string, chatId: string, n: number, opts: { repos: string[]; title?: string }): Promise<Result<Feature>>;
   /** What a chat's turns used since its conversation last started over (cost, tokens, models). */

@@ -40,10 +40,10 @@ to this index, under every area it is about.
 - **Repo config, local files, scripts, Run and terminals**: 4, 31–38, 69, 70, 79–86, 88,
   117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393, 395
 - **Changes, files and diffs**: 26–30, 129, 135, 136, 149, 172, 187, 224, 298, 369, 373,
-  374, 387
+  374, 387, 414
 - **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
   170, 198, 214, 219, 256, 261, 262, 264, 271a, 272a, 276, 280, 293, 294, 316, 321, 358,
-  363, 366, 371, 377, 379, 387, 394
+  363, 366, 371, 377, 379, 387, 394, 414
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
   383, 400, 402, 408
@@ -4579,3 +4579,15 @@ A wish held for its risk (or in a shadow trial, or with merging or opening the P
 - **`merged()` keeps the run's usage when the feature is gone**: `refreshUsage` would read its forgotten chats as nothing.
 - Not done: a PR closed (not merged) after the feature went still asks the user, as before.
 - **OS note:** `gh` through `execFile`, the same on every OS.
+
+## 414. Undo rewind, until the chat's next message
+
+Rewind (#112) restored a turn's checkpoint and deleted every later one, so the state it replaced (the later turns, and the work since the last turn that no checkpoint held) was gone for good, and so was the conversation it cut. Found in the January 2027 competitor re-scan (recommendation 2); Conductor keeps its checkpoints outside git for the same reason.
+
+- **Kept before anything moves** (`checkpoints.keepForUndo`): each worktree that goes back is saved as it is now on `refs/devtools/turns/<chat>/undo` (the same temporary-index commit as a checkpoint, parent HEAD), and the checkpoints after the turn are *parked* on `…/undo-<n>`, not deleted. A worktree without that turn's checkpoint only has its later turns parked. Neither name is a number, so `list` and `drop(…, after)` pass them by, and `drop` of all (closing the chat, archiving) takes them. A failure while keeping puts the parked turns back and refuses the rewind.
+- **The cut conversation is kept beside the transcript** (`<chat>.jsonl.rewound`; `truncateAfter` now returns what it cut), and `Chat.rewound` says the turn, the repos that went back, the last event kept, and the session id and history the chat had.
+- **Undo rewind** (`Chats.undoRewind`, `chat:undoRewind`, allow-listed for Offstage with one string argument): refused while any chat in the feature works, and per worktree (`checkpoints.undoRefusal`) when HEAD is no longer the turn's commit or the files differ from the turn's checkpoint: undoing would lose what changed since the rewind. Otherwise each worktree is restored to its `undo` state (the branch forward to where it was, the files, untracked ones untracked again), the parked turns come back, the transcript is cut back to the last kept event (the rewind's marker goes) and the kept part appended, the rewind's `history/` file is deleted, and the old session id and history are put back, so the next message resumes the session as if the rewind never happened.
+- **The next message lets it go** (`forgetRewind`, on any `user` event recorded in the chat): `Chat.rewound` is cleared, the kept file deleted and the undo refs dropped in the background. So an undo can never restore over work the agent did after the rewind.
+- **In the window**: a bar at the top of Turns ("Rewound to turn n at … Undo rewind"), disabled while the agent works; Rewind's confirm says it can be undone from there.
+- Not done: undo after the next message; undo from the chat's rewind marker or Offstage's phone layout (the channel is there).
+- **OS note:** plain `git` through `execFile` and Node's fs, the same on every OS.
