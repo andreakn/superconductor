@@ -18,7 +18,7 @@ to this index, under every area it is about.
   340–342, 344, 346, 348, 353, 362, 365, 382, 389, 403
 - **Wishes, Commissions and Slack**: 241–245, 253, 255, 259, 260, 269, 270a, 270b, 271b,
   272a, 275, 280, 294, 309, 334, 337, 338, 344, 345, 347, 349–352, 357, 367, 375, 380,
-  383, 388, 391, 393, 399
+  383, 388, 391, 393, 399, 413
 - **Autopilot and revisions**: 222, 257, 271b, 279, 281, 284, 289, 314, 329, 343, 363,
   366, 372, 378
 - **Jira, Planning, to-dos and notes**: 71–74, 78, 87, 90, 91, 95, 102, 169, 179–181,
@@ -4568,3 +4568,14 @@ The first round of wishes after the user tried it. What changed, and why it is s
 - The number itself is in the colour too: a thin line is not seen from the chair.
 - **A line that shows how full is in its colour also when that is green**, for the user's own scripts too.
 - **OS note:** nothing new.
+
+## 413. Max hours counts a wish's work, not its wait for you; a hand merge after the feature is gone is a merge
+
+A wish held for its risk (or in a shadow trial, or with merging or opening the PR left to the user) was escalated after Max hours (default 2) counted from `startedAt`, as if it had stalled: "needs you" for something that already waited for you. And once the user merged the held PR by hand, the sketch archived itself and was forgotten, so the next tick said "Its feature or repo is gone." (`Supervisor.advance`), or, paused, logged the issue closed by the merge as `issue-closed`. Found in the January 2027 competitor re-scan (recommendation 1).
+
+- **A wait for the user is not the wish's time** (`waitsForUser`, `workedMs`, `Supervisor.trackHold`): `riskNoted`, `prLeft`, or a waiting text that starts with `YOU_TO_MERGE` (auto-merge or merging off). `WishRun.heldSince` is set at the first tick that sees the wait, and the wait's length goes to `heldMs` at the first tick that no longer does; Max hours compares `workedMs` (since `startedAt`, less both). Reckoned as the run stood after the last tick, so a wait is counted up to 30 s late at either end. Carrying on after the user (`clockAfresh`) clears both with `startedAt`.
+- **The budget and Max turns already skipped a held run** (`!r.riskNoted`); their counts do not grow while it waits, so nothing changes there.
+- **A feature that is gone (or archived) asks GitHub for its PR by number** (`SupervisorDeps.prState`, `gh pr view --repo`) before asking the user: merged, by anyone, is `merged-by-you` in `verdicts.jsonl`, with the usual 🎉 comment. Also when the wish was paused (`resumeIfAnswered`), before the issue-closed check, since the merge closes the issue. GitHub not answering throws: the tick shows the trouble and tries again, rather than asking the user about a feature that is simply archived.
+- **`merged()` keeps the run's usage when the feature is gone**: `refreshUsage` would read its forgotten chats as nothing.
+- Not done: a PR closed (not merged) after the feature went still asks the user, as before.
+- **OS note:** `gh` through `execFile`, the same on every OS.

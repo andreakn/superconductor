@@ -6,7 +6,7 @@ import { type Ask, describeAsk } from "../src/shared/asks.ts";
 import type { Chat } from "../src/shared/chat.ts";
 import type { PrDetails } from "../src/shared/github.ts";
 import type { Feature, MergeShadow, UnsupervisedSettings, VerdictRecord, Wish, WishAgents, WishRun, WishStage } from "../src/shared/types.ts";
-import { agentsFor, answerComment, answersSince, backoffMs, chatAnswerComment, FROM_CHAT, MAX_ATTEMPTS, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, retryPrompt, STALL_MS, Supervisor, type SupervisorDeps, type WishIssue } from "../src/main/core/supervisor.ts";
+import { agentsFor, answerComment, answersSince, backoffMs, chatAnswerComment, FROM_CHAT, MAX_ATTEMPTS, mayTake, mergeReadiness, needsBaseMerge, nextConflictCount, pickWishes, retryPrompt, STALL_MS, Supervisor, type SupervisorDeps, waitsForUser, type WishIssue, workedMs } from "../src/main/core/supervisor.ts";
 import { stageOf } from "../src/main/core/wishes.ts";
 import { WISH_STAGE_LABELS } from "../src/shared/types.ts";
 import { WISH_CHAT_TITLE } from "../src/shared/wishchat.ts";
@@ -124,6 +124,8 @@ function world(
   let baseMerged = true;
   let feature: Feature | undefined;
   let thePr: PrDetails | null = null;
+  /** What GitHub says of the PR by its number (prState): a wish whose feature is gone asks it. */
+  let prStateNow: string | Error = "OPEN";
   const merged: number[] = [];
   const configured: { chat: string; model?: string; effort?: string }[] = [];
   const paused: string[] = [];
@@ -207,6 +209,10 @@ function world(
       interrupt: async () => {},
     },
     pr: async () => thePr,
+    prState: async () => {
+      if (prStateNow instanceof Error) throw prStateNow;
+      return prStateNow;
+    },
     head: async () => "abc123",
     isAncestor: async () => baseMerged,
     merge: async (_p, n) => void merged.push(n),
@@ -239,6 +245,9 @@ function world(
     merged,
     tick: (ms = 1000) => ((clock.now += ms), undefined),
     setPr: (p: PrDetails | null) => void (thePr = p),
+    setPrState: (v: string | Error) => void (prStateNow = v),
+    /** Its feature is gone (archived by itself, and forgotten). */
+    dropFeature: () => void (feature = undefined),
     /** Whether the implementer's worktree has origin/<base> in its history (false: it aborted the merge). */
     setBaseMerged: (v: boolean) => void (baseMerged = v),
     setLabels: (l: string[]) => void (issue.labels = l),
@@ -1443,6 +1452,113 @@ test("only a wish held at medium can be marked OK", async () => {
   const r = await h.s.acceptRisk("web#1");
   assert.equal(r.ok, false);
   assert.equal(h.runs()[0].acceptedRisk, undefined);
+});
+
+test("waitsForUser and workedMs: a wait for the user, ended or still on, is not the wish's time", () => {
+  assert.equal(waitsForUser({ riskNoted: "high" }), true, "held for its risk");
+  assert.equal(waitsForUser({ prLeft: true }), true, "opening the PR left to you");
+  assert.equal(waitsForUser({ waitingFor: "you to merge PR #12 (auto-merge is off)" }), true);
+  assert.equal(waitsForUser({ waitingFor: "PR #12: checks running" }), false);
+  assert.equal(waitsForUser({}), false);
+  const t0 = Date.parse("2026-11-14T10:00:00Z");
+  const h = 3_600_000;
+  assert.equal(workedMs({ startedAt: new Date(t0).toISOString() }, t0 + 2 * h), 2 * h);
+  assert.equal(workedMs({ startedAt: new Date(t0).toISOString(), heldMs: 3 * h }, t0 + 4 * h), h, "an ended wait");
+  assert.equal(workedMs({ startedAt: new Date(t0).toISOString(), heldMs: h, heldSince: new Date(t0 + 2 * h).toISOString() }, t0 + 5 * h), h, "an ended wait and one still on");
+});
+
+test("Max hours counts the time a wish works, not the time its PR waits for you to merge it", async () => {
+  // Working past Max hours (2 by default): the user is asked.
+  const slow = world({ enabled: true });
+  await slow.s.tick();
+  slow.s.verdict("f1", slow.chats[0].id, { kind: "triage", ready: true, plan: "p", done: DONE });
+  slow.finish("Triage");
+  await slow.s.tick();
+  slow.tick(2 * 3_600_000 + 1000);
+  await slow.s.tick();
+  assert.equal(slow.runs()[0].stage, "needs-human");
+  assert.match(slow.runs()[0].note ?? "", /more than 2 hour/);
+
+  // Held at medium for the user for 3 hours: still held, and once marked OK it merges.
+  const w = world({ enabled: true });
+  await toOpenPrWith(w, { ...GOOD, risk: "medium", riskReason: "shared code" });
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].riskNoted, "medium", "held for the user");
+  await w.s.tick();
+  assert.ok(w.runs()[0].heldSince, "the wait is noted");
+  w.tick(3 * 3_600_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "pr", "waiting for you is not the wish's time");
+  assert.ok(!w.notes.some((n) => /needs you/.test(n)), "and nobody is told it needs them");
+  assert.equal((await w.s.acceptRisk("web#1", "you")).ok, true);
+  await w.s.tick();
+  assert.deepEqual(w.merged, [12], "merged at the next tick, not stopped for the hours it waited");
+  assert.equal(w.runs()[0].stage, "merged");
+});
+
+test("a held wish whose PR you merged by hand ends as merged, also once its feature archived itself", async () => {
+  const w = world({ enabled: true });
+  await toOpenPrWith(w, { ...GOOD, risk: "high", riskReason: "migrates data" });
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].riskNoted, "high", "held for the user");
+  // Merged by hand; the sketch archives itself (and is forgotten) before the next tick; the merge closed the issue.
+  w.setPrState("MERGED");
+  w.dropFeature();
+  w.setIssueOpen(false);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "merged");
+  assert.match(w.comments.at(-1)!, /Merged\*\* in #12 \(merged by you\)/);
+  assert.ok(!w.comments.some((c) => /feature or repo is gone/.test(c)), "not asked about a gone feature");
+  assert.deepEqual(w.verdicts.map((v) => v.decision), ["merged-by-you"]);
+
+  // GitHub cannot say: tried again at the next tick, nobody asked.
+  const t = world({ enabled: true });
+  await toOpenPrWith(t, { ...GOOD, risk: "high", riskReason: "migrates data" });
+  t.setPr(pr());
+  await t.s.tick();
+  t.tick(20_000);
+  await t.s.tick();
+  t.dropFeature();
+  t.setPrState(new Error("HTTP 502"));
+  await t.s.tick();
+  assert.equal(t.runs()[0].stage, "pr");
+  assert.match(t.runs()[0].waitingFor ?? "", /trouble: HTTP 502/);
+  t.setPrState("MERGED");
+  await t.s.tick();
+  assert.equal(t.runs()[0].stage, "merged");
+
+  // Gone with its PR still open: the user is asked, as before.
+  const g = world({ enabled: true });
+  await toOpenPrWith(g, { ...GOOD, risk: "high", riskReason: "migrates data" });
+  g.setPr(pr());
+  await g.s.tick();
+  g.dropFeature();
+  await g.s.tick();
+  assert.equal(g.runs()[0].stage, "needs-human");
+  assert.match(g.comments.at(-1)!, /Its feature or repo is gone/);
+});
+
+test("a wish waiting for you whose PR you merged by hand is merged, not closed, once its feature is gone", async () => {
+  const w = world({ enabled: true });
+  await toOpenPrWith(w, { ...GOOD, risk: "high", riskReason: "migrates data" });
+  w.setPr(pr());
+  await w.s.tick();
+  w.tick(20_000);
+  await w.s.tick();
+  // It had been paused for you (say, by an earlier escalation) while the PR was open.
+  w.d.saveRuns((runs) => runs.map((r) => ({ ...r, stage: "needs-human" as const })));
+  w.setPrState("MERGED");
+  w.dropFeature();
+  w.setIssueOpen(false);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "merged");
+  assert.deepEqual(w.verdicts.map((v) => v.decision), ["merged-by-you"], "the issue closed by the merge is not a \"closed\" verdict");
 });
 
 /** A world driven to an open PR whose verification was approved with `verdict` (the PR is the verifier's commit, abc123). */

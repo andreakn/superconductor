@@ -629,6 +629,10 @@ export type WishRun = {
   rounds: number;
   startedAt: string;
   updatedAt: string;
+  /** Since when it has only waited for the user (to merge or open its PR): that time is not counted against Max hours. */
+  heldSince?: string;
+  /** The time it only waited for the user since `startedAt`, in earlier waits that ended (ms). */
+  heldMs?: number;
   /** The triage chat, and the chat that verifies the current round. */
   triageChatId?: string;
   verifyChatId?: string;

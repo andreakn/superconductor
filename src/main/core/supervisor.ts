@@ -161,6 +161,8 @@ export type SupervisorDeps = {
   };
   /** The PR of the wish's repo in its feature (null: none). Throws when GitHub cannot be asked. */
   pr(featureId: string): Promise<PrDetails | null>;
+  /** A PR's state by its number in the repo (`path`: its checkout), as GitHub says it ("OPEN", "MERGED", "CLOSED"): for a wish whose feature is gone. Throws when GitHub cannot be asked. */
+  prState?(path: string, pr: number): Promise<string>;
   /** The commit checked out in the wish's worktree. */
   head(featureId: string): Promise<string>;
   /** Whether `ref` (e.g. origin/main) is in the history of the wish's worktree's HEAD. Rejects when git cannot tell (an unknown ref). */
@@ -221,6 +223,19 @@ const oneLine = (s: string, max = 300) => {
 
 /** What a wish waits for while opening its PR is left to the user. */
 const PR_LEFT = "you to open the PR (auto-create is off)";
+/** How a wish's waiting text starts while merging its PR is left to the user (held for its risk, or merging off). */
+const YOU_TO_MERGE = "you to merge PR #";
+
+/** Whether a wish only waits for the user: to merge its PR (held for its risk, in a shadow trial, or merging left to them), or to open it. */
+export function waitsForUser(r: Pick<WishRun, "riskNoted" | "prLeft" | "waitingFor">): boolean {
+  return Boolean(r.riskNoted || r.prLeft || r.waitingFor === PR_LEFT || r.waitingFor?.startsWith(YOU_TO_MERGE));
+}
+
+/** The time a wish has worked since it (last) started: less the time it only waited for the user, which Max hours does not count. */
+export function workedMs(r: Pick<WishRun, "startedAt" | "heldSince" | "heldMs">, now: number): number {
+  const waiting = r.heldSince ? Math.max(0, now - Date.parse(r.heldSince)) : 0;
+  return now - Date.parse(r.startedAt) - (r.heldMs ?? 0) - waiting;
+}
 /** What a wish waits for while one of its chats is stopped by the agent's usage limit. */
 const QUOTA_WAIT = "the usage limit to reset (or to be resumed)";
 const ACTIVE: WishStage[] = ["triaging", "implementing", "verifying", "pr"];
@@ -820,13 +835,45 @@ ${note}`);
     return this.d.runs().find((r) => r.key === key);
   }
 
+  /** The user let it carry on: Max hours counts afresh from now. */
+  private clockAfresh(): Pick<WishRun, "startedAt" | "heldSince" | "heldMs"> {
+    return { startedAt: new Date(this.d.now()).toISOString(), heldSince: undefined, heldMs: undefined };
+  }
+
+  /**
+   * A wait for the user starts or ends (as the run stood after the last tick): the time of one that ended is kept
+   * in heldMs, so Max hours counts only the time the wish worked.
+   */
+  private trackHold(r: WishRun): WishRun {
+    const held = waitsForUser(r);
+    if (held && !r.heldSince) return this.update(r.key, { heldSince: new Date(this.d.now()).toISOString() });
+    if (!held && r.heldSince) return this.update(r.key, { heldSince: undefined, heldMs: (r.heldMs ?? 0) + Math.max(0, this.d.now() - Date.parse(r.heldSince)) });
+    return r;
+  }
+
+  /** Whether the wish's PR was merged (by you, or anyone), asked of GitHub by its number: for a wish whose feature is gone. Throws when GitHub cannot say. */
+  private async mergedMeanwhile(r: WishRun, path: string): Promise<boolean> {
+    if (!r.pr || !this.d.prState) return false;
+    return (await this.d.prState(path, r.pr)) === "MERGED";
+  }
+
+  /**
+   * Its feature (or repo) is gone. A feature archives itself once its PR is merged, so a PR merged by hand while the
+   * wish waited for you ends it as merged; anything else is the user's to look at.
+   */
+  private async gone(r: WishRun, path: string | undefined): Promise<void> {
+    if (path && (await this.mergedMeanwhile(r, path))) return this.merged(r, path, r.pr!, "merged by you", "merged-by-you");
+    return this.escalate(r, "Its feature or repo is gone.");
+  }
+
   /** One step forward for a wish in flight, if its current step is done. */
   async advance(r: WishRun): Promise<void> {
     const f = r.featureId ? this.d.feature(r.featureId) : undefined;
     const path = this.d.repoPath(r.repo);
-    if (!f || !path) return this.escalate(r, "Its feature or repo is gone.");
+    if (!f || f.archived || !path) return this.gone(r, path);
     const s = settingsWith(this.d.settingsOf(r.line));
-    if (this.d.now() - Date.parse(r.startedAt) > s.maxHours * 3_600_000) return this.escalate(r, `It has taken more than ${s.maxHours} hour(s).`);
+    r = this.trackHold(r);
+    if (workedMs(r, this.d.now()) > s.maxHours * 3_600_000) return this.escalate(r, `It has taken more than ${s.maxHours} hour(s).`);
     // What its chats used so far is kept on the run; Claude's cost counts against the budget (Copilot reports tokens only).
     r = this.refreshUsage(r, f.id);
     const spent = (r.usage?.costUsd ?? 0) - (r.budgetBase ?? 0);
@@ -969,8 +1016,8 @@ ${note}`);
         }
         if (r.conflicts && nextConflictCount(r.conflicts, pr) === 0) this.update(r.key, { conflicts: 0 });
         if (f.revision?.[r.repo]?.usedUp?.length) return this.escalate(r, `The revisions ran out (${f.revision[r.repo].usedUp!.join(", ")}): Copilot's comments or CI need you.`);
-        if (!autoOn(f, "merge")) return this.waiting(r, `you to merge PR #${pr.number} (auto-merge is off)`);
-        if (s.merge === false) return this.waiting(r, `you to merge PR #${pr.number} (merging is off for this orchestra)`);
+        if (!autoOn(f, "merge")) return this.waiting(r, `${YOU_TO_MERGE}${pr.number} (auto-merge is off)`);
+        if (s.merge === false) return this.waiting(r, `${YOU_TO_MERGE}${pr.number} (merging is off for this orchestra)`);
         const now = this.run(r.key);
         // A shadow trial of a raised "Merges up to": merged by itself only up to where it was raised from, until it is passed.
         const shadow = this.activeShadow(r.line, s);
@@ -1088,7 +1135,8 @@ ${note}`);
 
   /** `decision`: how it came to be merged (default: by itself, or after you marked it OK). */
   private async merged(r: WishRun, path: string, pr: number, how?: string, decision?: VerdictDecision): Promise<void> {
-    if (r.featureId) r = this.refreshUsage(r, r.featureId);
+    // A feature that is gone has no chats to count: the usage kept on the run stands.
+    if (r.featureId && this.d.feature(r.featureId)) r = this.refreshUsage(r, r.featureId);
     const cost = r.usage?.costUsd;
     await this.io(r).comment(path, r.number, `🎉 **Merged** in #${pr}${how ? ` (${how})` : ""}${cost ? `. It cost ${money(cost)} of Claude usage in ${r.rounds + 1} round(s)` : ""}.`).catch(this.swallow("comment"));
     await this.io(r).setStage(path, r.number, "merged").catch(this.swallow("setStage"));
@@ -1434,7 +1482,7 @@ ${note}`);
       if (r.featureId) this.d.log(r.featureId, `Unsupervised: PR #${pr} waits for you: ${why}.`);
       this.d.notify(`${r.key}: PR #${pr} waits for you to merge: ${why}`);
     }
-    return this.waiting(r, `you to merge PR #${pr}: ${why}`);
+    return this.waiting(r, `${YOU_TO_MERGE}${pr}: ${why}`);
   }
 
   /** The usage its chats report, kept on the run when it changed. */
@@ -1663,6 +1711,8 @@ ${note}`);
     const f = r.featureId ? this.d.feature(r.featureId) : undefined;
     const pr = f && !f.archived ? await this.d.pr(f.id).catch(() => null) : null;
     if (pr?.state === "MERGED") return this.merged(r, path, pr.number, "merged by you", "merged-by-you");
+    // Its feature archived itself (or went) once you merged its PR by hand: merged all the same.
+    if ((!f || f.archived) && (await this.mergedMeanwhile(r, path))) return this.merged(r, path, r.pr!, "merged by you", "merged-by-you");
     if (!(await this.io(r).open(path, r.number))) {
       this.endVerdict(r, "issue-closed", pr?.state === "OPEN" ? "open" : pr?.state === "CLOSED" ? "closed" : "none");
       this.update(r.key, { stage: "merged", note: "Its issue was closed.", waitingFor: undefined });
@@ -1674,7 +1724,7 @@ ${note}`);
     const stage = this.pausedStage(r);
     if (r.answeredInChat && stage && this.inChatAnswered(r)) {
       await this.io(r).setStage(path, r.number, stage);
-      this.update(r.key, { stage, note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0, turnsBase: this.d.turns?.(f.id) ?? 0, ...FRESH_ATTEMPT });
+      this.update(r.key, { stage, note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, ...this.clockAfresh(), budgetBase: r.usage?.costUsd ?? 0, turnsBase: this.d.turns?.(f.id) ?? 0, ...FRESH_ATTEMPT });
       this.d.resume(f.id);
       this.d.log(f.id, `Unsupervised: answered in its chat; carrying on (${stage}).`);
       return;
@@ -1682,7 +1732,7 @@ ${note}`);
     const labels = await this.io(r).labels(path, r.number);
     if (labels.includes("sc:needs-human")) return;
     await this.io(r).setStage(path, r.number, "triaging");
-    this.update(r.key, { stage: "triaging", note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, startedAt: new Date(this.d.now()).toISOString(), budgetBase: r.usage?.costUsd ?? 0, turnsBase: this.d.turns?.(f.id) ?? 0, ...FRESH_ATTEMPT, reverifies: 0, reverifying: undefined, reproducing: undefined, verifyRestarts: 0, ...CONFLICT_DONE });
+    this.update(r.key, { stage: "triaging", note: undefined, questions: undefined, askingChatId: undefined, pausedFrom: undefined, answeredInChat: undefined, ...this.clockAfresh(), budgetBase: r.usage?.costUsd ?? 0, turnsBase: this.d.turns?.(f.id) ?? 0, ...FRESH_ATTEMPT, reverifies: 0, reverifying: undefined, reproducing: undefined, verifyRestarts: 0, ...CONFLICT_DONE });
     this.d.resume(f.id);
     await this.triage(r.key, f, { number: r.number, repo: r.repo }, "The user has answered (see the issue's comments). Work done so far is in the repo; plan the rest.");
   }

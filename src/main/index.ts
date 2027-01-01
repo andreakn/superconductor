@@ -2328,6 +2328,11 @@ const supervisor = new Supervisor({
   },
   // Just the PR (not the whole feature status: that also fetches, reads tags and runs scripts).
   pr: (featureId) => repoPr(featureOrThrow(featureId).repos[0]),
+  prState: async (path, n) => {
+    const slug = await slugOf(path);
+    if (!slug) throw new Error("its origin is not on GitHub");
+    return (await github.prText(slug, n, path)).state;
+  },
   head: (featureId) => git(featureOrThrow(featureId).repos[0].path, "rev-parse", "HEAD"),
   // An unknown ref rejects (git cannot tell), rather than reading as "not merged".
   isAncestor: async (featureId, ref) => {
