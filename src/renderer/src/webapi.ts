@@ -290,6 +290,7 @@ function installBrowserApi(): void {
     onTuningChanged: on("tuning:changed"),
     onAuditionsChanged: on("auditions:changed"),
     onAutomationsChanged: on("automations:changed"),
+    onPauseChanged: on("pause:changed"),
     onCodaFinished: on("coda:finished"),
     onLessonsChanged: on("lessons:changed"),
     onOverlapsChanged: on("overlaps:changed"),

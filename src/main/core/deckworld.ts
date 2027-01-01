@@ -6,6 +6,7 @@ import { chatAttention, featureAttention } from "../../shared/attention.ts";
 import { type Chat, type ChatItem } from "../../shared/chat.ts";
 import { describeAsk } from "../../shared/asks.ts";
 import { type DeckAsk, type DeckFeature, type DeckProgram, type DeckRepo, deckLabel } from "../../shared/deck.ts";
+import type { PauseStatus } from "../../shared/pause.ts";
 import { shownPicture } from "../../shared/pictures.ts";
 import { nameLabel } from "../../shared/songs.ts";
 import { deployProgress, stageKind } from "../../shared/stages.ts";
@@ -53,6 +54,8 @@ export type DeckSources = {
   ask(id: string): DeckAsk | undefined;
   /** Chats that finished or stopped while the user looked elsewhere: how. */
   unread: ReadonlyMap<string, { ok: boolean; text?: string }>;
+  /** What a pause holds back (core/pause.ts), by feature. */
+  held?: PauseStatus["held"];
   overview(id: string): FeatureOverview | undefined;
   runs: Record<string, RunSummary>;
   programs: Record<string, DeckProgram[]>;
@@ -104,6 +107,7 @@ export class DeckWatch {
         ...(f.wish ? { wish: true as const } : {}),
         state,
         ...(busy ? { busy: true as const } : {}),
+        ...(s.held?.[f.id] ? { held: true as const } : {}),
         ...(line.waitingFor ? { waitingFor: line.waitingFor } : {}),
         since: this.since.get(f.id)?.at ?? now,
         ...(wants ? { wants: true as const } : {}),

@@ -27,3 +27,14 @@ How usage is attributed:
 - an archived feature's cost **per model** is estimated: its liner note keeps each model's share of the total (by cost, else tokens, else compute time), and the view gives each model that share of the cost.
 
 Standalone chats and Coda runs are not counted, as the liner notes do not count them. Nor is what an agent used to write a [liner note's summary](../liner-notes/#a-summary-by-an-agent): the note itself shows that.
+
+## Pause everything
+
+When your plan runs low, **Pause everything** on the **Agents** screen stops every agent, in every hall, and starts none by itself: wishes, automations, autopilot and answers to reviews wait too. On a [Stream Deck](../stream-deck/#pause-everything) it is a key.
+
+Then resume what cannot wait, a feature at a time: with **Resume this feature** in the banner over its message box, or just by writing in it or answering it. The rest stays paused until **Resume all**, in the left pane. Each chat that was stopped is then told to carry on where it was, and gets the messages that waited for it.
+
+- A chat that waits for your answer is left as it is: it uses nothing meanwhile.
+- Subagents and background commands a stopped chat had started end with it; the agent starts again those it still needs.
+- A pause lasts until you end it, also if you quit Superconductor in between.
+- It does not reach agents on other machines, or Claude Code in a terminal. The small questions Superconductor asks itself, such as for a liner note's summary, are still asked.

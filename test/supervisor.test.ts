@@ -2747,3 +2747,28 @@ test("a rubric item from .devtools/wish.md left ungraded or failed makes the ver
   assert.equal(v.approved, true);
   assert.equal(v.done?.length, 2);
 });
+
+test("while everything is paused a wish stays where it is with its claim alive, and no new one starts", async () => {
+  const w = world();
+  w.d.held = () => true;
+  await w.s.tick();
+  assert.deepEqual(w.runs(), [], "none started");
+  w.d.held = () => false;
+  await w.s.tick();
+  const [triage, asked] = [w.chats[0], w.sent.length];
+  // Its turn is stopped: it ended without a verdict, for which it would be asked again.
+  w.d.held = (id) => id === undefined || id === "f1";
+  w.finish("Triage");
+  const beat = w.runs()[0].beatAt;
+  w.tick(10 * 60_000);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "triaging");
+  assert.match(w.runs()[0].waitingFor ?? "", /resume/);
+  assert.equal(w.sent.length, asked);
+  assert.notEqual(w.runs()[0].beatAt, beat, "others still see that it is this one's");
+  // Resumed by itself: it goes on, though no other may start.
+  w.d.held = (id) => id === undefined;
+  assert.match(w.s.verdict("f1", triage.id, { kind: "triage", ready: true, plan: "x", done: DONE }), /Recorded/);
+  await w.s.tick();
+  assert.equal(w.runs()[0].stage, "implementing");
+});

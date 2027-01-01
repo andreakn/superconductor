@@ -8,6 +8,7 @@ import { elapsedShort, isBigContext, modelShort, type Subagent, tokensShort } fr
 import { useLocalLlms } from "./agents.ts";
 import { ModelOptions, useAgentModels } from "./Profiles.tsx";
 import { repoLabel } from "./labels.ts";
+import { PauseButton } from "./Pause.tsx";
 
 const api = window.superconductor;
 
@@ -39,6 +40,7 @@ export function AgentsScreen({ rows, onOpen }: { rows: AgentRow[] | null; onOpen
             {heavy > 0 && <span className="agents-heavy-note"> · {heavy} on xhigh or max</span>}
           </span>
         )}
+        <PauseButton />
       </header>
       <p className="muted small">
         Every agent at work now, in every hall: which feature, which chat, and the model and effort it runs on, with the subagents each started below it (their model, the context each request

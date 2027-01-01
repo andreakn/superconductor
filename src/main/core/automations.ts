@@ -61,6 +61,8 @@ export type AutomationDeps = {
   retire(featureId: string, mode: "archive" | "delete"): Promise<unknown>;
   log(featureId: string, text: string): void;
   warn(text: string, e?: unknown): void;
+  /** Everything is paused (core/pause.ts): none starts by itself. */
+  paused?(): boolean;
   /** The inbox's rows that are not automation runs. */
   others(): Pick<InboxInput, "wishes" | "auditions" | "tuning" | "tuneUps">;
   /** Something the screen shows changed. */
@@ -153,7 +155,8 @@ export class Automations {
     this.ticking = true;
     try {
       for (const f of this.d.runs()) await this.settle(f.id, true).catch((e) => this.d.warn(`could not settle the run ${f.name}`, e));
-      const next = this.due();
+      // While everything is paused a time that passes waits: it starts once, after.
+      const next = this.d.paused?.() ? undefined : this.due();
       if (next) {
         // Saved first: a crash from here on cannot start this time's run twice.
         this.patch(next.id, { firedAt: this.at() });

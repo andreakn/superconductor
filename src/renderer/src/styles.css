@@ -2260,6 +2260,9 @@ button.fight-icon:hover { background: var(--tint); }
 }
 
 /* The left pane's tabs: features, and standalone chats. */
+.pause-strip { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 8px; border: 1px solid var(--warn); border-radius: 6px; background: color-mix(in srgb, var(--warn) 12%, transparent); font-size: 12px; }
+.ws-paused { color: var(--warn); }
+.pause-strip span { flex: 1; min-width: 0; }
 .pane-tabs { display: flex; gap: 2px; margin: 0 0 10px; border-bottom: 1px solid var(--border); }
 /* Three tabs (Music, Chats, Wishes) share the sidebar's width: each on one line, its indicators tucked close. */
 .pane-tabs button { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: none; background: none; border-radius: 0; padding: 6px 2px; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; }

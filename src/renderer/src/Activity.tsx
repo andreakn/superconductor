@@ -27,7 +27,7 @@ function lineFor(chatId: string, e: ChatEvent, rel: (p: string) => string): Line
     case "question":
       return { at, chatId, icon: "?", text: e.questions.map((q) => q.question).join(" / "), tone: "ask" };
     case "result":
-      return e.ok ? null : { at, chatId, icon: "■", text: `stopped: ${e.error ?? "error"}`, tone: "error" };
+      return e.ok || e.paused ? null : { at, chatId, icon: "■", text: `stopped: ${e.error ?? "error"}`, tone: "error" };
     case "error":
       return { at, chatId, icon: "✗", text: e.text, tone: "error" };
     default:

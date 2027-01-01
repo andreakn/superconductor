@@ -46,7 +46,7 @@ function standardRows(page: string, c: DeckCtx): (DeckItem | null)[][] {
   if (page === "off") return [many("offdeck", keyless(c).length)];
   // More: the controls this deck has no key or dial for, the screens, and the rest.
   const all = [...Object.values(use.everywhere), ...use.dials("always").flatMap((d) => [d.press, d.turn])].map((x) => (x?.id === "nextBack" ? "next" : x?.id));
-  const missing = ["next", "answer", "talk", "changes", "run", "step", "new", "orchestra", "lot", "keep", ...(m.strip ? ["stripView"] : [])].filter((id) => !all.includes(id)).map((id) => item(id));
+  const missing = ["next", "answer", "talk", "changes", "run", "step", "pause", "new", "orchestra", "lot", "keep", ...(m.strip ? ["stripView"] : [])].filter((id) => !all.includes(id)).map((id) => item(id));
   const here = Object.values(use.everywhere).flatMap((x) => (x.id === "screen" ? [x.opt?.screen] : []));
   const rest = [
     item("back"),
