@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { fixCites, RUBRIC_TEXT } from "../../shared/verdict.ts";
-import { type Agent, type Chat, ATTACHED_MARK } from "../../shared/chat.ts";
+import { type Agent, type Chat, ATTACHED_MARK, type ToolFlavor } from "../../shared/chat.ts";
 import { type DoneGrade, FEATURE_SIZES, type ReproFinding, RISKS, RUBRIC_CRITERIA, type Risk, type Rubric, type RubricCriterion, type Feature, type FeatureRepo, type FeatureSize, type JiraAlignment, REPO_STATUSES, type WishVerdict, type RepoEntry, type RepoStatus, type Result, type RunOverview, type RunRepo, type RunScript, type Terminal, isChat, sizeOf } from "../../shared/types.ts";
 import { activeLessons, auditionLessonsText, isProposal, type Lesson, type LessonSource, lawsText, lessonsText, stage, TRIAL_FEATURES } from "../../shared/coda.ts";
 import type { Coda } from "./coda.ts";
@@ -1388,9 +1388,10 @@ export function superconductorCopilotTools(ctx: ToolContext): Tool[] {
   });
 }
 
-const name = (agent: "claude" | "copilot", claude: string) => {
+const name = (agent: ToolFlavor, claude: string) => {
   const t = TOOLS.find((x) => x.claude === claude)!;
-  return agent === "claude" ? `mcp__superconductor__${t.claude}` : t.copilot;
+  // An ACP agent names an MCP server's tools its own way (superconductor_X, superconductor/X…): the bare name says which.
+  return agent === "claude" ? `mcp__superconductor__${t.claude}` : agent === "acp" ? t.claude : t.copilot;
 };
 /** A Superconductor tool's name as the given agent knows it (given its Claude name, e.g. "GetRepoChat"). */
 export const toolName = name;
@@ -1429,9 +1430,17 @@ export const HAND_OVER_TEXT = [
 export const pushText = (push: string, createPr: string): string =>
   `If git push or gh fails in your shell because your sandbox holds it back (Permission denied (publickey), CONNECT tunnel failed, a certificate error), do not work around it: ${push} pushes the branch and ${createPr} opens its pull request, through Superconductor and outside your sandbox, once the user approves. They change nothing about when to push: only where you would have pushed anyway. If the user says no, leave it. If git commit fails on index.lock (Operation not permitted, Read-only file system), your sandbox cannot write to the repo from the feature folder: a repo chat, which starts in the repo's worktree, can commit and push.`;
 
-export function superconductorInstructions(
+export function superconductorInstructions(...args: Parameters<typeof instructionsFor>): string {
+  const text = instructionsFor(...args);
+  return args[1] === "acp" ? `${ACP_TOOLS_TEXT}\n\n${text}` : text;
+}
+/** What an ACP agent is told first: where Superconductor's tools are, as the rest of its instructions name them. */
+export const ACP_TOOLS_TEXT =
+  "Superconductor's tools are those of the MCP server named superconductor. These instructions name them by their bare names (ReportStatus, Log…): your tool list may put the server's name before them. To ask the user something, ask it at the end of your reply.";
+
+function instructionsFor(
   f: Feature,
-  agent: "claude" | "copilot" = "claude",
+  agent: ToolFlavor = "claude",
   chat?: Chat,
   available: RepoEntry[] = [],
   linked: LinkedContext[] = [],
@@ -1537,7 +1546,7 @@ export function superconductorInstructions(
  * session list, e.g. Claude Code's ListAgents, names them after the worktree folder only), act on their own when
  * Superconductor hands them Copilot's comments, failing CI or a reviewer's comments, and are read with GetRepoChat.
  */
-export function repoChatsText(f: Feature, agent: "claude" | "copilot", n: (claude: string) => string): string {
+export function repoChatsText(f: Feature, agent: ToolFlavor, n: (claude: string) => string): string {
   const repos = f.repos.map((r) => r.name).join(", ");
   return [
     `Each repo of the feature (${repos}) has its own chat: the user sees them in the Chat tab. In your list of peer sessions (such as ListAgents) they are only named after the repo's folder, with a number, and nothing there says which feature they belong to or what they did: read what one is doing and its last reply with ${n("GetRepoChat")} (repo), each repo's commits and PR with ${n("GetFeatureStatus")}, and steer one with ${n("MessageRepoChat")}.`,
@@ -1549,7 +1558,7 @@ export function repoChatsText(f: Feature, agent: "claude" | "copilot", n: (claud
 }
 
 /** A Coda run: from what a finished feature went through, it proposes the lessons worth keeping per repo. */
-function codaInstructions(f: Feature, agent: "claude" | "copilot", available: RepoEntry[]): string {
+function codaInstructions(f: Feature, agent: ToolFlavor, available: RepoEntry[]): string {
   const n = (claude: string) => name(agent, claude);
   const c = f.codaFor!;
   const checkouts = available.filter((r) => c.repos.includes(r.name));
@@ -1572,7 +1581,7 @@ function codaInstructions(f: Feature, agent: "claude" | "copilot", available: Re
 }
 
 /** A repo's lessons chat (its Lessons tab): the user tweaks the repo's lessons with it. */
-function lessonsInstructions(f: Feature, repo: string, agent: "claude" | "copilot", lessons: Lesson[]): string {
+function lessonsInstructions(f: Feature, repo: string, agent: ToolFlavor, lessons: Lesson[]): string {
   const n = (claude: string) => name(agent, claude);
   const r = f.repos.find((x) => x.name === repo);
   return [
@@ -1591,7 +1600,7 @@ function lessonsInstructions(f: Feature, repo: string, agent: "claude" | "copilo
 export const auditionInstructionsFile = (folder: string) => join(folder, "input", "instructions.md");
 
 /** An audition: it reviews one PR, read-only, and drafts line comments and a verdict with its own tools. */
-function auditionInstructions(f: Feature, agent: "claude" | "copilot", lessonsOf: (repo: string) => Lesson[] = () => []): string {
+function auditionInstructions(f: Feature, agent: ToolFlavor, lessonsOf: (repo: string) => Lesson[] = () => []): string {
   const n = (claude: string) => name(agent, claude);
   const a = f.auditionFor!;
   let guidelines = "";
@@ -1621,7 +1630,7 @@ function auditionInstructions(f: Feature, agent: "claude" | "copilot", lessonsOf
 }
 
 /** A standalone chat's agent: no feature; its title, and repos added as worktrees once the talk turns into code; it may become a feature later. */
-function standaloneInstructions(f: Feature, available: RepoEntry[], agent: "claude" | "copilot", pushes = false): string {
+function standaloneInstructions(f: Feature, available: RepoEntry[], agent: ToolFlavor, pushes = false): string {
   return [
     "You are running inside Superconductor, a desktop app where the user works on several features side by side.",
     `This is a standalone chat ("${f.title || f.name}"), not connected to a feature. You work in its own folder, ${f.folder}, which is not a git repository.`,

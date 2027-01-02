@@ -1,5 +1,6 @@
 // This machine's config (superconductor.local.json in the Superconductor checkout,
 // gitignored) and each repo's .devtools/config.json.
+import { type QuietHours, quietHoursOf } from "../../shared/snooze.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,7 +9,7 @@ import { favouriteYear } from "../../shared/songs.ts";
 import type { HallPaths } from "./halls.ts";
 import { mainLineFile } from "./mainline.ts";
 import { slackDomain } from "../../shared/slack.ts";
-import type { AzureTenant, CommissionsConfig, CommissionsInput, CommissionsView, ConfigInput, ConfigView, JiraConcert, JiraConfig, JiraInput, JiraView, LineSettings, LineView, LocalConfig, LocalLlm, LocalLlmInput, RepoConfig, RepoEntry, Secret, SlackConfig, SlackInput, SpotifyConfig, SpotifyView } from "../../shared/types.ts";
+import type { AcpAgentConfig, AzureTenant, CommissionsConfig, CommissionsInput, CommissionsView, ConfigInput, ConfigView, JiraConcert, JiraConfig, JiraInput, JiraView, LineSettings, LineView, LocalConfig, LocalLlm, LocalLlmInput, RepoConfig, RepoEntry, Secret, SlackConfig, SlackInput, SpotifyConfig, SpotifyView } from "../../shared/types.ts";
 
 /**
  * Encrypts secrets for the config file (the OS keychain in the app: core/keychain.ts). `prepare` makes
@@ -120,6 +121,8 @@ export type ResolvedLocalConfig = {
   /** Lines' own settings, paths expanded. */
   lines: Record<string, LineSettings>;
   localLlms?: LocalLlm[];
+  acpAgents?: AcpAgentConfig[];
+  quietHours?: QuietHours;
   remote?: LocalConfig["remote"];
   radio?: LocalConfig["radio"];
   instance?: LocalConfig["instance"];
@@ -203,6 +206,8 @@ export function loadLocalConfig(superconductorDir: string): ResolvedLocalConfig 
     openWith: c.openWith,
     favouriteYear: favouriteYear(c.favouriteYear),
     localLlms: c.localLlms ?? [],
+    ...(c.acpAgents?.length ? { acpAgents: acpAgentsOf(c.acpAgents) } : {}),
+    ...(quietHoursOf(c.quietHours) ? { quietHours: quietHoursOf(c.quietHours) } : {}),
     remote: c.remote,
     radio: c.radio,
     instance: c.instance,
@@ -342,6 +347,19 @@ export const localLlmId = (s: string) =>
     .replace(/^-|-$/g, "");
 
 /** The local LLM sources as saved: ids made safe and unique, a new key sealed, no key kept as it was, null or "" removes it. */
+/** ACP agents as kept: trimmed, with an id, a name and a command each, ids once, arguments as strings. */
+export function acpAgentsOf(list: AcpAgentConfig[]): AcpAgentConfig[] {
+  const ids = new Set<string>();
+  return list.flatMap((a) => {
+    const id = String(a.id ?? "").trim();
+    const command = String(a.command ?? "").trim();
+    if (!id || !command || ids.has(id)) return [];
+    ids.add(id);
+    const args = Array.isArray(a.args) ? a.args.map(String).filter((x) => x.length) : [];
+    return [{ id, name: String(a.name ?? "").trim() || id, command, ...(args.length ? { args } : {}) }];
+  });
+}
+
 function localLlmsOf(input: LocalLlmInput[], stored: LocalLlm[] | undefined, codec: SecretCodec): LocalLlm[] {
   const out: LocalLlm[] = [];
   for (const l of input) {
@@ -431,6 +449,15 @@ export function applyConfigInput(stored: LocalConfig, input: ConfigInput, codec:
   // A form without Commissions (an older one) keeps them as stored.
   const saved = commissions ? commissionsOf(commissions, stored.commissions, codec) : stored.commissions;
   if (saved) out.commissions = saved;
+  if (out.quietHours !== undefined) {
+    const q = quietHoursOf(out.quietHours);
+    if (q) out.quietHours = q;
+    else delete out.quietHours;
+  }
+  if (out.acpAgents) {
+    out.acpAgents = acpAgentsOf(out.acpAgents);
+    if (!out.acpAgents.length) delete out.acpAgents;
+  }
   if (localLlms) {
     const saved = localLlmsOf(localLlms, stored.localLlms, codec);
     if (saved.length) out.localLlms = saved;

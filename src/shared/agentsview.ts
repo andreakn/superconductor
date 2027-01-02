@@ -1,6 +1,6 @@
 // The Agents overview: every chat at work, in every hall, with its agent, model and effort, so a feature left on
 // "critical" (Opus at max) is seen before it eats the plan's quota. DOM-free, so it is tested under node.
-import { type Agent, type Effort, localIdOf } from "./chat.ts";
+import { type Agent, type Effort, hasEffort } from "./chat.ts";
 import { type Subagent, subagentTree } from "./subagents.ts";
 import { describeWorking, type WorkingChat } from "./working.ts";
 
@@ -40,7 +40,7 @@ export function describeAgents(
     const agent = chat.agent ?? "claude";
     const profile = f.customModels ? "custom" : f.profile;
     const chatTitle = chat.title && chat.title !== "New chat" ? chat.title : undefined;
-    return { ...w, agent, model: chat.model, ...(localIdOf(agent) ? {} : { effort: chat.effort }), ...(chatTitle ? { chatTitle } : {}), ...(profile ? { profile } : {}), hall: hallOf(w.featureId), subagents: subagentTree(subagentsOf(w.chatId)) };
+    return { ...w, agent, model: chat.model, ...(hasEffort(agent) ? { effort: chat.effort } : {}), ...(chatTitle ? { chatTitle } : {}), ...(profile ? { profile } : {}), hall: hallOf(w.featureId), subagents: subagentTree(subagentsOf(w.chatId)) };
   });
 }
 

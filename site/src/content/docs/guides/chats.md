@@ -17,7 +17,7 @@ Standalone chats (not in a feature) have a folder of their own under the feature
 
 Claude Code runs through the Claude Agent SDK (the official Claude Code binary), GitHub Copilot through GitHub's Copilot SDK (the official Copilot CLI runtime), each under your own login. Configure → Agents picks the **main agent** new chats use; any chat can use the other. Both get the same Superconductor tools (see [Agent tools](../../reference/agent-tools/)), from one table of definitions.
 
-[Local LLMs](../local-llms/) (Ollama and the like) are agents of their own beside these two.
+[Local LLMs](../local-llms/) (Ollama and the like) and [ACP agents](../acp-agents/) (Copilot CLI, OpenCode, Gemini CLI, Codex) are agents of their own beside these two.
 
 ## Profiles
 
@@ -129,6 +129,10 @@ Password, number and date fields, fields that hold a secret, the terminal and th
 ## Sounds and notifications
 
 A sound (Configure → Sounds) plays when an agent is done or needs you; a wish worked unsupervised only gets a very subtle tick as it moves between steps.
+
+**Snooze** a feature or a standalone chat to stop it calling for you while it works on: right-click its row → **Snooze 1 hour**, **Snooze until tomorrow 08:00** or **Snooze until it changes**. While snoozed (💤 on the row) it plays no sound, shows no notification, is left out of the 🔔 and the Dock badge, is not paged to your phone, and its Stream Deck key sleeps. A new question or permission request wakes it at once; "until it changes" also wakes it when a turn ends. **Wake up** ends it early. **Mark done** marks every chat of the feature read.
+
+**Quiet hours** (Configure → Look & sound) hold every sound, notification and phone page for the night, for this machine; `to` before `from` spans midnight. What waits is paged once they end. The phone is also not paged while you are using the desktop (any input in the last two minutes).
 
 ## Attention and the inbox
 

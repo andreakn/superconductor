@@ -1,3 +1,4 @@
+import { loadQuietHours } from "./quiet.ts";
 import { useEffect, useState } from "react";
 import { ConcertsEditor, concertsReady } from "./Concerts.tsx";
 import {
@@ -29,6 +30,7 @@ import { LinesTab } from "./Lines.tsx";
 import { SlackTab } from "./SlackConfig.tsx";
 import { forgetLocalModels, ProfilesEditor } from "./Profiles.tsx";
 import { LocalLlmsEditor } from "./LocalLlms.tsx";
+import { AcpAgentsEditor } from "./AcpAgents.tsx";
 import { RemoteAccess } from "./Remote.tsx";
 import { RadioStation } from "./Radio.tsx";
 import { ThisInstance } from "./Instance.tsx";
@@ -157,6 +159,8 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
   if (!info) return null;
 
   const repos = form.repos ?? [];
+  /** The ACP agents in the saved config: their ids stay when renamed (chats name them). */
+  const savedAcp = (info.config.acpAgents ?? []).map((x) => x.id);
   const lines = linesOf(repos);
   // The Orchestras tab's: those repos are in, and new ones (or with settings) that have no repo yet.
   const orchestras = [...new Set([...lines, ...Object.keys(form.lines ?? {})])].sort((a, b) => a.localeCompare(b));
@@ -222,6 +226,7 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
     setMessage("Saved.");
     await load();
     forgetLocalModels();
+    loadQuietHours();
     onSaved?.();
     return true;
   }
@@ -277,9 +282,11 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
                   ["copilot", "GitHub Copilot", "With a Copilot plan, through your GitHub login (gh auth login)."],
                   // Saved local sources (a new one is offered once saved).
                   ...(form.localLlms ?? []).filter((l) => l.renamedFrom).map((l) => [`local:${l.renamedFrom}`, l.name || l.renamedFrom!, `On your own server, ${l.baseUrl}.`]),
+                  // Saved ACP agents.
+                  ...(form.acpAgents ?? []).filter((x) => savedAcp.includes(x.id)).map((x) => [`acp:${x.id}`, x.name || x.id, `An ACP agent: ${[x.command, ...(x.args ?? [])].join(" ")}.`]),
                 ] as [Agent, string, string][]
               ).map(([id, label, hint]) => {
-                const l = id === "claude" ? logins?.claude : id === "copilot" ? logins?.copilot : { ok: true, detail: "local" };
+                const l = id === "claude" ? logins?.claude : id === "copilot" ? logins?.copilot : { ok: true, detail: id.startsWith("acp:") ? "its own login" : "local" };
                 return (
                   <label key={id} className={`level${(form.defaultAgent ?? "claude") === id ? " active" : ""}`}>
                     <input type="radio" name="main-agent" checked={(form.defaultAgent ?? "claude") === id} onChange={() => setForm({ ...form, defaultAgent: id })} />
@@ -301,6 +308,17 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
               Messages API (Ollama does from 0.14). Kept only in this machine's config file, which is not in git.
             </p>
             <LocalLlmsEditor value={form.localLlms ?? []} onChange={(localLlms) => setForm({ ...form, localLlms })} />
+          </section>
+
+          <section>
+            <h2>ACP agents</h2>
+            <p className="muted">
+              Other coding agents, through the Agent Client Protocol: Copilot CLI, OpenCode (free models, or your own through Ollama),
+              Gemini CLI, Codex through its adapter. Each is an agent of its own: pick it for a chat, a feature or a profile. It runs as a
+              program in the chat's folder, gets Superconductor's tools over MCP, and keeps its own login: sign in with it in a terminal
+              once, Superconductor never sees it. Kept only in this machine's config file.
+            </p>
+            <AcpAgentsEditor value={form.acpAgents ?? []} savedIds={savedAcp} onChange={(acpAgents) => setForm({ ...form, acpAgents })} />
           </section>
 
           <section>
@@ -899,6 +917,24 @@ export function Configure({ onDone, onSaved, peer }: { onDone: () => void; onSav
               />
               Notify me when an agent finishes or needs me while Superconductor is in the background
             </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={Boolean(form.quietHours)}
+                onChange={(e) => setForm({ ...form, quietHours: e.target.checked ? { from: "22:00", to: "07:00" } : undefined })}
+              />
+              Quiet hours
+            </label>
+            {form.quietHours && (
+              <div className="quiet-hours">
+                from <input type="time" value={form.quietHours.from} onChange={(e) => e.target.value && setForm({ ...form, quietHours: { ...form.quietHours!, from: e.target.value } })} /> to{" "}
+                <input type="time" value={form.quietHours.to} onChange={(e) => e.target.value && setForm({ ...form, quietHours: { ...form.quietHours!, to: e.target.value } })} />
+              </div>
+            )}
+            <p className="muted">
+              In quiet hours no sound plays, no notification shows, and the pager sends nothing new (it sends once they end). The
+              pager also waits while you are at this machine. To quiet a single feature, right-click it in the sidebar and snooze it.
+            </p>
           </section>
 
           <Sounds />
