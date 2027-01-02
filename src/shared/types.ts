@@ -254,6 +254,11 @@ export type Feature = {
   folder: string;
   createdAt: string;
   archived: boolean;
+  /**
+   * Still being made: its worktrees come first, then whoever makes it (the window, a wish, an automation) gives it its
+   * first chat, which ends this (Chats.create). Until then the window does not make one of its own (ChatArea).
+   */
+  starting?: true;
   /** First of the feature's 100 ports; repo i gets port + 10·i as DEVTOOLS_PORT. */
   port: number;
   repos: FeatureRepo[];

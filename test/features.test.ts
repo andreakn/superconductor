@@ -7,6 +7,8 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import type { ResolvedLocalConfig } from "../src/main/core/config.ts";
 import { applyHall } from "../src/main/core/config.ts";
+import { ClaudeProvider } from "../src/main/core/agents/claude.ts";
+import { Chats } from "../src/main/core/chats.ts";
 import { checkRepo, Features, hasKey, scanRepos } from "../src/main/core/features.ts";
 import { GitHub } from "../src/main/core/github.ts";
 import { DEFAULT_HALL_ID, hallPaths } from "../src/main/core/halls.ts";
@@ -101,6 +103,49 @@ test("a feature is a station folder with a worktree per repo on fresh, untracked
   assert.ok(second.ok);
   assert.notEqual(second.value.name, f.name);
   assert.equal(second.value.port, f.port + 100);
+});
+
+test("a feature is starting from the moment it is listed until its first chat is made, so the window makes none beside it", async () => {
+  const store = new Store(join(tmp, "s-starting", "state.json"));
+  const features = new Features(store, config(), join(tmp, "s-starting", "logs"));
+  const chats = new Chats(store, join(tmp, "s-starting"), { claude: new ClaudeProvider(() => assert.fail("no session is started")) }, () => {});
+  // What the window could see at any time: a feature with no chat that is not said to be starting gets one from it.
+  const bare: string[] = [];
+  store.subscribe(() => {
+    const s = store.get();
+    for (const f of s.features) if (!f.starting && !s.chats.some((c) => c.featureId === f.id)) bare.push(f.name);
+  });
+  const r = await features.create({ repos: ["web", "api"] });
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  assert.equal(features.get(r.value.id)?.starting, true);
+  assert.ok(chats.create(r.value.id).ok);
+  assert.equal("starting" in features.get(r.value.id)!, false);
+  await until(settled(store));
+  assert.deepEqual(bare, []);
+});
+
+test("a feature whose making failed, or was cut off by a quit, is not starting any more; a wish's goes on", async () => {
+  const store = new Store(join(tmp, "s-starting2", "state.json"));
+  const features = new Features(store, config({ repos: [{ name: "web", path: web }, { name: "gone", path: join(tmp, "code", "gone") }] }), join(tmp, "s-starting2", "logs"));
+  assert.equal((await features.create({ repos: ["gone"] })).ok, false);
+  assert.deepEqual(store.get().features.map((f) => f.starting), [undefined]);
+
+  const cut = await features.create({});
+  const wish = await features.create({});
+  const paused = await features.create({});
+  assert.ok(cut.ok && wish.ok && paused.ok);
+  const run = { repo: "web", title: "", url: "", line: "", rounds: 0, startedAt: "", updatedAt: "" };
+  store.update((s) => ({
+    ...s,
+    wishRuns: [
+      { ...run, key: "web#1", number: 1, stage: "triaging", featureId: wish.value.id },
+      { ...run, key: "web#2", number: 2, stage: "needs-human", featureId: paused.value.id },
+    ],
+  }));
+  features.endStarting();
+  assert.equal(features.get(cut.value.id)?.starting, undefined);
+  assert.equal(features.get(wish.value.id)?.starting, true);
+  assert.equal(features.get(paused.value.id)?.starting, undefined);
 });
 
 test("repos can be added later; archive keeps branches and folder, restore brings worktrees back", async () => {
