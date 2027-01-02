@@ -40,10 +40,10 @@ to this index, under every area it is about.
 - **Repo config, local files, scripts, Run and terminals**: 4, 31–38, 69, 70, 79–86, 88,
   117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393, 395
 - **Changes, files and diffs**: 26–30, 129, 135, 136, 149, 172, 187, 224, 298, 369, 373,
-  374, 387, 415
+  374, 387, 415, 418
 - **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
   170, 198, 214, 219, 256, 261, 262, 264, 271a, 272a, 276, 280, 293, 294, 316, 321, 358,
-  363, 366, 371, 377, 379, 387, 394, 415
+  363, 366, 371, 377, 379, 387, 394, 415, 418
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
   383, 400, 402, 408, 413, 416
@@ -4617,3 +4617,12 @@ Claude Code loads `.claude/settings.json`, `settings.local.json` and `.mcp.json`
 - **Claude Code 2.1.347's Bash change** (a read-only command with `$` or brackets now needs the app's permission): checked. In Ask and Accept edits it reaches `canUseTool` and is asked like any other command. Coda runs and auditions already deny Bash (`codaAnswer`, `AUDITION_DISALLOWED`), and Bypass asks nothing, so nothing that worked before stops.
 - Not done (the rest of recommendation 3): Claude's auto mode (the classifier) as an orchestra setting for unattended runs, measured in the verdict log first. It is Claude's alone, so it needs a word about Copilot chats in the same orchestra.
 - **OS note:** options passed to the two SDKs, the same on every OS.
+
+## 418. A checkpoint's temporary index keeps the real one's time
+
+"Undo rewind" failed now and then in the full test run: undoing brought back the old content of a file. Not the undo's fault but the checkpoint's (`treeNow` in `core/checkpoints.ts`), so an ordinary turn's could be wrong too.
+
+- **Git compares a file's content only where it is not older than the index**, since a file edited in the second the index was written, to the same length, has the same stamps as before. The checkpoint works on a copy of the index, and the copy was "written now": such an edit counted as unchanged, and the checkpoint held what was there before it.
+- **The copy gets the real index's time**, read before copying and in whole seconds: too early only makes git read a few files more.
+- Not done: an index from nothing each time, which would hash the whole worktree at every turn.
+- **OS note:** Node's `utimes`, the same on every OS.
