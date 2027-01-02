@@ -37,9 +37,11 @@ export const sectionsShown = (features: Feature[]): FeatureStatus[] =>
  * that status's features, so a feature keeps its folder path whatever its
  * status. Folders without such a feature are left out, except folders with
  * no features at all, which every section shows (so a new folder is seen).
+ * `shown`: only these (a filter). The others still count as in their folder,
+ * so a folder with nothing but those is left out, not shown as an empty one.
  */
-export function byStatus(sb: Sidebar, features: Feature[], status: FeatureStatus): Sidebar {
-  const statuses = new Map(features.map((f) => [f.id, statusOf(f)]));
+export function byStatus(sb: Sidebar, features: Feature[], status: FeatureStatus, shown: (f: Feature) => boolean = () => true): Sidebar {
+  const statuses = new Map(features.map((f) => [f.id, shown(f) ? statusOf(f) : "hidden"]));
   const children: Record<string, Key[]> = {};
   /** Lists `parent`'s shown children; tells whether it holds a feature of this status, and any feature. */
   const walk = (parent: string): { mine: boolean; any: boolean } => {

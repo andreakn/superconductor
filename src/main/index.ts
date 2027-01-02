@@ -4333,7 +4333,7 @@ const deckWindows = new DeckWindows(decks, {
   changed: () => deckChanged(),
   log: (what, e) => appLog.warn("main.deck", what, e),
 });
-const deckStatus = (): DeckStatus => ({ ...decks.settings, decks: deckWindows.list, onKeys: decks.slots.filter(Boolean).length, shown: deckWindows.shown, linux: process.platform === "linux" });
+const deckStatus = (): DeckStatus => ({ ...decks.settings, ...(decks.orchestra === undefined ? {} : { orchestra: decks.orchestra }), decks: deckWindows.list, onKeys: decks.slots.filter(Boolean).length, shown: deckWindows.shown, linux: process.platform === "linux" });
 function deckChanged(): void {
   infoScripts.setActive(decks.awake);
   if (win && !win.isDestroyed()) win.webContents.send("deck:changed", deckStatus());
@@ -4465,6 +4465,11 @@ handle("deck:set", async (_e, change: Partial<DeckSettings>) => {
   decks.set(change);
   if (change.usb !== undefined) await deckWindows.setUsb(decks.settings.usb);
   deckWindows.settings();
+  return deckStatus();
+});
+// The left pane's dropdown and the deck's Orchestra key are one choice (docs/DECISIONS.md, 419).
+handle("deck:orchestra", (_e, name: string | null) => {
+  decks.setOrchestra(typeof name === "string" ? name : undefined);
   return deckStatus();
 });
 handle("deck:show", () => deckWindows.show());

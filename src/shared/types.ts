@@ -1927,6 +1927,8 @@ export type SuperconductorApi = {
   onPauseChanged(listener: (s: PauseStatus) => void): () => void;
   deckStatus(): Promise<DeckStatus>;
   deckSet(change: Partial<DeckSettings>): Promise<DeckStatus>;
+  /** The orchestra shown, on the decks and in the left pane alike (null: all of them). */
+  deckOrchestra(name: string | null): Promise<DeckStatus>;
   deckShow(): Promise<void>;
   deckDeal(): Promise<void>;
   /** What is on its keys, dials and strip (shared/decksetup.ts); saving them shows on the decks at once. */

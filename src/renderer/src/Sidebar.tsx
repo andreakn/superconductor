@@ -30,7 +30,10 @@ const sectionLabel = (s: FeatureStatus) => (s === "paused" ? "𝄐 Paused" : s =
  */
 export function FeatureTree(props: {
   sidebar: Sidebar;
+  /** Every live feature, also those `shown` leaves out: the saved layout is made to fit these, so one missing here would lose its folder. */
   features: Feature[];
+  /** The orchestra filter: which of them are listed. */
+  shown?: (f: Feature) => boolean;
   renderFeature: (f: Feature) => ReactNode;
   wants?: (f: Feature) => number;
   /** Whether an agent is working in the feature (its row's "Working" dot). */
@@ -46,6 +49,7 @@ export function FeatureTree(props: {
 }) {
   const sb = normalize(props.sidebar, props.features);
   const byId = new Map(props.features.map((f) => [f.id, f]));
+  const listed = props.shown ? props.features.filter(props.shown) : props.features;
   /** What is dragged, and from which section (folders show in several). */
   const [dragging, setDragging] = useState<{ key: Key; section: FeatureStatus } | null>(null);
   /** Where it would land; `section` null = below every section (no status change). */
@@ -236,7 +240,7 @@ export function FeatureTree(props: {
   const end: Drop = { key: ROOT, where: "end" };
   /** A status's section: its header, then the folder tree with only its features. Dropping on it = its top level, its status. */
   const renderSection = (status: FeatureStatus) => {
-    const view = byStatus(sb, props.features, status);
+    const view = byStatus(sb, props.features, status, props.shown);
     const id = `${STATUS_KEY}${status}`;
     const open = !sb.collapsed.includes(id);
     const n = count(view, ROOT);
@@ -286,7 +290,7 @@ export function FeatureTree(props: {
   if (grouped) {
     return (
       <div className="feature-tree">
-        <AttentionGroups features={featureOrder(sb, props.features).flatMap((id) => byId.get(id) ?? [])} lineOf={props.lineOf!} renderFeature={props.renderFeature} />
+        <AttentionGroups features={featureOrder(sb, listed).flatMap((id) => byId.get(id) ?? [])} lineOf={props.lineOf!} renderFeature={props.renderFeature} />
         {groupToggle}
       </div>
     );
@@ -300,7 +304,7 @@ export function FeatureTree(props: {
         place(end, null);
       }}
     >
-      {sectionsShown(props.features).map(renderSection)}
+      {sectionsShown(listed).map(renderSection)}
       {context && sb.folders.some((d) => d.id === context.id) && (
         <MenuPopup key={`${context.id}@${"x" in context.at ? context.at.x : 0},${context.at.y}`} at={context.at} items={folderItems(context.id)} onClose={() => setContext(null)} />
       )}

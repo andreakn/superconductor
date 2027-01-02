@@ -3,7 +3,7 @@
 // ones left out) whose parent is HEAD at that moment, kept on refs/devtools/turns/<chatId>/<n>: never a branch,
 // never pushed, never in a PR. Taken through a temporary index (GIT_INDEX_FILE), so the real index, the branch
 // and HEAD are never touched. Plain git through execFile (core/run.ts): the same on macOS, Windows and Linux.
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Feature } from "../../shared/types.ts";
@@ -41,8 +41,14 @@ async function treeNow(worktree: string): Promise<string> {
   try {
     const env = { GIT_INDEX_FILE: index, ...IDENTITY };
     const real = await git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index");
-    if (existsSync(real)) copyFileSync(real, index);
-    else await run("git", ["read-tree", "HEAD"], worktree, env);
+    if (existsSync(real)) {
+      // The copy keeps the index's own time (read before it, in whole seconds: too early is safe). Git compares content
+      // where a file is not older than the index; by a copy "written now", it would take a file edited in the second
+      // the index was written, and as long as before, for unchanged, and the checkpoint would hold its old content.
+      const written = Math.floor(statSync(real).mtimeMs / 1000);
+      copyFileSync(real, index);
+      utimesSync(index, written, written);
+    } else await run("git", ["read-tree", "HEAD"], worktree, env);
     await run("git", ["add", "-A"], worktree, env);
     return (await run("git", ["write-tree"], worktree, env)).trim();
   } finally {

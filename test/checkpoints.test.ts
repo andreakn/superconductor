@@ -1,7 +1,7 @@
 // Turn checkpoints (core/checkpoints.ts) against real temp git repos: hidden refs, nothing else touched.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -64,6 +64,21 @@ test("an untracked file is in the snapshot, an ignored one is not", async () => 
   assert.ok(files.includes("new.txt"));
   assert.ok(!files.includes(".env"));
   assert.equal(sh("show", `${sha}:new.txt`), "n");
+});
+
+test("an edit of the same size in the second the index was written is in the snapshot", async () => {
+  const { dir, sh } = repo("same-second");
+  // Only the change time would give it away, and a test cannot set that one.
+  sh("config", "core.trustctime", "false");
+  const second = Math.floor(Date.now() / 1000) - 10;
+  const file = join(dir, "a.txt");
+  utimesSync(file, second, second);
+  sh("update-index", "--refresh");
+  writeFileSync(file, "a2\n");
+  utimesSync(file, second, second);
+  utimesSync(join(dir, ".git", "index"), second, second);
+  const sha = await snapshot(dir, "chat-1", 1);
+  assert.equal(sh("show", `${sha}:a.txt`), "a2");
 });
 
 test("restore brings back modified, deleted and untracked files exactly, and removes files made after", async () => {

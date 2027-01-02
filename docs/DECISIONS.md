@@ -12,7 +12,7 @@ to this index, under every area it is about.
 - **Store, state and logs**: 2, 3, 16, 29, 76, 243, 286, 310, 312, 317, 333, 364, 367,
   368, 370, 371, 377, 399
 - **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
-  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400, 402
+  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400, 402, 419
 - **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365, 404
 - **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
   340–342, 344, 346, 348, 353, 362, 365, 382, 389, 403
@@ -40,10 +40,10 @@ to this index, under every area it is about.
 - **Repo config, local files, scripts, Run and terminals**: 4, 31–38, 69, 70, 79–86, 88,
   117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393, 395
 - **Changes, files and diffs**: 26–30, 129, 135, 136, 149, 172, 187, 224, 298, 369, 373,
-  374, 387, 415
+  374, 387, 415, 420
 - **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
   170, 198, 214, 219, 256, 261, 262, 264, 271a, 272a, 276, 280, 293, 294, 316, 321, 358,
-  363, 366, 371, 377, 379, 387, 394, 415
+  363, 366, 371, 377, 379, 387, 394, 415, 420
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
   383, 400, 402, 408, 413, 416, 417
@@ -4645,3 +4645,24 @@ With several features running at once, each one that finishes or asks rings, not
 - **The pager holds rather than drops** (`PagerDeps.hold`): while held, a report carries only what it has sent before, so an answered question still disappears from the phone. What is new is sent once the hold ends, looked at every minute. It is held in quiet hours and while the desktop is in use (`powerMonitor.getSystemIdleTime()` under `AT_DESK_SECONDS`, two minutes): the phone is for when you are away.
 - Not done: snoozing from the 🔔 inbox's own rows (the sidebar row does it), snoozing a single chat of a feature, a snooze chosen to the minute, and per-orchestra quiet hours.
 - **OS note:** `powerMonitor.getSystemIdleTime` is Electron's on all three OSes. On Linux it needs an X11 or Wayland idle source (untested), and when it is missing it reads 0. So the desktop counts as in use only once its idle time has been seen above 0 (`atDesk` in `index.ts`), or the pager would be held for good.
+
+## 419. One orchestra shown, in the window and on the Stream Deck
+
+The user asked for a filter by orchestra in the window too, in step with the deck's. This replaces 408's "the deck has an orchestra of its own, not the window's filter".
+
+- **One choice, the deck's** (`orchestra` in `deck.json`, `Decks.setOrchestra`): the window reads it from `DeckStatus` and sets it with `deck:orchestra`. It works without a deck, lasts over a restart, and is the same in every hall, as the deck shows them all.
+- **A dropdown above the halls** (`Orchestra.tsx`), with the deck's instruments once a deck has given them out. It is there when the hall's live features are from two orchestras or more, or while one is chosen.
+- **It covers Music, Chats, Wishes and the Board**, by the deck's rule (`servesLine`): what is in no orchestra always shows. The inbox, the Dock badge and next unread stay whole, and the dropdown counts what waits in the others, so nothing that wants the user is hidden in silence.
+- **The folder tree still gets every feature** (`FeatureTree`'s `shown`, `byStatus`): what it saves is the whole layout, and a feature missing from it would lose its folder. A folder with only other orchestras' features is left out.
+- **The open feature stays open** when the orchestra changes, from either side.
+- Not a peer's features, nor in Offstage's desktop layout: the deck, and so its choice, is this machine's.
+- **OS note:** nothing new.
+
+## 420. A checkpoint's temporary index keeps the real one's time
+
+"Undo rewind" failed now and then in the full test run: undoing brought back the old content of a file. Not the undo's fault but the checkpoint's (`treeNow` in `core/checkpoints.ts`), so an ordinary turn's could be wrong too.
+
+- **Git compares a file's content only where it is not older than the index**, since a file edited in the second the index was written, to the same length, has the same stamps as before. The checkpoint works on a copy of the index, and the copy was "written now": such an edit counted as unchanged, and the checkpoint held what was there before it.
+- **The copy gets the real index's time**, read before copying and in whole seconds: too early only makes git read a few files more.
+- Not done: an index from nothing each time, which would hash the whole worktree at every turn.
+- **OS note:** Node's `utimes`, the same on every OS.

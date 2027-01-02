@@ -31,6 +31,7 @@ import { appState, setAppState, share, useAppState, useRawState } from "./store.
 import { useStable } from "./stable.ts";
 import { preloadWhenIdle } from "./chunks.ts";
 import { AppSidebar, liveLists } from "./AppSidebar.tsx";
+import { useOrchestra } from "./Orchestra.tsx";
 import { Configure, Router, type Screen } from "./Router.tsx";
 import { expireFailure } from "./failureBanner.ts";
 import { featureOrder, normalize, placeInFolder } from "../../shared/sidebar.ts";
@@ -465,17 +466,19 @@ export function App() {
     }
   }
 
-  // The feature on screen; the newest live feature (or chat) when the remembered one is gone.
+  const orchestra = useOrchestra(!peerId);
+  const lastShown = useRef<{ id?: string; kind?: string }>({});
+  // The feature on screen; when the remembered one is gone, the one shown in its place stays (another orchestra picked
+  // here or on the deck only changes the lists), else the newest live feature (or chat).
   const featureId = useAppState((s) => {
-    const { live, liveFeatures } = liveLists(s, hiding, wishesTab);
-    return (s.features.find((f) => f.id === selected && !hiding.has(f.id)) ?? liveFeatures.at(-1) ?? live.at(-1))?.id;
+    const { live, liveFeatures } = liveLists(s, hiding, wishesTab, orchestra.name);
+    return (s.features.find((f) => f.id === selected && !hiding.has(f.id)) ?? live.find((f) => f.id === lastShown.current.id) ?? liveFeatures.at(-1) ?? live.at(-1))?.id;
   });
   // A chat promoted while on screen (by its own agent too, PromoteChat) leaves the Chats tab: follow it to the features.
   const shownKind = useAppState((s) => {
     const f = s.features.find((x) => x.id === featureId);
     return f ? (isChat(f) ? "chat" : "feature") : undefined;
   });
-  const lastShown = useRef<{ id?: string; kind?: string }>({});
   useEffect(() => {
     const was = lastShown.current;
     lastShown.current = { id: featureId, kind: shownKind };
@@ -546,7 +549,7 @@ export function App() {
   };
   /** A chat on screen leaves (closed, archived or moved to another hall): the newest other chat takes its place. */
   const showNextChat = (id: string) => {
-    const next = liveLists(appState(), hiding, wishesTab).liveChats.filter((c) => c.id !== id).at(-1);
+    const next = liveLists(appState(), hiding, wishesTab, orchestra.name).liveChats.filter((c) => c.id !== id).at(-1);
     setSelectedRaw(next?.id ?? null);
     if (next) localStorage.setItem("superconductor-selected", next.id);
     else localStorage.removeItem("superconductor-selected");
@@ -678,7 +681,7 @@ export function App() {
     if (c === "nextFeature" || c === "prevFeature") {
       // In the order the sidebar shows them: the Wishes tab's (newest first) when it is open, else Music's.
       const s = appState();
-      const { liveFeatures, liveWishes } = liveLists(s, hiding, wishesTab);
+      const { liveFeatures, liveWishes } = liveLists(s, hiding, wishesTab, orchestra.name);
       const order = shownPane === "wishes" ? [...liveWishes].reverse().map((f) => f.id) : featureOrder(normalize(s.sidebar, liveFeatures), liveFeatures);
       if (!order.length) return;
       const i = order.indexOf(featureId ?? "");
@@ -809,6 +812,7 @@ export function App() {
         setSidebarGroup={setSidebarGroup}
         featureId={featureId}
         hiding={hiding}
+        orchestra={orchestra}
         runSummary={runSummary}
         ended={ended}
         tally={tally}
@@ -848,6 +852,7 @@ export function App() {
         <Router
           screen={screen}
           featureId={featureId}
+          orchestra={orchestra.name}
           config={config}
           peerId={peerId}
           terminals={terminals}

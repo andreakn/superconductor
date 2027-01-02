@@ -11,6 +11,7 @@ import { Board } from "./Overview.tsx";
 import type { Prefill } from "../../shared/prefill.ts";
 import { FeatureView } from "./FeatureView.tsx";
 import { StandaloneChatView } from "./StandaloneChat.tsx";
+import { servesLine } from "../../shared/lines.ts";
 import { appState, sameItems, useAppState, useRawState } from "./store.ts";
 import { useSameItems } from "./stable.ts";
 
@@ -71,6 +72,8 @@ export function Router(props: {
   screen: Screen;
   /** The feature (or standalone chat) the feature screen shows, if any. */
   featureId: string | undefined;
+  /** The orchestra the left pane is on: the Board's too. */
+  orchestra: string | undefined;
   config: ConfigInfo;
   peerId: string | null;
   terminals: Terminal[];
@@ -149,7 +152,7 @@ export function Router(props: {
       ) : screen === "archived" && ended.some((a) => a.folder === openEnded) ? (
         <ArchivedRoute key={openEnded} a={ended.find((a) => a.folder === openEnded)!} config={config} notes={notesOf[openEnded!]} actions={props.actions} />
       ) : screen === "board" ? (
-        <BoardRoute onOpen={select} onNew={() => makeMusic()} />
+        <BoardRoute orchestra={props.orchestra} onOpen={select} onNew={() => makeMusic()} />
       ) : screen === "configure" ? (
         <Configure
           // A different instance's config: the form is loaded again from it.
@@ -258,10 +261,10 @@ function ArchivedRoute({ a, config, notes, actions }: { a: ArchivedFeature; conf
   return <ArchivedView a={a} config={config.config} continuedAs={continuedAs} onNotes={notes ? () => actions.showNotes(notes) : undefined} onContinued={(f) => actions.select(f.id)} />;
 }
 
-function BoardRoute({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () => void }) {
-  const features = useAppState((s) => s.features.filter((f) => !isChat(f)), sameItems);
+function BoardRoute({ orchestra, onOpen, onNew }: { orchestra: string | undefined; onOpen: (id: string) => void; onNew: () => void }) {
+  const features = useAppState((s) => s.features.filter((f) => !isChat(f) && servesLine(f, orchestra)), sameItems);
   const chats = useAppState((s) => s.chats);
-  return <Board features={features} chats={chats} onOpen={onOpen} onNew={onNew} />;
+  return <Board orchestra={orchestra} features={features} chats={chats} onOpen={onOpen} onNew={onNew} />;
 }
 
 function StandaloneChatRoute({ f, terminals, actions }: { f: Feature; terminals: Terminal[]; actions: RouterActions }) {

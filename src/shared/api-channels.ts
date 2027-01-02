@@ -15,6 +15,7 @@ export const INVOKE_CHANNELS = {
   resumeFeature: "pause:resume",
   deckStatus: "deck:status",
   deckSet: "deck:set",
+  deckOrchestra: "deck:orchestra",
   deckShow: "deck:show",
   deckDeal: "deck:deal",
   deckSetups: "deck:setups",

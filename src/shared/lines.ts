@@ -9,7 +9,7 @@ export function linesOf(repos: readonly { line?: string }[]): string[] {
   return [...new Set(repos.map((r) => r.line?.trim()).filter((l): l is string => Boolean(l)))].sort((a, b) => a.localeCompare(b));
 }
 
-/** Whether a repo can be in a feature on `line` (no line: any repo). */
+/** Whether a repo can be in a feature on `line` (no line: any repo); and whether a feature shows while `line` is the one shown. */
 export const servesLine = (repo: { line?: string }, line?: string) => !line || !repo.line || repo.line === line;
 
 /** The repos a feature on `line` can have. */
