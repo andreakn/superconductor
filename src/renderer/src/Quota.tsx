@@ -1,8 +1,8 @@
 // The usage limit in the window: a feature's budget of automatic resumes (a chip by its settings), and a stopped
 // chat's banner saying when the limit resets, offering to resume it then or now (core/quotaresume.ts).
 import { useEffect, useState } from "react";
-import type { Chat } from "../../shared/chat.ts";
-import { quotaStopText } from "../../shared/quota.ts";
+import { agentShortName, type Chat } from "../../shared/chat.ts";
+import { otherAgent, quotaStopText } from "../../shared/quota.ts";
 import { type Feature, isChat } from "../../shared/types.ts";
 import { tell } from "./Dialog.tsx";
 
@@ -57,6 +57,7 @@ export function QuotaBanner({ chat, ws }: { chat: Chat; ws: Feature }) {
   const left = ws.quotaResumes ?? 0;
   const t = quotaStopText(stop, now);
   const what = isChat(ws) ? "chat" : "feature";
+  const other = otherAgent(chat.agent);
   const run = async (fn: () => Promise<{ ok: true } | { ok: false; error: string }>) => {
     setBusy(true);
     const r = await fn();
@@ -89,6 +90,15 @@ export function QuotaBanner({ chat, ws }: { chat: Chat; ws: Feature }) {
           {left > 0 && left < 20 && (
             <button className="link" disabled={busy} onClick={() => void run(() => api.setQuotaResumes(ws.id, left + 1))} title="One more automatic resume, for the next time the limit stops it">
               +1 resume
+            </button>
+          )}
+          {!chat.coda && !chat.audition && !chat.lessons && (
+            <button
+              disabled={busy}
+              onClick={() => void run(() => api.continueWith(chat.id, other))}
+              title={`${agentShortName(other)} carries this chat on now, in the same worktree: a new session that reads the conversation so far. Its turns count under ${agentShortName(other)}.`}
+            >
+              Continue with {agentShortName(other)}
             </button>
           )}
           <button disabled={busy} onClick={() => void run(() => api.resumeQuotaNow(ws.id))} title={`Tell its stopped chats to carry on now (uses no automatic resume). If the limit still holds, they stop again.`}>

@@ -2,7 +2,7 @@
 // notes (archived features) and the live features' transcripts together. Pure: main reads the files and
 // the chats (index.ts, "usage:summary"); the window filters a period and rolls the rows up. Decision: see
 // DECISIONS.md ("Usage view").
-import type { LastingEvent } from "./chat.ts";
+import { keepsOwnPast, type LastingEvent } from "./chat.ts";
 import { count, dayOf, money, type NoteRecord, tokenSum, weekStart } from "./linernotes.ts";
 
 /** What one model used in a row: cost (Claude) and tokens. */
@@ -138,8 +138,8 @@ export type LiveChat = { repo?: string; createdAt?: string; events: LastingEvent
 export function liveRows(f: LiveFeature, chats: LiveChat[]): UsageRow[] {
   const out: UsageRow[] = [];
   for (const c of chats) {
-    // A rewind's marker is not such a boundary: what came before it is this feature's own.
-    const from = c.events.findLastIndex((e) => e.t === "continued" && e.how !== "rewind") + 1;
+    // A rewind's or a switch's marker is not such a boundary: what came before it is this feature's own.
+    const from = c.events.findLastIndex((e) => e.t === "continued" && !keepsOwnPast(e.how)) + 1;
     let lastAt = c.createdAt ?? f.createdAt;
     for (const e of c.events.slice(from)) {
       if (e.t === "user" && e.at) lastAt = e.at;

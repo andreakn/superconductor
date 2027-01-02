@@ -5,7 +5,7 @@ import { auditionReadRefusal } from "./auditions.ts";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Agent, applyEvent, type Chat, closeOpen, type ChatCommand, type ChatEvent, type Effort, emptyView, eventTime, type LastingEvent, type McpSignIn, type Mode, type Model, type ModelChoice, type ModelOption } from "../../shared/chat.ts";
+import { type Agent, applyEvent, type Chat, closeOpen, type ChatCommand, type ChatEvent, type Effort, emptyView, eventTime, type LastingEvent, type McpSignIn, type Mode, type Model, type ModelChoice, type ModelOption, keepsOwnPast, agentShortName } from "../../shared/chat.ts";
 import { addUsage, type TurnUsage } from "../../shared/linernotes.ts";
 import { type Subagent, visibleSubagents } from "../../shared/subagents.ts";
 import type { Feature, Result } from "../../shared/types.ts";
@@ -448,6 +448,61 @@ export class Chats {
   }
 
   /** Shows the agent's repo suggestions as a card in the chat. */
+  /**
+   * Carries a chat the usage limit stopped on with another agent (Claude ⇄ Copilot…): the same chat, worktree and
+   * transcript, a new session of `agent` pointed at the conversation so far (history/), on that agent's default model,
+   * told to carry on. Its turns count under the new agent's models from then on. Only by the user's hand: nothing
+   * switches a chat by itself (a wish's roles stay as chosen). Refused while the chat works.
+   */
+  continueWith(chatId: string, agent: Agent): Result<{ history: string }> {
+    const chat = this.chat(chatId);
+    const feature = chat && this.store.get().features.find((f) => f.id === chat.featureId);
+    if (!chat || !feature) return { ok: false, error: "Unknown chat." };
+    if (feature.archived) return { ok: false, error: "This feature is archived." };
+    if (chat.coda || chat.audition || chat.lessons) return { ok: false, error: "This chat keeps its agent." };
+    const from = agentOf(chat);
+    if (from === agent) return { ok: false, error: `This chat already runs on ${agentShortName(agent)}.` };
+    if (!this.providerOf(agent)) return { ok: false, error: `${agentShortName(agent)} is not available.` };
+    const live = this.live.get(chatId);
+    if (live?.running) return { ok: false, error: "The chat is working: stop it, or wait for its turn to end, first." };
+    const events = this.readSaved(chatId).events.filter((e): e is LastingEvent => !isLive(e));
+    const at = new Date().toISOString();
+    const history = join("history", `${slug(chat.repo ? `${chat.repo}-${chat.title}` : chat.title)}-${slug(agentShortName(from))}-${at.slice(0, 16).replace(/[:T]/g, "-")}.md`);
+    mkdirSync(join(feature.folder, "history"), { recursive: true });
+    writeFileSync(join(feature.folder, history), transcriptMarkdown(chat, events));
+    this.stop(chatId);
+    const picked = this.defaults().model?.(feature, agent, chat.repo);
+    this.store.update((s) => ({
+      ...s,
+      chats: s.chats.map((c) => {
+        if (c.id !== chatId) return c;
+        const { rewound: _r, quotaStop: _q, ...rest } = withoutSession(c);
+        return { ...rest, agent, history, model: picked?.model ?? DEFAULTS.model, effort: picked?.effort ?? DEFAULTS.effort };
+      }),
+    }));
+    this.record(chatId, { t: "continued", id: randomUUID(), from: feature.name, archivedAt: at, history, how: "switch", agent: from, at });
+    this.emit(chatId, { t: "status", running: false, queued: [] });
+    return this.send(chatId, continueText(agentShortName(from), history), "you").ok ? { ok: true, value: { history } } : { ok: false, error: "Switched, but the message to carry on could not be sent: send one yourself." };
+  }
+
+  /**
+   * A cue for a chat that is working now (running, not waiting on the user): into its running turn where the agent
+   * takes a message mid-turn, else queued for right after it. An idle, waiting or paused chat gets nothing (false):
+   * a cue never starts a turn of its own.
+   */
+  cue(chatId: string, text: string): boolean {
+    const chat = this.chat(chatId);
+    const live = this.live.get(chatId);
+    if (!chat || !live?.running || live.questions.size || this.pause?.holds(chat.featureId)) return false;
+    if (this.state(chatId).waiting) return false;
+    if (live.session.steer) {
+      this.record(chatId, { t: "user", id: randomUUID(), text, at: new Date().toISOString(), by: "superconductor" });
+      live.session.steer(text);
+    } else live.queue.push({ text, by: "superconductor" });
+    this.status(chatId, live);
+    return true;
+  }
+
   propose(chatId: string, repos: { name: string; reason: string }[]): string {
     const id = randomUUID();
     this.record(chatId, { t: "proposal", id, repos });
@@ -1350,8 +1405,8 @@ export function summarize(s: ChatSummary, e: ChatEvent): void {
       s.usage = addUsage(s.usage, { ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.tokens ? { tokens: e.tokens } : {}), ...(e.models ? { models: e.models } : {}) });
       return;
     case "continued":
-      // A rewind keeps the feature's own turns above it (their cost is still the feature's); an Encore's or a fork's were another feature's.
-      if (e.how !== "rewind") s.usage = {};
+      // A rewind or a switch keeps the feature's own turns above it (their cost is still the feature's); an Encore's or a fork's were another feature's.
+      if (!keepsOwnPast(e.how)) s.usage = {};
       return;
     case "checkpoint":
       s.checkpoint = e.n;
@@ -1424,6 +1479,9 @@ function updatePending(dir: string, change: (p: Pending) => void): void {
   writePending(dir, p);
 }
 const withoutQuotaStop = ({ quotaStop: _q, ...c }: Chat): Chat => c;
+/** What a chat switched to another agent is told first (Chats.continueWith). */
+export const continueText = (from: string, history: string): string =>
+  `${from} stopped at its usage limit in the middle of this chat, so you carry it on. The conversation so far is in ${history} (in the feature folder): read it, look at the worktree as it is now, then finish what ${from} was doing.`;
 
 function titleFrom(text: string): string {
   const line = text.trim().split("\n")[0];

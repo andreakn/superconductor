@@ -1,6 +1,7 @@
 // A chat stopped by the agent's usage limit (Claude's 5-hour or weekly window, a rate limit), and when it may
 // go on. Each feature has a budget of automatic resumes (Feature.quotaResumes, none by default): while some is
 // left, core/quotaresume.ts sends its stopped chats a "carry on" once the limit resets. DOM-free, tested under node.
+import type { Agent } from "./chat.ts";
 
 /** A chat's turn ended on the usage limit: when, and when the limit resets (when the agent said). */
 export type QuotaStop = { at: string; resetsAt?: string };
@@ -121,3 +122,6 @@ export function quotaStopText(stop: QuotaStop, now = Date.now(), locale?: string
     resumes: at <= now ? "now" : `at ${clock(at)}`,
   };
 }
+
+/** The agent a chat the limit stopped can carry on with (Chats.continueWith): Copilot for Claude, else Claude. */
+export const otherAgent = (agent: Agent | undefined): Agent => ((agent ?? "claude") === "claude" ? "copilot" : "claude");
