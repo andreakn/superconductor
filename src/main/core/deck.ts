@@ -54,7 +54,7 @@ type Saved = {
   /** The parking lot. */
   off: string[];
   setups: DeckSetups;
-  /** The orchestra the decks are on (none: all of them), and in each its own places for its features. */
+  /** The orchestra the decks and the window's left pane are on (none: all of them), and in each its own places for its features. */
   orchestra?: string;
   places: [string, DeckSlots][];
   /** What each model's strip shows, where that is not the dials. */
@@ -423,6 +423,17 @@ export class Decks {
     this.save({ slots: clearSlot(this.saved.slots, id), places: this.saved.places.map(([name, s]) => [name, clearSlot(s, id)]), off: [...this.saved.off.filter((x) => x !== id), id] });
     this.refresh();
   }
+  /** The orchestra shown, on every deck and in the window's left pane (none: all of them). `by`: the deck its key was pressed on. */
+  setOrchestra(name: string | undefined, by?: Session): void {
+    const orchestra = name || undefined;
+    if (orchestra === this.saved.orchestra) return;
+    this.save({ orchestra });
+    // The keys are others: what was half done on them is dropped, and where it was pressed they are shown.
+    for (const x of this.sessions.values()) if (x === by || x.view.page === "home" || x.view.page === "off") x.view = x.view.page === "off" ? { page: "off", at: 0 } : HOME;
+      // The way back leads to the same page, from its beginning.
+      else if (x.view.from) x.view = { ...x.view, from: { page: x.view.from.page, at: 0 } };
+    this.refresh();
+  }
   private setStrip(model: DeckModelId, view: string): void {
     const { [model]: was, ...rest } = this.saved.strips;
     if ((was ?? DIALS_VIEW) === view) return;
@@ -460,13 +471,7 @@ export class Decks {
       }
       case "orchestra": {
         const all = this.world().orchestras ?? [];
-        const next = all[this.saved.orchestra === undefined ? 0 : all.indexOf(this.saved.orchestra) + 1];
-        this.save({ orchestra: next });
-        // The keys are others: what was half done on them is dropped, and where it was pressed they are shown.
-        for (const x of this.sessions.values()) if (x === s || x.view.page === "home" || x.view.page === "off") x.view = x.view.page === "off" ? { page: "off", at: 0 } : HOME;
-          // The way back leads to the same page, from its beginning.
-          else if (x.view.from) x.view = { ...x.view, from: { page: x.view.from.page, at: 0 } };
-        return this.refresh();
+        return this.setOrchestra(all[this.saved.orchestra === undefined ? 0 : all.indexOf(this.saved.orchestra) + 1], s);
       }
       case "cursor": {
         const n = s.now?.answers.length ?? 0;

@@ -19,6 +19,12 @@ The left pane lists the live features by folder (**+ Folder** makes one; feature
 
 ![The Agents view: which agents are at work, in which feature, on which model](../../../assets/screenshots/agents-dark.png)
 
+### One orchestra at a time
+
+With features from more than one [orchestra](../repositories/#orchestras), a dropdown above the halls picks the one you see. **Music**, **Chats**, **Wishes** and the Board then have only that orchestra's, and those in no orchestra. The number on it is how many wait for you in the others; the inbox still has them all. The [Stream Deck](../stream-deck/#one-orchestra-at-a-time) shows the same orchestra: change it on either, and both follow.
+
+![The orchestra dropdown above the halls, open](../../../assets/screenshots/orchestra-filter-dark.png)
+
 ## The Board
 
 The **Board** shows every feature at a glance: its state (needs you, failing, ready for review, working, done) and what it waits for, a dot per repo, badges only for what needs you. A feature that changes some of the same files as another live feature, in a worktree of the same repo, says so with one chip (**3 files shared with 2 features**); click it for a dialog that lists each of those features by title, with its repos and files and a link to open it. Superconductor looks over every live feature's changes (what its Changes view shows) every 90 seconds, so you see the overlap before either PR is rebased onto the other. A feature's repo rows are one line each with the action that matters now, and its **Pull requests** and **Activity** tabs gather every PR and every chat in one place.

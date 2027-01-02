@@ -107,3 +107,13 @@ test("counting what runs inside a folder: through nested subfolders, within one 
   assert.equal(countIn(sb, "no-such-folder", () => true), 0);
   assert.equal(sumIn(active, "root", (id) => (id === "d" ? 2 : 1)), 4, "a, b, and d's 2");
 });
+
+test("the orchestra filter: a folder with only other orchestras' features is left out, and keeps them", () => {
+  const features = [st("a"), st("b"), st("c", "paused")];
+  const folders: Sidebar = { folders: [{ id: "x", name: "X" }, { id: "y", name: "Y" }, { id: "new", name: "New" }], children: { root: ["d:x", "d:y", "d:new"], x: ["f:a"], y: ["f:b", "f:c"], new: [] }, collapsed: [] };
+  const sb = normalize(folders, features);
+  const view = byStatus(sb, features, "active", (x) => x.id === "a");
+  assert.deepEqual(view.children, { root: ["d:x", "d:new"], x: ["f:a"], y: [], new: [] }, "one without any features still shows");
+  // What is saved from a filtered tree is the whole layout.
+  assert.deepEqual(move(sb, "f:a", { key: "d:new", where: "inside" }).children.y, ["f:b", "f:c"]);
+});

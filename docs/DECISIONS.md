@@ -12,7 +12,7 @@ to this index, under every area it is about.
 - **Store, state and logs**: 2, 3, 16, 29, 76, 243, 286, 310, 312, 317, 333, 364, 367,
   368, 370, 371, 377, 399
 - **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
-  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400, 402
+  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400, 402, 417
 - **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365, 404
 - **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
   340–342, 344, 346, 348, 353, 362, 365, 382, 389, 403
@@ -4617,6 +4617,18 @@ Claude Code loads `.claude/settings.json`, `settings.local.json` and `.mcp.json`
 - **Claude Code 2.1.347's Bash change** (a read-only command with `$` or brackets now needs the app's permission): checked. In Ask and Accept edits it reaches `canUseTool` and is asked like any other command. Coda runs and auditions already deny Bash (`codaAnswer`, `AUDITION_DISALLOWED`), and Bypass asks nothing, so nothing that worked before stops.
 - Not done (the rest of recommendation 3): Claude's auto mode (the classifier) as an orchestra setting for unattended runs, measured in the verdict log first. It is Claude's alone, so it needs a word about Copilot chats in the same orchestra.
 - **OS note:** options passed to the two SDKs, the same on every OS.
+
+## 417. One orchestra shown, in the window and on the Stream Deck
+
+The user asked for a filter by orchestra in the window too, in step with the deck's. This replaces 408's "the deck has an orchestra of its own, not the window's filter".
+
+- **One choice, the deck's** (`orchestra` in `deck.json`, `Decks.setOrchestra`): the window reads it from `DeckStatus` and sets it with `deck:orchestra`. It works without a deck, lasts over a restart, and is the same in every hall, as the deck shows them all.
+- **A dropdown above the halls** (`Orchestra.tsx`), with the deck's instruments once a deck has given them out. It is there when the hall's live features are from two orchestras or more, or while one is chosen.
+- **It covers Music, Chats, Wishes and the Board**, by the deck's rule (`servesLine`): what is in no orchestra always shows. The inbox, the Dock badge and next unread stay whole, and the dropdown counts what waits in the others, so nothing that wants the user is hidden in silence.
+- **The folder tree still gets every feature** (`FeatureTree`'s `shown`, `byStatus`): what it saves is the whole layout, and a feature missing from it would lose its folder. A folder with only other orchestras' features is left out.
+- **The open feature stays open** when the orchestra changes, from either side.
+- Not a peer's features, nor in Offstage's desktop layout: the deck, and so its choice, is this machine's.
+- **OS note:** nothing new.
 
 ## 418. A checkpoint's temporary index keeps the real one's time
 

@@ -2490,6 +2490,12 @@ button.planning-chip { font: inherit; background: var(--card); padding: 1px 2px;
 .hljs-section, .hljs-strong { font-weight: 600; }
 .hljs-emphasis { font-style: italic; }
 
+/* The orchestra shown (Orchestra.tsx), above the hall. */
+.orchestra-switch .deck-sign { width: 15px; height: 15px; flex: none; }
+.orchestra-switch .wants-ind { margin-left: 0; flex: none; }
+.orchestra-switch .radio-option-text { flex: 1; }
+.others-hidden { margin: 4px 6px; }
+
 /* halls (Halls.tsx) */
 .hall-switch { margin-top: -2px; }
 .hall-icon { opacity: 0.7; }

@@ -60,7 +60,7 @@ New features and chats take the first free key, and one that ends leaves its key
 
 ### One orchestra at a time
 
-The **Orchestra** key goes through your [orchestras](../repositories/#orchestras), and all of them together. The deck then has only that orchestra's features and chats, and those in no orchestra, each in a place of its own. The red badge is how many wait for you in the others, where you do not see them; with all of them shown there is none. Next keeps to the orchestra too. The window's own filter is not touched.
+The **Orchestra** key goes through your [orchestras](../repositories/#orchestras), and all of them together. The deck then has only that orchestra's features and chats, and those in no orchestra, each in a place of its own. The red badge is how many wait for you in the others, where you do not see them; with all of them shown there is none. Next keeps to the orchestra too. The window shows the same orchestra: the key and [the dropdown above the halls](../halls/#one-orchestra-at-a-time) are one choice.
 
 Each orchestra has an instrument of its own on the key, and a tint that shows faintly behind the keys while the deck is on it. They are given out by themselves; choose others in Configure → **Deck** → **Orchestras**.
 
@@ -100,7 +100,7 @@ The control keys stay the same on every page and act on the open feature. The + 
 
 | Key | What it does |
 | --- | --- |
-| **Orchestra** | The next orchestra, or all of them |
+| **Orchestra** | The next orchestra, or all of them, in the window too |
 | **Parking lot** | What you parked |
 | **Park** | Parks the open feature, or takes it back |
 | **Next** | Opens the most urgent of those waiting for you (the number is how many) |

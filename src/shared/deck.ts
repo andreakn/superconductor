@@ -11,6 +11,7 @@ import type { DeckIcon } from "./deck-icons.ts";
 import type { DeckGlow, FadingScreen, Fresh, Tallies } from "./deckfresh.ts";
 import type { InfoBlock, InfoTone, PlanUsage } from "./deckinfo.ts";
 import { type OrchestraLook, tintColor } from "./instruments.ts";
+import { servesLine } from "./lines.ts";
 import type { PictureHue } from "./pictures.ts";
 
 // ---- The decks ----
@@ -334,7 +335,7 @@ export function overKeys(text: string, n: number, room = 30): string[] {
 export const openFeature = (w: DeckWorld): DeckFeature | undefined => (w.report && !w.report.peer && w.report.screen === "feature" ? w.features.find((f) => f.id === w.report?.feature) : undefined);
 
 /** In the orchestra the deck is on; one of no orchestra is in all of them. */
-const inOrchestra = (w: DeckWorld, f: DeckFeature): boolean => !w.orchestra || !f.line || f.line === w.orchestra;
+const inOrchestra = (w: DeckWorld, f: DeckFeature): boolean => servesLine(f, w.orchestra);
 const isParked = (w: DeckWorld, f: DeckFeature): boolean => w.parked?.includes(f.id) ?? false;
 /** What the deck is about now: the orchestra's features, without the parked ones. */
 export const inView = (w: DeckWorld): DeckFeature[] => w.features.filter((f) => inOrchestra(w, f) && !isParked(w, f));
@@ -435,6 +436,8 @@ export type DeckSettings = {
   looks: OrchestraLook[];
 };
 export type DeckStatus = DeckSettings & {
+  /** The orchestra shown, on the decks and in the window's left pane (none: all of them). */
+  orchestra?: string;
   /** The USB decks connected, and what kept one from being used. */
   decks: { id: string; label: string; model?: DeckModelId; problem?: string }[];
   onKeys: number;

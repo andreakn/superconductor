@@ -1,10 +1,12 @@
-// The left pane: the instance and hall switchers, the brand icons (screens), the Music / Chats / Wishes tabs with
+// The left pane: the instance, orchestra and hall switchers, the brand icons (screens), the Music / Chats / Wishes tabs with
 // their rows, and the foot (Configure, the update hint, unsupervised work, remote access). The rows read their own
 // slices of the state (SidebarRows.tsx), so a push that changes one feature renders that feature's row only.
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect } from "react";
 import { RemoteIndicator } from "./Remote.tsx";
 import { HallSwitcher } from "./Halls.tsx";
+import { OrchestraSwitcher, OthersHidden, type useOrchestra } from "./Orchestra.tsx";
+import { servesLine } from "../../shared/lines.ts";
 import { RadioSwitcher } from "./Radio.tsx";
 import { TALLY_BUCKETS, tallyText, type WishTally } from "../../shared/wishes.ts";
 import { type Pane, paneOf } from "../../shared/panes.ts";
@@ -34,13 +36,17 @@ const api = window.superconductor;
  */
 const inBrowser = Boolean(api.browser);
 
-/** The features the left pane lists: live ones (not archived, not being archived or deleted), by tab. */
-export function liveLists(s: Pick<State, "features">, hiding: ReadonlySet<string>, wishesTab: boolean) {
+/**
+ * The features the left pane lists: live ones (not archived, not being archived or deleted), by tab. With an
+ * `orchestra`, the tabs hold its own and those in none; `live` is always all of them.
+ */
+export function liveLists(s: Pick<State, "features">, hiding: ReadonlySet<string>, wishesTab: boolean, orchestra?: string) {
   const live = withoutHidden(s.features, hiding).filter((f) => !f.archived);
+  const shown = live.filter((f) => servesLine(f, orchestra));
   /** Live features, live standalone chats (features of kind "chat") and live wish features: one tab each in the left pane (wishes stay in Music without a Wishes tab). */
-  const liveFeatures = live.filter((f) => paneOf(f, wishesTab) === "features");
-  const liveChats = live.filter(isChat);
-  const liveWishes = live.filter((f) => paneOf(f, wishesTab) === "wishes");
+  const liveFeatures = shown.filter((f) => paneOf(f, wishesTab) === "features");
+  const liveChats = shown.filter(isChat);
+  const liveWishes = shown.filter((f) => paneOf(f, wishesTab) === "wishes");
   return { live, liveFeatures, liveChats, liveWishes };
 }
 
@@ -72,6 +78,8 @@ export function AppSidebar(props: {
   /** The feature (or chat) on the feature screen. */
   featureId: string | undefined;
   hiding: ReadonlySet<string>;
+  /** The orchestra the lists are of, the Stream Deck's too. */
+  orchestra: ReturnType<typeof useOrchestra>;
   runSummary: Record<string, RunSummary>;
   ended: ArchivedFeature[];
   tally: WishTally | null;
@@ -88,7 +96,7 @@ export function AppSidebar(props: {
   setWishing: (on: boolean) => void;
   actions: SidebarActions;
 }) {
-  const { config, screen, setScreen, peerId, switchingTo, wishesTab, shownPane, sidebarGroup, setSidebarGroup, featureId, hiding, runSummary, ended, tally, planningNew } = props;
+  const { config, screen, setScreen, peerId, switchingTo, wishesTab, shownPane, sidebarGroup, setSidebarGroup, featureId, hiding, orchestra, runSummary, ended, tally, planningNew } = props;
   const { coda, tuningUrgent, auditionsWaiting, automationsWaiting, agentRows, heavyAgents, setCreating, setCreatingIn, setWishing } = props;
   const { showInstance, setPane, select, openChatAnywhere, openNextUnread, openMainChat, openWishRow, newChat, closeChat, showNotes } = props.actions;
   // The parts of the state the pane counts and lists (the rows read their own); a push that changes none of them does not render it.
@@ -104,7 +112,8 @@ export function AppSidebar(props: {
     api.setBadge(count);
   }, [activityVersion, state.chats, state.features]);
 
-  const { liveFeatures, liveChats, liveWishes } = liveLists(state, hiding, wishesTab);
+  const all = liveLists(state, hiding, wishesTab);
+  const { liveFeatures, liveChats, liveWishes } = liveLists(state, hiding, wishesTab, orchestra.name);
   const archived = state.features.filter((f) => f.archived);
   const activity = (f: Feature) => activityOf(state.chats.filter((c) => c.featureId === f.id).map((c) => c.id));
   /** How many of a feature's chats want the user. */
@@ -158,6 +167,7 @@ export function AppSidebar(props: {
       <aside className="sidebar">
         {/* In a browser: the other instances on the radio, each its own desktop layout (webapi.ts). */}
         <RadioSwitcher selected={peerId} switchingTo={switchingTo} onSelect={showInstance} />
+        {!peerId && !inBrowser && <OrchestraSwitcher orchestra={orchestra} features={all.live} wants={(f) => wants(f) > 0} />}
         {!peerId && !inBrowser && <HallSwitcher />}
         <div className="brand">
           <BackForward />
@@ -335,7 +345,8 @@ export function AppSidebar(props: {
           <>
             {wishlistLink}
             <section className="repo wish-list">
-              {liveWishes.length === 0 && <p className="muted small">No wishes being worked. Wishes picked up unsupervised show here while they are worked.</p>}
+              <OthersHidden orchestra={orchestra} shown={liveWishes.length} all={all.liveWishes.length} what="wishes" />
+              {all.liveWishes.length === 0 && <p className="muted small">No wishes being worked. Wishes picked up unsupervised show here while they are worked.</p>}
               {[...liveWishes].reverse().map((f) => (
                 // A wish paused for the user is marked, and a click opens the chat that asks (openWishRow).
                 <FeatureRowOf key={f.id} id={f.id} run={runSummary[f.id]} showPaused active={screen === "feature" && f.id === featureId} onOpen={openWishRow} />
@@ -348,7 +359,8 @@ export function AppSidebar(props: {
               + New chat
             </button>
             <section className="repo chat-list">
-              {liveChats.length === 0 && <p className="muted small">No chats yet. A chat is for thinking out loud before there is a feature: promote it when it becomes one.</p>}
+              <OthersHidden orchestra={orchestra} shown={liveChats.length} all={all.liveChats.length} what="chats" />
+              {all.liveChats.length === 0 && <p className="muted small">No chats yet. A chat is for thinking out loud before there is a feature: promote it when it becomes one.</p>}
               {[...liveChats].reverse().map((f) => (
                 <ChatRowOf key={f.id} id={f.id} active={screen === "feature" && f.id === featureId} onOpen={openMainChat} onClose={closeChat} />
               ))}
@@ -360,9 +372,11 @@ export function AppSidebar(props: {
           + Make music
         </button>
         <section className="repo">
+          <OthersHidden orchestra={orchestra} shown={liveFeatures.length} all={all.liveFeatures.length} what="music" />
           <FeatureTree
             sidebar={state.sidebar}
-            features={liveFeatures}
+            features={all.liveFeatures}
+            shown={(f) => servesLine(f, orchestra.name)}
             wants={wants}
             groupBy={sidebarGroup}
             onGroupBy={(g) => {

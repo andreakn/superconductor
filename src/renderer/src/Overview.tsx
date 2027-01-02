@@ -324,18 +324,20 @@ export function PrDetailsPanel({ pr, onFixCheck, onFixThread, fixTo, fixBusy }: 
 // ---- Board -----------------------------------------------------------------
 
 /** Every live feature on one screen: a dot per repo, badges only for what needs you. */
-export function Board(props: { features: Feature[]; chats: Chat[]; onOpen: (id: string) => void; onNew: () => void }) {
+export function Board(props: { /** The orchestra `features` are of (the left pane's dropdown), if only one's. */ orchestra?: string; features: Feature[]; chats: Chat[]; onOpen: (id: string) => void; onNew: () => void }) {
   useActivityVersion();
   const live = props.features.filter((f) => !f.archived);
   return (
     <div className="settings board">
       <header className="ws-header">
-        <h1>Board</h1>
+        <h1>
+          Board {props.orchestra && <span className="muted small">{props.orchestra} orchestra</span>}
+        </h1>
         <button className="primary" onClick={props.onNew}>
           + Make music
         </button>
       </header>
-      {live.length === 0 && <p className="muted">No music yet.</p>}
+      {live.length === 0 && <p className="muted">{props.orchestra ? `No music in ${props.orchestra}.` : "No music yet."}</p>}
       <div className="board-rows">
         {live.map((f) => (
           <BoardRow key={f.id} f={f} chats={props.chats.filter((c) => c.featureId === f.id)} onOpen={() => props.onOpen(f.id)} onOpenFeature={props.onOpen} />

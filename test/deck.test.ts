@@ -643,6 +643,31 @@ test("the orchestra key goes through them and back to all; its badge counts what
   assert.deepEqual(shown(), ["c", "d", "a"], "each orchestra has its own places");
 });
 
+test("the window's dropdown and the deck's key are one choice", () => {
+  let told = 0;
+  const w = world([feature("a", { line: "Shop" }), feature("b", { line: "Home" }), feature("c")]);
+  const decks = new Decks(join(dir, "deck.json"), { world: () => w, run: () => {}, changed: () => told++ });
+  // No deck is there: the left pane has its filter all the same.
+  decks.setOrchestra("Shop");
+  assert.deepEqual([decks.orchestra, told], ["Shop", 1]);
+  decks.setOrchestra("Shop");
+  assert.equal(told, 1, "the same again is no change");
+  const frames: DeckFrame[] = [];
+  decks.attach("d", "plus-xl", (f) => frames.push(f));
+  const shown = () => frames.at(-1)?.keys.flatMap((k) => (k.face.t === "feature" ? [k.face.label] : []));
+  assert.deepEqual(shown(), ["a", "c"]);
+  decks.setOrchestra("Home");
+  assert.deepEqual(shown(), ["b", "c"], "picked in the window: on the deck at once");
+  told = 0;
+  const key = frames.at(-1)!.keys.findIndex((k) => k.face.t === "control" && k.face.sub === "orchestra");
+  decks.input("d", { t: "down", key });
+  decks.input("d", { t: "up", key });
+  assert.equal(decks.orchestra, "Shop");
+  assert.ok(told > 0, "pressed on the deck: the window is told");
+  decks.setOrchestra(undefined);
+  assert.deepEqual([shown(), readSaved(JSON.parse(readFileSync(join(dir, "deck.json"), "utf8"))).orchestra], [["a", "b", "c"], undefined]);
+});
+
 test("an orchestra that has nothing live left stays until the key is pressed; its next feature is there at once", () => {
   const r = rig(world([feature("a", { line: "Shop" }), feature("b", { line: "Home" })]), "plus-xl");
   r.tap("All");

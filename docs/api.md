@@ -220,7 +220,7 @@ Deliberately not on the list, so `/api/invoke` refuses them:
 - Terminals (`term:*`, e.g. `term:create`) and anything that opens something on the machine: `shell:*`, `apps:*`,
   `artifacts:open`, file pickers, `linernotes:openFolder`.
 - The instance's own switches: `radio:*`, `remote:*` (pairing itself), `spotify:*`, `halls:*`, `app:update`,
-  `app:updateWhenIdle`, `azure:login`. So is its Stream Deck: `deck:status`, `deck:set`, `deck:show`, `deck:deal`, `deck:setups`,
+  `app:updateWhenIdle`, `azure:login`. So is its Stream Deck: `deck:status`, `deck:set`, `deck:orchestra`, `deck:show`, `deck:deal`, `deck:setups`,
   `deck:saveSetups`, `deck:page`, and its info scripts: `deck:info`, `deck:infoRun`, `deck:infoOpen`.
 - Reading or probing the machine's disk: `config:checkRepo`, `config:scanRepos`, `config:previewLocalFiles`,
   `config:repoRules`, `conductor:import`.
