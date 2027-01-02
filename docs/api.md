@@ -514,6 +514,7 @@ Deliberately not on the list, so `/api/invoke` refuses them:
 | `chat:turns` | `chatId: string` |
 | `chat:rewind` | `chatId: string, n: number` |
 | `chat:undoRewind` | `chatId: string` |
+| `chat:continueWith` | `chatId: string, agent: Agent` |
 | `chat:usage` | `chatId: string` |
 | `chat:activity` | none |
 | `chat:send` | `chatId: string, text: string` |

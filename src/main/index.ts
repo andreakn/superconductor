@@ -152,6 +152,7 @@ import { conductorImport, conductorRules } from "./core/conductor.ts";
 import { commitFiles, commitPatch, listCommits } from "./core/commits.ts";
 import { changes, discardHunk, filePatch, mergeBase } from "./core/diff.ts";
 import { Overlaps } from "./core/overlaps.ts";
+import { cueText, overlapCues, stillTold } from "../shared/overlapcues.ts";
 import { listDir, listFiles, readFileAt, readRepoFile, writeRepoFile } from "./core/files.ts";
 import { ARTIFACTS_DIR, type AttachmentInput, artifactPath, listArtifacts, listAttachments, saveAttachments } from "./core/artifacts.ts";
 import { doctor } from "./core/doctor.ts";
@@ -3372,8 +3373,45 @@ handle("overlaps:get", () => overlaps.all());
 async function refreshOverlaps(): Promise<void> {
   try {
     if (await overlaps.refresh(store.get().features)) toWindow("overlaps:changed", overlaps.all());
+    cueOverlaps();
   } catch (e) {
     appLog.debug("main.overlaps", "refresh failed (ignored)", e);
+  }
+}
+// And the agents (shared/overlapcues.ts): each side's working chat is told once of the files it shares with another
+// feature; a chat that is not working is told on a later pass, once it works. What was told is kept across restarts.
+const toldFile = join(dataDir, "overlap-cues.json");
+let told = new Set<string>(((): string[] => {
+  try {
+    const v = JSON.parse(readFileSync(toldFile, "utf8")) as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+})());
+function cueOverlaps(): void {
+  const all = overlaps.all();
+  const before = told.size;
+  const kept = stillTold(all, told);
+  let changed = kept.size !== before;
+  told = kept;
+  const paused = (id: string) => featureById(id)?.status === "paused";
+  for (const c of overlapCues(all, paused, told)) {
+    const f = featureById(c.featureId);
+    if (!f || f.archived) continue;
+    const chat = [chats.latest(c.featureId, c.repo), chats.latest(c.featureId)].find((x) => x && chats.cue(x.id, cueText(c)));
+    if (!chat) continue;
+    for (const k of c.keys) told.add(k);
+    changed = true;
+    const other = c.other.title || c.other.song;
+    appendLog(f.folder, { from: "superconductor", to: c.repo, text: `Told ${chat.repo ?? "the central"} chat that “${other}” also changes ${c.files.length} file(s) in ${c.repo}: ${c.files.slice(0, 5).join(", ")}${c.files.length > 5 ? ", …" : ""}.` });
+  }
+  if (changed) {
+    try {
+      writeFileSync(toldFile, JSON.stringify([...told]));
+    } catch (e) {
+      appLog.debug("main.overlaps", "could not keep what was told (ignored)", e);
+    }
   }
 }
 if (stateOk) {
@@ -3682,6 +3720,12 @@ handle("chat:events", (_e, chatId: string) => chats.events(chatId));
 handle("chat:turns", (_e, chatId: string) => chats.turns(chatId));
 handle("chat:rewind", (_e, chatId: string, n: number) => chats.rewind(chatId, n));
 handle("chat:undoRewind", (_e, chatId: string) => chats.undoRewind(chatId));
+// A chat the usage limit stopped, carried on by another agent (only by the user's hand; Chats.continueWith).
+handle("chat:continueWith", (_e, chatId: string, agent: Agent) => {
+  const r = chats.continueWith(chatId, agent);
+  if (r.ok) quotaResumer.plan();
+  return r;
+});
 handle("chat:usage", (_e, chatId: string) => chats.usageOf(chatId));
 // What the shown hall's chats are doing now, for a window that (re)loads while they work (a hall switch reloads it):
 // it hears only the events after this. Synchronous for the same reason as chat:events.

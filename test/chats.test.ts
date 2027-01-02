@@ -1197,3 +1197,59 @@ test("one of Superconductor's own tools can ask in a chat, whatever its mode; wi
   assert.equal(await third, "deny", "the turn was stopped");
   assert.equal(chats.state(chatId).waiting, false);
 });
+
+test("a chat the usage limit stopped carries on with the other agent: a new session pointed at its history, on that agent's default model", async () => {
+  const store = new Store(join(tmp, `${Math.random()}`, "state.json"));
+  const folder = join(tmp, `switch-${Math.random()}`);
+  mkdirSync(folder, { recursive: true });
+  store.update((s) => ({ ...s, features: [{ id: "w1", name: "finse", folder, createdAt: "", archived: false, port: 41000, repos: [] }] }));
+  const claude = fakeQuery();
+  const copilot = fakeQuery();
+  const events: ChatEvent[] = [];
+  const chats = new Chats(store, join(tmp, `${Math.random()}`), { claude: new ClaudeProvider(claude.fn), copilot: new ClaudeProvider(copilot.fn) }, (_id, e) => events.push(e));
+  const made = chats.create("w1", "claude");
+  assert.ok(made.ok);
+  const chatId = made.value.id;
+  chats.configure(chatId, { model: "opus" });
+  chats.send(chatId, "limit");
+  await until(() => events.some((e) => e.t === "result") && !view(events).running);
+  assert.ok(store.get().chats[0].quotaStop);
+  assert.equal(chats.continueWith(chatId, "claude").ok, false, "not to the agent it has");
+  assert.equal(chats.continueWith("nope", "copilot").ok, false);
+
+  const r = chats.continueWith(chatId, "copilot");
+  assert.ok(r.ok, !r.ok ? r.error : "");
+  const chat = store.get().chats[0];
+  assert.equal(chat.agent, "copilot");
+  assert.equal(chat.model, "default", "the other agent's default, not Claude's model");
+  assert.equal(chat.quotaStop, undefined);
+  assert.equal(chat.history, r.value.history);
+  assert.match(readFileSync(join(folder, r.value.history), "utf8"), /limit/);
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  assert.equal(copilot.calls.starts, 1, "the new agent's session");
+  assert.equal(copilot.calls.options.resume, undefined, "a fresh session, not Claude's");
+  const items = view(chats.events(chatId)).items;
+  const marker = items.find((i) => i.kind === "continued");
+  assert.ok(marker && marker.kind === "continued" && marker.how === "switch" && marker.agent === "claude");
+  const carry = items.findLast((i) => i.kind === "user");
+  assert.ok(carry && carry.kind === "user" && carry.text.includes(r.value.history) && carry.text.startsWith("Claude stopped at its usage limit"));
+
+  // Its own turns before the switch are still this feature's usage.
+  const { keepsOwnPast } = await import("../src/shared/chat.ts");
+  assert.ok(keepsOwnPast("switch") && keepsOwnPast("rewind") && !keepsOwnPast("fork") && !keepsOwnPast(undefined));
+});
+
+test("a cue reaches a working chat only: into its turn, never starting one of its own", async () => {
+  const { chats, fake, events, chatId } = setup();
+  assert.equal(chats.cue(chatId, "heads-up"), false, "an idle chat is not woken");
+  assert.equal(fake.calls.starts, 0);
+  chats.send(chatId, "slow");
+  await until(() => view(events).running);
+  assert.equal(chats.cue(chatId, "heads-up"), true);
+  assert.ok(view(chats.events(chatId)).items.some((i) => i.kind === "user" && i.text === "heads-up"));
+  fake.release();
+  await until(() => events.filter((e) => e.t === "result").length === 2);
+  assert.deepEqual(fake.calls.priorities, [undefined, "next"], "steered into the running turn");
+  await until(() => !view(events).running);
+  assert.equal(chats.cue(chatId, "again"), false);
+});

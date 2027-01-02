@@ -23,7 +23,7 @@ import { hasEffort,
   type Agent,
   type ModelOption,
   MODES,
-  type Question, splitAttachments } from "../../shared/chat.ts";
+  type Question, splitAttachments, agentShortName } from "../../shared/chat.ts";
 import { type Feature, isChat, type WishRun } from "../../shared/types.ts";
 import type { SiteScope } from "../../shared/pageurls.ts";
 import { pushDetails } from "../../shared/asks.ts";
@@ -687,6 +687,10 @@ export function Item(props: { item: ChatItem; chatId: string; agent: string; rel
             <span data-find={findKey(item)}>
               {item.how === "rewind" ? (
                 <>Rewound to turn {item.turn}, {item.archivedAt.slice(0, 10)}. Above: the conversation so far.</>
+              ) : item.how === "switch" ? (
+                <>
+                  Carried on with another agent: the usage limit stopped {agentShortName(item.agent)}, {item.archivedAt.slice(0, 10)}. Above: its conversation.
+                </>
               ) : (
                 <>
                   Forked from <b>{nameLabel(item.from)}</b>

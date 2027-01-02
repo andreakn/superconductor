@@ -43,12 +43,12 @@ to this index, under every area it is about.
   374, 387, 415, 420
 - **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
   170, 198, 214, 219, 256, 261, 262, 264, 271a, 272a, 276, 280, 293, 294, 316, 321, 358,
-  363, 366, 371, 377, 379, 387, 394, 415, 420
+  363, 366, 371, 377, 379, 387, 394, 415, 420, 423
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
-  383, 400, 402, 408, 413, 416, 417
+  383, 400, 402, 408, 413, 416, 417, 423
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
-  195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
+  195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402, 421
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
 - **Notifications, sounds and attention**: 47, 48, 94, 98, 137, 155, 177, 184, 217, 218,
   252, 254, 287, 322, 340, 385, 389, 406, 418
@@ -61,7 +61,7 @@ to this index, under every area it is about.
   331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408, 416
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
   77, 78, 97, 105, 140, 153, 156, 167, 168, 202, 250, 251, 258, 285, 311, 320, 330–333,
-  356, 378, 394, 396, 404
+  356, 378, 394, 396, 404, 422
 
 1. **Run from a clone, no installers.** Every machine does `git clone`, `npm
    install`, `npm start`. Packaging/signing moves to "maybe later" in the plan.
@@ -4666,3 +4666,32 @@ The user asked for a filter by orchestra in the window too, in step with the dec
 - **The copy gets the real index's time**, read before copying and in whole seconds: too early only makes git read a few files more.
 - Not done: an index from nothing each time, which would hash the whole worktree at every turn.
 - **OS note:** Node's `utimes`, the same on every OS.
+
+## 421. A working chat is told when another feature changes the same files
+
+The conflict preview (#160, `core/overlaps.ts`) showed an overlap to the user only, on the Board and in the feature header. Substate and mx tell the agent as it works, and the second agent knowing early is the cheapest conflict avoided. Found in the January 2027 competitor re-scan (recommendation 6).
+
+- **The rule is pure** (`shared/overlapcues.ts`). Each side of each overlap gets one cue for the files its chat was not yet told of, with keys for feature, repo, other feature and file. A new file in the same pair is news, and the cue then names all the shared files. A paused feature is told nothing, and nobody is told about it: its work waits. An overlap that ends forgets what was told (`stillTold`), so if it comes back it is news again.
+- **Only a working chat is told** (`Chats.cue`): a chat that is running and not waiting on the user. The cue is steered into its turn where the agent takes that, else queued right after it. A cue never starts a turn of its own, so an idle chat costs nothing. It is told on a later pass, once it works. The repo's chat goes first, else the central chat.
+- **Each overlap pass** (every 90 s) checks for cues, not only passes that changed the overlaps. What was told is kept in `overlap-cues.json` in the data folder, so a restart does not tell it again. Each cue is logged in the feature's log.
+- **The cue** names the other feature and at most 15 files. It asks the agent to keep its changes to them to what the task needs and to expect a rebase, and says there is no need to stop or answer.
+- **OS note:** none; plain files and the existing overlap pass.
+
+## 422. macOS and Windows tested nightly, and on pull requests labelled `os`
+
+CI ran only on Ubuntu unless started by hand, so breaks on Windows and macOS showed up on Andreas's machines first (recommendation 7 of the January 2027 re-scan, #128).
+
+- **When** (`.github/workflows/ci.yml`): every push and pull request still runs on Linux. The full matrix (macOS, Windows, Ubuntu) runs nightly at 03:17 UTC on `main`, on a pull request labelled `os` (labelling runs it again, and other labels run nothing), and when started by hand. The repo is public, so the minutes are free.
+- **A failing night is one issue**, "Nightly OS matrix is failing" (the `nightly` job, with `issues: write` only). It is opened by the first failure, commented on while the failures continue, and closed by the first green night.
+- **Still open in #128:** one session on a Linux desktop (with and without a keyring: window focus, hidden-window screenshots, node-pty, the keychain fallback, speech, the Stream Deck over WebHID). That is on Andreas's to-do list, since CI has no desktop.
+- **OS note:** this is the guard for the three-OS rule; Linux desktops are still untested.
+
+## 423. A chat the usage limit stopped can carry on with the other agent
+
+Park and resume (`core/quotaresume.ts`) waits for the limit to reset. Noyce switches agent instead, and Superconductor already writes a chat's conversation to `history/` for a rewind or a fork, so the new agent can pick it up (recommendation 12 of the January 2027 re-scan).
+
+- **Continue with Copilot** (or Claude, for a Copilot, local or ACP chat; `otherAgent` in `shared/quota.ts`) on the usage-limit banner (`Quota.tsx`) calls `chat:continueWith` (`Chats.continueWith`, also from Offstage). It writes the whole transcript to `history/<chat>-<agent>-<time>.md` and drops the old session. The chat gets the new agent, that agent's default model (from the profile, else `default`) and the history, and loses its stop. It records a `continued` marker (`how: "switch"`, `agent`: the one it had) and sends the new agent a message to read the history and finish the work. The agent's instructions point at the history, as after a rewind.
+- **Same chat, same worktree, same transcript**: the user sees one conversation with a marker. Usage counts per turn by model, so the new agent's turns count under its models. The turns before the switch stay the feature's (`keepsOwnPast`, used where a rewind was: the Usage view, the chat's summary, the work log).
+- **Only by hand**: nothing switches a chat by itself. A wish's roles stay as chosen, and automatic resumes still wait for the reset. Coda, audition and lessons chats keep their agent. It is refused while the chat works.
+- **OS note:** none.
+

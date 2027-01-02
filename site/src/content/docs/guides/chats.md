@@ -74,7 +74,7 @@ A rewind can be undone until your next message: it saves the worktrees as they w
 
 ## When the usage limit stops a chat
 
-When the agent's usage limit (Claude's 5-hour window, a weekly limit, a Copilot rate limit) stops a chat, a banner under it says when the limit resets. With **Resume when it resets** the chat carries on by itself once it does; **Resume now** tells it to carry on at once.
+When the agent's usage limit (Claude's 5-hour window, a weekly limit, a Copilot rate limit) stops a chat, a banner under it says when the limit resets. With **Resume when it resets** the chat carries on by itself once it does; **Resume now** tells it to carry on at once. **Continue with Copilot** (or **Continue with Claude** on a Copilot chat) hands the chat to the other agent right away. It is the same chat in the same worktree, and a new session reads the conversation so far (saved in `history/`) and finishes the work. Its turns count under the new agent from then on. Nothing switches agent by itself: a wish's roles stay as you chose them.
 
 Each feature, and each standalone chat, has a budget of such automatic resumes: the **auto-resume** chip in its header (none by default). Set it before you walk away, or from the banner after a stop. One reset resumes all the feature's stopped chats and uses one. A wish worked unsupervised waits while one of its chats is stopped, instead of moving on.
 

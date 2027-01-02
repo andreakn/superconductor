@@ -1,17 +1,24 @@
-# Typecheck, tests and a build. Every push and pull request runs on Linux only; macOS and
-# Windows are slow and costly, so they run only when started by hand (Actions → CI → Run workflow).
+# Typecheck, tests and a build. Every push and pull request runs on Linux only. macOS and Windows
+# are slower, so they run nightly on main, on a pull request labelled `os`, and when started by hand
+# (Actions → CI → Run workflow). A failing nightly run opens one issue (or adds to it); a green one
+# closes it (docs/DECISIONS.md 422).
 name: CI
 on:
   push:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
 
 jobs:
   check:
+    # Labelling a pull request runs it again only for the `os` label.
+    if: github.event.action != 'labeled' || github.event.label.name == 'os'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-latest", "windows-latest", "ubuntu-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || contains(github.event.pull_request.labels.*.name, 'os')) && '["macos-latest", "windows-latest", "ubuntu-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -30,6 +37,35 @@ jobs:
       # on Windows, node-pty's ConPTY keeps a test process alive after its terminals are closed.
       - run: node --test --test-timeout=60000 --test-force-exit --test-reporter=spec test/
       - run: npm run build
+
+  # The nightly run's outcome as one issue: opened on the first failure, commented on while it keeps failing,
+  # closed once it is green again.
+  nightly:
+    if: always() && github.event_name == 'schedule'
+    needs: [check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RESULT: ${{ needs.check.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          title="Nightly OS matrix is failing"
+          n=$(gh issue list -R "$REPO" --state open --search "\"$title\" in:title" --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ "$RESULT" = "success" ]; then
+            if [ -n "$n" ]; then gh issue close "$n" -R "$REPO" --comment "Green again on ${SHA:0:7}: $RUN"; fi
+          elif [ -n "$n" ]; then
+            gh issue comment "$n" -R "$REPO" --body "Still failing on ${SHA:0:7} ($RESULT): $RUN"
+          else
+            gh issue create -R "$REPO" --title "$title" --body "The nightly run on macOS, Windows and Linux failed on ${SHA:0:7} ($RESULT): $RUN
+
+          The run's jobs say which OS and which test. This issue is commented on while it keeps failing and closed by the first green night."
+          fi
 
   # The ether relay (ether/): its own package, built and tested in the Workers runtime.
   ether:

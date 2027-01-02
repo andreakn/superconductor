@@ -139,6 +139,11 @@ export const MODES: { value: Mode; label: string; hint: string }[] = [
   { value: "bypassPermissions", label: "Bypass permissions", hint: "Never asks (as in Conductor). The worktree isolates git work, not your machine." },
 ];
 
+/** How a chat's conversation was carried on: rewound to a turn, forked from another feature's, or switched to another agent. */
+export type ContinuedHow = "rewind" | "fork" | "switch";
+/** Whether what came above a `continued` marker is this chat's own (a rewind, a switch of agent), not another feature's (an Encore, a fork). */
+export const keepsOwnPast = (how: ContinuedHow | undefined): boolean => how === "rewind" || how === "switch";
+
 export type Chat = {
   id: string;
   featureId: string;
@@ -203,7 +208,8 @@ export type LastingEvent =
    * `how`: "rewind", the chat was rewound to turn `turn` (it is still the same feature's); "fork", a new feature
    * forked from `from` at turn `turn`. `archivedAt` is then when that happened.
    */
-  | { t: "continued"; id: string; from: string; archivedAt: string; history?: string; how?: "rewind" | "fork"; turn?: number; at?: string }
+  /** `how`: "switch" is the same chat carried on by another agent (`agent`: the one it had), after a usage limit stopped it. */
+  | { t: "continued"; id: string; from: string; archivedAt: string; history?: string; how?: ContinuedHow; turn?: number; agent?: Agent; at?: string }
   /**
    * The worktrees were saved as turn `n` here (core/checkpoints.ts: refs/devtools/turns/<chat>/<n>): after a turn's
    * result, or before the first message. `n` is the number of turns (results) the chat had then.
@@ -236,7 +242,7 @@ export type Question = {
 
 export type ChatItem =
   | { kind: "user"; id: string; text: string }
-  | { kind: "continued"; id: string; from: string; archivedAt: string; history?: string; how?: "rewind" | "fork"; turn?: number }
+  | { kind: "continued"; id: string; from: string; archivedAt: string; history?: string; how?: ContinuedHow; turn?: number; agent?: Agent }
   | { kind: "text"; id: string; text: string }
   | { kind: "thinking"; id: string; text: string }
   | { kind: "tool"; id: string; name: string; input: unknown; result?: { content: string; isError: boolean } }
@@ -285,7 +291,7 @@ export function applyEvent(v: ChatView, e: ChatEvent): ChatView {
         ...v,
         items: [
           ...v.items,
-          { kind: "continued", id: e.id, from: e.from, archivedAt: e.archivedAt, ...(e.history ? { history: e.history } : {}), ...(e.how ? { how: e.how } : {}), ...(e.turn !== undefined ? { turn: e.turn } : {}) },
+          { kind: "continued", id: e.id, from: e.from, archivedAt: e.archivedAt, ...(e.history ? { history: e.history } : {}), ...(e.how ? { how: e.how } : {}), ...(e.turn !== undefined ? { turn: e.turn } : {}), ...(e.agent ? { agent: e.agent } : {}) },
         ],
       };
     case "checkpoint":

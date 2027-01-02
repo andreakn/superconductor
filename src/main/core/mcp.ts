@@ -1484,7 +1484,7 @@ function instructionsFor(
       : []),
     ...(chat?.history
       ? [
-          `This chat's conversation before your session is in ${join(f.folder, chat.history)} (the chat was rewound to an earlier turn, or this feature was forked from another at one; the worktrees are as they were then): read it to pick up where it left off. The user sees that conversation above yours.`,
+          `This chat's conversation before your session is in ${join(f.folder, chat.history)} (the chat was rewound to an earlier turn, or this feature was forked from another at one, the worktrees as they were then; or another agent worked in it before you, until its usage limit stopped it): read it to pick up where it left off. The user sees that conversation above yours.`,
         ]
       : []),
     `When the user has to do something by hand (run a migration in an environment, set a secret, change a setting in a console), add it to their to-do list with ${n("AddTodo")}, with the exact steps, instead of only mentioning it in your reply. Open to-dos are listed in todo.md and by ${n("GetFeatureStatus")}. When a to-do is done or no longer needed, tick it with ${n("CompleteTodo")} or drop it with ${n("RemoveTodo")} (with the reason) instead of asking the user to.`,
