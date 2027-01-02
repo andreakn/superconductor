@@ -175,7 +175,13 @@ export class Chats {
       mode: opts.coda || opts.audition ? "default" : this.defaults().mode,
       createdAt: new Date().toISOString(),
     };
-    this.store.update((s) => ({ ...s, chats: [...s.chats, chat] }));
+    // Its first chat is what a new feature was waiting for: in the same update, so it is never seen without either.
+    const first = !opts.lessons && feature.starting;
+    this.store.update((s) => ({
+      ...s,
+      chats: [...s.chats, chat],
+      ...(first ? { features: s.features.map((f) => (f.id === featureId ? (({ starting: _s, ...x }) => x)(f) : f)) } : {}),
+    }));
     return { ok: true, value: chat };
   }
 

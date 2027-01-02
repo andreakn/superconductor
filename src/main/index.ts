@@ -25,7 +25,7 @@ import type { AcpAgentConfig, AppId, CommissionsStatus, WishCarrier, ArchivedFea
 import { anyAutoHandled, paneOf } from "../shared/panes.ts";
 import { rubricLine } from "../shared/verdict.ts";
 import { WISH_FILE } from "../shared/wishfile.ts";
-import { WISH_CHAT_TITLE } from "../shared/wishchat.ts";
+import { startsChat, WISH_CHAT_TITLE } from "../shared/wishchat.ts";
 import { wishPrLine } from "../shared/wishes.ts";
 import { AUTO_STEPS, type AutoSteps, isChat, type MergeShadow, type Risk, sizeOf, UNSUPERVISED_DEFAULTS } from "../shared/types.ts";
 import { freshRevisions, reviewThreadsMessage } from "./core/revise.ts";
@@ -375,7 +375,10 @@ const github = new GitHub();
 const features = new Features(store, localConfig, store.paths(store.active).logsDir, jira, github);
 features.onJiraMoved = jiraMoved;
 features.useHalls({ active: () => store.active, config: configOf, logDir: (hall) => store.paths(hall).logsDir, hallOf: (id) => store.hallOf(id), has: (id) => store.has(id), move: (id, hall) => store.move(id, hall) });
-if (stateOk) features.paintAll();
+if (stateOk) {
+  features.paintAll();
+  features.endStarting();
+}
 // Worktrees and features thrown away while Superconductor was quitting (in any hall): finish deleting them.
 for (const root of new Set(store.ids().flatMap((h) => featureRoots(configOf(h))))) void rm(join(root, ".superconductor-trash"), { recursive: true, force: true }).catch((e) => appLog.debug("main.rm", "failed (ignored)", e));
 /** The app's icon (assets/icon.svg, rendered by scripts/make-icon.mjs). */
@@ -1554,9 +1557,13 @@ async function createFeature(input: NewFeature, opts: { by?: SentBy; prepare?: (
   const r = await features.create({ ...input, title: input.title ?? (firstLine.length > 60 ? `${firstLine.slice(0, 59)}…` : firstLine || undefined) });
   // The central chat, with the chosen agent; with a description it starts on it right away (and proposes the repos).
   if (r.ok) {
-    opts.prepare?.(r.value);
-    const chat = chats.create(r.value.id, input.agent);
-    if (chat.ok && text) chats.send(chat.value.id, text, opts.by ?? "you");
+    try {
+      opts.prepare?.(r.value);
+      const chat = chats.create(r.value.id, input.agent);
+      if (chat.ok && text) chats.send(chat.value.id, text, opts.by ?? "you");
+    } finally {
+      features.started(r.value.id); // no chat could be made: the window makes one
+    }
   }
   return r.ok ? { ok: true, value: featureById(r.value.id) ?? r.value } : r;
 }
@@ -1668,7 +1675,7 @@ handle("feature:fork", (_e, featureId: string, chatId: string, n: number, opts: 
     await chats.settled(chatId);
     const r = await features.forkAt(featureId, chatId, n, opts);
     if (!r.ok) throw new Error(r.error);
-    const carried = await chats.importFork(src, chatId, n, r.value);
+    const carried = await chats.importFork(src, chatId, n, r.value).finally(() => features.started(r.value.id));
     if (!carried.ok) appendLog(r.value.folder, { from: "superconductor", text: `The chats were not carried over: ${carried.error}` });
     return featureById(r.value.id) ?? r.value;
   }),
@@ -2363,7 +2370,11 @@ const supervisor = new Supervisor({
   me,
   repoNeeds,
   runs: () => store.get().wishRuns ?? [],
-  saveRuns: (fn) => store.update((s) => ({ ...s, wishRuns: fn(s.wishRuns ?? []) })),
+  saveRuns: (fn) => {
+    store.update((s) => ({ ...s, wishRuns: fn(s.wishRuns ?? []) }));
+    // Paused, let go or merged before it had a chat: nothing gives it one now.
+    for (const r of store.get().wishRuns ?? []) if (r.featureId && !startsChat(r)) features.started(r.featureId);
+  },
   orchestras: () =>
     Object.entries(localConfig.lines)
       .filter(([, l]) => l.unsupervised?.enabled)

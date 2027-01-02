@@ -2,6 +2,7 @@
 // (<features root>/<song>/<repo>). Optionally tied to a Jira task, with a
 // subtask per repo. Electron-free, tested with plain `node --test`.
 import type { Snooze } from "../../shared/snooze.ts";
+import { startsChat } from "../../shared/wishchat.ts";
 import { log as appLog } from "./log.ts";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -142,7 +143,9 @@ export class Features {
 
   /** `carry`: what a continued feature brings along (its Jira subtasks, where it came from). */
   /** `startAt`: per repo, the commit its branch starts from and a checkpoint laid over it as uncommitted changes (a fork). */
+  /** The new feature is `starting` until the caller gives it its first chat; a caller that cannot says so (`started`). */
   async create(input: NewFeature, carry: { subtasks?: Record<string, string>; continuedFrom?: Feature["continuedFrom"]; startAt?: Record<string, StartAt>; jiraTrack?: Feature["jiraTrack"]; hasBrief?: boolean } = {}): Promise<Result<Feature>> {
+    let made: string | undefined;
     try {
       const repos = (input.repos ?? []).map((name) => this.repoEntry(name));
       // No line chosen: the line of the first repo on one (so its folder and Jira are the line's from the start).
@@ -208,6 +211,7 @@ export class Features {
         statusLog: [{ at: now, status: "planning", by: "auto" }],
         createdAt: now,
         archived: false,
+        starting: true,
         port: this.freePort(),
         repos: [],
         ...(line ? { line } : {}),
@@ -222,15 +226,30 @@ export class Features {
         ...(concert && level !== "off" ? { jiraConcert: concert.name } : {}),
       };
       this.store.update((s) => ({ ...s, features: [...s.features, feature] }));
+      made = feature.id;
       this.paint(feature.id);
       for (const repo of repos) {
         const r = await this.addRepo(feature.id, repo.name, input.from?.[repo.name], carry.startAt?.[repo.name]);
-        if (!r.ok) return fail(`${repo.name}: ${r.error}`);
+        if (!r.ok) throw new Error(`${repo.name}: ${r.error}`);
       }
       return ok(this.get(feature.id)!);
     } catch (e) {
+      // Half-made, it stays in the list, and its maker gives it no chat.
+      if (made) this.started(made);
       return fail(e);
     }
+  }
+
+  /** Nothing will give the feature its first chat any more (it has one, or its making failed): the window may. */
+  started(featureId: string): void {
+    if (this.get(featureId)?.starting) this.patch(featureId, ({ starting: _s, ...x }) => x);
+  }
+
+  /** At start: what was being made when Superconductor quit is not any more, but for a wish, whose run carries on. */
+  endStarting(): void {
+    const s = this.store.get();
+    const working = new Set((s.wishRuns ?? []).filter(startsChat).map((r) => r.featureId));
+    for (const f of s.features) if (f.starting && !working.has(f.id)) this.started(f.id);
   }
 
   /** Adds a repo's worktree to the feature, its branch named with the feature's Jira task (its subtask comes with its PR). */
@@ -1438,9 +1457,14 @@ export class Features {
     if (!r.ok) return r;
     const to = r.value.folder;
     // Every chat's transcript, as the agents' way back into the conversation.
-    if (existsSync(join(a.folder, "chats"))) {
-      mkdirSync(join(to, "history"), { recursive: true });
-      for (const f of readdirSync(join(a.folder, "chats")).filter((n) => n.endsWith(".md"))) cpSync(join(a.folder, "chats", f), join(to, "history", f));
+    try {
+      if (existsSync(join(a.folder, "chats"))) {
+        mkdirSync(join(to, "history"), { recursive: true });
+        for (const f of readdirSync(join(a.folder, "chats")).filter((n) => n.endsWith(".md"))) cpSync(join(a.folder, "chats", f), join(to, "history", f));
+      }
+    } catch (e) {
+      this.started(r.value.id); // the caller carries no chats over now
+      throw e;
     }
     return r;
   }
@@ -1505,17 +1529,27 @@ export class Features {
       },
     );
     if (!r.ok) return r;
-    const to = r.value.folder;
+    // The caller carries the chats over after this; an error here means it never does.
+    try {
+      this.carryFiles(src.folder, r.value.folder, carry.note);
+    } catch (e) {
+      this.started(r.value.id);
+      throw e;
+    }
+    return ok(this.get(r.value.id)!);
+  }
+
+  /** The source's brief, plan, per-repo briefs and log (with a note at its end) in the new feature's folder. */
+  private carryFiles(fromFolder: string, to: string, text: string): void {
     const copy = (rel: string) => {
-      const from = join(src.folder, rel);
+      const from = join(fromFolder, rel);
       if (existsSync(from) && !existsSync(join(to, rel))) cpSync(from, join(to, rel), { recursive: true });
     };
     for (const rel of ["brief.md", "plan.md", "briefs"]) copy(rel);
-    const old = existsSync(join(src.folder, "log.md")) ? readFileSync(join(src.folder, "log.md"), "utf8") : "";
-    const note = `\n- ${new Date().toISOString().slice(0, 16).replace("T", " ")} superconductor: ${carry.note}\n`;
+    const old = existsSync(join(fromFolder, "log.md")) ? readFileSync(join(fromFolder, "log.md"), "utf8") : "";
+    const note = `\n- ${new Date().toISOString().slice(0, 16).replace("T", " ")} superconductor: ${text}\n`;
     const current = existsSync(join(to, "log.md")) ? readFileSync(join(to, "log.md"), "utf8") : "";
     writeFileSync(join(to, "log.md"), `${old.trimEnd()}${old ? "\n" : ""}${current}${note}`);
-    return ok(this.get(r.value.id)!);
   }
 
   /**

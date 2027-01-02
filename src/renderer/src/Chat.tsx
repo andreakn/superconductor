@@ -125,14 +125,14 @@ export function ChatArea({ ws, chats, hidden, repo, asking }: { ws: Feature; cha
     else void tell(r.error);
   }
 
-  // Every live feature has at least one chat (a repo's own chat is only made when asked for). A new
-  // feature's first chat is made by the main process and arrives a moment after the feature, so wait
-  // a little before making one: two would be made otherwise.
+  // Every live feature has at least one chat (a repo's own chat is only made when asked for). A new feature's
+  // first chat is made by the main process once its worktrees are there, however long that takes: while it is
+  // `starting`, none is made here, or there would be two. (The wait is for a peer too old to say `starting`.)
   useEffect(() => {
-    if (repo || ws.archived || chats.length > 0) return;
+    if (repo || ws.archived || ws.starting || chats.length > 0) return;
     const t = setTimeout(() => void newChat(), 1500);
     return () => clearTimeout(t);
-  }, [ws.id, ws.archived, chats.length]);
+  }, [ws.id, ws.archived, ws.starting, chats.length]);
 
   // The chat on screen counts as read.
   useEffect(() => {
@@ -244,7 +244,7 @@ export function ChatArea({ ws, chats, hidden, repo, asking }: { ws: Feature; cha
           </button>
         </div>
       ) : (
-        <div className="chat-empty muted">No chats.</div>
+        <div className="chat-empty muted">{ws.starting ? "Setting up the feature. Its chat opens here when it is ready." : "No chats."}</div>
       )}
     </div>
   );

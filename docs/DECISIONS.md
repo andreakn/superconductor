@@ -32,7 +32,7 @@ to this index, under every area it is about.
   301, 304, 307, 328
 - **Features, repos, movements and branches**: 5, 7, 9, 66–69, 71, 89, 91, 106, 107,
   114, 122, 130, 161, 196, 197, 204, 206, 214, 215, 220, 224, 226–228, 232, 259, 262,
-  276, 292, 295, 304, 316, 317, 319, 325, 327, 336, 369, 387
+  276, 292, 295, 304, 316, 317, 319, 325, 327, 336, 369, 387, 424
 - **Archive, repertoire and liner notes**: 8, 125–127, 132, 152, 166, 204, 221, 227,
   282, 299, 308, 341, 400
 - **Songs, names and the map**: 6, 141–144, 157, 203, 205, 210–212, 230, 264, 273a, 319,
@@ -43,7 +43,7 @@ to this index, under every area it is about.
   374, 387, 415, 420
 - **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
   170, 198, 214, 219, 256, 261, 262, 264, 271a, 272a, 276, 280, 293, 294, 316, 321, 358,
-  363, 366, 371, 377, 379, 387, 394, 415, 420
+  363, 366, 371, 377, 379, 387, 394, 415, 420, 424
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
   383, 400, 402, 408, 413, 416, 417
@@ -1355,7 +1355,8 @@ unless one below says otherwise.
 214. **A new feature gets one first chat, not two.** The window made one
      when it saw a feature without chats, which a new feature is for a
      moment before the main process's first chat arrives; it now waits a
-     second and makes one only if none has come.
+     second and makes one only if none has come. (A second was often
+     too short: see 424.)
 215. **A "+" tab adds a repo, with its own model if wanted.** The last tab
      after a feature's repo tabs (faded until pointed at) opens "Add a
      repo": search, pick (↑/↓, Enter or a double-click adds it), and
@@ -4666,3 +4667,12 @@ The user asked for a filter by orchestra in the window too, in step with the dec
 - **The copy gets the real index's time**, read before copying and in whole seconds: too early only makes git read a few files more.
 - Not done: an index from nothing each time, which would hash the whole worktree at every turn.
 - **OS note:** Node's `utimes`, the same on every OS.
+
+## 424. A new feature is `starting` until its first chat is there
+
+Opening a feature while it was being made sometimes landed in an empty "New chat", with the real one in a second tab. The window makes a chat for a feature that has none, after a wait (214), but the first chat comes only once the worktrees are made, which often took longer (up to 7 s in Andreas's state), and a wish reads its issue first too.
+
+- **Main says so instead of the window guessing**: `Feature.starting` is set as the feature is listed, and taken off in the very update that adds its first chat (`Chats.create`), so the window never sees it with neither. While it is on, `ChatArea` says the feature is being set up and makes no chat.
+- **It always ends**: when the making fails (`Features.create`), when no chat could be made, when a wish pauses or is let go before it had one (`saveRuns`, `startsChat`), and at the next start of the app (`endStarting`), except for a wish whose run carries on. The window then makes a chat as before, so no feature is left without one.
+- Not done: making the chat before the worktrees. A message typed there would start the agent before its repos exist.
+- **OS note:** nothing new.

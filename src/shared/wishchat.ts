@@ -13,6 +13,9 @@ export const WISH_CHAT_TITLE = /^(Triage|Verify \d+|Verify merge \d+|Re-verify \
 /** A run this instance still holds the wish for (in flight, or waiting for the user). */
 export const isHeld = (r: WishRun) => !r.handedOff && r.stage !== "merged";
 
+/** A run whose next step gives its feature a chat, if it has none yet (triage's, or the implementer's). */
+export const startsChat = (r: WishRun) => !r.handedOff && (r.stage === "triaging" || r.stage === "planned" || r.stage === "implementing");
+
 /** Where a wish feature's wish stands, as its chats see it. */
 export type WishMode =
   /** Not a wish feature (or archived, or its wish is done, or there is no run): a chat like any other. */
