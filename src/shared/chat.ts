@@ -10,7 +10,7 @@ import type { SiteScope } from "./pageurls.ts";
  * Who runs a chat: Claude Code, GitHub Copilot, or a local LLM source ("local:<id>", configured in
  * this machine's superconductor.local.json), run by Claude Code against that server.
  */
-export type Agent = "claude" | "copilot" | `local:${string}`;
+export type Agent = "claude" | "copilot" | `local:${string}` | `acp:${string}`;
 export type BuiltinAgent = "claude" | "copilot";
 export const AGENTS: { value: Agent; label: string }[] = [
   { value: "claude", label: "Claude Code" },
@@ -20,17 +20,30 @@ export const AGENTS: { value: Agent; label: string }[] = [
 export type LocalLlmChoice = { id: string; name: string };
 export const localAgent = (id: string): Agent => `local:${id}`;
 export const localIdOf = (agent: Agent | undefined): string | null => (agent?.startsWith("local:") ? agent.slice(6) : null);
-/** Every agent this machine has: Claude Code, GitHub Copilot, then the local LLM sources. */
-export const agentChoices = (locals: LocalLlmChoice[] = []): { value: Agent; label: string }[] => [
+/** An ACP agent (Agent Client Protocol: Copilot CLI, OpenCode, Gemini CLI…) as the window needs it to offer it. */
+export type AcpAgentChoice = { id: string; name: string };
+export const acpAgent = (id: string): Agent => `acp:${id}`;
+export const acpIdOf = (agent: Agent | undefined): string | null => (agent?.startsWith("acp:") ? agent.slice(4) : null);
+/** Every agent this machine has: Claude Code, GitHub Copilot, the local LLM sources, then the ACP agents. */
+export const agentChoices = (locals: LocalLlmChoice[] = [], acps: AcpAgentChoice[] = []): { value: Agent; label: string }[] => [
   ...AGENTS,
   ...locals.map((l) => ({ value: localAgent(l.id), label: l.name || l.id })),
+  ...acps.map((a) => ({ value: acpAgent(a.id), label: a.name || a.id })),
 ];
-/** Which tool names and instructions an agent gets: a local LLM runs on Claude Code, so Claude's. */
-export const toolFlavor = (agent: Agent | undefined): BuiltinAgent => (agent === "copilot" ? "copilot" : "claude");
-/** An agent's name in a sentence ("Claude asks", "Copilot is done", "Ollama (gpu) is done"). */
-export function agentShortName(agent: Agent | undefined, locals: LocalLlmChoice[] = []): string {
+/** Whether the agent takes an effort: Claude Code's and Copilot's models do; a local model or an ACP agent has none. */
+export const hasEffort = (agent: Agent | undefined): boolean => !localIdOf(agent) && !acpIdOf(agent);
+/**
+ * How an agent knows Superconductor's tools: Claude's MCP names (a local LLM runs on Claude Code), Copilot's
+ * own tools, or an ACP agent's MCP server "superconductor", whose tools each agent names its own way.
+ */
+export type ToolFlavor = BuiltinAgent | "acp";
+export const toolFlavor = (agent: Agent | undefined): ToolFlavor => (agent === "copilot" ? "copilot" : acpIdOf(agent) ? "acp" : "claude");
+/** An agent's name in a sentence ("Claude asks", "Copilot is done", "Ollama (gpu) is done", "OpenCode is done"). */
+export function agentShortName(agent: Agent | undefined, locals: LocalLlmChoice[] = [], acps: AcpAgentChoice[] = []): string {
   const id = localIdOf(agent);
   if (id) return locals.find((l) => l.id === id)?.name || id;
+  const acp = acpIdOf(agent);
+  if (acp) return acps.find((a) => a.id === acp)?.name || acp;
   return agent === "copilot" ? "Copilot" : "Claude";
 }
 

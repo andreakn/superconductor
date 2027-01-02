@@ -12,7 +12,7 @@ to this index, under every area it is about.
 - **Store, state and logs**: 2, 3, 16, 29, 76, 243, 286, 310, 312, 317, 333, 364, 367,
   368, 370, 371, 377, 399
 - **Orchestras, halls and settings**: 3, 50, 75, 77, 138, 158, 159, 186, 194, 203, 223,
-  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400, 402, 417
+  229, 234, 236, 265, 270b, 310, 312, 315, 317, 357, 397, 400, 402, 419
 - **Radio and peers**: 246–252, 254, 263, 348, 353, 359–361, 365, 404
 - **Offstage and remote access**: 237–239, 251, 255, 256, 263, 283, 315, 325, 331,
   340–342, 344, 346, 348, 353, 362, 365, 382, 389, 403
@@ -40,23 +40,23 @@ to this index, under every area it is about.
 - **Repo config, local files, scripts, Run and terminals**: 4, 31–38, 69, 70, 79–86, 88,
   117–121, 150, 154, 162, 176, 194, 201, 293, 296, 313, 324, 328, 390–393, 395
 - **Changes, files and diffs**: 26–30, 129, 135, 136, 149, 172, 187, 224, 298, 369, 373,
-  374, 387, 415, 418
+  374, 387, 415, 420
 - **Chat**: 15–18, 20, 22, 23, 47, 58, 67, 92, 104, 110, 115, 116, 151, 163, 164, 169,
   170, 198, 214, 219, 256, 261, 262, 264, 271a, 272a, 276, 280, 293, 294, 316, 321, 358,
-  363, 366, 371, 377, 379, 387, 394, 415, 418
+  363, 366, 371, 377, 379, 387, 394, 415, 420
 - **Agents: Claude, Copilot, models and permissions**: 14, 15, 18–21, 25, 55–65,
   110–116, 163, 164, 183, 213, 215, 216, 233, 235, 244, 261, 318, 338, 356, 366, 379,
-  383, 400, 402, 408, 413, 416
+  383, 400, 402, 408, 413, 416, 417
 - **Agent tools and coordination**: 23–25, 37, 62, 92–95, 97, 107–109, 154, 161, 169,
   195, 276, 289, 316, 321, 327, 334, 363, 390, 392, 393, 399, 402
 - **Coda, lessons and auditions**: 272b, 273b, 274, 278, 339, 342, 343, 381, 386, 401
 - **Notifications, sounds and attention**: 47, 48, 94, 98, 137, 155, 177, 184, 217, 218,
-  252, 254, 287, 322, 340, 385, 389, 406
+  252, 254, 287, 322, 340, 385, 389, 406, 418
 - **UI and look**: 13, 30, 38, 49, 51, 54, 96, 98–100, 103, 104, 128, 130, 131, 133,
   134, 138, 139, 145, 147, 148, 167, 170, 177, 192, 198, 207–209, 225, 229, 264, 269,
   277, 282, 285, 287, 291, 298, 300, 301, 303, 307, 319, 322, 335, 346, 357, 358,
   360–362, 374, 384, 385, 394, 396, 399, 403, 405, 406, 407,
-  408, 409, 410, 411, 412, 413
+  408, 409, 410, 411, 412, 413, 418
 - **Security and trust**: 10, 11, 45, 56, 63, 73, 164, 223, 237, 239, 246, 263, 323,
   331, 333, 334, 353, 356, 365, 392, 396, 402, 406, 407, 408, 416
 - **Build, updates, platforms and tests**: 1, 2, 10–12, 27, 31, 39, 46, 52, 53, 63–65,
@@ -4618,7 +4618,35 @@ Claude Code loads `.claude/settings.json`, `settings.local.json` and `.mcp.json`
 - Not done (the rest of recommendation 3): Claude's auto mode (the classifier) as an orchestra setting for unattended runs, measured in the verdict log first. It is Claude's alone, so it needs a word about Copilot chats in the same orchestra.
 - **OS note:** options passed to the two SDKs, the same on every OS.
 
-## 417. One orchestra shown, in the window and on the Stream Deck
+## 417. ACP agents: Copilot CLI, OpenCode, Gemini CLI and Codex as agents of their own (#123)
+
+Orca installs agents from the ACP registry and Conductor runs six harnesses, while Superconductor had only Claude Code and Copilot through their SDKs. Copilot CLI, Gemini CLI and OpenCode speak the Agent Client Protocol on stdio, and Codex does through Zed's adapter. One adapter for the protocol brings them all, and hedges the subscription risk: OpenCode's free models cost nothing. Found in the January 2027 competitor re-scan (recommendation 4).
+
+- **An ACP agent is configured, not built in** (`acpAgents` in `superconductor.local.json`: `id`, `name`, `command`, `args`; Configure → Agents → ACP agents, with presets). It is the agent `acp:<id>` beside `local:<id>`, in every picker (chats, profiles, the main agent, a wish's roles, Offstage's wish dialog). **Test** (`acp:test`, not for Offstage because it starts a program) starts it, reads `initialize` and stops it, opening no session.
+- **The adapter** (`agents/acp.ts`, `@agentclientprotocol/sdk`, ACP v1 stable): it starts the program (an argument array, no shell; on Windows anything but an `.exe` goes through the shell, because Node starts a `.cmd` shim no other way), then runs `initialize`, then `session/resume`, else `session/load` (its replay of the conversation is ignored), else `session/new`. Text and thinking chunks become the transcript's blocks. A tool call is shown once it is under way, because OpenCode sends the command only then. `plan` is shown as a Plan tool, and `usage_update`'s USD cost becomes each turn's share. `session/cancel` interrupts.
+- **Permissions stay the chat's**: the client answers `session/request_permission` by the chat's mode (the same rule as Copilot's `decide`: bypass yes, reads inside the feature yes, edits inside it in Accept edits), else it asks with the usual card, and maps the answer to the agent's own options. An audition decides every request itself, as before.
+- **Superconductor's tools over MCP** (`core/mcphttp.ts`): each session's tool server (the same `superconductorMcp` as Claude's, its `McpServer` instance) is served by Streamable HTTP on 127.0.0.1, a random port, behind a random bearer token, with DNS-rebinding protection. An agent that takes HTTP MCP is given the address and the token. Otherwise it starts the stdio bridge (`src/main/mcpbridge.ts`, a second main entry in `electron.vite.config.ts`), which Electron runs as Node (`ELECTRON_RUN_AS_NODE=1`) with the address and token in its environment, never on its command line. `@modelcontextprotocol/sdk` becomes a direct dependency, where before it was only the Agent SDK's peer.
+- **Instructions**: the third tool flavour, `acp` (`toolFlavor`, `ToolFlavor`). Tools are named by their bare names, with one line saying they are the `superconductor` server's and that questions go at the end of the reply, since there is no question tool. They are given as the session's system prompt where the agent takes one, else once, with the first message of a new session. A resumed session already has them.
+- **The login stays the agent's**: Superconductor never calls `authenticate`. An `auth_required` error tells the user to sign in with the agent in a terminal.
+- **Models**: from the agent's config option of category `model`, once a session has run. The window asks again each time, not from its cache. A chat's model is set with `session/set_config_option`. There is no effort (`hasEffort`, which also hides effort for local models in the profile table).
+- **Checked for real**: OpenCode 1.19.6, with a free Zen model: tools over HTTP MCP, resume, the chat in the app. Copilot CLI 1.0.129: `initialize` and the sign-in message (it was not signed in here). Not tried: Gemini CLI and Codex (no plan).
+- Not done: question cards through ACP elicitation, steering a running turn, subagents, the ACP registry, `terminal` and `fs` client capabilities (the agents use their own tools).
+- **OS note:** `spawn` with an argument array, plus the Windows shell case above, untested on Windows and Linux. The bridge is Electron as Node on every OS. No native modules.
+
+## 418. Snooze, Mark done and quiet hours: rationing the user's attention
+
+With several features running at once, each one that finishes or asks rings, notifies, lights its key and pages the phone, whether or not the user can deal with it now. Orca added snooze and mark-as-done in December, Multica quiet hours, and T3 holds phone alerts while you are at the desk. Found in the January 2027 competitor re-scan (recommendation 5).
+
+- **Snooze is the feature's** (`Feature.snooze`: `at`, then `until` or `untilChange`, in `state.json`, so it outlives a restart; `shared/snooze.ts`; `feature:snooze`, also from Offstage). A standalone chat is snoozed through its feature. The row menu offers one hour, tomorrow at 08:00 (`MORNING_HOUR`), and until it changes. The menu has no submenus, so these are three items, and **Wake up** replaces them while it is snoozed.
+- **What it holds**: the "done" sound and notification, the 🔔 inbox and the Dock badge (`AppSidebar`'s attention list leaves its chats out), the pager's entry, and the Stream Deck key (`deckworld`: asleep and not calling). The work itself goes on, and the row still shows its state dot, with 💤 beside it.
+- **What wakes it** (`liftsSnooze`, in `deckHears` in main): a new permission request, question, proposal or site question always does, since snoozing must never hide a new question. "Until it changes" also ends with the next turn's end. An expired one is taken off within a minute by a timer in main, so the row and the deck call again.
+- **Mark done** marks every chat of the feature read (`readChat`), which clears its review state, its inbox entries and its key.
+- **Quiet hours are the machine's** (`quietHours` in `superconductor.local.json`, "HH:MM" local time, `to` before `from` spans midnight; `quietHoursOf` drops a bad setting). Sounds and notifications live in the window (`quiet.ts`: `quietNow`, `notifyingNow`), and the pager in main. Badges still count: they are read, not pushed.
+- **The pager holds rather than drops** (`PagerDeps.hold`): while held, a report carries only what it has sent before, so an answered question still disappears from the phone. What is new is sent once the hold ends, looked at every minute. It is held in quiet hours and while the desktop is in use (`powerMonitor.getSystemIdleTime()` under `AT_DESK_SECONDS`, two minutes): the phone is for when you are away.
+- Not done: snoozing from the 🔔 inbox's own rows (the sidebar row does it), snoozing a single chat of a feature, a snooze chosen to the minute, and per-orchestra quiet hours.
+- **OS note:** `powerMonitor.getSystemIdleTime` is Electron's on all three OSes. On Linux it needs an X11 or Wayland idle source (untested), and when it is missing it reads 0. So the desktop counts as in use only once its idle time has been seen above 0 (`atDesk` in `index.ts`), or the pager would be held for good.
+
+## 419. One orchestra shown, in the window and on the Stream Deck
 
 The user asked for a filter by orchestra in the window too, in step with the deck's. This replaces 408's "the deck has an orchestra of its own, not the window's filter".
 
@@ -4630,7 +4658,7 @@ The user asked for a filter by orchestra in the window too, in step with the dec
 - Not a peer's features, nor in Offstage's desktop layout: the deck, and so its choice, is this machine's.
 - **OS note:** nothing new.
 
-## 418. A checkpoint's temporary index keeps the real one's time
+## 420. A checkpoint's temporary index keeps the real one's time
 
 "Undo rewind" failed now and then in the full test run: undoing brought back the old content of a file. Not the undo's fault but the checkpoint's (`treeNow` in `core/checkpoints.ts`), so an ordinary turn's could be wrong too.
 

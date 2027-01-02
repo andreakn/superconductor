@@ -5,7 +5,7 @@ import { Fragment, useEffect, useState } from "react";
 import { type AgentRow, agentTally, isHeavy, subagentTally } from "../../shared/agentsview.ts";
 import { agentShortName, EFFORTS, type Effort } from "../../shared/chat.ts";
 import { elapsedShort, isBigContext, modelShort, type Subagent, tokensShort } from "../../shared/subagents.ts";
-import { useLocalLlms } from "./agents.ts";
+import { useAgentLists } from "./agents.ts";
 import { ModelOptions, useAgentModels } from "./Profiles.tsx";
 import { repoLabel } from "./labels.ts";
 import { PauseButton } from "./Pause.tsx";
@@ -15,7 +15,7 @@ const api = window.superconductor;
 const CONCEPT: Record<AgentRow["concept"], string> = { music: "Music", wish: "Wish", chat: "Chat", coda: "Coda" };
 
 export function AgentsScreen({ rows, onOpen }: { rows: AgentRow[] | null; onOpen: (r: AgentRow) => void }) {
-  const locals = useLocalLlms();
+  const { locals, acps } = useAgentLists();
   const tally = agentTally(rows ?? []);
   const heavy = (rows ?? []).filter(isHeavy).length;
   const halls = new Set((rows ?? []).map((r) => r.hall.id)).size;
@@ -52,7 +52,7 @@ export function AgentsScreen({ rows, onOpen }: { rows: AgentRow[] | null; onOpen
         <div className="agents-tally">
           {tally.map((t) => (
             <span key={`${t.agent}:${t.model}:${t.effort ?? ""}`} className={`agents-chip${t.heavy ? " heavy" : ""}`} title={t.heavy ? "The most costly efforts: is this needed?" : undefined}>
-              <b>{t.count}</b> × {agentShortName(t.agent, locals)} · {t.model}
+              <b>{t.count}</b> × {agentShortName(t.agent, locals, acps)} · {t.model}
               {t.effort ? ` · ${t.effort}` : ""}
             </span>
           ))}
@@ -78,7 +78,7 @@ export function AgentsScreen({ rows, onOpen }: { rows: AgentRow[] | null; onOpen
           </thead>
           <tbody>
             {rows.map((r) => (
-              <AgentLine key={r.chatId} r={r} agentName={agentShortName(r.agent, locals)} showHall={halls > 1 || !r.hall.shown} onOpen={() => onOpen(r)} now={now} />
+              <AgentLine key={r.chatId} r={r} agentName={agentShortName(r.agent, locals, acps)} showHall={halls > 1 || !r.hall.shown} onOpen={() => onOpen(r)} now={now} />
             ))}
           </tbody>
         </table>

@@ -3349,3 +3349,8 @@ button.dictate.starting, button.dictate.transcribing { color: var(--accent); cur
 .deck-catalogue section button > span { min-width: 0; }
 .deck-catalogue section span .small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1000px) { .deck-setup-body { grid-template-columns: minmax(0, 1fr) 260px; } }
+
+/* A snoozed feature (shared/snooze.ts): its mark in the sidebar row. */
+.snooze-ind { margin-left: 6px; font-size: 11px; opacity: 0.75; }
+.quiet-hours { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px 24px; }
+.quiet-hours input[type="time"] { width: auto; }

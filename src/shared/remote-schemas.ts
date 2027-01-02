@@ -10,7 +10,7 @@ const n = z.number();
 const b = z.boolean();
 const o = z.looseObject({});
 const strs = z.array(s);
-const agent = z.string().regex(/^(claude|copilot|local:.+)$/);
+const agent = z.string().regex(/^(claude|copilot|local:.+|acp:.+)$/);
 /** Optional last arguments: absent, undefined or null (JSON turns an undefined into null). */
 const opt = <T extends z.ZodType>(x: T) => x.nullish();
 const t = (...items: z.ZodType[]) => z.tuple(items as [z.ZodType, ...z.ZodType[]]);
@@ -73,6 +73,7 @@ export const REMOTE_SCHEMAS: Record<string, z.ZodType> = {
   "feature:dropRepo": t(s, s, retireMode),
   "feature:setRevisions": t(s, orNull(n)),
   "feature:setQuotaResumes": t(s, n),
+  "feature:snooze": t(s, orNull(z.enum(["hour", "tomorrow", "change"]))),
   "feature:resumeQuotaNow": one,
   "feature:startAutopilot": t(s, opt(s), opt(o)),
   "feature:bless": t(s, s, s, z.enum(["bless", "dismiss"])),

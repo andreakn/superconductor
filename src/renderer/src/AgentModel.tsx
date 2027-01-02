@@ -1,7 +1,7 @@
 // Who does an unsupervised step (triage, verification): an agent and (optionally) its model. Used for an
 // orchestra (Unsupervised), a repo (its row there) and a wish (Add a wish).
 import type { Agent } from "../../shared/chat.ts";
-import { localIdOf } from "../../shared/chat.ts";
+import { acpIdOf, localIdOf } from "../../shared/chat.ts";
 import type { AgentPick } from "../../shared/types.ts";
 import { useAgentChoices } from "./agents.ts";
 import { ModelOptions, useAgentModels } from "./Profiles.tsx";
@@ -31,6 +31,7 @@ export function AgentModel({ value, onChange, inherit }: { value: AgentPick | un
         </select>
       )}
       {agent && localIdOf(agent) && <span className="muted small">local</span>}
+      {agent && acpIdOf(agent) && <span className="muted small">ACP</span>}
     </span>
   );
 }

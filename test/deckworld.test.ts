@@ -132,3 +132,13 @@ test("a feature with something a pause holds back says so", () => {
   const s = sources([feature("a"), feature("b")], [chat("c1", "a"), chat("c2", "b")], {}, { held: { a: { cut: 1, queued: 0 } } });
   assert.deepEqual(new DeckWatch().features(s).map((f) => f.held), [true, undefined]);
 });
+
+test("a snoozed feature sleeps and does not call, whatever it would say, until the snooze runs out", () => {
+  const now = Date.now();
+  const at = (snooze?: object) => new DeckWatch().features(sources([feature("f", snooze ? { snooze } : {})], [chat("c", "f")], { c: { ended: { ok: true, text: "Done." } } }), now)[0];
+  assert.deepEqual([at().state, at().wants], ["review", true]);
+  const asleep = at({ at: new Date(now).toISOString(), until: new Date(now + 60_000).toISOString() });
+  assert.deepEqual([asleep.state, Boolean(asleep.wants)], ["asleep", false]);
+  assert.equal(at({ at: new Date(now).toISOString(), untilChange: true }).state, "asleep");
+  assert.equal(at({ at: "2027-01-01T00:00:00Z", until: new Date(now - 1).toISOString() }).state, "review");
+});

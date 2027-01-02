@@ -1,6 +1,7 @@
 // Features: a song for a name, a folder, and one git worktree per repo inside it
 // (<features root>/<song>/<repo>). Optionally tied to a Jira task, with a
 // subtask per repo. Electron-free, tested with plain `node --test`.
+import type { Snooze } from "../../shared/snooze.ts";
 import { log as appLog } from "./log.ts";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -1715,6 +1716,16 @@ export class Features {
     this.patch(featureId, (x) => {
       const { autopilot: _a, ...rest } = x;
       return autopilot ? { ...rest, autopilot } : rest;
+    });
+    return ok(undefined);
+  }
+
+  /** Snoozes it (shared/snooze.ts) or wakes it (undefined): kept on the feature, so it outlives restarts. */
+  setSnooze(featureId: string, snooze: Snooze | undefined): Result<void> {
+    if (!this.get(featureId)) return fail("Unknown feature.");
+    this.patch(featureId, (x) => {
+      const { snooze: _s, ...rest } = x;
+      return snooze ? { ...rest, snooze } : rest;
     });
     return ok(undefined);
   }

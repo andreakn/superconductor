@@ -1,6 +1,7 @@
 // What the Stream Deck knows of every live feature and chat, in every hall (shared/deck.ts DeckFeature), worked out
 // from what the main process holds: the chats' states, their open questions, the last overviews of the PRs, the
 // programs, and which chats finished while nobody looked.
+import { snoozedNow } from "../../shared/snooze.ts";
 import type { AttentionLine } from "../../shared/attention.ts";
 import { chatAttention, featureAttention } from "../../shared/attention.ts";
 import { type Chat, type ChatItem } from "../../shared/chat.ts";
@@ -87,12 +88,14 @@ export class DeckWatch {
       });
       const ov = s.overview(f.id);
       const line = featureAttention({ chats: lines, repos: ov?.repos ?? [], ...(f.autopilot?.blessing ? { blessing: f.autopilot.blessing } : {}) });
-      const quiet = line.state === "done" && (f.status === "paused" || f.status === "waiting");
+      // Snoozed (shared/snooze.ts): asleep, whatever it would say, until the snooze ends or it asks again.
+      const snoozed = snoozedNow(f.snooze, now);
+      const quiet = snoozed || (line.state === "done" && (f.status === "paused" || f.status === "waiting"));
       const state = quiet ? ("asleep" as const) : line.state;
       const key = `${state}:${asking?.id ?? ""}`;
       if (this.since.get(f.id)?.key !== key) this.since.set(f.id, { key, at: now });
       const unread = chats.find((c) => s.unread.has(c.id));
-      const wants = state === "needs" || Boolean(unread) || (state === "failing" && !busy);
+      const wants = !snoozed && (state === "needs" || Boolean(unread) || (state === "failing" && !busy));
       const title = f.title || f.jiraTask?.summary || nameLabel(f.name);
       const picture = shownPicture(f);
       const run = s.runs[f.id];

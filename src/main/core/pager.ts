@@ -17,6 +17,9 @@ export const PAGER_MAX_TEXT = 500;
 export const PAGER_DEBOUNCE_MS = 2000;
 /** And at least this often, so the receiver knows the instance is still there. */
 export const PAGER_HEARTBEAT_MS = 10 * 60_000;
+/** While reports are held (quiet hours, the desktop in use), how often the hold is looked at again. */
+export const PAGER_HOLD_RECHECK_MS = 60_000;
+const waitKey = (w: PagerWaiting) => `${w.chat}\n${w.ask}`;
 
 let tokenMemo: { name: string; token: string } | undefined;
 /** The pager token of a station: base64url(scrypt(normalized name, PAGER_SALT, N=2^15, r=8, p=1, 32 bytes)). */
@@ -85,6 +88,11 @@ export type PagerDeps = {
   station(): string | undefined;
   instance(): PagerReport["instance"];
   waiting(): PagerWaiting[];
+  /**
+   * Whether to hold what is new (quiet hours, the desktop in use): while true a report carries only what the last
+   * one did, less what no longer waits, so the phone hears of nothing new; it is looked at again every minute.
+   */
+  hold?(): boolean;
   post?(url: string, body: PagerReport): Promise<{ status: number; text: string }>;
 };
 export type PagerStatus = { lastAt?: string; error?: string };
@@ -102,6 +110,9 @@ export class Pager {
   private sent?: string;
   private sending = false;
   private again = false;
+  /** What the last report that went said was waiting (held reports carry no more than this). */
+  private sentWaiting: PagerWaiting[] = [];
+  private recheck?: ReturnType<typeof setTimeout>;
   status: PagerStatus = {};
 
   constructor(d: PagerDeps) {
@@ -116,7 +127,8 @@ export class Pager {
   stop(): void {
     clearInterval(this.heartbeat);
     clearTimeout(this.timer);
-    this.heartbeat = this.timer = undefined;
+    clearTimeout(this.recheck);
+    this.heartbeat = this.timer = this.recheck = undefined;
   }
 
   /** Something may have changed (a chat's state, the config): a report goes soon if what it says changed. */
@@ -147,13 +159,28 @@ export class Pager {
     }
     this.sending = true;
     try {
-      const report = pagerReport(pagerToken(station), this.d.instance(), this.d.waiting());
+      let waiting = this.d.waiting();
+      if (this.d.hold?.()) {
+        const had = new Set(this.sentWaiting.map(waitKey));
+        const held = waiting.length;
+        waiting = waiting.filter((w) => had.has(waitKey(w)));
+        // Looked at again in a minute: what was held goes once the hold ends.
+        if (held > waiting.length && !this.recheck) {
+          this.recheck = setTimeout(() => {
+            this.recheck = undefined;
+            this.changed();
+          }, PAGER_HOLD_RECHECK_MS);
+          this.recheck.unref?.();
+        }
+      }
+      const report = pagerReport(pagerToken(station), this.d.instance(), waiting);
       const key = `${url}\n${JSON.stringify(report)}`;
       if (!force && key === this.sent) return;
       try {
         const r = await (this.d.post ?? postJson)(url, report);
         if (r.status >= 200 && r.status < 300) {
           this.sent = key;
+          this.sentWaiting = waiting;
           this.status = { lastAt: new Date().toISOString() };
         } else {
           this.status = { ...this.status, error: r.status === 401 ? "The pager address does not know this station (register it there first)." : `The pager address answered ${r.status}${r.text ? `: ${r.text.slice(0, 200)}` : ""}` };

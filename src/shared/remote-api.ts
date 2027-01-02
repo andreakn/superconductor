@@ -12,7 +12,7 @@ export const REMOTE_API_VERSION = 2;
  * spotify:*, halls:*, speech:* (its microphone and models), app:update, app:updateWhenIdle, azure:login), reading or probing this machine's disk
  * (config:checkRepo, config:scanRepos, config:previewLocalFiles, config:repoRules, conductor:import) and settings
  * (config:save sets the bash path and repo scripts: remote code execution; config:setJiraToken; localLlm:test sends
- * a key to any URL). See docs/DECISIONS.md.
+ * a key to any URL; acp:test starts a program). See docs/DECISIONS.md.
  */
 const REMOTE_ALLOWED_LIST = [
   "state:get",
@@ -23,7 +23,7 @@ const REMOTE_ALLOWED_LIST = [
   "config:get", "config:setFavouriteYear",
   "song:trivia", "song:extract", "song:preview", "song:spotify",
   "jira:test", "jira:issue", "jira:mine", "jira:feature", "jira:transitions", "jira:setStatus", "jira:giveBack", "jira:setTask", "jira:planTaskChange", "jira:applyTaskChange", "jira:previewRekey", "jira:planning", "jira:planningCurrent", "jira:setSubtask", "jira:createStory", "jira:createTask", "jira:setConcert", "jira:align", "jira:subtasksForPrs", "jira:createSubtask",
-  "feature:details", "feature:updateBlurb", "feature:components", "feature:addable", "feature:scripts", "feature:create", "feature:link", "feature:unlink", "feature:setRepoModel", "feature:addRepo", "feature:dropRepo", "feature:setRevisions", "feature:setQuotaResumes", "feature:resumeQuotaNow", "feature:startAutopilot", "feature:bless", "feature:stopAutopilot", "feature:greenlightAutopilot", "feature:setAutoSteps", "feature:archive", "feature:retirePlan", "feature:retire", "feature:restore", "feature:fork", "feature:setupLog", "feature:overview", "feature:copyLocalFiles", "feature:syncLocalFiles", "feature:localFilePair",
+  "feature:details", "feature:updateBlurb", "feature:components", "feature:addable", "feature:scripts", "feature:create", "feature:link", "feature:unlink", "feature:setRepoModel", "feature:addRepo", "feature:dropRepo", "feature:setRevisions", "feature:setQuotaResumes", "feature:snooze", "feature:resumeQuotaNow", "feature:startAutopilot", "feature:bless", "feature:stopAutopilot", "feature:greenlightAutopilot", "feature:setAutoSteps", "feature:archive", "feature:retirePlan", "feature:retire", "feature:restore", "feature:fork", "feature:setupLog", "feature:overview", "feature:copyLocalFiles", "feature:syncLocalFiles", "feature:localFilePair",
   "overlaps:get",
   "standalone:create", "standalone:promote",
   "release:plan", "release:tag",

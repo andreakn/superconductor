@@ -1,3 +1,5 @@
+import { notifyingNow, quietNow } from "./quiet.ts";
+import { snoozedNow } from "../../shared/snooze.ts";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useAgentsOverview, useAuditions, useAutomations, useCoda, useTodoList, useTuning } from "./screenData.ts";
 import { urgentByRepo, urgentCount } from "../../shared/tuning.ts";
@@ -19,7 +21,7 @@ import { WinSelectPopup } from "./WinSelect.tsx";
 import { askChoice, askConfirm, DialogHost } from "./Dialog.tsx";
 import { NewFeature } from "./NewFeature.tsx";
 import type { Prefill } from "../../shared/prefill.ts";
-import { notificationsOn, restoreOwnLook, showLook } from "./prefs.ts";
+import { restoreOwnLook, showLook } from "./prefs.ts";
 import { places, useHistoryInput, useReportPlace, useRestorePlace } from "./viewHistory.ts";
 import { repoLabel, setRepoLabels } from "./labels.ts";
 import { notifySound } from "./sounds.ts";
@@ -318,9 +320,11 @@ export function App() {
         const s = appState();
         const chat = s.chats.find((c) => c.id === chatId);
         const f = chat && s.features.find((x) => x.id === chat.featureId);
+        // Quiet hours hold every sound and notification; a snoozed feature's finished turns too (a new question wakes it).
+        if (quietNow() || (kind === "done" && f && snoozedNow(f.snooze, Date.now()))) return;
         // A wish worked unsupervised finishes a step now and then: that is progress, not a call for you.
         notifySound(kind === "done" && f?.wish ? "progress" : kind);
-        if (!notificationsOn() || document.hasFocus()) return;
+        if (!notifyingNow() || document.hasFocus()) return;
         if (!chat || !f) return;
         const who = agentNameNow(chat.agent);
         // "Torup · shop: Claude asks", and in the body what it is about, not the chat's first message.
@@ -340,7 +344,7 @@ export function App() {
     () =>
       api.onReleaseNews((n) => {
         notifySound("done");
-        if (!notificationsOn()) return;
+        if (!notifyingNow()) return;
         const what = `${nameLabel(n.station)}${n.title ? ` (${n.title})` : ""}`;
         const note = new Notification(`${what}: ${stageReached(n.stage)}`, {
           body: n.running
@@ -360,7 +364,7 @@ export function App() {
   useEffect(
     () =>
       api.onAutoArchived((n) => {
-        if (!notificationsOn()) return;
+        if (!notifyingNow()) return;
         const what = `${nameLabel(n.station)}${n.title ? ` (${n.title})` : ""}`;
         const note = new Notification(`${what}: archived`, { body: `The ${n.size} is ${n.reason}, so it archived itself. It is in the repertoire.`, silent: true });
         note.onclick = () => api.focusWindow();
@@ -372,7 +376,7 @@ export function App() {
   useEffect(
     () =>
       api.onCodaFinished((n) => {
-        if (!notificationsOn()) return;
+        if (!notifyingNow()) return;
         const note = new Notification(`${nameLabel(n.station)}${n.title ? ` (${n.title})` : ""}: coda`, {
           body: `${n.proposed} lesson${n.proposed === 1 ? "" : "s"} to learn or forget.`,
           silent: true,
@@ -389,7 +393,7 @@ export function App() {
   useEffect(
     () =>
       api.onSupervisorNews((text) => {
-        if (!notificationsOn()) return;
+        if (!notifyingNow()) return;
         const note = new Notification("Unsupervised", { body: text, silent: !/needs you/.test(text) });
         note.onclick = () => (api.focusWindow(), setScreen("wishlist"));
       }),
@@ -403,7 +407,7 @@ export function App() {
         const keys = issues.map((i) => i.key);
         if (screenRef.current === "planning") setPlanningFresh((f) => [...new Set([...f, ...keys])]);
         else setPlanningNew((n) => [...new Set([...n, ...keys])]);
-        if (!notificationsOn()) return;
+        if (!notifyingNow()) return;
         const notes =
           issues.length <= 3
             ? issues.map((i) => new Notification(`New task assigned: ${i.key}`, { body: i.line ? `${i.summary}\n${i.line}` : i.summary }))
@@ -421,7 +425,7 @@ export function App() {
   useEffect(
     () =>
       api.onAutopilotNews((n) => {
-        if (!notificationsOn()) return;
+        if (!notifyingNow()) return;
         const f = appState().features.find((x) => x.id === n.featureId);
         const what = f ? `${nameLabel(f.name)}${f.title ? ` (${f.title})` : ""}` : n.fight ? "Fight" : "Autopilot";
         const title = n.fight ? `🥊 ${what}: ${n.landed ? "ready for review" : "Fight needs you"}` : `✈ ${what}: ${n.landed ? "landed" : "needs you"}`;
@@ -438,7 +442,7 @@ export function App() {
   useEffect(
     () =>
       api.onRevision((n) => {
-        if (!notificationsOn()) return;
+        if (!notifyingNow()) return;
         const what = `${nameLabel(n.station)} · ${repoLabel(n.repo)}`;
         const note = new Notification(`${what}: ${n.kind === "usedUp" ? "no revisions left" : "revising"}`, { body: n.text, silent: n.kind !== "usedUp" });
         note.onclick = () => {

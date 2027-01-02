@@ -3,7 +3,7 @@
 // header pick one. A profile names, per provider, the model (and effort) the
 // feature's conductor starts on and the one its repo chats start on.
 import { useEffect, useState } from "react";
-import { type Agent, type AgentProfile, DEFAULT_PROFILES, defaultProfileName, EFFORTS, localIdOf, type ModelChoice, type ModelOption } from "../../shared/chat.ts";
+import { type Agent, type AgentProfile, acpIdOf, DEFAULT_PROFILES, defaultProfileName, EFFORTS, hasEffort, localIdOf, type ModelChoice, type ModelOption } from "../../shared/chat.ts";
 import { refreshAgents, useAgentChoices } from "./agents.ts";
 import type { Feature } from "../../shared/types.ts";
 import { DialogTitle, tell } from "./Dialog.tsx";
@@ -18,7 +18,7 @@ export function useModelsFor(agents: Agent[]): Partial<Record<Agent, ModelOption
   const key = agents.join();
   useEffect(() => {
     for (const agent of agents) {
-      let p = modelCache.get(agent);
+      let p = acpIdOf(agent) ? undefined : modelCache.get(agent);
       if (!p) {
         p = api.models(agent).then((r) => (r.ok ? r.value : []));
         modelCache.set(agent, p);
@@ -36,7 +36,8 @@ export function forgetLocalModels(): void {
 export function useAgentModels(agent: Agent): ModelOption[] {
   const [models, setModels] = useState<ModelOption[]>([]);
   useEffect(() => {
-    let p = modelCache.get(agent);
+    // An ACP agent tells its models in a session: asked each time, as it may know more since.
+    let p = acpIdOf(agent) ? undefined : modelCache.get(agent);
     if (!p) {
       p = api.models(agent).then((r) => (r.ok ? r.value : []));
       modelCache.set(agent, p);
@@ -93,7 +94,7 @@ export function CustomModels(props: { agent: Agent; value: AgentProfile["models"
   const { agent, value } = props;
   const listed = useAgentModels(agent);
   const models = listed.some((m) => m.value === "default") ? listed : [{ value: "default", label: "Default model" }, ...listed];
-  const local = Boolean(localIdOf(agent));
+  const local = !hasEffort(agent);
   const row = (level: "feature" | "repo", label: string) => {
     const c = value[agent]?.[level];
     const set = (patch: Partial<ModelChoice>) => {
@@ -150,14 +151,17 @@ export function ProfilesEditor(props: { value: AgentProfile[] | undefined; defau
         <select value={value} onChange={(e) => setChoice(i, agent, level, { model: e.target.value })}>
           <ModelOptions models={models} current={value} />
         </select>
-        <select value={c?.effort ?? ""} onChange={(e) => setChoice(i, agent, level, { effort: (e.target.value || undefined) as ModelChoice["effort"] })}>
-          <option value="">effort: default</option>
-          {EFFORTS.map((e) => (
-            <option key={e} value={e}>
-              {e}
-            </option>
-          ))}
-        </select>
+        {/* A local model or an ACP agent takes no effort. */}
+        {hasEffort(agent) && (
+          <select value={c?.effort ?? ""} onChange={(e) => setChoice(i, agent, level, { effort: (e.target.value || undefined) as ModelChoice["effort"] })}>
+            <option value="">effort: default</option>
+            {EFFORTS.map((e) => (
+              <option key={e} value={e}>
+                {e}
+              </option>
+            ))}
+          </select>
+        )}
       </span>
     );
   };
